@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
 import com.lyricautopsy.app.baseline.BaselineContentProvider
+import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -17,11 +18,14 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var audioImportDraftFactory: AudioImportDraftFactory
 
+    @Inject
+    lateinit var lrcImportInteractor: LrcImportInteractor
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                LyricAutopsyApp(baselineContentProvider, audioImportDraftFactory)
+                LyricAutopsyApp(baselineContentProvider, audioImportDraftFactory, lrcImportInteractor)
             }
         }
     }

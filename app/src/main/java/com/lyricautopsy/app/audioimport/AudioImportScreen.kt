@@ -22,6 +22,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.PrimaryDestination
 import com.lyricautopsy.app.baseline.BaselineContentProvider
+import com.lyricautopsy.app.lyricimport.LrcImportInteractor
+import com.lyricautopsy.app.lyricimport.LrcImportSection
+import com.lyricautopsy.app.lyricimport.LrcLoadOutcome
+import com.lyricautopsy.app.lyricimport.OpenLrcDocument
+import com.lyricautopsy.app.lyricimport.previewRow
 
 private const val PERMISSION_PERSISTED = "persisted"
 private const val PERMISSION_NOT_PERSISTABLE = "not_persistable"
@@ -32,12 +37,16 @@ private const val PERMISSION_ERROR = "error"
 fun SongLearningScreen(
     contentProvider: BaselineContentProvider,
     audioImportDraftFactory: AudioImportDraftFactory,
+    lrcImportInteractor: LrcImportInteractor,
     modifier: Modifier = Modifier,
 ) {
     var savedUri by rememberSaveable { mutableStateOf<String?>(null) }
     var savedFileName by rememberSaveable { mutableStateOf("") }
     var savedPermissionKey by rememberSaveable { mutableStateOf("") }
     var savedPermissionMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedLrcFileName by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedLrcPreviewRows by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var savedLrcError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val audioPicker = rememberLauncherForActivityResult(OpenAudioDocument()) { result ->
         if (result == null) return@rememberLauncherForActivityResult
@@ -53,6 +62,35 @@ fun SongLearningScreen(
         savedFileName = draft.fileName
         savedPermissionKey = draft.permissionState.storageKey()
         savedPermissionMessage = (draft.permissionState as? AudioUriPermissionState.Error)?.message
+        savedLrcFileName = null
+        savedLrcPreviewRows = emptyList()
+        savedLrcError = null
+    }
+
+    val lrcPicker = rememberLauncherForActivityResult(OpenLrcDocument()) { result ->
+        if (result == null) {
+            savedLrcFileName = null
+            savedLrcPreviewRows = emptyList()
+            savedLrcError = null
+            return@rememberLauncherForActivityResult
+        }
+        when (
+            val outcome = lrcImportInteractor.load(
+                uriString = result.uriString,
+                hasReadGrant = result.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0,
+            )
+        ) {
+            is LrcLoadOutcome.Success -> {
+                savedLrcFileName = outcome.fileName
+                savedLrcPreviewRows = outcome.result.lines.map { it.previewRow() }
+                savedLrcError = null
+            }
+            is LrcLoadOutcome.Failure -> {
+                savedLrcFileName = outcome.fileName
+                savedLrcPreviewRows = emptyList()
+                savedLrcError = outcome.reason
+            }
+        }
     }
 
     val draft = savedUri?.let { uri ->
@@ -74,6 +112,9 @@ fun SongLearningScreen(
         AudioImportDraftSection(
             draft = draft,
             onSelectAudio = {
+                savedLrcFileName = null
+                savedLrcPreviewRows = emptyList()
+                savedLrcError = null
                 audioPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
             },
             onCancel = {
@@ -81,10 +122,19 @@ fun SongLearningScreen(
                 savedFileName = ""
                 savedPermissionKey = ""
                 savedPermissionMessage = null
+                savedLrcFileName = null
+                savedLrcPreviewRows = emptyList()
+                savedLrcError = null
             },
             onNext = {
-                // T02.2 will attach the LRC picker here; keep the action unavailable until audio exists.
+                lrcPicker.launch(Unit)
             },
+        )
+        LrcImportSection(
+            audioSelected = draft?.canProceedToLyrics == true,
+            fileName = savedLrcFileName,
+            previewRows = savedLrcPreviewRows,
+            errorMessage = savedLrcError,
         )
     }
 }
