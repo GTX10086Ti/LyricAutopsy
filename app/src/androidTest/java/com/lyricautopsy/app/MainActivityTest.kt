@@ -2,6 +2,8 @@ package com.lyricautopsy.app
 
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -39,5 +41,16 @@ class MainActivityTest {
         composeRule.onNodeWithTag("destination_GlobalReview").performClick()
         composeRule.onNodeWithText(FakeBaselineContentProvider.REVIEW_SUMMARY)
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun audioImportEntryStaysInsideSongLearningDestination() {
+        composeRule.onNodeWithTag("select_audio").assertIsDisplayed()
+        composeRule.onNodeWithTag("next_import_step").assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("destination_GlobalReview").performClick()
+
+        composeRule.onNodeWithTag("select_audio").assertIsNotDisplayed()
+        composeRule.onNodeWithTag("next_import_step").assertIsNotDisplayed()
     }
 }

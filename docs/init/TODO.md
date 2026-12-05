@@ -58,7 +58,7 @@ T19 → T20
 
 ## T02 — 本地歌曲与 LRC 导入
 
-### T02.1 — 选择本地音频并建立导入草稿
+### T02.1 — 选择本地音频并建立导入草稿 ✅
 
 **Blocked by:** T01
 
@@ -66,10 +66,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] MP3, FLAC and common audio MIME types are accepted.
-- [ ] Read permission is persisted where supported.
-- [ ] File name, URI state and cancel action are visible.
-- [ ] The next import step is unavailable until audio is selected.
+- [x] MP3, FLAC and common audio MIME types are accepted.
+- [x] Read permission is persisted where supported.
+- [x] File name, URI state and cancel action are visible.
+- [x] The next import step is unavailable until audio is selected.
 
 ### T02.2 — 选择 LRC 并预览解析结果
 

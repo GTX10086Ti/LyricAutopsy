@@ -18,10 +18,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
+import com.lyricautopsy.app.audioimport.SongLearningScreen
 import com.lyricautopsy.app.baseline.BaselineContentProvider
 
 @Composable
-fun LyricAutopsyApp(contentProvider: BaselineContentProvider) {
+fun LyricAutopsyApp(
+    contentProvider: BaselineContentProvider,
+    audioImportDraftFactory: AudioImportDraftFactory,
+) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
     }
@@ -48,6 +53,7 @@ fun LyricAutopsyApp(contentProvider: BaselineContentProvider) {
         DestinationScreen(
             destination = selectedDestination,
             contentProvider = contentProvider,
+            audioImportDraftFactory = audioImportDraftFactory,
             modifier = Modifier
                 .padding(innerPadding)
                 .fillMaxSize()
@@ -60,6 +66,7 @@ fun LyricAutopsyApp(contentProvider: BaselineContentProvider) {
 private fun DestinationScreen(
     destination: PrimaryDestination,
     contentProvider: BaselineContentProvider,
+    audioImportDraftFactory: AudioImportDraftFactory,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -70,9 +77,16 @@ private fun DestinationScreen(
             text = destination.label,
             style = MaterialTheme.typography.headlineLarge,
         )
-        Text(
-            text = contentProvider.summary(destination),
-            style = MaterialTheme.typography.bodyLarge,
-        )
+        if (destination == PrimaryDestination.SongLearning) {
+            SongLearningScreen(
+                contentProvider = contentProvider,
+                audioImportDraftFactory = audioImportDraftFactory,
+            )
+        } else {
+            Text(
+                text = contentProvider.summary(destination),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
     }
 }
