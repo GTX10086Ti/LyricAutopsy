@@ -1,0 +1,1055 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LyricAutopsy · 方案 C 低保真走查</title>
+<style>
+:root {
+  --bg: #0f1115;
+  --panel: #171a21;
+  --panel-2: #1d2129;
+  --line: #2b303a;
+  --text: #f2f0ea;
+  --muted: #9aa3b2;
+  --accent: #c7f464;
+  --accent-ink: #18210a;
+  --warn: #f0b35a;
+  --danger: #ef7d73;
+  --info: #8fb7ff;
+  --radius: 14px;
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+button, input, textarea { font: inherit; }
+button { cursor: pointer; }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: #12151b; }
+.topbar h1 { margin: 0; font-size: 16px; letter-spacing: .04em; }
+.topbar p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+.topbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.workspace { display: grid; grid-template-columns: minmax(360px, 430px) minmax(300px, 420px); justify-content: center; gap: 28px; padding: 24px; align-items: start; }
+.phone { width: 100%; min-height: 780px; max-height: 860px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 28px; display: flex; flex-direction: column; box-shadow: 0 18px 50px rgba(0,0,0,.35); }
+.screen { flex: 1; overflow-y: auto; padding: 16px 16px 92px; }
+.appbar { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-bottom: 14px; }
+.appbar-title { flex: 1; min-width: 0; font-weight: 700; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.appbar-sub { color: var(--muted); font-size: 11px; font-weight: 400; margin-top: 2px; }
+.appbar-actions { display: flex; gap: 6px; }
+.icon-btn, .btn, .chip, .tab, .nav-btn { border: 1px solid var(--line); background: var(--panel-2); color: var(--text); border-radius: 10px; padding: 8px 11px; font-size: 13px; }
+.icon-btn { padding: 7px 10px; }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
+.btn.warn { border-color: var(--warn); color: var(--warn); }
+.btn.danger { border-color: var(--danger); color: var(--danger); }
+.btn.small { padding: 6px 9px; font-size: 12px; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.chips { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 14px; }
+.chip { padding: 6px 10px; color: var(--muted); }
+.chip.active, .tab.active, .nav-btn.active { border-color: var(--accent); color: var(--accent); }
+.section-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 18px 0 9px; color: var(--muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+.card { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 13px; margin-bottom: 10px; }
+.card.clickable { cursor: pointer; }
+.card.clickable:hover { border-color: #46505f; }
+.card.selected { border-color: var(--accent); }
+.card-title { font-weight: 700; font-size: 15px; }
+.card-meta { color: var(--muted); font-size: 12px; margin-top: 5px; line-height: 1.6; }
+.row { display: flex; align-items: center; gap: 8px; }
+.row.between { justify-content: space-between; }
+.row.wrap { flex-wrap: wrap; }
+.stack { display: flex; flex-direction: column; gap: 8px; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.badge { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; padding: 3px 8px; font-size: 11px; color: var(--muted); }
+.badge.ready { color: var(--accent); border-color: #5f7f2a; }
+.badge.partial { color: var(--warn); border-color: #7b5a25; }
+.badge.stale { color: var(--danger); border-color: #7a3f3a; }
+.badge.none { color: var(--muted); }
+.badge.lang { color: var(--info); border-color: #3f5b86; }
+mark { background: rgba(199,244,100,.2); color: var(--accent); padding: 0 2px; border-radius: 3px; }
+.line-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 10px; background: #151820; }
+.line-card.current { border-color: var(--accent); background: #1b2116; }
+.line-card .line-text { font-size: 21px; line-height: 1.45; margin: 8px 0 12px; }
+.line-card.neighbor { opacity: .62; cursor: pointer; }
+.line-card.neighbor .line-text { font-size: 16px; }
+.actions { display: flex; gap: 7px; flex-wrap: wrap; }
+.grammar-box { border-left: 3px solid var(--accent); background: #151a14; padding: 10px 12px; border-radius: 8px; margin-top: 10px; }
+.grammar-box.empty { border-left-color: var(--line); background: #151820; }
+.grammar-point { padding: 8px 0; border-bottom: 1px dashed var(--line); }
+.grammar-point:last-child { border-bottom: 0; }
+.grammar-type { color: var(--accent); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+.grammar-quote { color: var(--text); font-weight: 700; margin: 3px 0; }
+.grammar-explain { color: var(--muted); font-size: 13px; line-height: 1.6; }
+.tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+.tab { flex: 1; text-align: center; }
+.lexeme-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 13px; margin-bottom: 10px; background: var(--panel-2); }
+.lexeme-card.expanded { border-color: var(--accent); }
+.lexeme-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; cursor: pointer; }
+.lexeme-word { font-size: 22px; font-weight: 700; }
+.lexeme-meaning { color: var(--muted); margin-top: 4px; }
+.context-line { font-size: 17px; line-height: 1.5; margin: 10px 0; }
+.input, textarea { width: 100%; background: #10131a; border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 10px; }
+textarea { min-height: 82px; resize: vertical; }
+.input:focus, textarea:focus { outline: 1px solid var(--accent); }
+.tag { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 8px; font-size: 11px; color: var(--muted); }
+.tag button { border: 0; background: transparent; color: var(--muted); padding: 0; }
+.notice { border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; color: var(--muted); font-size: 13px; line-height: 1.6; margin-bottom: 10px; }
+.notice.warn { border-color: #7b5a25; color: var(--warn); }
+.notice.danger { border-color: #7a3f3a; color: var(--danger); }
+.notice.good { border-color: #5f7f2a; color: var(--accent); }
+.bottom-nav { display: flex; gap: 8px; padding: 10px 14px 14px; border-top: 1px solid var(--line); background: #14171d; }
+.nav-btn { flex: 1; padding: 10px; }
+.playback { border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-top: 12px; background: #12151b; }
+.progress { height: 5px; background: #2a2f38; border-radius: 99px; overflow: hidden; margin-top: 8px; }
+.progress > span { display: block; height: 100%; width: 0; background: var(--accent); }
+.kv { display: grid; grid-template-columns: 96px 1fr; gap: 6px 10px; font-size: 12px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; word-break: break-word; }
+.side { display: flex; flex-direction: column; gap: 14px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
+.panel h2 { margin: 0 0 10px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.scenario-list, .task-list { display: flex; flex-direction: column; gap: 7px; }
+.scenario { text-align: left; }
+.task { display: flex; gap: 8px; align-items: flex-start; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.task input { margin-top: 2px; accent-color: var(--accent); }
+.task.done { color: var(--accent); }
+.log { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+.log div { border-bottom: 1px dashed var(--line); padding-bottom: 5px; }
+.empty { color: var(--muted); font-size: 13px; padding: 18px 4px; text-align: center; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+@media (max-width: 900px) {
+  .workspace { grid-template-columns: 1fr; padding: 12px; }
+  .phone { max-height: none; min-height: 700px; }
+  .side { max-width: 430px; width: 100%; margin: 0 auto; }
+  .topbar { align-items: flex-start; flex-direction: column; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div>
+    <h1>LyricAutopsy · 方案 C 低保真走查</h1>
+    <p>PROTOTYPE — 内存状态、模拟音频、无数据库、无网络、无 LLM 调用</p>
+  </div>
+  <div class="topbar-actions">
+    <button class="btn small" data-action="reset">重置原型</button>
+    <button class="btn small" data-action="scenario" data-scenario="home">回到首页</button>
+  </div>
+</header>
+<main class="workspace">
+  <section>
+    <div id="phone" class="phone"></div>
+  </section>
+  <aside class="side">
+    <section class="panel">
+      <h2>走查场景</h2>
+      <div id="scenarios" class="scenario-list"></div>
+    </section>
+    <section class="panel">
+      <h2>当前状态</h2>
+      <div id="state"></div>
+    </section>
+    <section class="panel">
+      <h2>走查任务</h2>
+      <div id="tasks" class="task-list"></div>
+    </section>
+    <section class="panel">
+      <h2>最近动作</h2>
+      <div id="log" class="log"></div>
+    </section>
+  </aside>
+</main>
+<script>
+const $ = (selector, root = document) => root.querySelector(selector);
+const escapeHtml = (value) => String(value ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
+const escapeRegExp = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const hashString = (value) => {
+  let hash = 0;
+  for (let i = 0; i < value.length; i += 1) hash = ((hash << 5) - hash + value.charCodeAt(i)) | 0;
+  return Math.abs(hash).toString(36);
+};
+const normalizeText = (value) => String(value).toLowerCase().replace(/\s+/g, ' ').trim();
+const formatMs = (ms) => {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+};
+const langLabel = (lang) => ({ en: '英语 EN', ja: '日语 JA' }[lang] || lang);
+const grammarLabel = (status) => ({
+  NONE: '暂无提示', READY: '提示可用', PARTIAL: '部分导入', STALE: '提示已过期'
+}[status] || status);
+
+function createData() {
+  return {
+    tracks: [
+      {
+        id: 'midnight', title: 'Midnight Static', artist: 'Northbound', lang: 'en', duration: 198000,
+        grammarState: 'READY',
+        grammarMeta: { source: '外部模型生成', prompt: 'en-grammar-v1', validLines: 3, totalLines: 3 },
+        lines: [
+          { id: 'm1', start: 0, end: 5000, lang: 'en', text: 'The city hums beneath my feet' },
+          { id: 'm2', start: 5000, end: 10000, lang: 'en', text: 'Every memory seems to linger in the dark' },
+          { id: 'm3', start: 10000, end: 15000, lang: 'en', text: 'A silver signal fades away' }
+        ],
+        grammarPoints: {
+          m1: [{ type: 'structure', quote: 'beneath my feet', explanation: 'beneath 表示“在……下方”，这里构成地点介词短语。' }],
+          m2: [
+            { type: 'collocation', quote: 'seems to linger', explanation: 'seem to 后接动词原形，表示“似乎……”。' },
+            { type: 'structure', quote: 'in the dark', explanation: '介词短语作状态或环境描写，需结合整句意境理解。' }
+          ],
+          m3: [{ type: 'collocation', quote: 'fades away', explanation: 'fade away 表示逐渐消失或远去。' }]
+        },
+        lexemeIds: ['linger']
+      },
+      {
+        id: 'paper', title: 'Paper Satellites', artist: 'Northbound', lang: 'en', duration: 176000,
+        grammarState: 'NONE',
+        grammarMeta: { source: null, prompt: null, validLines: 0, totalLines: 2 },
+        lines: [
+          { id: 'p1', start: 0, end: 6000, lang: 'en', text: 'Let the last note linger after you are gone' },
+          { id: 'p2', start: 6000, end: 12000, lang: 'en', text: 'We keep the chorus in our hands' }
+        ],
+        grammarPoints: {},
+        lexemeIds: ['linger']
+      },
+      {
+        id: 'rain', title: '雨上がりのフィルム', artist: 'Kino Vale', lang: 'ja', duration: 204000,
+        grammarState: 'PARTIAL',
+        grammarMeta: { source: '外部模型生成', prompt: 'ja-grammar-v1', validLines: 1, totalLines: 2 },
+        lines: [
+          { id: 'r1', start: 0, end: 7000, lang: 'ja', text: '君の声がまだ心に残っている。' },
+          { id: 'r2', start: 7000, end: 14000, lang: 'ja', text: '朝の色が窓に揺れている。' }
+        ],
+        grammarPoints: {
+          r1: [
+            { type: 'conjugation', quote: '残っている', explanation: '残る 的て形加いる，表示状态仍在持续。' },
+            { type: 'particle', quote: '心に残っている', explanation: 'に 标示留下、存在的场所，可理解为“留在心里”。' }
+          ]
+        },
+        lexemeIds: ['nokoru']
+      },
+      {
+        id: 'letter', title: '午前四時の手紙', artist: 'Kino Vale', lang: 'ja', duration: 188000,
+        grammarState: 'STALE',
+        grammarMeta: { source: '外部模型生成', prompt: 'ja-grammar-v1', validLines: 1, totalLines: 2 },
+        lines: [
+          { id: 'l1', start: 0, end: 7000, lang: 'ja', text: '昨日の約束が胸に残っている。' },
+          { id: 'l2', start: 7000, end: 14000, lang: 'en', text: 'I still linger in the silence.' }
+        ],
+        grammarPoints: {
+          l1: [{ type: 'particle', quote: '心に残っている', explanation: '旧版提示引用了已不存在的歌词片段。' }]
+        },
+        lexemeIds: ['nokoru', 'linger']
+      }
+    ],
+    lexemes: {
+      linger: {
+        id: 'linger', lang: 'en', lemma: 'linger', reading: '', ipa: '/ˈlɪŋɡər/', pos: 'v.', meaning: '停留；萦绕', due: 12, isNew: false,
+        occurrences: [
+          { trackId: 'midnight', lineId: 'm2', surface: 'linger', contextMeaning: '在记忆中久久不散' },
+          { trackId: 'paper', lineId: 'p1', surface: 'linger', contextMeaning: '在分别后仍然停留' },
+          { trackId: 'letter', lineId: 'l2', surface: 'linger', contextMeaning: '在寂静中徘徊' }
+        ]
+      },
+      nokoru: {
+        id: 'nokoru', lang: 'ja', lemma: '残る', reading: 'のこる', ipa: '', pos: '動.', meaning: '留下；残留', due: 7, isNew: false,
+        occurrences: [
+          { trackId: 'rain', lineId: 'r1', surface: '残って', contextMeaning: '声音仍然留在心里' },
+          { trackId: 'letter', lineId: 'l1', surface: '残って', contextMeaning: '约定仍然留在心中' }
+        ]
+      }
+    },
+    user: {
+      linger: { note: '', tags: [], hidden: false, familiar: false },
+      nokoru: { note: '', tags: [], hidden: false, familiar: false }
+    },
+    grammarSamples: {
+      valid: {
+        label: '有效包',
+        points: {
+          p1: [{ type: 'collocation', quote: 'last note', explanation: 'last note 可理解为“最后一个音符”，是歌词中值得保留的搭配。' }],
+          p2: [{ type: 'structure', quote: 'in our hands', explanation: '介词短语表示“在我们手中”，带有掌握或珍惜的意味。' }]
+        }
+      },
+      invalid: {
+        label: '含无效引用',
+        points: {
+          p1: [{ type: 'collocation', quote: 'last note', explanation: '这条引用有效，可以导入。' }],
+          p2: [{ type: 'structure', quote: 'not in this line', explanation: '这条引用无法在歌词中定位，应被跳过。' }]
+        }
+      }
+    }
+  };
+}
+
+function createState() {
+  return {
+    screen: 'home', tab: 'lyrics', langFilter: 'all', trackId: 'midnight', lineId: 'm2',
+    playing: null, mainWasPlaying: false, resumeFull: null, expandedLexeme: null, highlightLexeme: null,
+    reviewLang: 'en', reviewMode: 'single', reviewQueue: [], reviewIndex: 0,
+    reviewStage: 'recall', reviewRating: null, reviewResponseMs: 0, reviewStartedAt: 0, reviewDone: [],
+    grammarImport: null, grammarExport: null,
+    migration: { mode: 'meta', exported: false, preview: null, done: false },
+    search: '', importDraft: { trackId: 'paper', lang: 'en', confidence: 92, mixed: false },
+    checked: {}, log: [], backStack: [], tagDraft: '',
+    lastAction: '原型已启动'
+  };
+}
+
+let data = createData();
+let state = createState();
+
+const getTrack = (id) => data.tracks.find((track) => track.id === id);
+const getLine = (trackId, lineId) => getTrack(trackId)?.lines.find((line) => line.id === lineId);
+const getLexeme = (id) => data.lexemes[id];
+const getUser = (id) => data.user[id] || (data.user[id] = { note: '', tags: [], hidden: false, familiar: false });
+const currentLine = () => getLine(state.trackId, state.lineId) || getTrack(state.trackId)?.lines[0];
+const currentReviewLexeme = () => getLexeme(state.reviewQueue[state.reviewIndex]);
+const now = () => new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+function setAction(text) {
+  state.lastAction = text;
+  state.log.unshift(`${now()} · ${text}`);
+  state.log = state.log.slice(0, 8);
+}
+
+function snapshot() {
+  const copy = clone(state);
+  delete copy.backStack;
+  delete copy.log;
+  delete copy.checked;
+  return copy;
+}
+
+function open(screen, patch = {}) {
+  state.backStack.push(snapshot());
+  Object.assign(state, patch, { screen });
+  setAction(`进入 ${screen}`);
+  render();
+}
+
+function back() {
+  const previous = state.backStack.pop();
+  if (previous) {
+    const keepLog = state.log;
+    const keepChecked = state.checked;
+    const keepStack = state.backStack;
+    Object.assign(state, previous);
+    state.log = keepLog;
+    state.checked = keepChecked;
+    state.backStack = keepStack;
+  } else {
+    state.screen = state.screen === 'review' ? 'reviewHome' : 'home';
+  }
+  setAction('返回上一页');
+  render();
+}
+
+function goNav(screen) {
+  leaveTrack();
+  state.backStack = [];
+  state.screen = screen;
+  state.tab = 'lyrics';
+  setAction(`切换到 ${screen === 'home' ? '学歌' : '背词'}`);
+  render();
+}
+
+function leaveTrack() {
+  if (state.playing && state.playing.kind === 'line') stopPreview(true);
+}
+
+function startLine(trackId, lineId, loop = false) {
+  const track = getTrack(trackId);
+  const line = getLine(trackId, lineId);
+  if (!track || !line) return;
+  if (state.playing && state.playing.kind === 'full') {
+    state.mainWasPlaying = true;
+    state.resumeFull = { trackId: state.playing.trackId, elapsed: state.playing.elapsed };
+  }
+  state.playing = {
+    kind: 'line', trackId, lineId, loop, elapsed: 0,
+    duration: Math.max(1000, line.end - line.start)
+  };
+  setAction(`${loop ? '循环' : '试听'}原句：${track.title}`);
+  render();
+}
+
+function startFull(trackId) {
+  const track = getTrack(trackId);
+  if (!track) return;
+  state.mainWasPlaying = false;
+  state.resumeFull = null;
+  state.playing = { kind: 'full', trackId, elapsed: 0, duration: track.duration };
+  setAction(`播放全曲：${track.title}`);
+  render();
+}
+
+function stopPreview(restore = true) {
+  const playing = state.playing;
+  if (!playing) return;
+  if (playing.kind === 'line') {
+    const shouldResume = restore && state.mainWasPlaying;
+    const resume = state.resumeFull;
+    state.playing = shouldResume && resume
+      ? { kind: 'full', trackId: resume.trackId, elapsed: resume.elapsed, duration: getTrack(resume.trackId).duration }
+      : null;
+    state.mainWasPlaying = false;
+    state.resumeFull = null;
+  } else {
+    state.playing = null;
+  }
+}
+
+function stopAudio() {
+  state.mainWasPlaying = false;
+  state.resumeFull = null;
+  state.playing = null;
+  setAction('停止播放');
+  render();
+}
+
+function toggleTask(taskId) {
+  state.checked[taskId] = !state.checked[taskId];
+  setAction(`${state.checked[taskId] ? '完成' : '取消'}走查任务 ${taskId}`);
+  renderSide();
+}
+
+function lineKey(track, line, index) {
+  const sameBefore = track.lines.slice(0, index).filter((item) => item.lang === line.lang && normalizeText(item.text) === normalizeText(line.text)).length;
+  return `line-${hashString(`${line.lang}|${normalizeText(line.text)}|${sameBefore}`)}`;
+}
+
+function trackFingerprint(track) {
+  const lines = track.lines.map((line, index) => `${lineKey(track, line, index)}:${hashString(line.text)}:${line.lang}`).join('|');
+  return `lyrics-${hashString(lines)}`;
+}
+
+function buildGrammarRequest(track) {
+  return JSON.stringify({
+    format: 'lyricautopsy.grammar-request',
+    schemaVersion: 1,
+    trackFingerprint: `track-${hashString(`${normalizeText(track.title)}|${normalizeText(track.artist)}|${track.duration}|${trackFingerprint(track)}`)}`,
+    lyricsFingerprint: trackFingerprint(track),
+    primaryLanguage: track.lang,
+    promptVersion: `${track.lang}-grammar-v1`,
+    explanationLanguage: 'zh-CN',
+    lines: track.lines.map((line, index) => ({
+      lineKey: lineKey(track, line, index), text: line.text, textHash: `text-${hashString(line.text)}`, language: line.lang
+    }))
+  }, null, 2);
+}
+
+function buildGrammarPreview(trackId, sample) {
+  const track = getTrack(trackId);
+  if (sample === 'wrong') {
+    return { kind: 'reject', title: '整包拒绝', reason: 'lyricsFingerprint 与当前歌曲不一致，未修改任何数据。', valid: 0, invalid: 0, lines: [] };
+  }
+  const source = data.grammarSamples[sample].points;
+  const lines = track.lines.map((line) => {
+    const fallbackQuote = line.text.split(/\s+/)[0] || line.text;
+    const fallback = sample === 'valid'
+      ? [{ type: 'structure', quote: fallbackQuote, explanation: '模拟有效提示：引用片段可以在当前歌词行中定位。' }]
+      : [{ type: 'structure', quote: 'not in this line', explanation: '模拟无效引用：无法在当前歌词行中定位。' }];
+    const points = source[line.id] || fallback;
+    const checked = points.map((point) => ({ ...point, valid: line.text.includes(point.quote) }));
+    return { line, points: checked };
+  });
+  const valid = lines.reduce((sum, item) => sum + item.points.filter((point) => point.valid).length, 0);
+  const invalid = lines.reduce((sum, item) => sum + item.points.filter((point) => !point.valid).length, 0);
+  return { kind: 'preview', title: data.grammarSamples[sample].label, valid, invalid, lines };
+}
+
+function confirmGrammarImport() {
+  const preview = state.grammarImport;
+  if (!preview || preview.kind !== 'preview') return;
+  const track = getTrack(state.grammarImport.trackId);
+  const nextPoints = {};
+  preview.lines.forEach((item) => {
+    const validPoints = item.points.filter((point) => point.valid).map(({ valid, ...point }) => point);
+    if (validPoints.length) nextPoints[item.line.id] = validPoints;
+  });
+  track.grammarPoints = nextPoints;
+  const validLines = Object.keys(nextPoints).length;
+  track.grammarState = preview.invalid ? 'PARTIAL' : 'READY';
+  track.grammarMeta = {
+    source: '外部模型生成', prompt: `${track.lang}-grammar-v1`, validLines, totalLines: track.lines.length
+  };
+  state.grammarImport = null;
+  setAction(`导入语法提示：${track.title}`);
+  render();
+}
+
+function startReview(lang, mode = 'single') {
+  const queue = Object.values(data.lexemes)
+    .filter((lexeme) => mode === 'all' || lexeme.lang === lang)
+    .filter((lexeme) => !state.reviewDone.includes(lexeme.id))
+    .map((lexeme) => lexeme.id);
+  state.reviewLang = lang;
+  state.reviewMode = mode;
+  state.reviewQueue = queue;
+  state.reviewIndex = 0;
+  state.reviewStage = 'recall';
+  state.reviewRating = null;
+  state.reviewResponseMs = 0;
+  state.reviewStartedAt = Date.now();
+  state.screen = 'review';
+  state.backStack = [];
+  setAction(`开始${mode === 'all' ? '混合' : langLabel(lang)}复习`);
+  render();
+}
+
+function selectReviewRating(rating) {
+  const lexeme = currentReviewLexeme();
+  if (!lexeme) return;
+  state.reviewRating = rating;
+  state.reviewStage = 'detail';
+  state.reviewResponseMs = Date.now() - state.reviewStartedAt;
+  setAction(`先判断 ${lexeme.lemma}：${rating}，展开详情`);
+  render();
+}
+
+function nextReview() {
+  const lexeme = currentReviewLexeme();
+  if (!lexeme || !state.reviewRating) return;
+  state.reviewDone.push(lexeme.id);
+  setAction(`完成 ${lexeme.lemma}：${state.reviewRating}，进入下一词`);
+  state.reviewIndex += 1;
+  state.reviewStage = 'recall';
+  state.reviewRating = null;
+  state.reviewResponseMs = 0;
+  state.reviewStartedAt = Date.now();
+  if (state.reviewIndex >= state.reviewQueue.length) {
+    state.screen = 'reviewHome';
+    state.reviewQueue = [];
+    state.reviewIndex = 0;
+  }
+  render();
+}
+
+function searchAll(query) {
+  const q = normalizeText(query);
+  if (!q) return [];
+  const results = [];
+  data.tracks.forEach((track) => {
+    if (normalizeText(`${track.title} ${track.artist}`).includes(q)) {
+      results.push({ kind: '歌曲', title: track.title, detail: track.artist, action: 'open-track', trackId: track.id });
+    }
+    track.lines.forEach((line) => {
+      if (normalizeText(line.text).includes(q)) {
+        results.push({ kind: '歌词', title: line.text, detail: `${track.title} · ${langLabel(line.lang)}`, action: 'open-context', trackId: track.id, lineId: line.id });
+      }
+      (track.grammarPoints[line.id] || []).forEach((point) => {
+        if (normalizeText(`${point.quote} ${point.explanation}`).includes(q)) {
+          results.push({ kind: '语法', title: point.quote, detail: point.explanation, action: 'open-context', trackId: track.id, lineId: line.id });
+        }
+      });
+    });
+  });
+  Object.values(data.lexemes).forEach((lexeme) => {
+    if (normalizeText(`${lexeme.lemma} ${lexeme.reading} ${lexeme.meaning}`).includes(q)) {
+      results.push({ kind: '词条', title: `${lexeme.lemma} ${lexeme.reading ? `（${lexeme.reading}）` : ''}`, detail: lexeme.meaning, action: 'open-lexeme', lexemeId: lexeme.id });
+    }
+  });
+  Object.entries(data.user).forEach(([lexemeId, user]) => {
+    if (normalizeText(`${user.note} ${user.tags.join(' ')}`).includes(q)) {
+      const lexeme = getLexeme(lexemeId);
+      results.push({ kind: '笔记', title: user.note || user.tags.join('、'), detail: lexeme.lemma, action: 'open-lexeme', lexemeId });
+    }
+  });
+  return results;
+}
+
+function highlight(text, terms) {
+  let safe = escapeHtml(text);
+  terms.filter(Boolean).forEach((term) => {
+    const pattern = new RegExp(escapeRegExp(escapeHtml(term)), 'gi');
+    safe = safe.replace(pattern, (match) => `<mark>${match}</mark>`);
+  });
+  return safe;
+}
+
+function renderAppbar(title, subtitle = '', actions = '') {
+  return `<div class="appbar"><button class="icon-btn" data-action="back">‹</button><div class="appbar-title"><div>${escapeHtml(title)}</div>${subtitle ? `<div class="appbar-sub">${escapeHtml(subtitle)}</div>` : ''}</div><div class="appbar-actions">${actions}</div></div>`;
+}
+
+function renderBottom(active) {
+  return `<div class="bottom-nav"><button class="nav-btn ${active === 'home' ? 'active' : ''}" data-action="nav" data-screen="home">学歌</button><button class="nav-btn ${active === 'reviewHome' ? 'active' : ''}" data-action="nav" data-screen="reviewHome">背词</button></div>`;
+}
+
+function shell(content, active = '') {
+  return `<div class="screen">${content}</div>${active ? renderBottom(active) : ''}`;
+}
+
+function grammarBadge(track) {
+  const cls = { READY: 'ready', PARTIAL: 'partial', STALE: 'stale', NONE: 'none' }[track.grammarState];
+  return `<span class="badge ${cls}">${grammarLabel(track.grammarState)}</span>`;
+}
+
+function trackStats(track) {
+  const lexemes = new Set();
+  track.lines.forEach((line) => {
+    Object.values(data.lexemes).forEach((lexeme) => {
+      if (lexeme.occurrences.some((occ) => occ.trackId === track.id && occ.lineId === line.id)) lexemes.add(lexeme.id);
+    });
+  });
+  return `${track.lines.length} 句 · ${lexemes.size} 个词条`;
+}
+
+function renderHome() {
+  const tracks = data.tracks.filter((track) => state.langFilter === 'all' || track.lang === state.langFilter);
+  const continueTrack = tracks.find((track) => track.id === state.trackId) || tracks[0];
+  const chips = [['all', '全部'], ['en', '英语 EN'], ['ja', '日语 JA']].map(([value, label]) => `<button class="chip ${state.langFilter === value ? 'active' : ''}" data-action="set-lang" data-lang="${value}">${label}</button>`).join('');
+  return shell(`
+    <div class="appbar"><div class="appbar-title">学歌</div><div class="appbar-actions"><button class="icon-btn" data-action="open-search">搜索</button><button class="icon-btn" data-action="open-settings">设置</button></div></div>
+    <div class="chips">${chips}</div>
+    <div class="section-title"><span>继续学习</span><span class="muted">${langLabel(continueTrack.lang)}</span></div>
+    <div class="card clickable" data-action="open-track" data-track="${continueTrack.id}">
+      <div class="row between"><div class="card-title">${escapeHtml(continueTrack.title)}</div>${grammarBadge(continueTrack)}</div>
+      <div class="card-meta">已学习 12 / ${continueTrack.lines.length} 句 · ${escapeHtml(continueTrack.artist)}</div>
+      <div class="actions" style="margin-top:10px"><button class="btn primary small" data-action="open-track" data-track="${continueTrack.id}">继续</button></div>
+    </div>
+    <div class="section-title"><span>我的歌曲</span><button class="btn small" data-action="open-import">+ 导入</button></div>
+    ${tracks.map((track) => `<div class="card clickable" data-action="open-track" data-track="${track.id}"><div class="row between"><div class="card-title">${escapeHtml(track.title)}</div><span class="badge lang">${langLabel(track.lang)}</span></div><div class="card-meta">${escapeHtml(track.artist)} · ${trackStats(track)}</div><div style="margin-top:8px">${grammarBadge(track)}</div></div>`).join('')}
+  `, 'home');
+}
+
+function renderImport() {
+  const draft = state.importDraft;
+  const selected = getTrack(draft.trackId);
+  return shell(`
+    ${renderAppbar('导入歌曲', '模拟 SAF 导入，不读取真实文件')}
+    <div class="notice">选择示例歌曲，观察语言检测、用户确认和混合语言处理。</div>
+    <div class="section-title"><span>选择示例</span></div>
+    <div class="stack">
+      ${['paper', 'letter', 'midnight'].map((id) => {
+        const track = getTrack(id);
+        return `<button class="card ${draft.trackId === id ? 'selected' : ''}" data-action="import-select" data-track="${id}" style="text-align:left"><div class="row between"><div class="card-title">${escapeHtml(track.title)}</div><span class="badge lang">${langLabel(track.lang)}</span></div><div class="card-meta">${escapeHtml(track.artist)} · ${track.lines.length} 句</div></button>`;
+      }).join('')}
+    </div>
+    <div class="section-title"><span>语言检测</span></div>
+    <div class="card">
+      <div class="row between"><span>检测到的主要语言</span><span class="badge lang">${draft.confidence}%</span></div>
+      <div class="card-title" style="margin-top:8px">${langLabel(draft.lang)}</div>
+      <div class="actions" style="margin-top:10px">
+        <button class="btn small ${draft.lang === 'en' ? 'primary' : ''}" data-action="set-import-lang" data-lang="en">英语 EN</button>
+        <button class="btn small ${draft.lang === 'ja' ? 'primary' : ''}" data-action="set-import-lang" data-lang="ja">日语 JA</button>
+      </div>
+      <label class="row small muted" style="margin-top:12px"><input type="checkbox" data-input="mixed" ${draft.mixed ? 'checked' : ''}> 歌词包含多种语言</label>
+    </div>
+    <div class="notice warn">语言检测只是建议。确认后才会执行该语言的分词与词条提取。</div>
+    <button class="btn primary" data-action="import-confirm" data-track="${selected.id}" style="width:100%">开始导入</button>
+  `);
+}
+
+function renderPlayback(track) {
+  const playing = state.playing;
+  if (!playing || playing.trackId !== track.id) {
+    return `<div class="playback"><div class="row between"><span class="muted small">模拟音频 · 未播放</span><button class="btn small" data-action="play-full" data-track="${track.id}">播放全曲</button></div></div>`;
+  }
+  const label = playing.kind === 'line' ? `${playing.loop ? '循环' : '试听'}原句` : '全曲播放';
+  return `<div class="playback"><div class="row between"><span class="small" data-playback-text>${label} · ${formatMs(playing.elapsed)} / ${formatMs(playing.duration)}</span><button class="btn small" data-action="stop-audio">停止</button></div><div class="progress"><span data-playback-bar style="width:${Math.min(100, playing.elapsed / playing.duration * 100)}%"></span></div></div>`;
+}
+
+function renderGrammarPoints(track, line) {
+  const points = track.grammarPoints[line.id] || [];
+  if (!points.length) {
+    const stale = track.grammarState === 'STALE';
+    return `<div class="grammar-box empty"><div class="muted">${stale ? '旧提示已过期，当前歌词行没有可用提示。' : '暂无语法提示。'}</div><button class="btn small" data-action="open-grammar" style="margin-top:8px">${stale ? '查看提示包' : '添加语法提示'}</button></div>`;
+  }
+  return `<div class="grammar-box">${points.map((point) => `<div class="grammar-point"><div class="grammar-type">${escapeHtml(point.type)}</div><div class="grammar-quote">${escapeHtml(point.quote)}</div><div class="grammar-explain">${escapeHtml(point.explanation)}</div></div>`).join('')}</div>`;
+}
+
+function renderLyrics(track) {
+  const index = Math.max(0, track.lines.findIndex((line) => line.id === state.lineId));
+  const line = track.lines[index];
+  const previous = track.lines[index - 1];
+  const next = track.lines[index + 1];
+  const terms = Object.values(data.lexemes).flatMap((lexeme) => lexeme.occurrences.filter((occ) => occ.trackId === track.id && occ.lineId === line.id).map((occ) => occ.surface));
+  const points = track.grammarPoints[line.id] || [];
+  return `
+    ${previous ? `<div class="line-card neighbor" data-action="select-line" data-line="${previous.id}"><div class="small muted">上一句 · ${formatMs(previous.start)}</div><div class="line-text">${highlight(previous.text, [])}</div></div>` : ''}
+    <div class="line-card current"><div class="row between"><span class="small muted">当前句 · ${formatMs(line.start)}</span><span class="badge lang">${langLabel(line.lang)}</span></div><div class="line-text">${highlight(line.text, terms)}</div><div class="actions"><button class="btn primary small" data-action="play-line" data-track="${track.id}" data-line="${line.id}">播放原句</button><button class="btn small" data-action="loop-line" data-track="${track.id}" data-line="${line.id}">单句循环</button><button class="btn small" data-action="open-grammar">${points.length ? `语法提示 ${points.length}` : '暂无提示'}</button></div>${renderGrammarPoints(track, line)}</div>
+    ${next ? `<div class="line-card neighbor" data-action="select-line" data-line="${next.id}"><div class="small muted">下一句 · ${formatMs(next.start)}</div><div class="line-text">${highlight(next.text, [])}</div></div>` : ''}
+    ${renderPlayback(track)}
+  `;
+}
+
+function renderLexemeCards(track) {
+  const lexemes = track.lexemeIds.map(getLexeme);
+  return lexemes.map((lexeme) => {
+    const occurrence = lexeme.occurrences.find((occ) => occ.trackId === track.id);
+    const line = getLine(track.id, occurrence.lineId);
+    const user = getUser(lexeme.id);
+    const expanded = state.expandedLexeme === lexeme.id;
+    return `<div class="lexeme-card ${expanded ? 'expanded' : ''}"><div class="lexeme-head" data-action="toggle-lexeme" data-lexeme="${lexeme.id}"><div><div class="row"><span class="badge lang">${langLabel(lexeme.lang)}</span><span class="lexeme-word">${escapeHtml(lexeme.lemma)}</span>${lexeme.reading ? `<span class="muted">（${escapeHtml(lexeme.reading)}）</span>` : ''}</div><div class="lexeme-meaning">${escapeHtml(lexeme.pos)} ${escapeHtml(lexeme.meaning)}</div></div><span class="muted">${expanded ? '收起' : '展开'}</span></div>${expanded ? `<div class="context-line">${highlight(line.text, [occurrence.surface])}</div><div class="card-meta">${escapeHtml(track.title)} · 第 ${track.lines.indexOf(line) + 1} 句</div><div class="card-meta">此处：${escapeHtml(occurrence.contextMeaning)}</div><div class="actions" style="margin-top:10px"><button class="btn primary small" data-action="play-context" data-track="${track.id}" data-line="${line.id}">试听原句</button><button class="btn small" data-action="open-grammar">整句解析</button><button class="btn small" data-action="open-lexeme" data-lexeme="${lexeme.id}">笔记 / 标签</button><button class="btn small" data-action="familiar" data-lexeme="${lexeme.id}">${user.familiar ? '已熟悉' : '标记熟悉'}</button></div>` : ''}</div>`;
+  }).join('');
+}
+
+function renderTrack() {
+  const track = getTrack(state.trackId);
+  const tabs = `<div class="tabs"><button class="tab ${state.tab === 'lyrics' ? 'active' : ''}" data-action="tab" data-tab="lyrics">歌词</button><button class="tab ${state.tab === 'lexemes' ? 'active' : ''}" data-action="tab" data-tab="lexemes">词条 ${track.lexemeIds.length}</button></div>`;
+  return shell(`
+    ${renderAppbar(track.title, `${track.artist} · ${langLabel(track.lang)}`, `<button class="icon-btn" data-action="open-grammar">更多</button>`)}
+    ${tabs}
+    ${state.tab === 'lyrics' ? renderLyrics(track) : `<div class="section-title"><span>单曲乱序刷词</span><button class="btn small" data-action="shuffle-lexemes">重排</button></div>${renderLexemeCards(track)}`}
+  `);
+}
+
+function renderGrammar() {
+  const track = getTrack(state.trackId);
+  const preview = state.grammarImport;
+  return shell(`
+    ${renderAppbar('语法提示包', `${track.title} · ${langLabel(track.lang)}`)}
+    <div class="card"><div class="row between"><div class="card-title">当前状态</div>${grammarBadge(track)}</div><div class="card-meta">${track.grammarMeta.source ? `${escapeHtml(track.grammarMeta.source)} · ${escapeHtml(track.grammarMeta.prompt)} · 有效 ${track.grammarMeta.validLines} / ${track.grammarMeta.totalLines} 行` : '尚未导入任何语法提示'}</div></div>
+    ${track.grammarState === 'STALE' ? '<div class="notice danger">歌词文本已变化，旧提示可能不准确。重新导出请求后再生成。</div>' : ''}
+    <div class="actions"><button class="btn primary" data-action="grammar-export">导出语法请求</button><button class="btn" data-action="grammar-sample" data-sample="valid">导入有效包</button><button class="btn warn" data-action="grammar-sample" data-sample="invalid">导入含错误包</button><button class="btn danger" data-action="grammar-sample" data-sample="wrong">导入错误歌曲包</button></div>
+    ${state.grammarExport ? `<div class="card" style="margin-top:12px"><div class="card-title">请求文件预览</div><div class="card-meta">应用不会自动上传；请自行决定是否发送给外部模型。</div><textarea readonly>${escapeHtml(state.grammarExport)}</textarea><div class="actions" style="margin-top:8px"><button class="btn small" data-action="copy-export">复制请求</button><button class="btn small" data-action="close-export">收起</button></div></div>` : ''}
+    ${preview ? renderGrammarPreview(preview) : ''}
+    <div class="notice">v1 只生成逐行语法提示，不生成词条释义、整句翻译或发音评分。</div>
+  `);
+}
+
+function renderGrammarPreview(preview) {
+  if (preview.kind === 'reject') {
+    return `<div class="notice danger" style="margin-top:12px"><div class="card-title">${escapeHtml(preview.title)}</div><div>${escapeHtml(preview.reason)}</div><button class="btn small" data-action="grammar-cancel" style="margin-top:8px">关闭</button></div>`;
+  }
+  return `<div class="card" style="margin-top:12px"><div class="card-title">导入预览 · ${escapeHtml(preview.title)}</div><div class="card-meta">有效提示 ${preview.valid} · 无效提示 ${preview.invalid}</div>${preview.lines.map((item) => `<div class="grammar-point"><div class="small muted">${escapeHtml(item.line.text)}</div>${item.points.map((point) => `<div class="card-meta">${point.valid ? '✓' : '✕'} ${escapeHtml(point.quote)} · ${escapeHtml(point.explanation)}</div>`).join('') || '<div class="card-meta">无提示</div>'}</div>`).join('')}<div class="actions" style="margin-top:10px"><button class="btn primary small" data-action="grammar-confirm">仅导入有效行</button><button class="btn small" data-action="grammar-cancel">取消</button></div></div>`;
+}
+
+function renderReviewHome() {
+  const cards = ['en', 'ja'].map((lang) => {
+    const lexemes = Object.values(data.lexemes).filter((item) => item.lang === lang && !state.reviewDone.includes(item.id));
+    const due = lexemes.reduce((sum, item) => sum + item.due, 0);
+    const fresh = lexemes.filter((item) => item.isNew).length;
+    return `<div class="card"><div class="row between"><div class="card-title">${langLabel(lang)}</div><span class="badge lang">${lang}</span></div><div class="card-meta">到期 ${due} · 新词 ${fresh}</div><button class="btn primary small" data-action="review-start" data-lang="${lang}" style="margin-top:10px">开始</button></div>`;
+  }).join('');
+  return shell(`
+    <div class="appbar"><div class="appbar-title">背词</div><div class="appbar-actions"><button class="icon-btn" data-action="open-search">搜索</button><button class="icon-btn" data-action="open-settings">设置</button></div></div>
+    <div class="section-title"><span>今日复习</span><span class="muted">默认一次一种语言</span></div>
+    ${cards}
+    <div class="card"><div class="card-title">全部语言混合复习</div><div class="card-meta">主动选择；可能增加语言切换负担。</div><button class="btn small" data-action="review-all" style="margin-top:10px">开始混合复习</button></div>
+    <div class="card"><div class="card-title">全部词条</div><div class="card-meta">按语言浏览 Lemma、语境和用户标注。</div><button class="btn small" data-action="open-all-lexemes" style="margin-top:10px">查看全部词条</button></div>
+  `, 'reviewHome');
+}
+
+function ratingClass(rating) {
+  return { '认识': 'ready', '模糊': 'partial', '忘记': 'stale' }[rating] || 'none';
+}
+
+function renderReviewContext(lexeme, occurrence) {
+  const track = getTrack(occurrence.trackId);
+  const line = getLine(occurrence.trackId, occurrence.lineId);
+  const points = track.grammarPoints[line.id] || [];
+  return `<div class="card" style="background:#151820"><div class="row between"><span class="small muted">${escapeHtml(track.title)} · ${langLabel(line.lang)}</span><span class="badge lang">${escapeHtml(occurrence.surface)} → ${escapeHtml(lexeme.lemma)}</span></div><div class="context-line">${highlight(line.text, [occurrence.surface])}</div><div class="card-meta">语境释义：${escapeHtml(occurrence.contextMeaning)}</div>${track.grammarState === 'STALE' ? '<div class="notice danger">该歌词行的语法提示可能已过期。</div>' : ''}${points.length ? `<div class="grammar-box">${points.map((point) => `<div class="grammar-point"><div class="grammar-type">${escapeHtml(point.type)}</div><div class="grammar-quote">${escapeHtml(point.quote)}</div><div class="grammar-explain">${escapeHtml(point.explanation)}</div></div>`).join('')}</div>` : '<div class="grammar-box empty"><div class="muted">暂无语法提示</div></div>'}<div class="actions" style="margin-top:10px"><button class="btn primary small" data-action="play-context" data-track="${track.id}" data-line="${line.id}">试听原句</button><button class="btn small" data-action="open-context" data-track="${track.id}" data-line="${line.id}" data-lexeme="${lexeme.id}">回到歌词</button><button class="btn small" data-action="open-grammar" data-track="${track.id}">语法包</button></div></div>`;
+}
+
+function renderReview() {
+  const lexeme = currentReviewLexeme();
+  if (!lexeme) return shell(`${renderAppbar('复习完成', '本轮没有待复习词条')}<div class="notice good">本轮复习完成。</div><button class="btn primary" data-action="review-home">返回背词首页</button>`);
+  const contexts = lexeme.occurrences.filter((occ) => state.reviewMode === 'all' || getLine(occ.trackId, occ.lineId).lang === lexeme.lang);
+  const user = getUser(lexeme.id);
+  const pronunciation = lexeme.reading ? `读音：${lexeme.reading}` : `发音：${lexeme.ipa || '未提供'}`;
+  let body = '';
+  if (state.reviewStage === 'recall') {
+    body = `<div class="card" style="text-align:center;padding:34px 16px"><span class="badge lang">${langLabel(lexeme.lang)}</span><div class="lexeme-word" style="font-size:34px;margin-top:18px">${escapeHtml(lexeme.lemma)}</div><div class="card-meta" style="margin-top:10px">先判断，再展开详情</div><div class="actions" style="justify-content:center;margin-top:26px"><button class="btn primary" data-action="review-select" data-rating="认识">认识</button><button class="btn warn" data-action="review-select" data-rating="模糊">模糊</button><button class="btn danger" data-action="review-select" data-rating="忘记">忘记</button></div></div>`;
+  } else {
+    const rating = state.reviewRating;
+    body = `<div class="card"><div class="row between"><span class="badge lang">${langLabel(lexeme.lang)}</span><span class="badge ${ratingClass(rating)}">${escapeHtml(rating)}</span></div><div class="lexeme-word" style="margin-top:14px">${escapeHtml(lexeme.lemma)}</div><div class="muted" style="margin-top:5px">${escapeHtml(pronunciation)}</div><div class="row wrap" style="margin-top:10px"><span class="badge">${escapeHtml(lexeme.pos)}</span><span class="badge">基础释义：${escapeHtml(lexeme.meaning)}</span></div><div class="card-meta" style="margin-top:10px">歌词中的写法：${escapeHtml(contexts[0]?.surface || lexeme.lemma)} → ${escapeHtml(lexeme.lemma)}</div><div class="card-meta">判断耗时：${Math.max(0, Math.round(state.reviewResponseMs / 100) / 10)} 秒</div></div><div class="section-title"><span>歌词语境 · ${contexts.length} 个</span></div>${contexts.map((occ) => renderReviewContext(lexeme, occ)).join('')}<div class="card"><div class="card-title">其他功能</div><div class="card-meta">笔记、标签、隐藏状态和完整词条详情。</div><div class="actions" style="margin-top:10px"><button class="btn small" data-action="open-lexeme" data-lexeme="${lexeme.id}">笔记 / 标签</button><button class="btn small" data-action="open-all-lexemes">全部词条</button></div></div><div class="card"><div class="card-title">改判或继续</div><div class="card-meta">看过详情后可以改判；点击下一词才会记录本次结果。</div><div class="actions" style="margin-top:10px"><button class="btn small ${rating === '认识' ? 'primary' : ''}" data-action="review-select" data-rating="认识">认识</button><button class="btn small ${rating === '模糊' ? 'primary' : ''}" data-action="review-select" data-rating="模糊">模糊</button><button class="btn small ${rating === '忘记' ? 'primary' : ''}" data-action="review-select" data-rating="忘记">忘记</button></div><button class="btn primary" data-action="review-next" style="width:100%;margin-top:12px">下一词</button></div>`;
+  }
+  return shell(`
+    ${renderAppbar(state.reviewMode === 'all' ? '混合复习' : `${langLabel(lexeme.lang)}复习`, `第 ${state.reviewIndex + 1} / ${state.reviewQueue.length} 词条`, `<button class="icon-btn" data-action="review-home">退出</button>`)}
+    ${state.reviewMode === 'all' ? '<div class="notice warn">混合模式会切换语言；默认建议一次只复习一种语言。</div>' : ''}
+    ${body}
+    <div class="card-meta">用户标注：${user.tags.length ? escapeHtml(user.tags.join('、')) : '无标签'}${user.note ? ' · 有笔记' : ''}</div>
+  `);
+}
+
+function renderLexemeDetail() {
+  const lexeme = getLexeme(state.highlightLexeme || state.expandedLexeme);
+  if (!lexeme) return shell(`${renderAppbar('词条详情')}<div class="empty">没有选中的词条</div>`);
+  const user = getUser(lexeme.id);
+  return shell(`
+    ${renderAppbar(`${lexeme.lemma} ${lexeme.reading ? `（${lexeme.reading}）` : ''}`, `${langLabel(lexeme.lang)} · ${lexeme.pos}`)}
+    <div class="card"><div class="lexeme-meaning">${escapeHtml(lexeme.meaning)}</div><div class="actions" style="margin-top:10px"><button class="btn small" data-action="familiar" data-lexeme="${lexeme.id}">${user.familiar ? '已熟悉' : '标记熟悉'}</button><button class="btn small" data-action="toggle-hidden" data-lexeme="${lexeme.id}">${user.hidden ? '取消隐藏' : '隐藏词条'}</button></div></div>
+    <div class="section-title"><span>用户内容</span></div>
+    <div class="card"><div class="small muted">笔记</div><textarea data-input="note" data-lexeme="${lexeme.id}" placeholder="记录自己的理解">${escapeHtml(user.note)}</textarea><div class="small muted" style="margin-top:10px">标签</div><div class="row wrap" style="margin-top:6px">${user.tags.map((tag) => `<span class="tag">${escapeHtml(tag)} <button data-action="tag-remove" data-lexeme="${lexeme.id}" data-tag="${escapeHtml(tag)}">×</button></span>`).join('') || '<span class="muted small">暂无标签</span>'}</div><div class="row" style="margin-top:8px"><input class="input" data-input="tag" data-lexeme="${lexeme.id}" value="${escapeHtml(state.tagDraft)}" placeholder="输入标签后回车"><button class="btn small" data-action="tag-add" data-lexeme="${lexeme.id}">添加</button></div></div>
+    <div class="section-title"><span>所有歌曲语境</span></div>
+    ${lexeme.occurrences.map((occ) => { const track = getTrack(occ.trackId); const line = getLine(occ.trackId, occ.lineId); return `<div class="card"><div class="small muted">${escapeHtml(track.title)} · ${langLabel(line.lang)}</div><div class="context-line">${highlight(line.text, [occ.surface])}</div><div class="card-meta">${escapeHtml(occ.contextMeaning)}</div><div class="actions" style="margin-top:8px"><button class="btn small" data-action="play-context" data-track="${track.id}" data-line="${line.id}">试听原句</button><button class="btn small" data-action="open-context" data-track="${track.id}" data-line="${line.id}" data-lexeme="${lexeme.id}">回到歌词</button></div></div>`; }).join('')}
+  `);
+}
+
+function renderAllLexemes() {
+  return shell(`
+    ${renderAppbar('全部词条', '按语言浏览')}
+    ${['en', 'ja'].map((lang) => `<div class="section-title"><span>${langLabel(lang)}</span></div>${Object.values(data.lexemes).filter((lexeme) => lexeme.lang === lang).map((lexeme) => `<div class="card clickable" data-action="open-lexeme" data-lexeme="${lexeme.id}"><div class="row between"><div class="card-title">${escapeHtml(lexeme.lemma)} ${lexeme.reading ? `（${escapeHtml(lexeme.reading)}）` : ''}</div><span class="muted">${lexeme.occurrences.length} 个语境</span></div><div class="card-meta">${escapeHtml(lexeme.meaning)}</div></div>`).join('')}`).join('')}
+  `);
+}
+
+function renderSearch() {
+  return shell(`
+    ${renderAppbar('搜索', '歌曲、歌词、词条、语法、笔记')}
+    <input class="input" data-input="search" value="${escapeHtml(state.search)}" placeholder="搜索 linger / 残る / 语法 / 标签" autofocus>
+    <div id="search-results" style="margin-top:12px">${renderSearchResults()}</div>
+  `);
+}
+
+function renderSearchResults() {
+  const results = searchAll(state.search);
+  if (!state.search) return '<div class="empty">输入关键词开始搜索。搜索范围包含用户笔记和标签。</div>';
+  if (!results.length) return '<div class="empty">没有匹配结果。</div>';
+  return results.map((result) => `<div class="card clickable" data-action="search-result" data-kind="${result.action}" data-track="${result.trackId || ''}" data-line="${result.lineId || ''}" data-lexeme="${result.lexemeId || ''}"><div class="row between"><span class="badge">${escapeHtml(result.kind)}</span><span class="muted small">打开</span></div><div class="card-title" style="margin-top:8px">${highlight(result.title, [state.search])}</div><div class="card-meta">${escapeHtml(result.detail)}</div></div>`).join('');
+}
+
+function renderSettings() {
+  return shell(`
+    ${renderAppbar('设置', '本地优先，无云同步')}
+    <div class="section-title"><span>语言包</span></div>
+    <div class="card"><div class="row between"><div class="card-title">英语 EN</div><span class="badge ready">已安装</span></div><div class="card-meta">分词 · 词形还原 · 词典 · 音标 · v1.2</div></div>
+    <div class="card"><div class="row between"><div class="card-title">日语 JA</div><span class="badge ready">已安装</span></div><div class="card-meta">分词 · 读音 · 词典 · v1.0</div></div>
+    <div class="section-title"><span>数据</span></div>
+    <div class="card"><div class="card-title">本地数据迁移</div><div class="card-meta">导出 / 导入备份、Anki、CSV；不要求账号。</div><button class="btn small" data-action="open-migration" style="margin-top:10px">打开</button></div>
+    <div class="notice">本原型不连接真实文件、数据库、网络或 LLM。</div>
+  `);
+}
+
+function renderMigration() {
+  const migration = state.migration;
+  return shell(`
+    ${renderAppbar('本地数据迁移', '备份、换机、导入预览')}
+    <div class="section-title"><span>导出全部数据</span></div>
+    <div class="card"><label class="row small"><input type="radio" name="migration-mode" data-input="migration-mode" value="meta" ${migration.mode === 'meta' ? 'checked' : ''}> 仅元数据、歌词、词条和复习</label><label class="row small" style="margin-top:8px"><input type="radio" name="migration-mode" data-input="migration-mode" value="audio" ${migration.mode === 'audio' ? 'checked' : ''}> 连同音频文件</label><button class="btn primary" data-action="migration-export" style="margin-top:12px">导出</button>${migration.exported ? '<div class="notice good" style="margin-top:10px">已生成模拟 Manifest：schema v1 · 4 首歌曲 · 2 个词条 · 复习事件 · Grammar Pack。</div>' : ''}</div>
+    <div class="section-title"><span>导入备份</span></div>
+    <div class="card"><div class="card-meta">导入前显示版本、重复项、缺失媒体和冲突。</div><button class="btn" data-action="migration-import" style="margin-top:10px">选择模拟备份</button>${migration.preview ? `<div class="notice warn" style="margin-top:10px"><div class="card-title">导入预览</div><div>版本 v1 · 4 首歌曲 · 1 个重复 Track · 1 个缺失音频 · 0 个冲突</div><div class="actions" style="margin-top:8px"><button class="btn small" data-action="migration-merge">合并</button><button class="btn small danger" data-action="migration-replace">替换</button><button class="btn small" data-action="migration-cancel">取消</button></div></div>` : ''}${migration.done ? '<div class="notice good" style="margin-top:10px">模拟导入完成，UUID 保持不变。</div>' : ''}</div>
+    <div class="section-title"><span>其他格式</span></div>
+    <div class="card"><div class="card-meta">互操作导出，不替代完整备份。</div><div class="actions" style="margin-top:10px"><button class="btn small" data-action="export-anki">导出 Anki</button><button class="btn small" data-action="export-csv">导出 CSV</button></div></div>
+  `);
+}
+
+function renderScreen() {
+  switch (state.screen) {
+    case 'home': return renderHome();
+    case 'import': return renderImport();
+    case 'track': return renderTrack();
+    case 'grammar': return renderGrammar();
+    case 'reviewHome': return renderReviewHome();
+    case 'review': return renderReview();
+    case 'lexeme': return renderLexemeDetail();
+    case 'allLexemes': return renderAllLexemes();
+    case 'search': return renderSearch();
+    case 'settings': return renderSettings();
+    case 'migration': return renderMigration();
+    default: return renderHome();
+  }
+}
+
+function renderStatePanel() {
+  const track = getTrack(state.trackId);
+  const line = currentLine();
+  const playing = state.playing;
+  const user = state.highlightLexeme ? getUser(state.highlightLexeme) : null;
+  const review = currentReviewLexeme();
+  const rows = [
+    ['页面', state.screen], ['语言筛选', state.langFilter], ['歌曲', track ? `${track.title} · ${langLabel(track.lang)}` : '-'],
+    ['歌词行', line ? `${line.id} · ${formatMs(line.start)}` : '-'],     ['播放', playing ? `${playing.kind} · ${playing.trackId} · ${formatMs(playing.elapsed)}` : '未播放'],
+    ['主播放恢复', state.mainWasPlaying ? `待恢复 · ${formatMs(state.resumeFull?.elapsed || 0)}` : '无'], ['Grammar', track ? `${track.grammarState} · ${track.grammarMeta.validLines}/${track.grammarMeta.totalLines}` : '-'],
+    ['复习', review ? `${review.lemma} · ${state.reviewStage}${state.reviewRating ? ` · ${state.reviewRating}` : ''}` : '未开始'], ['用户内容', user ? `标签 ${user.tags.length} · 笔记 ${user.note ? '有' : '无'}` : '未选中'],
+    ['迁移', state.migration.preview ? '有导入预览' : state.migration.exported ? '已导出' : '未操作'], ['最近动作', state.lastAction]
+  ];
+  $('#state').innerHTML = `<dl class="kv">${rows.map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd>`).join('')}</dl>`;
+}
+
+function renderSide() {
+  const scenarios = [
+    ['home', '学歌首页'], ['import', '导入与语言确认'], ['lyrics', '逐句学习'], ['lexemes', '单曲词条'],
+    ['grammar', '语法提示包'], ['review', '按语言复习'], ['search', '搜索与用户标注'], ['migration', '本地迁移']
+  ];
+  $('#scenarios').innerHTML = scenarios.map(([id, label]) => `<button class="btn scenario" data-action="scenario" data-scenario="${id}">${label}</button>`).join('');
+  const tasks = [
+    ['t1', '确认导入语言与混合语言'], ['t2', '查看语言包状态'], ['t3', '导出并导入 Grammar Pack'],
+    ['t4', '播放原句并切换句子'], ['t5', '展开词条并回到歌词'], ['t6', '验证日语词条与读音'],
+    ['t7', '选择认识/模糊/忘记并查看详情'], ['t8', '验证混合复习负担'], ['t9', '添加笔记并搜索'],
+    ['t10', '导出并预览本地迁移'], ['t11', '导出 Anki / CSV'], ['t12', '观察状态面板与播放恢复']
+  ];
+  $('#tasks').innerHTML = tasks.map(([id, label]) => `<label class="task ${state.checked[id] ? 'done' : ''}"><input type="checkbox" data-action="toggle-task" data-task="${id}" ${state.checked[id] ? 'checked' : ''}>${label}</label>`).join('');
+  $('#log').innerHTML = state.log.length ? state.log.map((item) => `<div>${escapeHtml(item)}</div>`).join('') : '<div>暂无动作</div>';
+  renderStatePanel();
+}
+
+function render() {
+  $('#phone').innerHTML = renderScreen();
+  renderSide();
+  updatePlaybackDom();
+}
+
+function updatePlaybackDom() {
+  const playing = state.playing;
+  document.querySelectorAll('[data-playback-text]').forEach((element) => {
+    if (!playing) return;
+    const label = playing.kind === 'line' ? `${playing.loop ? '循环' : '试听'}原句` : '全曲播放';
+    element.textContent = `${label} · ${formatMs(playing.elapsed)} / ${formatMs(playing.duration)}`;
+  });
+  document.querySelectorAll('[data-playback-bar]').forEach((element) => {
+    if (!playing) return;
+    element.style.width = `${Math.min(100, playing.elapsed / playing.duration * 100)}%`;
+  });
+}
+
+function handleAction(action, dataset) {
+  switch (action) {
+    case 'reset':
+      data = createData();
+      state = createState();
+      render();
+      break;
+    case 'nav': goNav(dataset.screen); break;
+    case 'back': back(); break;
+    case 'open-search': open('search'); break;
+    case 'open-settings': open('settings'); break;
+    case 'open-import': open('import'); break;
+    case 'open-migration': open('migration'); break;
+    case 'set-lang': state.langFilter = dataset.lang; setAction(`筛选语言：${dataset.lang}`); render(); break;
+    case 'open-track': leaveTrack(); open('track', { trackId: dataset.track, lineId: getTrack(dataset.track).lines[0].id, tab: 'lyrics', expandedLexeme: null }); break;
+    case 'import-select': state.importDraft.trackId = dataset.track; state.importDraft.lang = getTrack(dataset.track).lang; state.importDraft.mixed = dataset.track === 'letter'; setAction(`选择导入示例：${getTrack(dataset.track).title}`); render(); break;
+    case 'set-import-lang': state.importDraft.lang = dataset.lang; setAction(`手动确认导入语言：${langLabel(dataset.lang)}`); render(); break;
+    case 'import-confirm': open('track', { trackId: dataset.track, lineId: getTrack(dataset.track).lines[0].id, tab: 'lyrics' }); setAction(`完成模拟导入：${getTrack(dataset.track).title}`); render(); break;
+    case 'tab': state.tab = dataset.tab; setAction(`切换单曲标签：${dataset.tab}`); render(); break;
+    case 'select-line': state.lineId = dataset.line; setAction(`选择歌词行：${dataset.line}`); render(); break;
+    case 'play-line': startLine(dataset.track, dataset.line, false); break;
+    case 'loop-line': startLine(dataset.track, dataset.line, true); break;
+    case 'play-full': startFull(dataset.track); break;
+    case 'stop-audio': stopAudio(); break;
+    case 'open-grammar': open('grammar', { trackId: dataset.track || state.trackId, grammarImport: null, grammarExport: null }); break;
+    case 'toggle-lexeme':
+      state.expandedLexeme = state.expandedLexeme === dataset.lexeme ? null : dataset.lexeme;
+      if (!state.expandedLexeme && state.playing && state.playing.kind === 'line') stopPreview(true);
+      setAction(`${state.expandedLexeme ? '展开' : '收起'}词条：${getLexeme(dataset.lexeme).lemma}`);
+      render();
+      break;
+    case 'play-context': startLine(dataset.track, dataset.line, false); break;
+    case 'open-context': leaveTrack(); open('track', { trackId: dataset.track, lineId: dataset.line, tab: 'lyrics', highlightLexeme: dataset.lexeme || null }); break;
+    case 'open-lexeme': open('lexeme', { highlightLexeme: dataset.lexeme, expandedLexeme: dataset.lexeme }); break;
+    case 'familiar': { const user = getUser(dataset.lexeme); user.familiar = !user.familiar; setAction(`${user.familiar ? '标记' : '取消'}熟悉：${getLexeme(dataset.lexeme).lemma}`); render(); break; }
+    case 'toggle-hidden': { const user = getUser(dataset.lexeme); user.hidden = !user.hidden; setAction(`${user.hidden ? '隐藏' : '显示'}词条：${getLexeme(dataset.lexeme).lemma}`); render(); break; }
+    case 'shuffle-lexemes': { const track = getTrack(state.trackId); track.lexemeIds.reverse(); setAction('重排单曲词条'); render(); break; }
+    case 'grammar-export': state.grammarExport = buildGrammarRequest(getTrack(state.trackId)); setAction('导出语法请求'); render(); break;
+    case 'copy-export': { const text = state.grammarExport || ''; if (navigator.clipboard) navigator.clipboard.writeText(text); setAction('复制语法请求'); renderSide(); break; }
+    case 'close-export': state.grammarExport = null; setAction('收起语法请求'); render(); break;
+    case 'grammar-sample': state.grammarImport = { trackId: state.trackId, sample: dataset.sample, ...buildGrammarPreview(state.trackId, dataset.sample) }; state.grammarExport = null; setAction(`生成导入预览：${dataset.sample}`); render(); break;
+    case 'grammar-confirm': confirmGrammarImport(); break;
+    case 'grammar-cancel': state.grammarImport = null; setAction('取消语法导入'); render(); break;
+    case 'review-start': startReview(dataset.lang, 'single'); break;
+    case 'review-all': startReview('all', 'all'); break;
+    case 'review-select': selectReviewRating(dataset.rating); break;
+    case 'review-next': nextReview(); break;
+    case 'review-home': state.screen = 'reviewHome'; state.backStack = []; setAction('返回背词首页'); render(); break;
+    case 'open-all-lexemes': open('allLexemes'); break;
+    case 'search-result':
+      if (dataset.kind === 'open-track') open('track', { trackId: dataset.track, lineId: getTrack(dataset.track).lines[0].id, tab: 'lyrics' });
+      else if (dataset.kind === 'open-context') open('track', { trackId: dataset.track, lineId: dataset.line, tab: 'lyrics' });
+      else open('lexeme', { highlightLexeme: dataset.lexeme, expandedLexeme: dataset.lexeme });
+      break;
+    case 'tag-add': { const user = getUser(dataset.lexeme); const tag = state.tagDraft.trim(); if (tag && !user.tags.includes(tag)) user.tags.push(tag); state.tagDraft = ''; setAction(`添加标签：${tag || '空'}`); render(); break; }
+    case 'tag-remove': { const user = getUser(dataset.lexeme); user.tags = user.tags.filter((tag) => tag !== dataset.tag); setAction(`移除标签：${dataset.tag}`); render(); break; }
+    case 'migration-export': state.migration.exported = true; state.migration.preview = null; setAction(`导出本地迁移包：${state.migration.mode}`); render(); break;
+    case 'migration-import': state.migration.preview = true; state.migration.done = false; setAction('生成迁移导入预览'); render(); break;
+    case 'migration-merge': state.migration.preview = null; state.migration.done = true; setAction('选择合并导入'); render(); break;
+    case 'migration-replace': state.migration.preview = null; state.migration.done = true; setAction('选择替换导入'); render(); break;
+    case 'migration-cancel': state.migration.preview = null; setAction('取消迁移导入'); render(); break;
+    case 'export-anki': setAction('模拟导出 Anki'); renderSide(); break;
+    case 'export-csv': setAction('模拟导出 CSV'); renderSide(); break;
+    case 'scenario': runScenario(dataset.scenario); break;
+    case 'toggle-task': toggleTask(dataset.task); break;
+    default: break;
+  }
+}
+
+function runScenario(scenario) {
+  state.backStack = [];
+  state.grammarImport = null;
+  state.grammarExport = null;
+  if (scenario === 'home') { state.screen = 'home'; state.langFilter = 'all'; }
+  if (scenario === 'import') { state.screen = 'import'; }
+  if (scenario === 'lyrics') { state.screen = 'track'; state.trackId = 'midnight'; state.lineId = 'm2'; state.tab = 'lyrics'; }
+  if (scenario === 'lexemes') { state.screen = 'track'; state.trackId = 'midnight'; state.tab = 'lexemes'; state.expandedLexeme = 'linger'; }
+  if (scenario === 'grammar') { state.screen = 'grammar'; state.trackId = 'paper'; }
+  if (scenario === 'review') { startReview('ja', 'single'); return; }
+  if (scenario === 'search') { state.screen = 'search'; state.search = 'linger'; }
+  if (scenario === 'migration') { state.screen = 'migration'; }
+  setAction(`跳转走查场景：${scenario}`);
+  render();
+}
+
+document.addEventListener('click', (event) => {
+  const element = event.target.closest('[data-action]');
+  if (!element) return;
+  handleAction(element.dataset.action, element.dataset);
+});
+
+document.addEventListener('input', (event) => {
+  const element = event.target;
+  const type = element.dataset.input;
+  if (type === 'search') {
+    state.search = element.value;
+    const results = $('#search-results');
+    if (results) results.innerHTML = renderSearchResults();
+    renderStatePanel();
+  }
+  if (type === 'note') {
+    getUser(element.dataset.lexeme).note = element.value;
+    state.lastAction = '编辑用户笔记';
+    renderStatePanel();
+  }
+  if (type === 'tag') state.tagDraft = element.value;
+});
+
+document.addEventListener('change', (event) => {
+  const element = event.target;
+  if (element.dataset.input === 'mixed') {
+    state.importDraft.mixed = element.checked;
+    setAction(`混合语言：${element.checked ? '是' : '否'}`);
+    render();
+  }
+  if (element.dataset.input === 'migration-mode') {
+    state.migration.mode = element.value;
+    setAction(`迁移导出模式：${element.value}`);
+    render();
+  }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && event.target.dataset.input === 'tag') {
+    event.preventDefault();
+    handleAction('tag-add', event.target.dataset);
+  }
+});
+
+setInterval(() => {
+  const playing = state.playing;
+  if (!playing) return;
+  playing.elapsed += 100;
+  if (playing.elapsed >= playing.duration) {
+    if (playing.kind === 'line' && playing.loop) {
+      playing.elapsed = 0;
+    } else if (playing.kind === 'line') {
+      stopPreview(true);
+      setAction('原句试听结束');
+      render();
+      return;
+    } else {
+      state.playing = null;
+      setAction('全曲播放结束');
+      render();
+      return;
+    }
+  }
+  updatePlaybackDom();
+  renderStatePanel();
+}, 100);
+
+render();
+</script>
+</body>
+</html>
