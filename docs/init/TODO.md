@@ -71,7 +71,7 @@ T19 → T20
 - [x] File name, URI state and cancel action are visible.
 - [x] The next import step is unavailable until audio is selected.
 
-### T02.2 — 选择 LRC 并预览解析结果
+### T02.2 — 选择 LRC 并预览解析结果 ✅
 
 **Blocked by:** T01
 
@@ -79,10 +79,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Multiple timestamps, offsets, metadata tags and empty lines are handled.
-- [ ] Start time and text are shown in a preview.
-- [ ] Parse failures identify the cause.
-- [ ] Preview does not write to the database.
+- [x] Multiple timestamps, offsets, metadata tags and empty lines are handled.
+- [x] Start time and text are shown in a preview.
+- [x] Parse failures identify the cause.
+- [x] Preview does not write to the database.
 
 ### T02.3 — 读取音频元数据并生成 Track Bundle
 
