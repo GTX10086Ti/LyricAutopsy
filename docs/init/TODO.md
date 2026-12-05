@@ -42,7 +42,7 @@ T08 + T09 + T10 + T12 + T15 + T17 + T18 → T19
 T19 → T20
 ```
 
-## T01 — Android 工程与质量基线
+## T01 — Android 工程与质量基线 ✅
 
 **Blocked by:** None
 
@@ -50,11 +50,11 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] App launches and shows 学歌 and 背词.
-- [ ] Compose, Room, Hilt and Media3 dependencies are configured.
-- [ ] Unit, instrumentation and lint commands are available.
-- [ ] Test fixtures and fake data can be injected without production services.
-- [ ] No cloud, account or remote service dependency is introduced.
+- [x] App launches and shows 学歌 and 背词.
+- [x] Compose, Room, Hilt and Media3 dependencies are configured.
+- [x] Unit, instrumentation and lint commands are available.
+- [x] Test fixtures and fake data can be injected without production services.
+- [x] No cloud, account or remote service dependency is introduced.
 
 ## T02 — 本地歌曲与 LRC 导入
 
