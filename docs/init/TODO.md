@@ -84,7 +84,7 @@ T19 → T20
 - [x] Parse failures identify the cause.
 - [x] Preview does not write to the database.
 
-### T02.3 — 读取音频元数据并生成 Track Bundle
+### T02.3 — 读取音频元数据并生成 Track Bundle ✅
 
 **Blocked by:** T02.1, T02.2
 
@@ -92,10 +92,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Title, artist and duration are read.
-- [ ] Raw lyric lines and media URI are preserved.
-- [ ] A stable import draft is produced.
-- [ ] Missing metadata is explicitly represented or surfaced.
+- [x] Title, artist and duration are read.
+- [x] Raw lyric lines and media URI are preserved.
+- [x] A stable import draft is produced.
+- [x] Missing metadata is explicitly represented or surfaced.
 
 ### T02.4 — 持久化 Track 与 Media Source
 
