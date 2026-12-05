@@ -1,0 +1,146 @@
+package com.lyricautopsy.app.audioimport
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AudioImportDraftFactoryTest {
+    private class FakeEnvironment(
+        private val displayName: String = "song.flac",
+        private val persistError: String? = null,
+        private val persistedAfterTake: Boolean = true,
+    ) : AudioImportEnvironment {
+        var persistCalls = 0
+            private set
+
+        override fun resolveDisplayName(uriString: String): String = displayName
+
+        override fun persistReadPermission(uriString: String) {
+            persistCalls += 1
+            persistError?.let { throw SecurityException(it) }
+        }
+
+        override fun hasPersistedReadPermission(uriString: String): Boolean = persistedAfterTake
+    }
+
+    @Test
+    fun `MP3 FLAC and common audio MIME types are offered to SAF`() {
+        val accepted = AudioImportMimeTypes.ACCEPTED.toSet()
+
+        assertTrue(accepted.contains("audio/*"))
+        assertTrue(accepted.contains("audio/mpeg"))
+        assertTrue(accepted.contains("audio/mp3"))
+        assertTrue(accepted.contains("audio/flac"))
+        assertTrue(accepted.contains("audio/x-flac"))
+        listOf("audio/aac", "audio/mp4", "audio/x-m4a", "audio/ogg", "audio/wav", "audio/x-wav")
+            .forEach { assertTrue(accepted.contains(it)) }
+        assertFalse(accepted.contains("text/plain"))
+        assertTrue(AudioImportMimeTypes.isAccepted("AUDIO/FLAC"))
+    }
+
+    @Test
+    fun `persists read permission when provider allows it`() {
+        val environment = FakeEnvironment()
+        val factory = AudioImportDraftFactory(environment)
+
+        val draft = factory.createDraft(
+            uriString = "content://provider/audio/17",
+            grant = UriGrantSnapshot(
+                hasReadPermission = true,
+                canPersistReadPermission = true,
+            ),
+        )
+
+        assertEquals(1, environment.persistCalls)
+        assertEquals(AudioUriPermissionState.Persisted, draft.permissionState)
+        assertEquals("song.flac", draft.fileName)
+        assertTrue(draft.canProceedToLyrics)
+    }
+
+    @Test
+    fun `exposes not-persistable state instead of silently failing`() {
+        val environment = FakeEnvironment(persistError = "provider does not support persistence")
+        val factory = AudioImportDraftFactory(environment)
+
+        val draft = factory.createDraft(
+            uriString = "content://provider/audio/18",
+            grant = UriGrantSnapshot(
+                hasReadPermission = true,
+                canPersistReadPermission = false,
+            ),
+        )
+
+        assertEquals(1, environment.persistCalls)
+        assertEquals(AudioUriPermissionState.NotPersistable, draft.permissionState)
+        assertTrue(draft.canProceedToLyrics)
+    }
+
+    @Test
+    fun `persists when provider succeeds even without persistable grant flag`() {
+        val environment = FakeEnvironment()
+        val factory = AudioImportDraftFactory(environment)
+
+        val draft = factory.createDraft(
+            uriString = "content://provider/audio/22",
+            grant = UriGrantSnapshot(
+                hasReadPermission = true,
+                canPersistReadPermission = false,
+            ),
+        )
+
+        assertEquals(1, environment.persistCalls)
+        assertEquals(AudioUriPermissionState.Persisted, draft.permissionState)
+    }
+
+    @Test
+    fun `missing read grant is an explicit error that blocks next step`() {
+        val factory = AudioImportDraftFactory(FakeEnvironment())
+
+        val draft = factory.createDraft(
+            uriString = "content://provider/audio/19",
+            grant = UriGrantSnapshot(
+                hasReadPermission = false,
+                canPersistReadPermission = true,
+            ),
+        )
+
+        assertTrue(draft.permissionState is AudioUriPermissionState.Error)
+        assertFalse(draft.canProceedToLyrics)
+    }
+
+    @Test
+    fun `failed take persistable permission is an explicit error`() {
+        val factory = AudioImportDraftFactory(FakeEnvironment(persistError = "provider refused"))
+
+        val draft = factory.createDraft(
+            uriString = "content://provider/audio/20",
+            grant = UriGrantSnapshot(
+                hasReadPermission = true,
+                canPersistReadPermission = true,
+            ),
+        )
+
+        val state = draft.permissionState as AudioUriPermissionState.Error
+        assertTrue(state.message.contains("provider refused"))
+        assertFalse(draft.canProceedToLyrics)
+    }
+
+    @Test
+    fun `unconfirmed persisted permission is an explicit error`() {
+        val factory = AudioImportDraftFactory(
+            FakeEnvironment(persistedAfterTake = false),
+        )
+
+        val draft = factory.createDraft(
+            uriString = "content://provider/audio/21",
+            grant = UriGrantSnapshot(
+                hasReadPermission = true,
+                canPersistReadPermission = true,
+            ),
+        )
+
+        assertTrue(draft.permissionState is AudioUriPermissionState.Error)
+        assertFalse(draft.canProceedToLyrics)
+    }
+}
