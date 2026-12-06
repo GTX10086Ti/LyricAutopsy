@@ -136,7 +136,7 @@ T19 → T20
 - [x] Retrying does not create partial duplicates.
 - [x] Errors can be recovered by reselecting files.
 
-### T02.7 — 重复导入、媒体健康与重新关联
+### T02.7 — 重复导入、媒体健康与重新关联 ✅
 
 **Blocked by:** T02.4
 
@@ -144,10 +144,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] UUID, content fingerprint and media information participate in duplicate detection.
-- [ ] Invalid URI permissions produce a visible health state.
-- [ ] Audio can be relinked while lyrics, lexemes and user content remain.
-- [ ] Relinking does not change external track identity.
+- [x] UUID, content fingerprint and media information participate in duplicate detection.
+- [x] Invalid URI permissions produce a visible health state.
+- [x] Audio can be relinked while lyrics, lexemes and user content remain.
+- [x] Relinking does not change external track identity.
 
 ### T02.8 — 导入状态、取消与错误恢复
 

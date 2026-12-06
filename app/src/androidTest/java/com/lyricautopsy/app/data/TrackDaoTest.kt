@@ -6,7 +6,9 @@ import android.database.sqlite.SQLiteException
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.lyricautopsy.app.audioimport.AudioImportEnvironment
 import com.lyricautopsy.app.library.LyricLineImportMapper
+import com.lyricautopsy.app.library.TrackImportRepositoryImpl
 import com.lyricautopsy.app.lyricimport.ParsedLyricLine
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -331,6 +333,70 @@ class TrackDaoTest {
         assertEquals(1, countRows("tracks", "externalUuid = ?", failedUuid))
         assertEquals(1, dao.mediaSourcesForTrack(retryId).size)
         assertEquals(2, dao.observeLyricLines(retryId).first().size)
+    }
+
+    @Test
+    fun relinkUpdatesOnlyMediaSourceAndPreservesIdentityAndLyrics() = runBlocking {
+        val stableUuid = "88888888-1111-2222-3333-444444444444"
+        val outcome = dao.persistIfAbsent(
+            track = track(externalUuid = stableUuid),
+            mediaSource = mediaSource(),
+            lyricLines = LyricLineImportMapper.map(
+                listOf(ParsedLyricLine(2_000L, "Relink", "[00:02.00]Relink", 1)),
+                durationMs = 225_000L,
+            ),
+        ) as TrackPersistOutcome.Saved
+        val trackId = outcome.trackId
+        val trackBefore = dao.findByExternalUuid(stableUuid)!!
+        val linesBefore = dao.observeLyricLines(trackId).first()
+        val source = dao.mediaSourcesForTrack(trackId).single()
+        val relinkedUri = "content://provider/audio/relinked"
+
+        dao.updateMediaSource(
+            source.copy(
+                locator = relinkedUri,
+                healthState = MediaHealthState.HEALTHY.storageKey,
+                permissionState = "PERSISTED",
+                permissionDetail = null,
+            ),
+        )
+
+        assertEquals(trackBefore, dao.findByExternalUuid(stableUuid))
+        assertEquals(linesBefore, dao.observeLyricLines(trackId).first())
+        assertEquals(1, dao.mediaSourcesForTrack(trackId).size)
+        assertEquals(relinkedUri, dao.observeMediaSource(trackId).first()?.locator)
+        assertEquals(
+            MediaHealthState.HEALTHY.storageKey,
+            dao.observeMediaSource(trackId).first()?.healthState,
+        )
+        assertEquals(1, dao.observeLibrary().first().size)
+    }
+
+    @Test
+    fun stalePermissionRefreshWritesVisibleHealthState() = runBlocking {
+        val environment = object : AudioImportEnvironment {
+            override fun resolveDisplayName(uriString: String): String = "unused"
+            override fun persistReadPermission(uriString: String) = Unit
+            override fun hasPersistedReadPermission(uriString: String): Boolean = false
+        }
+        val repository = TrackImportRepositoryImpl(dao, environment)
+        val outcome = dao.persistIfAbsent(
+            track = track(externalUuid = "99999999-2222-3333-4444-555555555555"),
+            mediaSource = mediaSource(),
+        ) as TrackPersistOutcome.Saved
+
+        val snapshot = repository.refreshMediaHealth(outcome.trackId)
+
+        assertEquals(MediaHealthState.STALE_PERMISSION, snapshot?.healthState)
+        assertTrue(snapshot?.detail?.contains("重新关联") == true)
+        assertEquals(
+            MediaHealthState.STALE_PERMISSION.storageKey,
+            dao.observeMediaSource(outcome.trackId).first()?.healthState,
+        )
+        assertEquals(
+            MediaHealthState.STALE_PERMISSION.storageKey,
+            dao.observeLibrary().first().single().mediaHealthState,
+        )
     }
 
     @Test

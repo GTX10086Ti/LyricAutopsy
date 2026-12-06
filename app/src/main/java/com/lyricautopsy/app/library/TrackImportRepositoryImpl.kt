@@ -1,6 +1,8 @@
 package com.lyricautopsy.app.library
 
 import android.database.sqlite.SQLiteConstraintException
+import com.lyricautopsy.app.audioimport.AudioImportDraft
+import com.lyricautopsy.app.audioimport.AudioImportEnvironment
 import com.lyricautopsy.app.audioimport.AudioUriPermissionState
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.MediaHealthState
@@ -12,6 +14,8 @@ import com.lyricautopsy.app.data.TrackPersistDuplicateReason
 import com.lyricautopsy.app.data.TrackPersistOutcome
 import com.lyricautopsy.app.trackbundle.TrackBundle
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -19,6 +23,7 @@ import javax.inject.Singleton
 @Singleton
 class TrackImportRepositoryImpl @Inject constructor(
     private val dataSource: TrackLibraryDataSource,
+    private val audioImportEnvironment: AudioImportEnvironment,
 ) : TrackImportRepository {
     override val library: Flow<List<LibraryTrack>> = dataSource.observeLibrary()
 
@@ -68,6 +73,64 @@ class TrackImportRepositoryImpl @Inject constructor(
         }
     }
 
+    override fun observeMediaHealth(trackId: Long): Flow<MediaHealthSnapshot?> =
+        dataSource.observeMediaSource(trackId).map { source -> source?.toSnapshot() }
+
+    override suspend fun refreshMediaHealth(trackId: Long): MediaHealthSnapshot? {
+        val source = dataSource.mediaSourcesForTrack(trackId).firstOrNull() ?: return null
+        val (healthState, detail) = source.evaluateHealth()
+        val refreshed = source.copy(
+            healthState = healthState.storageKey,
+            permissionDetail = detail,
+        )
+        if (refreshed.healthState != source.healthState ||
+            refreshed.permissionDetail != source.permissionDetail
+        ) {
+            dataSource.updateMediaSource(refreshed)
+        }
+        return refreshed.toSnapshot()
+    }
+
+    override suspend fun refreshLibraryMediaHealth(): List<MediaHealthSnapshot> =
+        library.first().mapNotNull { track -> refreshMediaHealth(track.trackId) }
+
+    override suspend fun relinkMedia(
+        trackId: Long,
+        draft: AudioImportDraft,
+    ): TrackRelinkResult {
+        val source = dataSource.mediaSourcesForTrack(trackId).firstOrNull()
+            ?: return TrackRelinkResult.TrackNotFound
+        val permission = draft.permissionState
+        val healthState = permission.toHealthState()
+        when (permission) {
+            AudioUriPermissionState.Persisted -> {
+                val relinked = source.copy(
+                    locator = draft.uriString,
+                    healthState = healthState.storageKey,
+                    permissionState = permission.toStorageKey(),
+                    permissionDetail = null,
+                )
+                dataSource.updateMediaSource(relinked)
+                return TrackRelinkResult.Success(trackId = trackId, healthState = healthState)
+            }
+            AudioUriPermissionState.NotPersistable -> {
+                return TrackRelinkResult.Rejected(
+                    trackId = trackId,
+                    healthState = healthState,
+                    reason = "所选音频无法持久保存读取权限，仅本次会话可读。",
+                )
+            }
+            is AudioUriPermissionState.Error -> {
+                return TrackRelinkResult.Rejected(
+                    trackId = trackId,
+                    healthState = healthState,
+                    reason = permission.message.trim().takeIf { it.isNotEmpty() }
+                        ?: "读取权限状态异常，请重新选择音频。",
+                )
+            }
+        }
+    }
+
     /** Last-resort lookup after a unique-index race; keeps UI free of DB errors. */
     private suspend fun duplicateAfterConstraint(track: TrackEntity): TrackPersistOutcome.Duplicate? {
         // Preserve external UUID priority over the content fingerprint.
@@ -87,6 +150,36 @@ class TrackImportRepositoryImpl @Inject constructor(
         }
         return null
     }
+
+    private fun MediaSourceEntity.evaluateHealth(): Pair<MediaHealthState, String?> =
+        when (permissionState) {
+            "PERSISTED" -> try {
+                if (audioImportEnvironment.hasPersistedReadPermission(locator)) {
+                    MediaHealthState.HEALTHY to null
+                } else {
+                    MediaHealthState.STALE_PERMISSION to "保存的读取权限已失效，请重新关联音频。"
+                }
+            } catch (exception: RuntimeException) {
+                MediaHealthState.ERROR to
+                    "读取权限检查失败：${exception.message ?: "未知错误"}"
+            }
+            "NOT_PERSISTABLE" -> MediaHealthState.NOT_PERSISTABLE to permissionDetail
+            "ERROR" -> MediaHealthState.ERROR to
+                (permissionDetail ?: "本地音频读取权限为错误状态，请重新关联音频。")
+            else -> MediaHealthState.ERROR to "未知的读取权限状态：$permissionState"
+        }
+
+    private fun MediaSourceEntity.toSnapshot() = MediaHealthSnapshot(
+        trackId = trackId,
+        mediaSourceId = mediaSourceId,
+        locator = locator,
+        healthState = healthState.asMediaHealthState(),
+        detail = permissionDetail,
+    )
+
+    private fun String.asMediaHealthState(): MediaHealthState =
+        MediaHealthState.entries.firstOrNull { it.storageKey == this }
+            ?: MediaHealthState.ERROR
 }
 
 private fun TrackPersistDuplicateReason.toDuplicateReason() = when (this) {

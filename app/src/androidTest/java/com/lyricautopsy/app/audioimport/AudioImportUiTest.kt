@@ -1,6 +1,12 @@
 package com.lyricautopsy.app.audioimport
 
+import android.content.Intent
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -9,7 +15,29 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lyricautopsy.app.PrimaryDestination
+import com.lyricautopsy.app.baseline.BaselineContentProvider
+import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.data.MediaHealthState
+import com.lyricautopsy.app.library.MediaHealthSnapshot
+import com.lyricautopsy.app.library.TrackImportRepository
+import com.lyricautopsy.app.library.TrackImportResult
+import com.lyricautopsy.app.library.TrackRelinkResult
+import com.lyricautopsy.app.lyricimport.LrcImportEnvironment
+import com.lyricautopsy.app.lyricimport.LrcImportInteractor
+import com.lyricautopsy.app.lyricimport.LrcParseResult
+import com.lyricautopsy.app.trackbundle.AudioMetadata
+import com.lyricautopsy.app.trackbundle.TrackBundle
+import com.lyricautopsy.app.trackbundle.TrackImporter
+import com.lyricautopsy.app.trackbundle.TrackLyrics
+import com.lyricautopsy.app.trackbundle.TrackMediaLocator
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -101,6 +129,53 @@ class AudioImportUiTest {
         assertTrue(cancelled)
     }
 
+    @Test
+    fun rejectedRelinkShowsFailureReasonInsteadOfSuccessMessage() {
+        val reason = "所选音频无法持久保存读取权限，仅本次会话可读。"
+        val repository = RelinkFakeRepository(
+            relinkResult = TrackRelinkResult.Rejected(
+                trackId = 2L,
+                healthState = MediaHealthState.NOT_PERSISTABLE,
+                reason = reason,
+            ),
+        )
+        val selection = AudioSelectionResult(
+            uriString = "content://provider/audio/unusable",
+            intentFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        )
+        val registry = AudioSelectionResultRegistry(selection)
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalActivityResultRegistryOwner provides FakeActivityResultRegistryOwner(registry),
+            ) {
+                MaterialTheme {
+                    SongLearningScreen(
+                        contentProvider = object : BaselineContentProvider {
+                            override fun summary(destination: PrimaryDestination) =
+                                destination.name
+                        },
+                        audioImportDraftFactory = AudioImportDraftFactory(RejectedPermissionEnvironment),
+                        lrcImportInteractor = LrcImportInteractor(NoopLrcImportEnvironment),
+                        trackImporter = NoopTrackImporter,
+                        trackImportRepository = repository,
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("relink_audio_2").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { repository.relinkCalls == 1 }
+
+        assertEquals(1, repository.relinkCalls)
+        assertEquals(AudioUriPermissionState.NotPersistable, repository.lastDraft?.permissionState)
+        composeRule.onNodeWithText(
+            "导入失败（阶段：写入曲库）：$reason",
+            substring = true,
+        ).assertIsDisplayed()
+        composeRule.onNodeWithText("已重新关联音频；歌词与学习数据保持不变。")
+            .assertIsNotDisplayed()
+    }
+
     private fun setDraft(draft: AudioImportDraft?) {
         composeRule.setContent {
             MaterialTheme {
@@ -112,5 +187,98 @@ class AudioImportUiTest {
                 )
             }
         }
+    }
+
+    private class AudioSelectionResultRegistry(
+        private val selection: AudioSelectionResult,
+    ) : ActivityResultRegistry() {
+        override fun <I, O> onLaunch(
+            requestCode: Int,
+            contract: ActivityResultContract<I, O>,
+            input: I,
+            options: ActivityOptionsCompat?,
+        ) {
+            if (contract is OpenAudioDocument) {
+                @Suppress("UNCHECKED_CAST")
+                dispatchResult(requestCode, selection as O)
+            }
+        }
+    }
+
+    private class FakeActivityResultRegistryOwner(
+        override val activityResultRegistry: ActivityResultRegistry,
+    ) : ActivityResultRegistryOwner
+
+    private object RejectedPermissionEnvironment : AudioImportEnvironment {
+        override fun resolveDisplayName(uriString: String) = "unusable.flac"
+        override fun persistReadPermission(uriString: String) = throw SecurityException("权限不可持久保存")
+        override fun hasPersistedReadPermission(uriString: String) = false
+    }
+
+    private object NoopLrcImportEnvironment : LrcImportEnvironment {
+        override fun resolveDisplayName(uriString: String) = "unused.lrc"
+        override fun readText(uriString: String) = ""
+    }
+
+    private object NoopTrackImporter : TrackImporter {
+        override fun createBundle(
+            audioDraft: AudioImportDraft,
+            lrcFileName: String?,
+            lrcResult: LrcParseResult,
+        ) = TrackBundle(
+            draftId = "draft-unused",
+            metadata = AudioMetadata("unused", "unused", 1_000L),
+            mediaLocator = TrackMediaLocator.from(audioDraft),
+            lyrics = TrackLyrics(
+                fileName = lrcFileName,
+                parseResult = lrcResult,
+                rawLines = lrcResult.lines.map { it.rawLine },
+            ),
+            sourceFingerprint = "unused-fingerprint",
+        )
+    }
+
+    private class RelinkFakeRepository(
+        private val relinkResult: TrackRelinkResult,
+    ) : TrackImportRepository {
+        private val items = MutableStateFlow(
+            listOf(
+                LibraryTrack(
+                    trackId = 2L,
+                    externalUuid = "external-2",
+                    title = "Unhealthy Track",
+                    artist = "Unknown",
+                    durationMs = 180_000L,
+                    primaryLanguage = null,
+                    sourceFingerprint = "fingerprint-2",
+                    mediaHealthState = MediaHealthState.STALE_PERMISSION.storageKey,
+                ),
+            ),
+        )
+        override val library: Flow<List<LibraryTrack>> = items.asStateFlow()
+        var relinkCalls = 0
+            private set
+        var lastDraft: AudioImportDraft? = null
+            private set
+
+        override fun observeMediaHealth(trackId: Long): Flow<MediaHealthSnapshot?> = flowOf(null)
+
+        override suspend fun refreshMediaHealth(trackId: Long): MediaHealthSnapshot? = null
+
+        override suspend fun refreshLibraryMediaHealth(): List<MediaHealthSnapshot> = emptyList()
+
+        override suspend fun relinkMedia(
+            trackId: Long,
+            draft: AudioImportDraft,
+        ): TrackRelinkResult {
+            relinkCalls += 1
+            lastDraft = draft
+            return relinkResult
+        }
+
+        override suspend fun persist(
+            bundle: TrackBundle,
+            externalUuid: String?,
+        ): TrackImportResult = error("persist is not used in relink test")
     }
 }

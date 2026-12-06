@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -31,12 +32,14 @@ import com.lyricautopsy.app.library.ImportStage
 import com.lyricautopsy.app.library.ImportState
 import com.lyricautopsy.app.library.TrackImportPersistenceSection
 import com.lyricautopsy.app.library.TrackImportRepository
+import com.lyricautopsy.app.library.TrackRelinkResult
 import com.lyricautopsy.app.lyricimport.previewRow
 import com.lyricautopsy.app.trackbundle.TrackBundle
 import com.lyricautopsy.app.trackbundle.TrackBundleSummary
 import com.lyricautopsy.app.trackbundle.TrackBundleSummarySection
 import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.trackbundle.toSummary
+import kotlinx.coroutines.launch
 
 private const val PERMISSION_PERSISTED = "persisted"
 private const val PERMISSION_NOT_PERSISTABLE = "not_persistable"
@@ -62,6 +65,8 @@ fun SongLearningScreen(
     var savedTrackBundleSummary by rememberSaveable { mutableStateOf<TrackBundleSummary?>(null) }
     var currentTrackBundle by remember { mutableStateOf<TrackBundle?>(null) }
     var importState by remember { mutableStateOf<ImportState>(ImportState.Waiting) }
+    var relinkTrackId by remember { mutableStateOf<Long?>(null) }
+    val scope = rememberCoroutineScope()
 
     fun currentAudioDraft(): AudioImportDraft? = savedUri?.let { uri ->
         AudioImportDraft(
@@ -99,6 +104,37 @@ fun SongLearningScreen(
         savedPermissionKey = draft.permissionState.storageKey()
         savedPermissionMessage = (draft.permissionState as? AudioUriPermissionState.Error)?.message
         clearImportDraftState()
+    }
+
+    val relinkPicker = rememberLauncherForActivityResult(OpenAudioDocument()) { result ->
+        val trackId = relinkTrackId
+        relinkTrackId = null
+        if (result == null || trackId == null) return@rememberLauncherForActivityResult
+        val draft = audioImportDraftFactory.createDraft(
+            uriString = result.uriString,
+            grant = UriGrantSnapshot(
+                hasReadPermission = result.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0,
+                canPersistReadPermission =
+                    result.intentFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0,
+            ),
+        )
+        scope.launch {
+            importState = when (
+                val outcome = trackImportRepository.relinkMedia(trackId, draft)
+            ) {
+                is TrackRelinkResult.Success -> ImportState.Success(
+                    "已重新关联音频；歌词与学习数据保持不变。",
+                )
+                is TrackRelinkResult.Rejected -> ImportState.Failure(
+                    stage = ImportStage.WRITING,
+                    reason = outcome.reason,
+                )
+                TrackRelinkResult.TrackNotFound -> ImportState.Failure(
+                    stage = ImportStage.WRITING,
+                    reason = "未找到需要重新关联的曲目。",
+                )
+            }
+        }
     }
 
     val lrcPicker = rememberLauncherForActivityResult(OpenLrcDocument()) { result ->
@@ -190,6 +226,10 @@ fun SongLearningScreen(
             onReselectFiles = {
                 clearImportDraftState()
                 audioPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
+            },
+            onRelinkTrack = { trackId ->
+                relinkTrackId = trackId
+                relinkPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
             },
         )
     }
