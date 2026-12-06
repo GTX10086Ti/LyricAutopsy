@@ -1,0 +1,78 @@
+package com.lyricautopsy.app.playback
+
+/** One user request to hear a single lyric line. */
+data class PreviewRequest(
+    val trackId: Long,
+    val lineId: Long,
+    val uri: String,
+    val startMs: Long,
+    val endMs: Long,
+    val loop: Boolean,
+)
+
+/** Live main-player facts read by [PreviewPolicy] at decision time. */
+data class MainPlaybackInfo(
+    val trackId: Long,
+    val positionMs: Long,
+    val isPlaying: Boolean,
+)
+
+/**
+ * What the main player was doing before the first preview of a session. It is
+ * kept until the user explicitly resumes or plays the full song, so consecutive
+ * previews never lose the original resume position.
+ */
+data class MainSnapshot(
+    val trackId: Long,
+    val positionMs: Long,
+    val wasPlaying: Boolean,
+)
+
+/** Which player produced a failure; never implied by a generic "error". */
+enum class PlaybackStage {
+    MAIN,
+    PREVIEW,
+}
+
+/**
+ * Playback state exposed to the UI. It is a description of the player, never a
+ * learning-data store: entering [Error] must not clear line selection,
+ * language or any other learning state.
+ */
+sealed interface PlaybackState {
+    data object Idle : PlaybackState
+
+    data class PlayingMain(
+        val trackId: Long,
+        val positionMs: Long,
+    ) : PlaybackState
+
+    /** The user paused the full song themselves. */
+    data class MainPaused(
+        val trackId: Long,
+        val positionMs: Long,
+    ) : PlaybackState
+
+    data class Previewing(
+        val lineId: Long,
+        val loop: Boolean,
+        val startMs: Long,
+        val endMs: Long,
+    ) : PlaybackState
+
+    /**
+     * A preview is over and the main player is parked at its snapshot position.
+     * [wasPlaying] records whether the full song was playing before the first
+     * preview, i.e. whether an explicit resume is meaningful.
+     */
+    data class MainPausedForPreview(
+        val trackId: Long,
+        val resumePositionMs: Long,
+        val wasPlaying: Boolean,
+    ) : PlaybackState
+
+    data class Error(
+        val stage: PlaybackStage,
+        val message: String,
+    ) : PlaybackState
+}

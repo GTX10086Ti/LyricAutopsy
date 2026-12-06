@@ -8,8 +8,10 @@ import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
 import com.lyricautopsy.app.baseline.BaselineContentProvider
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LyricLineDataSource
+import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
+import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.trackbundle.TrackImporter
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -37,6 +39,12 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var lyricLineDataSource: LyricLineDataSource
 
+    @Inject
+    lateinit var trackMediaSourceDataSource: TrackMediaSourceDataSource
+
+    @Inject
+    lateinit var playbackController: PlaybackController
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -49,6 +57,8 @@ class MainActivity : ComponentActivity() {
                     trackImportRepository,
                     languagePackRepository,
                     lyricLineDataSource,
+                    trackMediaSourceDataSource,
+                    playbackController,
                 )
             }
         }

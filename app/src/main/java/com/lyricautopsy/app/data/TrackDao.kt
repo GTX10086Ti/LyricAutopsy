@@ -50,7 +50,7 @@ sealed interface TrackPersistOutcome {
 }
 
 /** Plain seam so the persistence use-case can be unit tested without Android. */
-interface TrackLibraryDataSource {
+interface TrackLibraryDataSource : TrackMediaSourceDataSource {
     suspend fun findByExternalUuid(externalUuid: String): TrackEntity?
     suspend fun findBySourceFingerprint(sourceFingerprint: String): TrackEntity?
     suspend fun persistIfAbsent(
@@ -67,7 +67,7 @@ interface TrackLibraryDataSource {
     fun observeLibrary(): Flow<List<LibraryTrack>>
     suspend fun mediaSourcesForTrack(trackId: Long): List<MediaSourceEntity>
     suspend fun updateMediaSource(mediaSource: MediaSourceEntity)
-    fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?>
+    override fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?>
 }
 
 /** Read seam for track detail; projections are flat and ordered by lineOrder. */

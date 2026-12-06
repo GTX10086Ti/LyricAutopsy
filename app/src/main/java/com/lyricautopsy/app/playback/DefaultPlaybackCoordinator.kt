@@ -1,0 +1,239 @@
+package com.lyricautopsy.app.playback
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Applies [PreviewPolicy] decisions to two real players: one long-lived main
+ * player and one short-lived preview player.
+ *
+ * Threading: every method must be called on the platform player thread (the
+ * main thread on Android). [Media3PlaybackEngine] creates its ExoPlayer there,
+ * so no cross-thread messaging is needed and state changes stay synchronous.
+ */
+class DefaultPlaybackCoordinator(
+    private val engineFactory: PlaybackEngineFactory,
+    private val policy: PreviewPolicy = PreviewPolicy(),
+) : PlaybackController {
+    private val _state = MutableStateFlow<PlaybackState>(PlaybackState.Idle)
+    override val state: StateFlow<PlaybackState> = _state.asStateFlow()
+
+    private var mainEngine: PlaybackEngine? = null
+    private var previewEngine: PlaybackEngine? = null
+    private var mainTrackId: Long? = null
+    private var mainPrepared = false
+    private var lastMainPositionMs = 0L
+    private var lastPreviewRequest: PreviewRequest? = null
+    private var lastPreviewEnd: Long? = null
+    private var volume: Float = 1f
+
+    private val listener = object : PlaybackEngineListener {
+        override fun onEnded(engine: PlaybackEngine) {
+            when (engine) {
+                previewEngine -> {
+                    // Read the parked position before the engine is released.
+                    lastPreviewEnd = engine.positionMs().takeIf { it > 0L }
+                        ?: lastPreviewRequest?.let { it.endMs - it.startMs }
+                    // Natural end of a slice: stop the slice and resume the
+                    // full song when it was playing before the first preview.
+                    applyCommands(policy.previewEnded())
+                }
+                mainEngine -> applyCommands(policy.onMainEnded())
+                else -> Unit
+            }
+        }
+
+        override fun onError(engine: PlaybackEngine, message: String) {
+            val stage = if (engine === previewEngine) {
+                PlaybackStage.PREVIEW
+            } else {
+                PlaybackStage.MAIN
+            }
+            if (stage == PlaybackStage.MAIN) {
+                // An ExoPlayer that failed is IDLE: it must be prepared again
+                // before any seek/play, so remember where we were and mark it
+                // unprepared so a retry goes through prepare().
+                lastMainPositionMs = engine.positionMs().takeIf { it > 0L } ?: lastMainPositionMs
+                mainPrepared = false
+            }
+            // The snapshot and all learning data survive an error untouched.
+            applyCommands(policy.onError(stage, message))
+        }
+    }
+
+    override fun playTrack(trackId: Long, uri: String) {
+        // An explicit "play full song" cancels any preview intent.
+        if (policy.state is PlaybackState.Previewing) {
+            applyCommands(policy.stopPreview())
+        }
+        val engine = ensureMainEngine()
+        mainTrackId = trackId
+        val resumePosition = policy.snapshot?.takeIf { it.trackId == trackId }?.positionMs
+        mainPrepared = false
+        engine.prepare(uri = uri, clip = null, loop = false)
+        mainPrepared = true
+        if (resumePosition != null && resumePosition > 0L) engine.seekTo(resumePosition)
+        lastMainPositionMs = resumePosition ?: 0L
+        engine.play()
+        applyCommands(policy.onMainPlayed(trackId, resumePosition ?: 0L))
+    }
+
+    override fun pauseMain() {
+        val engine = mainEngine ?: return
+        val position = engine.positionMs()
+        engine.pause()
+        lastMainPositionMs = position
+        applyCommands(policy.onMainPaused(mainTrackId ?: 0L, position))
+    }
+
+    override fun retryMain(uri: String) {
+        if (policy.state is PlaybackState.Previewing) return
+        val trackId = mainTrackId ?: policy.snapshot?.trackId ?: return
+        val engine = ensureMainEngine()
+        // A failed ExoPlayer is IDLE, so only a fresh prepare() can recover it;
+        // seeking + playing alone would leave it silent while the UI claims to
+        // have retried.
+        val resumePosition = policy.snapshot
+            ?.takeIf { it.trackId == trackId }
+            ?.positionMs
+            ?: lastMainPositionMs
+        mainTrackId = trackId
+        mainPrepared = false
+        engine.prepare(uri = uri, clip = null, loop = false)
+        mainPrepared = true
+        if (resumePosition > 0L) engine.seekTo(resumePosition)
+        lastMainPositionMs = resumePosition
+        engine.play()
+        applyCommands(policy.onMainPlayed(trackId, resumePosition))
+    }
+
+    override fun previewLine(
+        trackId: Long,
+        uri: String,
+        lineId: Long,
+        startMs: Long,
+        endMs: Long,
+        loop: Boolean,
+    ) {
+        if (endMs <= startMs) {
+            applyCommands(
+                policy.onError(
+                    PlaybackStage.PREVIEW,
+                    "该行的结束时间必须晚于开始时间（$startMs → $endMs）",
+                ),
+            )
+            return
+        }
+        val request = PreviewRequest(
+            trackId = trackId,
+            lineId = lineId,
+            uri = uri,
+            startMs = startMs,
+            endMs = endMs,
+            loop = loop,
+        )
+        val main = if (mainPrepared) {
+            mainEngine?.let { MainPlaybackInfo(trackId, it.positionMs(), it.isPlaying()) }
+        } else {
+            null
+        }
+        applyCommands(policy.startPreview(request, main))
+    }
+
+    override fun stopPreview() {
+        applyCommands(policy.stopPreview())
+    }
+
+    override fun restoreMainIfAppropriate() {
+        if (policy.state is PlaybackState.Previewing) return
+        applyCommands(policy.restoreMain())
+    }
+
+    override fun release() {
+        applyCommands(policy.release())
+        mainTrackId = null
+        mainPrepared = false
+        lastMainPositionMs = 0L
+        lastPreviewRequest = null
+        lastPreviewEnd = null
+    }
+
+    override fun mainPositionMs(): Long = mainEngine?.positionMs() ?: 0L
+
+    override fun previewPositionMs(): Long? = previewEngine?.positionMs()
+
+    override fun isMainPlaying(): Boolean = mainEngine?.isPlaying() == true
+
+    override fun isPreviewPlaying(): Boolean = previewEngine?.isPlaying() == true
+
+    override fun lastPreviewEndPositionMs(): Long? = lastPreviewEnd
+
+    override fun setVolume(volume: Float) {
+        this.volume = volume
+        mainEngine?.setVolume(volume)
+        previewEngine?.setVolume(volume)
+    }
+
+    private fun ensureMainEngine(): PlaybackEngine =
+        mainEngine ?: engineFactory.create(false).also {
+            it.listener = listener
+            it.setVolume(volume)
+            mainEngine = it
+        }
+
+    private fun applyCommands(commands: List<PlaybackCommand>) {
+        commands.forEach(::execute)
+        publish()
+    }
+
+    private fun execute(command: PlaybackCommand) {
+        when (command) {
+            is PlaybackCommand.PauseMain -> mainEngine?.let {
+                it.pause()
+                it.seekTo(command.positionMs)
+                lastMainPositionMs = command.positionMs
+            }
+            is PlaybackCommand.PlayMain -> mainEngine?.let {
+                it.seekTo(command.resumePositionMs)
+                it.play()
+            }
+            is PlaybackCommand.StartPreview -> startPreviewEngine(command.request)
+            PlaybackCommand.FinishPreview -> releasePreviewEngine()
+            PlaybackCommand.ReleasePlayers -> {
+                releasePreviewEngine()
+                mainEngine?.release()
+                mainEngine = null
+            }
+        }
+    }
+
+    private fun startPreviewEngine(request: PreviewRequest) {
+        // Always replace the preview player: no clip is reused across lines.
+        releasePreviewEngine()
+        lastPreviewRequest = request
+        lastPreviewEnd = null
+        val engine = engineFactory.create(true)
+        engine.listener = listener
+        engine.setVolume(volume)
+        engine.prepare(
+            uri = request.uri,
+            clip = ClipRange(startMs = request.startMs, endMs = request.endMs),
+            loop = request.loop,
+        )
+        engine.play()
+        previewEngine = engine
+    }
+
+    private fun releasePreviewEngine() {
+        previewEngine?.let {
+            it.stop()
+            it.release()
+        }
+        previewEngine = null
+    }
+
+    private fun publish() {
+        _state.value = policy.state
+    }
+}

@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,14 @@ import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
+import com.lyricautopsy.app.data.MediaHealthState
+import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackStage
+import com.lyricautopsy.app.playback.PlaybackState
+import com.lyricautopsy.app.playback.PreviewRequest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * What the detail header shows about the open track. Titles and artists come
@@ -51,18 +60,21 @@ data class TrackDetailIdentity(
 }
 
 /**
- * Track detail: current lyric line plus previous/next context, line selection
- * and the raw/normalized timing layers.
+ * Track detail: full-song playback, current lyric line plus previous/next
+ * context, per-line preview and the raw/normalized timing layers.
  *
- * Data arrives as a Flow from the data layer ([LyricLineDataSource]) and is
- * collected with `collectAsState`, so no composable queries the database during
- * recomposition. Playback is out of scope (T05).
+ * Data arrives as a Flow from the data layer ([LyricLineDataSource] /
+ * [TrackMediaSourceDataSource]) and is collected with `collectAsState`, so no
+ * composable queries the database during recomposition. Playback always goes
+ * through [PlaybackController]; this screen never builds a player.
  */
 @Composable
 fun TrackDetailScreen(
     track: TrackDetailIdentity,
     lyricLineDataSource: LyricLineDataSource,
     onBack: () -> Unit,
+    mediaSourceDataSource: TrackMediaSourceDataSource? = null,
+    playback: PlaybackController? = null,
     modifier: Modifier = Modifier,
 ) {
     val contextFlow = remember(track.trackId, lyricLineDataSource) {
@@ -70,15 +82,53 @@ fun TrackDetailScreen(
     }
     // null = not emitted yet, so an empty library is never reported before load.
     val contexts by contextFlow.collectAsState(initial = null)
-    // Selection and the timing-layer choice survive process recreation.
+    // Selection, timing-layer choice and the loop target survive process recreation.
     var selectedIndex by rememberSaveable(track.trackId) { mutableStateOf(0) }
     var showRawTiming by rememberSaveable(track.trackId) { mutableStateOf(false) }
+    var loopLineOrder by rememberSaveable(track.trackId) { mutableStateOf(0) }
+
+    val mediaSourceFlow = remember(track.trackId, mediaSourceDataSource) {
+        mediaSourceDataSource?.observeMediaSource(track.trackId) ?: flowOf(null)
+    }
+    val mediaSource by mediaSourceFlow.collectAsState(initial = null)
+    val idleStates = remember { MutableStateFlow<PlaybackState>(PlaybackState.Idle) }
+    val playbackStates = remember(playback) { playback?.state ?: idleStates }
+    val playbackState by playbackStates.collectAsState()
+    val health = remember(mediaSource) {
+        mediaSource?.healthState?.let(::mediaHealthStateOf)
+    }
+    val audioUri = mediaSource?.locator?.takeIf { it.isNotBlank() }
+    val audioBlocked = health == MediaHealthState.STALE_PERMISSION ||
+        health == MediaHealthState.ERROR
+    val canPlayAudio = playback != null && audioUri != null && !audioBlocked
+
+    // Leaving the surface must never leave a preview playing in the background.
+    DisposableEffect(playback) {
+        onDispose {
+            playback?.stopPreview()
+            playback?.release()
+        }
+    }
 
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        TrackDetailHeader(identity = track, onBack = onBack)
+        TrackDetailHeader(
+            identity = track,
+            onBack = {
+                playback?.stopPreview()
+                playback?.release()
+                onBack()
+            },
+        )
+        TrackPlaybackBar(
+            track = track,
+            health = health,
+            audioUri = audioUri,
+            playback = playback,
+            state = playbackState,
+        )
         val lines = contexts
         when {
             lines == null -> Text(
@@ -95,10 +145,68 @@ fun TrackDetailScreen(
                 contexts = lines,
                 // A shrinking line list can leave the saved index past the end.
                 selectedIndex = selectedIndex.coerceIn(0, lines.lastIndex),
-                onSelectIndex = { selectedIndex = it },
+                // Selecting another line is the collapse-equivalent for this
+                // ticket: audio and the visible current line stay one object.
+                // (The prototype's "collapse the context card" control does not
+                // exist yet, so selection change and page exit stand in for it.)
+                onSelectIndex = { index ->
+                    if (index != selectedIndex) {
+                        playback?.stopPreview()
+                        selectedIndex = index
+                    }
+                },
+                // Prototype rule: previewing a line must also show that line as
+                // the current one. Setting the selection directly (instead of
+                // going through onSelectIndex) keeps the "select = stop preview"
+                // rule from cancelling the preview that was just started.
+                onPreviewLine = { index ->
+                    val line = lines[index].current
+                    val previewing =
+                        (playbackState as? PlaybackState.Previewing)?.lineId == line.lyricLineId
+                    when {
+                        previewing -> playback?.stopPreview()
+                        playback != null && audioUri != null -> {
+                            selectedIndex = index
+                            playback.previewLine(
+                                PreviewRequest(
+                                    trackId = track.trackId,
+                                    lineId = line.lyricLineId,
+                                    uri = audioUri,
+                                    startMs = line.startTimeMs,
+                                    endMs = line.endTimeMs,
+                                    loop = loopLineOrder == line.lineOrder,
+                                ),
+                            )
+                        }
+                    }
+                },
                 trackDurationMs = track.trackDurationMs,
                 showRawTiming = showRawTiming,
                 onToggleRawTiming = { showRawTiming = it },
+                canPlayAudio = canPlayAudio,
+                playbackState = playbackState,
+                loopLineOrder = loopLineOrder,
+                onToggleLoop = { line ->
+                    val willLoop = loopLineOrder != line.lineOrder
+                    loopLineOrder = if (willLoop) line.lineOrder else 0
+                    // Restart an in-flight preview of the same line so the new
+                    // mode applies now instead of after the next click.
+                    val previewing = playbackState as? PlaybackState.Previewing
+                    if (previewing != null && previewing.lineId == line.lyricLineId &&
+                        audioUri != null
+                    ) {
+                        playback?.previewLine(
+                            PreviewRequest(
+                                trackId = track.trackId,
+                                lineId = line.lyricLineId,
+                                uri = audioUri,
+                                startMs = line.startTimeMs,
+                                endMs = line.endTimeMs,
+                                loop = willLoop,
+                            ),
+                        )
+                    }
+                },
             )
         }
     }
@@ -147,14 +255,117 @@ private fun TrackDetailHeader(identity: TrackDetailIdentity, onBack: () -> Unit)
     }
 }
 
+/**
+ * Main-player controls plus explicit text state. A missing or unusable audio
+ * source disables playback and says which next step to take, instead of a
+ * button that silently does nothing.
+ */
+@Composable
+private fun TrackPlaybackBar(
+    track: TrackDetailIdentity,
+    health: MediaHealthState?,
+    audioUri: String?,
+    playback: PlaybackController?,
+    state: PlaybackState,
+) {
+    val blocked = health == MediaHealthState.STALE_PERMISSION ||
+        health == MediaHealthState.ERROR
+    val parked = state as? PlaybackState.MainPausedForPreview
+    val mainLabel = when {
+        state is PlaybackState.PlayingMain -> "暂停整曲"
+        parked != null && parked.wasPlaying -> "恢复全曲"
+        else -> "播放整曲"
+    }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("track_playback_bar"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    onClick = {
+                        when {
+                            state is PlaybackState.PlayingMain -> playback?.pauseMain()
+                            parked != null && parked.wasPlaying ->
+                                playback?.restoreMainIfAppropriate()
+                            audioUri != null ->
+                                playback?.playTrack(track.trackId, audioUri)
+                        }
+                    },
+                    enabled = playback != null && audioUri != null && !blocked,
+                    modifier = Modifier.testTag("main_play_pause"),
+                ) {
+                    Text(mainLabel)
+                }
+                Text(
+                    text = mainStateLabel(state),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("main_play_state"),
+                )
+            }
+            Text(
+                text = "音频状态：${health?.let(::mediaHealthLabel) ?: "未关联音频"}",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("track_media_health"),
+            )
+            when {
+                blocked || health == null -> Text(
+                    text = "音频不可用，请重新关联音频后再播放（学习进度不会受影响）。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("main_play_unavailable"),
+                )
+            }
+            if (state is PlaybackState.Error) {
+                Text(
+                    text = "播放失败（${stageLabel(state.stage)}）：${state.message}。" +
+                        "请重试或重新关联音频；歌词与学习进度未被修改。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("playback_error"),
+                )
+            }
+            if (state is PlaybackState.Error && state.stage == PlaybackStage.MAIN) {
+                // A failed player is idle: the retry must re-prepare the media,
+                // not just seek and play, or the retry stays silent.
+                TextButton(
+                    onClick = { audioUri?.let { playback?.retryMain(it) } },
+                    enabled = playback != null && audioUri != null && !blocked,
+                    modifier = Modifier.testTag("main_retry"),
+                ) {
+                    Text("重试整曲")
+                }
+            }
+            Text(
+                text = previewStatusLabel(state),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("preview_status"),
+            )
+        }
+    }
+}
+
 @Composable
 private fun LyricLineBrowser(
     contexts: List<LyricLineContext>,
     selectedIndex: Int,
     onSelectIndex: (Int) -> Unit,
+    onPreviewLine: (Int) -> Unit,
     trackDurationMs: Long?,
     showRawTiming: Boolean,
     onToggleRawTiming: (Boolean) -> Unit,
+    canPlayAudio: Boolean,
+    playbackState: PlaybackState,
+    loopLineOrder: Int,
+    onToggleLoop: (LyricLineEntity) -> Unit,
 ) {
     val selected = contexts[selectedIndex]
     Column(
@@ -186,11 +397,19 @@ private fun LyricLineBrowser(
                 // Room primary key: unique even if a lineOrder ever repeats.
                 key = { _, context -> context.current.lyricLineId },
             ) { index, context ->
+                val line = context.current
+                val previewing = (playbackState as? PlaybackState.Previewing)
+                    ?.lineId == line.lyricLineId
                 LyricLineRow(
                     context = context,
                     selected = index == selectedIndex,
                     showRawTiming = showRawTiming,
                     onClick = { onSelectIndex(index) },
+                    previewEnabled = canPlayAudio && isPreviewable(line),
+                    previewing = previewing,
+                    loopEnabled = loopLineOrder == line.lineOrder,
+                    onPreview = { onPreviewLine(index) },
+                    onToggleLoop = { onToggleLoop(line) },
                 )
             }
         }
@@ -386,6 +605,11 @@ private fun LyricLineRow(
     selected: Boolean,
     showRawTiming: Boolean,
     onClick: () -> Unit,
+    previewEnabled: Boolean,
+    previewing: Boolean,
+    loopEnabled: Boolean,
+    onPreview: () -> Unit,
+    onToggleLoop: () -> Unit,
 ) {
     val line = context.current
     val layers = remember(line) { LyricTimingLayers.from(line) }
@@ -396,52 +620,130 @@ private fun LyricLineRow(
         "${formatLyricTime(layers.normalized.startTimeMs)} → " +
             formatLyricTime(layers.normalized.endTimeMs)
     }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectable(
-                selected = selected,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .background(
-                if (selected) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surface
-                },
-            )
-            .padding(8.dp)
-            .testTag("lyric_line_${line.lineOrder}"),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            text = line.normalizedText.ifBlank { "（空行）" },
-            style = if (selected) {
-                MaterialTheme.typography.titleMedium
-            } else {
-                MaterialTheme.typography.bodyMedium
-            },
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            modifier = Modifier.testTag("lyric_line_text_${line.lineOrder}"),
-        )
-        Text(
-            text = timeText,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.testTag("lyric_line_time_${line.lineOrder}"),
-        )
-        Text(
-            text = "来源：${layers.normalized.source.presentation().label}",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.testTag("line_timing_source_${line.lineOrder}"),
-        )
-        if (line.validityState == LyricLineValidityState.INVALID_TIMING.storageKey) {
+    val invalidTiming = line.validityState == LyricLineValidityState.INVALID_TIMING.storageKey
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // Selection stays on this node so the row keeps reporting selected
+        // semantics, while the playback buttons below are not merged into it.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectable(
+                    selected = selected,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .background(
+                    if (selected) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                )
+                .padding(8.dp)
+                .testTag("lyric_line_${line.lineOrder}"),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(
-                text = "时间轴无效",
+                text = line.normalizedText.ifBlank { "（空行）" },
+                style = if (selected) {
+                    MaterialTheme.typography.titleMedium
+                } else {
+                    MaterialTheme.typography.bodyMedium
+                },
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                modifier = Modifier.testTag("lyric_line_text_${line.lineOrder}"),
+            )
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("lyric_line_time_${line.lineOrder}"),
+            )
+            Text(
+                text = "来源：${layers.normalized.source.presentation().label}",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("line_timing_source_${line.lineOrder}"),
+            )
+            if (invalidTiming) {
+                Text(
+                    text = "时间轴无效",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("line_invalid_timing_${line.lineOrder}"),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(
+                onClick = onPreview,
+                enabled = previewEnabled || previewing,
+                modifier = Modifier.testTag("play_line_${line.lineOrder}"),
+            ) {
+                Text(if (previewing) "停止预览" else "播放原句")
+            }
+            TextButton(
+                onClick = onToggleLoop,
+                enabled = previewEnabled || previewing,
+                modifier = Modifier.testTag("loop_line_${line.lineOrder}"),
+            ) {
+                Text(if (loopEnabled) "单句循环：开" else "单句循环：关")
+            }
+        }
+        if (!previewEnabled && invalidTiming) {
+            Text(
+                text = "时间轴无效，无法播放该句切片：请先修正该行的 LRC 时间戳。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("line_invalid_timing_${line.lineOrder}"),
+                modifier = Modifier
+                    .padding(horizontal = 8.dp)
+                    .testTag("line_play_unavailable_${line.lineOrder}"),
             )
         }
     }
+}
+
+/** A line can be clipped only with a usable, non-empty normalized range. */
+private fun isPreviewable(line: LyricLineEntity): Boolean =
+    line.validityState != LyricLineValidityState.INVALID_TIMING.storageKey &&
+        line.endTimeMs > line.startTimeMs
+
+private fun mediaHealthStateOf(storageKey: String): MediaHealthState? =
+    MediaHealthState.entries.firstOrNull { it.storageKey == storageKey }
+
+private fun mediaHealthLabel(health: MediaHealthState): String = when (health) {
+    MediaHealthState.HEALTHY -> "可用"
+    MediaHealthState.NOT_PERSISTABLE -> "可播放，但重启后可能需要重新关联"
+    MediaHealthState.STALE_PERMISSION -> "权限失效"
+    MediaHealthState.ERROR -> "文件错误"
+    MediaHealthState.PENDING -> "待检查"
+}
+
+/**
+ * Position is only meaningful where playback is stopped: while the full song is
+ * playing the state carries the position it started from, not the live one, so
+ * showing it would freeze the label at the resume point.
+ */
+private fun mainStateLabel(state: PlaybackState): String = when (state) {
+    PlaybackState.Idle -> "全曲：未播放"
+    is PlaybackState.PlayingMain -> "全曲：播放中"
+    is PlaybackState.MainPaused ->
+        "全曲：已暂停（${formatLyricTime(state.positionMs)}）"
+    is PlaybackState.MainPausedForPreview ->
+        "全曲：已暂停（${formatLyricTime(state.resumePositionMs)}）"
+    is PlaybackState.Previewing -> "全曲：已暂停（预览中）"
+    is PlaybackState.Error -> "全曲：播放出错"
+}
+
+private fun previewStatusLabel(state: PlaybackState): String {
+    val previewing = state as? PlaybackState.Previewing ?: return "未在预览"
+    val range = "${formatLyricTime(previewing.startMs)} → ${formatLyricTime(previewing.endMs)}"
+    return if (previewing.loop) "预览中：循环（$range）" else "预览中：单句（$range）"
+}
+
+private fun stageLabel(stage: PlaybackStage): String = when (stage) {
+    PlaybackStage.MAIN -> "整曲"
+    PlaybackStage.PREVIEW -> "原句切片"
 }
