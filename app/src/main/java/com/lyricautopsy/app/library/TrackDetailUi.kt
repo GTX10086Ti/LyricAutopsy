@@ -1,7 +1,10 @@
 package com.lyricautopsy.app.library
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,10 +14,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,16 +31,19 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lyricautopsy.app.data.Familiarity
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LineLexeme
 import com.lyricautopsy.app.data.LyricLineContext
@@ -43,15 +53,27 @@ import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.data.UserOverrideField
 import com.lyricautopsy.app.lexicon.LexemeExtractionResult
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
+import com.lyricautopsy.app.usercontent.LexemeUserContent
+import com.lyricautopsy.app.usercontent.MeaningOrigin
+import com.lyricautopsy.app.usercontent.UserContentFileRead
+import com.lyricautopsy.app.usercontent.UserContentRepository
+import com.lyricautopsy.app.usercontent.UserContentRestoreResult
+import com.lyricautopsy.app.usercontent.USER_CONTENT_EXPORT_MIME_TYPE
+import com.lyricautopsy.app.usercontent.effectiveMeaning
+import com.lyricautopsy.app.usercontent.readUserContentText
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
 /**
@@ -100,6 +122,13 @@ data class TrackDetailIdentity(
  * the global SRS due dates are untouched by opening, expanding or previewing a
  * word. [sessionShuffleSeed] is the session's shuffle seed; it is injectable for
  * tests and otherwise random once per opened song.
+ *
+ * T09 adds the learner's own content to an expanded lexeme card: note, tags,
+ * hidden flag, familiarity and a meaning correction. All of it goes through
+ * [UserContentRepository], which writes only user-content tables; the lyrics,
+ * the dictionary meaning and the Grammar Pack data the card renders are never
+ * changed by editing a card. With `userContentRepository == null` the card is
+ * exactly the read-only T08 card.
  */
 @Composable
 fun TrackDetailScreen(
@@ -110,6 +139,7 @@ fun TrackDetailScreen(
     playback: PlaybackController? = null,
     lexemeDataSource: LexemeDataSource? = null,
     lexemeExtraction: LexemeExtraction? = null,
+    userContentRepository: UserContentRepository? = null,
     sessionShuffleSeed: Long = Random.Default.nextLong(),
     modifier: Modifier = Modifier,
 ) {
@@ -173,6 +203,60 @@ fun TrackDetailScreen(
         trackLexemes?.let { stableShuffle(groupTrackLexemes(it), sessionSeed) }
     }
 
+    // Learner-owned content, collected only in lexeme mode (the lyric browser
+    // never opened a full-song projection in T08 and stays that way). A lexeme
+    // without content is simply absent from the map, which reads as "untouched".
+    var userContent by remember(track.trackId) {
+        mutableStateOf<Map<Long, LexemeUserContent>>(emptyMap())
+    }
+    LaunchedEffect(track.trackId, userContentRepository, lexemeMode) {
+        val repository = userContentRepository
+        if (!lexemeMode || repository == null) return@LaunchedEffect
+        repository.observeTrackUserContent(track.trackId).collect { userContent = it }
+    }
+    var showHiddenLexemes by rememberSaveable(track.trackId) { mutableStateOf(false) }
+    // Hidden lexemes are removed from the list by default and can be shown again
+    // to be un-hidden; the count is what makes that state discoverable.
+    val hiddenLexemeCount = remember(orderedLexemes, userContent) {
+        orderedLexemes.orEmpty().count { userContent[it.lexemeId]?.hidden == true }
+    }
+    val visibleLexemes = remember(orderedLexemes, userContent, showHiddenLexemes) {
+        orderedLexemes.orEmpty().filter {
+            showHiddenLexemes || userContent[it.lexemeId]?.hidden != true
+        }
+    }
+    val scope = rememberCoroutineScope()
+    val cardActions = remember(userContentRepository, scope) {
+        userContentRepository?.let { repository ->
+            LexemeCardActions(
+                setNote = { lexemeId, note ->
+                    scope.launch { repository.setNote(lexemeId, note) }
+                },
+                setFamiliarity = { lexemeId, familiarity ->
+                    scope.launch { repository.setFamiliarity(lexemeId, familiarity) }
+                },
+                setHidden = { lexemeId, hidden ->
+                    scope.launch { repository.setHidden(lexemeId, hidden) }
+                    // A hidden card leaves the list, so it must not stay expanded.
+                    if (hidden && expandedLexemeId == lexemeId) {
+                        expandedLexemeId = NO_EXPANDED_LEXEME
+                    }
+                },
+                addTag = { lexemeId, name ->
+                    scope.launch { repository.addTag(lexemeId, name) }
+                },
+                removeTag = { lexemeId, name ->
+                    scope.launch { repository.removeTag(lexemeId, name) }
+                },
+                setMeaningOverride = { lexemeId, value ->
+                    scope.launch {
+                        repository.setOverride(lexemeId, UserOverrideField.MEANING, value)
+                    }
+                },
+            )
+        }
+    }
+
     // Leaving the surface must never leave a preview playing in the background.
     DisposableEffect(playback) {
         onDispose {
@@ -226,6 +310,11 @@ fun TrackDetailScreen(
         val lines = contexts
         if (lexemeMode) {
             val rows = trackLexemes
+            // Fixed position above the browsing list. Export/restore must stay
+            // reachable when this song has no lexemes at all (nothing extracted
+            // yet, or every card hidden) — that is exactly when a learner needs
+            // to bring content back, so it cannot live inside the list.
+            userContentRepository?.let { UserContentTransferControls(it) }
             when {
                 rows == null -> Text(
                     text = "正在加载词条…",
@@ -238,7 +327,19 @@ fun TrackDetailScreen(
                     modifier = Modifier.testTag("lexemes_empty"),
                 )
                 else -> LexemeBrowserSection(
-                    lexemes = orderedLexemes.orEmpty(),
+                    // The browsing list takes the remaining height, so the transfer
+                    // controls above keep their own (content-sized) space.
+                    modifier = Modifier.weight(1f),
+                    // Hidden lexemes are filtered out unless the learner asks to
+                    // see them again; the count below keeps that reversible.
+                    lexemes = visibleLexemes,
+                    totalLexemeCount = orderedLexemes.orEmpty().size,
+                    hiddenLexemeCount = hiddenLexemeCount,
+                    showHiddenLexemes = showHiddenLexemes,
+                    onToggleShowHidden = { showHiddenLexemes = it },
+                    userContent = userContent,
+                    cardActions = cardActions,
+                    userContentRepository = userContentRepository,
                     expandedLexemeId = expandedLexemeId,
                     // One card at a time: tapping the open card closes it, tapping
                     // another card moves the expansion instead of stacking cards.
@@ -405,11 +506,26 @@ private fun TrackDetailModeSwitch(
 }
 
 /**
+ * The writes an expanded card may perform, all funnelling into
+ * [UserContentRepository]. Passing `null` keeps the card read-only (T08 shape),
+ * which is what a caller without a user-content layer gets.
+ */
+internal data class LexemeCardActions(
+    val setNote: (Long, String?) -> Unit,
+    val setFamiliarity: (Long, Familiarity) -> Unit,
+    val setHidden: (Long, Boolean) -> Unit,
+    val addTag: (Long, String) -> Unit,
+    val removeTag: (Long, String) -> Unit,
+    val setMeaningOverride: (Long, String?) -> Unit,
+)
+
+/**
  * Single-song lexeme mode: a stable shuffled list of this song's learning units.
  *
- * The list is read-only browsing. Nothing here (and nothing it calls) persists a
- * review verdict, so global SRS due dates cannot move because a learner looked
- * at a word; Review State/Event is owned by the review tickets.
+ * The list itself never writes a review verdict, so global SRS due dates cannot
+ * move because a learner looked at a word; Review State/Event is owned by the
+ * review tickets. What T09 adds is the learner's own note/tag/hidden/familiarity/
+ * correction layer, which is stored beside the source data, not inside it.
  */
 @Composable
 private fun LexemeBrowserSection(
@@ -420,28 +536,79 @@ private fun LexemeBrowserSection(
     previewingLineId: Long?,
     onPlayLine: (LineLexeme) -> Unit,
     onBackToLyrics: (LineLexeme) -> Unit,
+    modifier: Modifier = Modifier,
+    /** Every lexeme of the song, hidden ones included; [lexemes] is the visible subset. */
+    totalLexemeCount: Int = lexemes.size,
+    hiddenLexemeCount: Int = 0,
+    showHiddenLexemes: Boolean = false,
+    onToggleShowHidden: (Boolean) -> Unit = {},
+    userContent: Map<Long, LexemeUserContent> = emptyMap(),
+    cardActions: LexemeCardActions? = null,
+    userContentRepository: UserContentRepository? = null,
 ) {
     val expandedIndex = lexemes.indexOfFirst { it.lexemeId == expandedLexemeId }
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        // The summary states both numbers: what is on screen and what the song
+        // owns, so a filtered (hidden) card never looks like a deleted lexeme.
         Text(
-            // Position is 1-based for readers; 0 when nothing is expanded.
-            text = if (expandedIndex >= 0) {
-                "乱序 · 第 ${expandedIndex + 1} / ${lexemes.size} 个词条"
-            } else {
-                "乱序 · 共 ${lexemes.size} 个词条"
+            text = when {
+                userContentRepository == null ->
+                    // No user layer: nothing can be hidden, one number is enough.
+                    if (expandedIndex >= 0) {
+                        "乱序 · 第 ${expandedIndex + 1} / ${lexemes.size} 个词条"
+                    } else {
+                        "乱序 · 共 ${lexemes.size} 个词条"
+                    }
+                expandedIndex >= 0 ->
+                    "乱序 · 第 ${expandedIndex + 1} / ${lexemes.size} 个词条" +
+                        "（可见 ${lexemes.size} / 共 $totalLexemeCount）"
+                else -> "乱序 · 可见 ${lexemes.size} / 共 $totalLexemeCount 个词条"
             },
             style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.testTag("lexeme_browser_summary"),
         )
         Text(
-            text = "本次会话顺序固定；单曲浏览只读，不会改动全局复习计划。",
+            // Hidden cards are reversible, so the state must be visible even when
+            // the hidden lexeme itself is filtered out of the list.
+            text = if (userContentRepository == null) {
+                "本次会话顺序固定；单曲浏览只读，不会改动全局复习计划。"
+            } else {
+                "本次会话顺序固定；笔记、标签与纠正只保存在本机，不会改动全局复习计划。"
+            },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("lexeme_browser_readonly_hint"),
         )
+        if (hiddenLexemeCount > 0) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Switch(
+                    checked = showHiddenLexemes,
+                    onCheckedChange = onToggleShowHidden,
+                    modifier = Modifier.testTag("show_hidden_lexemes"),
+                )
+                Text(
+                    text = "显示已隐藏（$hiddenLexemeCount）",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("hidden_lexeme_count"),
+                )
+            }
+        }
+        if (lexemes.isEmpty()) {
+            // Only reachable when every lexeme of the song is hidden; the switch
+            // above is the way back, so the empty list is stated, not silent.
+            Text(
+                text = "全部词条已隐藏；打开上方“显示已隐藏”可恢复。",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("lexemes_all_hidden"),
+            )
+        }
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
@@ -455,11 +622,123 @@ private fun LexemeBrowserSection(
                     expanded = lexeme.lexemeId == expandedLexemeId,
                     canPlayLine = canPlayLine,
                     previewingLineId = previewingLineId,
+                    userContent = userContent[lexeme.lexemeId],
+                    actions = cardActions,
                     onToggle = { onToggleExpanded(lexeme.lexemeId) },
                     onPlayLine = onPlayLine,
                     onBackToLyrics = onBackToLyrics,
                 )
             }
+        }
+    }
+}
+
+/**
+ * SAF hand-off for the user-content file: `CreateDocument` for the export and
+ * `OpenDocument` for the restore, both through the existing content resolver
+ * pattern (no new dependency, no storage permission). The file is plaintext by
+ * design (spec: warn the learner), the blocking read/write runs on
+ * [Dispatchers.IO], and an import larger than [com.lyricautopsy.app.usercontent.MAX_USER_CONTENT_BYTES]
+ * is refused before parsing, so nothing is written. The status line always says
+ * what happened.
+ */
+@Composable
+private fun UserContentTransferControls(repository: UserContentRepository) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf<String?>(null) }
+    val createDocument = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(USER_CONTENT_EXPORT_MIME_TYPE),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            status = runCatching {
+                // Blocking document IO stays off the main thread.
+                withContext(Dispatchers.IO) {
+                    val json = repository.exportJson(System.currentTimeMillis())
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: error("无法写入所选文件")
+                    stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                }
+                "已导出用户内容（笔记 / 标签 / 隐藏 / 熟悉度 / 纠正，不含歌词与词典）"
+            }.getOrElse { "导出失败：${it.message ?: "无法写入文件"}" }
+        }
+    }
+    val openDocument = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            status = runCatching {
+                // Reading a learner-picked file is blocking IO too, and it is
+                // size-capped: a huge file is refused before it reaches the parser
+                // (and therefore before anything is written).
+                val read = withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: error("无法读取所选文件")
+                    stream.use { readUserContentText(it) }
+                }
+                when (read) {
+                    is UserContentFileRead.TooLarge -> "文件过大，已拒绝导入" +
+                        "（上限 ${read.limitBytes / (1024 * 1024)} MB）"
+                    is UserContentFileRead.Read -> when (
+                        val result = repository.restoreJson(read.text)
+                    ) {
+                        is UserContentRestoreResult.Restored ->
+                            "已恢复 ${result.lexemeCount} 个词条的用户内容"
+                        is UserContentRestoreResult.PartiallyRestored ->
+                            "已恢复 ${result.restoredLexemeCount} 个词条，跳过 " +
+                                "${result.skippedLexemeCount} 个本机不存在的词条"
+                        is UserContentRestoreResult.Rejected -> "未导入：${result.reason}"
+                    }
+                }
+            }.getOrElse { "恢复失败：${it.message ?: "无法读取文件"}" }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = "用户内容（笔记 / 标签 / 隐藏 / 熟悉度 / 纠正）",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("user_content_transfer_title"),
+        )
+        Text(
+            // Spec: the first export format is plaintext, so say so where the
+            // learner creates the file instead of only in the docs.
+            text = "导出为明文 JSON（不含歌词与词典），请妥善保管。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("user_content_export_plaintext_warning"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(
+                onClick = { createDocument.launch("lyricautopsy-user-content.json") },
+                modifier = Modifier.testTag("export_user_content"),
+            ) {
+                Text("导出用户内容")
+            }
+            TextButton(
+                onClick = {
+                    // Some file providers report JSON files as octet-stream.
+                    openDocument.launch(
+                        arrayOf(
+                            "application/json",
+                            "text/plain",
+                            "application/octet-stream",
+                        ),
+                    )
+                },
+                modifier = Modifier.testTag("restore_user_content"),
+            ) {
+                Text("恢复用户内容")
+            }
+        }
+        status?.let { message ->
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("user_content_transfer_status"),
+            )
         }
     }
 }
@@ -485,6 +764,8 @@ private fun LexemeContextCard(
     expanded: Boolean,
     canPlayLine: Boolean,
     previewingLineId: Long?,
+    userContent: LexemeUserContent?,
+    actions: LexemeCardActions?,
     onToggle: () -> Unit,
     onPlayLine: (LineLexeme) -> Unit,
     onBackToLyrics: (LineLexeme) -> Unit,
@@ -534,12 +815,24 @@ private fun LexemeContextCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (userContent?.hidden == true) {
+                    // Hidden cards are still reachable while "显示已隐藏" is on, so
+                    // the state is written out instead of only changing the list.
+                    Text(
+                        text = "已隐藏（可在展开卡中恢复）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lexeme_hidden_marker"),
+                    )
+                }
             }
             if (expanded) {
                 LexemeContextExpansion(
                     lexeme = lexeme,
                     canPlayLine = canPlayLine,
                     previewingLineId = previewingLineId,
+                    userContent = userContent,
+                    actions = actions,
                     onPlayLine = onPlayLine,
                     onBackToLyrics = onBackToLyrics,
                 )
@@ -553,6 +846,8 @@ private fun LexemeContextExpansion(
     lexeme: BrowsedLexeme,
     canPlayLine: Boolean,
     previewingLineId: Long?,
+    userContent: LexemeUserContent?,
+    actions: LexemeCardActions?,
     onPlayLine: (LineLexeme) -> Unit,
     onBackToLyrics: (LineLexeme) -> Unit,
 ) {
@@ -611,9 +906,21 @@ private fun LexemeContextExpansion(
         // dictionary meaning is what T06 wrote, while "此处（语境义）" only appears
         // when a GENERATED sense actually exists. A dictionary-sourced
         // occurrence meaning never renders as a contextual one.
-        lexeme.dictionaryMeaning?.let { base ->
+        //
+        // A user correction is shown *instead of* the dictionary gloss and marked
+        // as such; the stored `lexemes.baseMeaning` is untouched, so clearing the
+        // correction restores the dictionary text byte for byte.
+        val (shownBaseMeaning, meaningOrigin) = effectiveMeaning(
+            baseMeaning = lexeme.dictionaryMeaning,
+            override = userContent?.meaningOverride,
+        )
+        shownBaseMeaning?.let { base ->
             Text(
-                text = "基础释义：$base",
+                text = if (meaningOrigin == MeaningOrigin.USER_OVERRIDE) {
+                    "基础释义：$base（用户纠正）"
+                } else {
+                    "基础释义：$base"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("lexeme_base_meaning"),
             )
@@ -626,7 +933,13 @@ private fun LexemeContextExpansion(
             )
         }
         Text(
-            text = "释义来源：${lexeme.meaningSource.label}",
+            // The contextual sense still labels its own line; otherwise a
+            // correction outranks the source label it replaces.
+            text = "释义来源：" + when {
+                lexeme.contextualMeaning != null -> LexemeMeaningSource.CONTEXTUAL.label
+                meaningOrigin == MeaningOrigin.USER_OVERRIDE -> MeaningOrigin.USER_OVERRIDE.label
+                else -> lexeme.meaningSource.label
+            },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("lexeme_meaning_source"),
@@ -639,6 +952,13 @@ private fun LexemeContextExpansion(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("grammar_state_none"),
         )
+        if (actions != null) {
+            LexemeUserContentEditor(
+                lexemeId = lexeme.lexemeId,
+                content = userContent,
+                actions = actions,
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -668,6 +988,211 @@ private fun LexemeContextExpansion(
             )
         }
     }
+}
+
+/**
+ * The learner-owned part of an expanded card: note, tags, hidden flag,
+ * familiarity and a meaning correction.
+ *
+ * Drafts are local (`rememberSaveable`) so typing survives recomposition; a save
+ * button hands the value to the repository, which is the only writer. The card
+ * still renders the source values it always did — this block only *adds* the
+ * learner's layer beside them.
+ *
+ * Internal rather than private so the editor's own controls (long, form-like
+ * content that does not fit in one screenful of a lazy card) can be driven
+ * directly by a focused UI test.
+ */
+@Composable
+internal fun LexemeUserContentEditor(
+    lexemeId: Long,
+    content: LexemeUserContent?,
+    actions: LexemeCardActions,
+) {
+    // null = "not edited in this session", so the stored value is shown.
+    var noteDraft by rememberSaveable(lexemeId) { mutableStateOf<String?>(null) }
+    var tagDraft by rememberSaveable(lexemeId) { mutableStateOf("") }
+    var overrideDraft by rememberSaveable(lexemeId) { mutableStateOf<String?>(null) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("lexeme_user_content"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "我的内容",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+        )
+        OutlinedTextField(
+            value = noteDraft ?: content?.note.orEmpty(),
+            onValueChange = { noteDraft = it },
+            label = { Text("笔记") },
+            minLines = 2,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("lexeme_note_field"),
+        )
+        TextButton(
+            onClick = {
+                actions.setNote(lexemeId, noteDraft ?: content?.note)
+                noteDraft = null
+            },
+            modifier = Modifier.testTag("lexeme_note_save"),
+        ) {
+            Text("保存笔记")
+        }
+        Text(
+            text = "标签",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (content?.tags.isNullOrEmpty()) {
+            Text(
+                text = "还没有标签",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("lexeme_tags_empty"),
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                content?.tags.orEmpty().forEach { tag ->
+                    InputChip(
+                        selected = true,
+                        onClick = { actions.removeTag(lexemeId, tag) },
+                        label = { Text("$tag ✕") },
+                        modifier = Modifier.testTag("lexeme_tag_remove_$tag"),
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            OutlinedTextField(
+                value = tagDraft,
+                onValueChange = { tagDraft = it },
+                label = { Text("添加标签") },
+                singleLine = true,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("lexeme_tag_input"),
+            )
+            TextButton(
+                onClick = {
+                    actions.addTag(lexemeId, tagDraft)
+                    tagDraft = ""
+                },
+                enabled = tagDraft.isNotBlank(),
+                modifier = Modifier.testTag("lexeme_tag_add"),
+            ) {
+                Text("添加")
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "隐藏该词条",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(
+                checked = content?.hidden == true,
+                onCheckedChange = { hidden -> actions.setHidden(lexemeId, hidden) },
+                modifier = Modifier.testTag("lexeme_hidden_toggle"),
+            )
+        }
+        Text(
+            text = "熟悉度",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FamiliarityChip(
+                familiarity = Familiarity.UNKNOWN,
+                label = "未知",
+                testTag = "lexeme_familiarity_unknown",
+                selected = content?.familiarity ?: Familiarity.UNKNOWN,
+                onClick = { actions.setFamiliarity(lexemeId, Familiarity.UNKNOWN) },
+            )
+            FamiliarityChip(
+                familiarity = Familiarity.LEARNING,
+                label = "学习中",
+                testTag = "lexeme_familiarity_learning",
+                selected = content?.familiarity ?: Familiarity.UNKNOWN,
+                onClick = { actions.setFamiliarity(lexemeId, Familiarity.LEARNING) },
+            )
+            FamiliarityChip(
+                familiarity = Familiarity.KNOWN,
+                label = "已掌握",
+                testTag = "lexeme_familiarity_known",
+                selected = content?.familiarity ?: Familiarity.UNKNOWN,
+                onClick = { actions.setFamiliarity(lexemeId, Familiarity.KNOWN) },
+            )
+        }
+        OutlinedTextField(
+            value = overrideDraft ?: content?.meaningOverride.orEmpty(),
+            onValueChange = { overrideDraft = it },
+            label = { Text("纠正释义（不改动词典原文）") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("lexeme_meaning_override_field"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(
+                onClick = {
+                    actions.setMeaningOverride(
+                        lexemeId,
+                        overrideDraft ?: content?.meaningOverride,
+                    )
+                    overrideDraft = null
+                },
+                modifier = Modifier.testTag("lexeme_meaning_override_save"),
+            ) {
+                Text("保存纠正")
+            }
+            TextButton(
+                onClick = {
+                    actions.setMeaningOverride(lexemeId, null)
+                    overrideDraft = null
+                },
+                enabled = !content?.meaningOverride.isNullOrEmpty() || !overrideDraft.isNullOrEmpty(),
+                modifier = Modifier.testTag("lexeme_meaning_override_clear"),
+            ) {
+                Text("清除纠正")
+            }
+        }
+    }
+}
+
+@Composable
+private fun FamiliarityChip(
+    familiarity: Familiarity,
+    label: String,
+    testTag: String,
+    selected: Familiarity,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected == familiarity,
+        onClick = onClick,
+        label = { Text(label) },
+        modifier = Modifier.testTag(testTag),
+    )
 }
 
 /** Head form（reading）, else surface + IPA, else an explicit dash. */

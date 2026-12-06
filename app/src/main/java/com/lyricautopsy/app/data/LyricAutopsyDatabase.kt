@@ -6,8 +6,12 @@ import androidx.room.RoomDatabase
 /**
  * Local-first database. Tracks, media sources and lyric lines are the first
  * business tables; lexemes and occurrences are the T06 learning units, and T07
- * adds the Japanese kana reading to a lexeme. Review data remains deferred to its
- * tickets.
+ * adds the Japanese kana reading to a lexeme.
+ *
+ * T09 adds the **user-content/override layer**: notes, tags, hidden state,
+ * familiarity, meaning overrides and hidden grammar-point markers live in their
+ * own tables, so no write to them can change a source or generated row. Review
+ * data remains deferred to its tickets.
  */
 @Database(
     entities = [
@@ -18,8 +22,13 @@ import androidx.room.RoomDatabase
         LanguagePackEntity::class,
         LexemeEntity::class,
         OccurrenceEntity::class,
+        UserLexemeContentEntity::class,
+        TagEntity::class,
+        LexemeTagEntity::class,
+        UserOverrideEntity::class,
+        HiddenGrammarPointEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {
@@ -27,4 +36,5 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
     abstract fun trackDao(): TrackDao
     abstract fun languagePackDao(): LanguagePackDao
     abstract fun lexemeDao(): LexemeDao
+    abstract fun userContentDao(): UserContentDao
 }

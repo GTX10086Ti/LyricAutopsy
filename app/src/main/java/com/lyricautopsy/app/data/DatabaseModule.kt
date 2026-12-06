@@ -6,6 +6,8 @@ import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LexemeExtractionService
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
+import com.lyricautopsy.app.usercontent.UserContentRepository
+import com.lyricautopsy.app.usercontent.UserContentRepositoryImpl
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -53,6 +55,12 @@ abstract class DatabaseModule {
         implementation: LexemeExtractionService,
     ): LexemeExtraction
 
+    @Binds
+    @Singleton
+    abstract fun bindUserContentRepository(
+        implementation: UserContentRepositoryImpl,
+    ): UserContentRepository
+
     companion object {
         @Provides
         @Singleton
@@ -68,6 +76,7 @@ abstract class DatabaseModule {
             LyricAutopsyMigrations.MIGRATION_3_4,
             LyricAutopsyMigrations.MIGRATION_4_5,
             LyricAutopsyMigrations.MIGRATION_5_6,
+            LyricAutopsyMigrations.MIGRATION_6_7,
         ).build()
 
         @Provides
@@ -83,5 +92,10 @@ abstract class DatabaseModule {
         @Singleton
         fun provideLexemeDao(database: LyricAutopsyDatabase): LexemeDao =
             database.lexemeDao()
+
+        @Provides
+        @Singleton
+        fun provideUserContentDao(database: LyricAutopsyDatabase): UserContentDao =
+            database.userContentDao()
     }
 }

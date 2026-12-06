@@ -151,7 +151,10 @@ class LexemeReadingMigrationTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
-            .addMigrations(LyricAutopsyMigrations.MIGRATION_5_6)
+            .addMigrations(
+                LyricAutopsyMigrations.MIGRATION_5_6,
+                LyricAutopsyMigrations.MIGRATION_6_7,
+            )
             .build()
         try {
             runBlocking {

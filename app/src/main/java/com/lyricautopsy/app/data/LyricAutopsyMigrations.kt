@@ -213,4 +213,79 @@ object LyricAutopsyMigrations {
             )
         }
     }
+
+    /**
+     * T09: adds the user-content/override layer as five new tables.
+     *
+     * Nothing existing is altered: tracks, lyric lines, lexemes, occurrences and
+     * language packs keep every row and column, and the new tables start empty
+     * because user content only exists once the learner writes it. The DDL below
+     * must stay column-for-column identical to what Room generates for the
+     * entities in `UserContentEntity.kt` (validated when the database is opened
+     * and by `UserContentMigrationTest`).
+     */
+    val MIGRATION_6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `user_lexeme_content` (" +
+                    "`lexemeId` INTEGER NOT NULL, " +
+                    "`note` TEXT, " +
+                    "`familiarity` TEXT NOT NULL, " +
+                    "`hidden` INTEGER NOT NULL, " +
+                    "`updatedAt` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`lexemeId`), " +
+                    "FOREIGN KEY(`lexemeId`) REFERENCES `lexemes`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `tags` (" +
+                    "`tagId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`name` TEXT NOT NULL, " +
+                    "`createdAt` INTEGER NOT NULL)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_tags_name` ON `tags` (`name`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `lexeme_tags` (" +
+                    "`lexemeId` INTEGER NOT NULL, " +
+                    "`tagId` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`lexemeId`, `tagId`), " +
+                    "FOREIGN KEY(`lexemeId`) REFERENCES `lexemes`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE , " +
+                    "FOREIGN KEY(`tagId`) REFERENCES `tags`(`tagId`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_lexeme_tags_tagId` ON `lexeme_tags` (`tagId`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `user_overrides` (" +
+                    "`overrideId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`lexemeId` INTEGER NOT NULL, " +
+                    "`field` TEXT NOT NULL, " +
+                    "`value` TEXT NOT NULL, " +
+                    "`updatedAt` INTEGER NOT NULL, " +
+                    "FOREIGN KEY(`lexemeId`) REFERENCES `lexemes`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_user_overrides_lexemeId_field` " +
+                    "ON `user_overrides` (`lexemeId`, `field`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `hidden_grammar_points` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`trackExternalUuid` TEXT NOT NULL, " +
+                    "`lineKey` TEXT NOT NULL, " +
+                    "`pointKey` TEXT NOT NULL, " +
+                    "`createdAt` INTEGER NOT NULL)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS " +
+                    "`index_hidden_grammar_points_track_line_point` " +
+                    "ON `hidden_grammar_points` (`trackExternalUuid`, `lineKey`, `pointKey`)",
+            )
+        }
+    }
 }
