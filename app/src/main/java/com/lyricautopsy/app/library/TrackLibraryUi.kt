@@ -8,14 +8,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -30,12 +28,16 @@ import kotlinx.coroutines.launch
 fun TrackImportPersistenceSection(
     bundle: TrackBundle?,
     repository: TrackImportRepository,
+    importState: ImportState,
+    onImportStateChange: (ImportState) -> Unit,
+    onReselectFiles: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val library by repository.library.collectAsState(initial = emptyList())
-    var saveStatus by rememberSaveable { mutableStateOf<String?>(null) }
-    var isSaving by remember { mutableStateOf(false) }
+    val isSaving = importState is ImportState.Writing
+    val hasFailed = importState is ImportState.Failure
     val scope = rememberCoroutineScope()
+    val statusText = importState.statusText()
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -44,35 +46,51 @@ fun TrackImportPersistenceSection(
         Button(
             onClick = {
                 val currentBundle = bundle ?: return@Button
-                if (isSaving) return@Button
-                isSaving = true
+                if (isSaving || hasFailed) return@Button
+                onImportStateChange(ImportState.Writing)
                 scope.launch {
                     try {
-                        saveStatus = when (val result = repository.persist(currentBundle)) {
-                            is TrackImportResult.Saved -> "已保存到本机曲库：${result.externalUuid}"
+                        val message = when (val result = repository.persist(currentBundle)) {
+                            is TrackImportResult.Saved ->
+                                "已保存到本机曲库：${result.externalUuid}"
                             is TrackImportResult.Duplicate ->
                                 "该歌曲已存在，已复用原记录（${result.reason.displayLabel()}）。"
                         }
+                        onImportStateChange(ImportState.Success(message))
                     } catch (exception: RuntimeException) {
-                        saveStatus = "保存失败：${exception.message ?: "未知错误"}"
-                    } finally {
-                        isSaving = false
+                        onImportStateChange(
+                            ImportState.Failure(
+                                stage = ImportStage.WRITING,
+                                reason = exception.message ?: "未知错误",
+                            ),
+                        )
                     }
                 }
             },
-            enabled = bundle != null && !isSaving,
+            enabled = bundle != null && !isSaving && !hasFailed,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("save_track_to_library"),
         ) {
             Text("保存到本机曲库")
         }
-        if (saveStatus != null) {
+        if (statusText != null) {
             Text(
-                text = saveStatus!!,
+                text = statusText,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("track_import_status"),
             )
+        }
+        if (hasFailed) {
+            TextButton(
+                onClick = {
+                    onImportStateChange(ImportState.Waiting)
+                    onReselectFiles()
+                },
+                modifier = Modifier.testTag("reselect_files_after_failure"),
+            ) {
+                Text("重新选择文件")
+            }
         }
         TrackLibrarySection(items = library)
     }
