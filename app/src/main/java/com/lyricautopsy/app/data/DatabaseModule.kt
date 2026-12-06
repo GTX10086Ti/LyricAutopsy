@@ -21,6 +21,10 @@ abstract class DatabaseModule {
 
     @Binds
     @Singleton
+    abstract fun bindLyricLineDataSource(implementation: TrackDao): LyricLineDataSource
+
+    @Binds
+    @Singleton
     abstract fun bindTrackImportRepository(
         implementation: TrackImportRepositoryImpl,
     ): TrackImportRepository
@@ -34,7 +38,10 @@ abstract class DatabaseModule {
             context,
             LyricAutopsyDatabase::class.java,
             "lyric-autopsy.db",
-        ).addMigrations(LyricAutopsyMigrations.MIGRATION_1_2).build()
+        ).addMigrations(
+            LyricAutopsyMigrations.MIGRATION_1_2,
+            LyricAutopsyMigrations.MIGRATION_2_3,
+        ).build()
 
         @Provides
         @Singleton

@@ -4,16 +4,17 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 
 /**
- * Local-first database. Tracks and media sources are the first business tables;
- * lyric lines, lexemes and review data remain deferred to their owning tickets.
+ * Local-first database. Tracks, media sources and lyric lines are the first
+ * business tables; lexemes and review data remain deferred to their tickets.
  */
 @Database(
     entities = [
         SchemaMetadataEntity::class,
         TrackEntity::class,
         MediaSourceEntity::class,
+        LyricLineEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {

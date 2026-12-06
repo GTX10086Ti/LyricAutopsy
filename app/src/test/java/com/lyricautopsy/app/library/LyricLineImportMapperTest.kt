@@ -1,0 +1,159 @@
+package com.lyricautopsy.app.library
+
+import com.lyricautopsy.app.data.LyricLineValidityState
+import com.lyricautopsy.app.data.LyricTimingSource
+import com.lyricautopsy.app.lyricimport.ParsedLyricLine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LyricLineImportMapperTest {
+    @Test
+    fun `ordinary lrc keeps raw layers and derives end from next start`() {
+        val lines = LyricLineImportMapper.map(
+            lines = listOf(
+                parsed(1_000L, "Hello", "[00:01.00]Hello", lineNumber = 3),
+                parsed(3_000L, "World", "[00:03.00]World", lineNumber = 5),
+                parsed(5_000L, "Again", "[00:05.00]Again", lineNumber = 9),
+            ),
+            durationMs = 8_000L,
+        )
+
+        assertEquals(listOf(1, 2, 3), lines.map { it.lineOrder })
+        assertEquals(listOf(3, 5, 9), lines.map { it.rawLineNumber })
+        assertEquals("[00:01.00]Hello", lines[0].rawText)
+        assertEquals("Hello", lines[0].normalizedText)
+        assertEquals(1_000L, lines[0].rawStartTimeMs)
+        assertNull(lines[0].rawEndTimeMs)
+        assertEquals(3_000L, lines[0].endTimeMs)
+        assertEquals(LyricTimingSource.DERIVED.storageKey, lines[0].timingSource)
+
+        assertEquals(5_000L, lines[1].endTimeMs)
+        assertEquals(LyricTimingSource.DERIVED.storageKey, lines[1].timingSource)
+
+        assertEquals(8_000L, lines[2].endTimeMs)
+        assertEquals(LyricTimingSource.DERIVED.storageKey, lines[2].timingSource)
+        assertTrue(lines.all { it.validityState == LyricLineValidityState.VALID.storageKey })
+    }
+
+    @Test
+    fun `enhanced lrc preserves inline end and raw timing source`() {
+        val lines = LyricLineImportMapper.map(
+            lines = listOf(
+                parsed(
+                    startTimeMs = 1_000L,
+                    text = "Stay",
+                    rawLine = "[00:01.00]<00:01.30>Stay<00:01.60>",
+                    lineNumber = 1,
+                    inlineTimingMs = listOf(1_300L, 1_600L),
+                ),
+                parsed(
+                    startTimeMs = 3_000L,
+                    text = "Awhile",
+                    rawLine = "[00:03.00]<00:03.20>Awhile<00:03.50>",
+                    lineNumber = 2,
+                    inlineTimingMs = listOf(3_200L, 3_500L),
+                ),
+            ),
+            durationMs = 5_000L,
+        )
+
+        assertEquals("1300,1600", lines[0].inlineTimingMs)
+        assertEquals(1_600L, lines[0].rawEndTimeMs)
+        assertEquals(1_600L, lines[0].endTimeMs)
+        assertEquals(LyricTimingSource.RAW.storageKey, lines[0].timingSource)
+        assertEquals(3_500L, lines[1].endTimeMs)
+        assertEquals(LyricTimingSource.RAW.storageKey, lines[1].timingSource)
+        assertTrue(lines.all { it.validityState == LyricLineValidityState.VALID.storageKey })
+    }
+
+    @Test
+    fun `final line is clamped to duration while raw inline end is preserved`() {
+        val lines = LyricLineImportMapper.map(
+            lines = listOf(
+                parsed(
+                    startTimeMs = 7_000L,
+                    text = "Fade",
+                    rawLine = "[00:07.00]<00:09.00>Fade",
+                    inlineTimingMs = listOf(9_000L),
+                ),
+            ),
+            durationMs = 8_000L,
+        )
+
+        val finalLine = lines.single()
+        assertEquals(9_000L, finalLine.rawEndTimeMs)
+        assertEquals(8_000L, finalLine.endTimeMs)
+        assertEquals(LyricTimingSource.RAW.storageKey, finalLine.timingSource)
+        assertEquals(LyricLineValidityState.INVALID_TIMING.storageKey, finalLine.validityState)
+    }
+
+    @Test
+    fun `unknown duration uses final line start without inventing an end`() {
+        val lines = LyricLineImportMapper.map(
+            lines = listOf(
+                parsed(1_000L, "One", "[00:01.00]One"),
+                parsed(3_000L, "Two", "[00:03.00]Two"),
+            ),
+            durationMs = null,
+        )
+
+        assertEquals(3_000L, lines[0].endTimeMs)
+        assertEquals(3_000L, lines[1].endTimeMs)
+        assertEquals(LyricTimingSource.DERIVED.storageKey, lines[1].timingSource)
+        assertTrue(lines.all { it.validityState == LyricLineValidityState.VALID.storageKey })
+    }
+
+    @Test
+    fun `negative duplicate reversed and reversed inline timings are marked invalid`() {
+        val lines = LyricLineImportMapper.map(
+            lines = listOf(
+                parsed(-1L, "Negative", "[00:00.00]Negative", lineNumber = 1),
+                parsed(5_000L, "First", "[00:05.00]First", lineNumber = 2),
+                parsed(5_000L, "Duplicate", "[00:05.00]Duplicate", lineNumber = 3),
+                parsed(3_000L, "Reversed", "[00:03.00]Reversed", lineNumber = 4),
+                parsed(
+                    startTimeMs = 8_000L,
+                    text = "BadInline",
+                    rawLine = "[00:08.00]<00:07.00>BadInline",
+                    lineNumber = 5,
+                    inlineTimingMs = listOf(7_000L),
+                ),
+            ),
+            durationMs = 20_000L,
+        )
+
+        assertEquals(
+            listOf(
+                LyricLineValidityState.INVALID_TIMING.storageKey,
+                LyricLineValidityState.VALID.storageKey,
+                LyricLineValidityState.INVALID_TIMING.storageKey,
+                LyricLineValidityState.INVALID_TIMING.storageKey,
+                LyricLineValidityState.INVALID_TIMING.storageKey,
+            ),
+            lines.map { it.validityState },
+        )
+        assertEquals(-1L, lines[0].startTimeMs)
+        assertEquals(3_000L, lines[2].endTimeMs)
+        assertEquals(8_000L, lines[3].endTimeMs)
+        assertEquals(7_000L, lines[4].endTimeMs)
+        assertEquals(LyricTimingSource.RAW.storageKey, lines[4].timingSource)
+    }
+
+    private fun parsed(
+        startTimeMs: Long,
+        text: String,
+        rawLine: String,
+        lineNumber: Int = 1,
+        endTimeMs: Long? = null,
+        inlineTimingMs: List<Long> = emptyList(),
+    ) = ParsedLyricLine(
+        startTimeMs = startTimeMs,
+        text = text,
+        rawLine = rawLine,
+        lineNumber = lineNumber,
+        endTimeMs = endTimeMs,
+        inlineTimingMs = inlineTimingMs,
+    )
+}

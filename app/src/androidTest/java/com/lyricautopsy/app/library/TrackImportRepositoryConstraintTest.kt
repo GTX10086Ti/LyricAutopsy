@@ -4,6 +4,7 @@ import android.database.sqlite.SQLiteConstraintException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.audioimport.AudioUriPermissionState
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.TrackEntity
 import com.lyricautopsy.app.data.TrackLibraryDataSource
@@ -75,6 +76,7 @@ class TrackImportRepositoryConstraintTest {
         override suspend fun persistIfAbsent(
             track: TrackEntity,
             mediaSource: MediaSourceEntity,
+            lyricLines: List<LyricLineEntity>,
         ): TrackPersistOutcome {
             persistCalls += 1
             throw SQLiteConstraintException("UNIQUE constraint failed: tracks.sourceFingerprint")
@@ -83,6 +85,7 @@ class TrackImportRepositoryConstraintTest {
         override suspend fun insertTrackWithMediaSource(
             track: TrackEntity,
             mediaSource: MediaSourceEntity,
+            lyricLines: List<LyricLineEntity>,
         ): Long = error("Insert must go through persistIfAbsent")
 
         override fun observeLibrary(): Flow<List<LibraryTrack>> = library.asStateFlow()

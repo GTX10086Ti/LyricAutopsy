@@ -49,8 +49,9 @@ class TrackImportRepositoryImpl @Inject constructor(
             createdAt = now,
         )
 
+        val lyricLines = LyricLineImportMapper.from(bundle)
         val outcome = try {
-            dataSource.persistIfAbsent(track, mediaSource)
+            dataSource.persistIfAbsent(track, mediaSource, lyricLines)
         } catch (constraint: SQLiteConstraintException) {
             duplicateAfterConstraint(track) ?: throw constraint
         }
