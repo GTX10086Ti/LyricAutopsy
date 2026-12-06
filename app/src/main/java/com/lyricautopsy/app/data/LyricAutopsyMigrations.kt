@@ -1,0 +1,47 @@
+package com.lyricautopsy.app.data
+
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+/** Explicit, tested schema migrations for the local-first database. */
+object LyricAutopsyMigrations {
+    val MIGRATION_1_2 = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `tracks` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`externalUuid` TEXT NOT NULL, " +
+                    "`title` TEXT, " +
+                    "`artist` TEXT, " +
+                    "`durationMs` INTEGER, " +
+                    "`primaryLanguage` TEXT, " +
+                    "`sourceFingerprint` TEXT NOT NULL, " +
+                    "`createdAt` INTEGER NOT NULL)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_tracks_external_uuid` " +
+                    "ON `tracks` (`externalUuid`)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_tracks_source_fingerprint` " +
+                    "ON `tracks` (`sourceFingerprint`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `media_sources` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`trackId` INTEGER NOT NULL, " +
+                    "`sourceKind` TEXT NOT NULL, " +
+                    "`locator` TEXT NOT NULL, " +
+                    "`healthState` TEXT NOT NULL, " +
+                    "`permissionState` TEXT NOT NULL, " +
+                    "`permissionDetail` TEXT, " +
+                    "`createdAt` INTEGER NOT NULL, " +
+                    "FOREIGN KEY(`trackId`) REFERENCES `tracks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_media_sources_trackId` " +
+                    "ON `media_sources` (`trackId`)",
+            )
+        }
+    }
+}

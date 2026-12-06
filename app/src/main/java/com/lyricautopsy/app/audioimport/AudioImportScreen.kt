@@ -14,6 +14,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -26,7 +27,10 @@ import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.lyricimport.LrcImportSection
 import com.lyricautopsy.app.lyricimport.LrcLoadOutcome
 import com.lyricautopsy.app.lyricimport.OpenLrcDocument
+import com.lyricautopsy.app.library.TrackImportPersistenceSection
+import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.previewRow
+import com.lyricautopsy.app.trackbundle.TrackBundle
 import com.lyricautopsy.app.trackbundle.TrackBundleSummary
 import com.lyricautopsy.app.trackbundle.TrackBundleSummarySection
 import com.lyricautopsy.app.trackbundle.TrackImporter
@@ -43,6 +47,7 @@ fun SongLearningScreen(
     audioImportDraftFactory: AudioImportDraftFactory,
     lrcImportInteractor: LrcImportInteractor,
     trackImporter: TrackImporter,
+    trackImportRepository: TrackImportRepository,
     modifier: Modifier = Modifier,
 ) {
     var savedUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -53,6 +58,7 @@ fun SongLearningScreen(
     var savedLrcPreviewRows by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var savedLrcError by rememberSaveable { mutableStateOf<String?>(null) }
     var savedTrackBundleSummary by rememberSaveable { mutableStateOf<TrackBundleSummary?>(null) }
+    var currentTrackBundle by remember { mutableStateOf<TrackBundle?>(null) }
 
     fun currentAudioDraft(): AudioImportDraft? = savedUri?.let { uri ->
         AudioImportDraft(
@@ -67,6 +73,7 @@ fun SongLearningScreen(
         savedLrcPreviewRows = emptyList()
         savedLrcError = null
         savedTrackBundleSummary = null
+        currentTrackBundle = null
     }
 
     val audioPicker = rememberLauncherForActivityResult(OpenAudioDocument()) { result ->
@@ -104,6 +111,7 @@ fun SongLearningScreen(
                     savedLrcPreviewRows = outcome.result.lines.map { it.previewRow() }
                     savedLrcError = "音频草稿不可用，无法生成 Track Bundle。"
                     savedTrackBundleSummary = null
+                    currentTrackBundle = null
                 } else {
                     val bundle = trackImporter.createBundle(
                         audioDraft = audioDraft,
@@ -114,6 +122,7 @@ fun SongLearningScreen(
                     savedLrcPreviewRows = outcome.result.lines.map { it.previewRow() }
                     savedLrcError = null
                     savedTrackBundleSummary = bundle.toSummary()
+                    currentTrackBundle = bundle
                 }
             }
             is LrcLoadOutcome.Failure -> {
@@ -121,6 +130,7 @@ fun SongLearningScreen(
                 savedLrcPreviewRows = emptyList()
                 savedLrcError = outcome.reason
                 savedTrackBundleSummary = null
+                currentTrackBundle = null
             }
         }
     }
@@ -159,6 +169,10 @@ fun SongLearningScreen(
             errorMessage = savedLrcError,
         )
         TrackBundleSummarySection(summary = savedTrackBundleSummary)
+        TrackImportPersistenceSection(
+            bundle = currentTrackBundle,
+            repository = trackImportRepository,
+        )
     }
 }
 

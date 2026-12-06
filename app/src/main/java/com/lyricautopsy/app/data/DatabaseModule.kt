@@ -1,0 +1,43 @@
+package com.lyricautopsy.app.data
+
+import android.content.Context
+import androidx.room.Room
+import com.lyricautopsy.app.library.TrackImportRepository
+import com.lyricautopsy.app.library.TrackImportRepositoryImpl
+import dagger.Binds
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class DatabaseModule {
+    @Binds
+    @Singleton
+    abstract fun bindTrackLibraryDataSource(implementation: TrackDao): TrackLibraryDataSource
+
+    @Binds
+    @Singleton
+    abstract fun bindTrackImportRepository(
+        implementation: TrackImportRepositoryImpl,
+    ): TrackImportRepository
+
+    companion object {
+        @Provides
+        @Singleton
+        fun provideDatabase(
+            @ApplicationContext context: Context,
+        ): LyricAutopsyDatabase = Room.databaseBuilder(
+            context,
+            LyricAutopsyDatabase::class.java,
+            "lyric-autopsy.db",
+        ).addMigrations(LyricAutopsyMigrations.MIGRATION_1_2).build()
+
+        @Provides
+        @Singleton
+        fun provideTrackDao(database: LyricAutopsyDatabase): TrackDao = database.trackDao()
+    }
+}

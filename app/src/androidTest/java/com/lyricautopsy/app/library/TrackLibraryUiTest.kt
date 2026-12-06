@@ -1,0 +1,153 @@
+package com.lyricautopsy.app.library
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lyricautopsy.app.audioimport.AudioImportDraft
+import com.lyricautopsy.app.audioimport.AudioUriPermissionState
+import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.lyricimport.LrcParseResult
+import com.lyricautopsy.app.lyricimport.ParsedLyricLine
+import com.lyricautopsy.app.trackbundle.AudioMetadata
+import com.lyricautopsy.app.trackbundle.TrackBundle
+import com.lyricautopsy.app.trackbundle.TrackBundleFingerprint
+import com.lyricautopsy.app.trackbundle.TrackLyrics
+import com.lyricautopsy.app.trackbundle.TrackMediaLocator
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.UUID
+
+@RunWith(AndroidJUnit4::class)
+class TrackLibraryUiTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun libraryShowsTitleArtistDurationAndExplicitUnknownLanguage() {
+        composeRule.setContent {
+            MaterialTheme {
+                TrackLibrarySection(
+                    items = listOf(
+                        LibraryTrack(
+                            trackId = 1L,
+                            externalUuid = "external-1",
+                            title = "Midnight Static",
+                            artist = "Paper Satellites",
+                            durationMs = 225_000L,
+                            primaryLanguage = null,
+                            sourceFingerprint = "fingerprint-1",
+                        ),
+                    ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("track_library_section").assertIsDisplayed()
+        composeRule.onNodeWithText("标题：Midnight Static").assertIsDisplayed()
+        composeRule.onNodeWithText("歌手：Paper Satellites").assertIsDisplayed()
+        composeRule.onNodeWithText("时长：3:45").assertIsDisplayed()
+        composeRule.onNodeWithText("语言：未知（待检测）").assertIsDisplayed()
+        composeRule.onNodeWithText("外部 ID：external-1").assertIsDisplayed()
+    }
+
+    @Test
+    fun savedBundleAppearsInLibrary() {
+        val repository = FakeTrackImportRepository()
+        composeRule.setContent {
+            MaterialTheme {
+                TrackImportPersistenceSection(bundle = sampleBundle(), repository = repository)
+            }
+        }
+
+        composeRule.onNodeWithTag("save_track_to_library").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { repository.persistCount == 1 }
+
+        composeRule.onNodeWithTag("track_import_status").assertIsDisplayed()
+        composeRule.onNodeWithText("已保存到本机曲库", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("标题：Midnight Static").assertIsDisplayed()
+        composeRule.onNodeWithText("歌手：Paper Satellites").assertIsDisplayed()
+        composeRule.onNodeWithText("时长：3:45").assertIsDisplayed()
+        composeRule.onNodeWithText("语言：未知（待检测）").assertIsDisplayed()
+    }
+
+    @Test
+    fun duplicateSaveIsExplicitAndDoesNotAddAnotherCard() {
+        val repository = FakeTrackImportRepository()
+        repository.duplicateNext = true
+        composeRule.setContent {
+            MaterialTheme {
+                TrackImportPersistenceSection(bundle = sampleBundle(), repository = repository)
+            }
+        }
+
+        composeRule.onNodeWithTag("save_track_to_library").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { repository.persistCount == 1 }
+
+        composeRule.onNodeWithText("该歌曲已存在，已复用原记录（来源指纹）。").assertIsDisplayed()
+        composeRule.onNodeWithTag("track_library_empty").assertIsDisplayed()
+    }
+
+    private fun sampleBundle(): TrackBundle {
+        val draft = AudioImportDraft(
+            uriString = "content://provider/audio/17",
+            fileName = "Midnight Static.flac",
+            permissionState = AudioUriPermissionState.Persisted,
+        )
+        val parseResult = LrcParseResult(
+            lines = listOf(
+                ParsedLyricLine(3_000L, "Hello", "[00:03.00]Hello", 1),
+                ParsedLyricLine(5_000L, "World", "[00:05.00]World", 2),
+            ),
+        )
+        val rawLines = parseResult.lines.map { it.rawLine }
+        return TrackBundle(
+            draftId = "draft-1",
+            metadata = AudioMetadata("Midnight Static", "Paper Satellites", 225_000L),
+            mediaLocator = TrackMediaLocator.from(draft),
+            lyrics = TrackLyrics("Midnight Static.lrc", parseResult, rawLines),
+            sourceFingerprint = TrackBundleFingerprint.calculate(draft.uriString, rawLines),
+        )
+    }
+
+    private class FakeTrackImportRepository : TrackImportRepository {
+        private val items = MutableStateFlow<List<LibraryTrack>>(emptyList())
+        override val library: Flow<List<LibraryTrack>> = items.asStateFlow()
+        var persistCount = 0
+            private set
+        var duplicateNext = false
+
+        override suspend fun persist(
+            bundle: TrackBundle,
+            externalUuid: String?,
+        ): TrackImportResult {
+            persistCount += 1
+            if (duplicateNext) {
+                return TrackImportResult.Duplicate(
+                    trackId = 1L,
+                    externalUuid = externalUuid ?: "existing-uuid",
+                    reason = DuplicateReason.SOURCE_FINGERPRINT,
+                )
+            }
+            val stableUuid = externalUuid ?: UUID.randomUUID().toString()
+            val trackId = items.value.size + 1L
+            items.value = items.value + LibraryTrack(
+                trackId = trackId,
+                externalUuid = stableUuid,
+                title = bundle.title,
+                artist = bundle.artist,
+                durationMs = bundle.durationMs,
+                primaryLanguage = null,
+                sourceFingerprint = bundle.sourceFingerprint,
+            )
+            return TrackImportResult.Saved(trackId = trackId, externalUuid = stableUuid)
+        }
+    }
+}
