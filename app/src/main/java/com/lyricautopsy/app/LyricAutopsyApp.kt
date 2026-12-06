@@ -39,6 +39,7 @@ import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.trackbundle.TrackImporter
+import com.lyricautopsy.app.usercontent.UserContentRepository
 
 @Composable
 fun LyricAutopsyApp(
@@ -53,6 +54,7 @@ fun LyricAutopsyApp(
     playbackController: PlaybackController? = null,
     lexemeDataSource: LexemeDataSource? = null,
     lexemeExtractionService: LexemeExtraction? = null,
+    userContentRepository: UserContentRepository? = null,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -131,6 +133,7 @@ fun LyricAutopsyApp(
                     playback = playbackController,
                     lexemeDataSource = lexemeDataSource,
                     lexemeExtraction = lexemeExtractionService,
+                    userContentRepository = userContentRepository,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()

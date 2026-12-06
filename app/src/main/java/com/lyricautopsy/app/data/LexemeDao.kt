@@ -104,6 +104,13 @@ interface LexemeDao : LexemeDataSource {
     )
     suspend fun findLexeme(language: String, normalizedForm: String): LexemeEntity?
 
+    /**
+     * Stable-identity lookup used by the user-content restore: an export names a
+     * lexeme by its UUID, never by the local row id.
+     */
+    @Query("SELECT * FROM lexemes WHERE externalUuid = :externalUuid LIMIT 1")
+    suspend fun findByExternalUuid(externalUuid: String): LexemeEntity?
+
     /** Test seam: whole-table read, used by DAO/extraction tests only. */
     @Query("SELECT * FROM lexemes ORDER BY id ASC")
     suspend fun lexemes(): List<LexemeEntity>

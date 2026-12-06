@@ -244,7 +244,7 @@ T19 → T20
 - [x] Missing Grammar Pack is a normal state.
 - [x] Single-song browsing does not change global SRS due dates.
 
-## T09 — 用户内容与覆盖层
+## T09 — 用户内容与覆盖层 ✅
 
 **Blocked by:** T08
 
@@ -252,10 +252,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] User content is stored separately from source/generated data.
-- [ ] Overrides do not mutate original lyrics, dictionary or Grammar Pack data.
-- [ ] Individual grammar points or lexemes can be hidden.
-- [ ] Overrides can be exported and restored.
+- [x] User content is stored separately from source/generated data.
+- [x] Overrides do not mutate original lyrics, dictionary or Grammar Pack data.
+- [x] Individual grammar points or lexemes can be hidden.
+- [x] Overrides can be exported and restored.
 
 ## T10 — 本地多语言搜索
 

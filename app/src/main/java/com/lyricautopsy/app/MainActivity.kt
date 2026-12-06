@@ -15,6 +15,7 @@ import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.trackbundle.TrackImporter
+import com.lyricautopsy.app.usercontent.UserContentRepository
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -53,6 +54,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var lexemeExtractionService: LexemeExtraction
 
+    @Inject
+    lateinit var userContentRepository: UserContentRepository
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -69,6 +73,7 @@ class MainActivity : ComponentActivity() {
                     playbackController,
                     lexemeDataSource,
                     lexemeExtractionService,
+                    userContentRepository,
                 )
             }
         }
