@@ -15,6 +15,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.PrimaryDestination
@@ -163,7 +164,10 @@ class AudioImportUiTest {
             }
         }
 
-        composeRule.onNodeWithTag("relink_audio_2").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("relink_audio_2")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) { repository.relinkCalls == 1 }
 
         assertEquals(1, repository.relinkCalls)
@@ -171,7 +175,7 @@ class AudioImportUiTest {
         composeRule.onNodeWithText(
             "导入失败（阶段：写入曲库）：$reason",
             substring = true,
-        ).assertIsDisplayed()
+        ).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("已重新关联音频；歌词与学习数据保持不变。")
             .assertIsNotDisplayed()
     }

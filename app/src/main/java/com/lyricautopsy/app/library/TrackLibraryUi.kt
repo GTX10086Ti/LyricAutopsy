@@ -23,7 +23,57 @@ import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.trackbundle.TrackBundle
 import com.lyricautopsy.app.trackbundle.formatTrackDuration
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/**
+ * Import progress card. Each of the five states has a distinct label, progress
+ * line and test tag, and a failure also states its next action.
+ */
+@Composable
+fun ImportStatusSection(
+    importState: ImportState,
+    modifier: Modifier = Modifier,
+) {
+    val nextAction = importState.nextActionText()
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("import_status_section"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "导入进度",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = importState.progressText(),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag(importState.stateTag()),
+            )
+            Text(
+                text = "当前状态：${importState.stateLabel()}",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("import_current_state"),
+            )
+            if (nextAction != null) {
+                Text(
+                    text = nextAction,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("import_failure_next_action"),
+                )
+            }
+        }
+    }
+}
 
 /** Save action plus the local library list, both hosted inside Song Learning. */
 @Composable
@@ -34,43 +84,64 @@ fun TrackImportPersistenceSection(
     onImportStateChange: (ImportState) -> Unit,
     onReselectFiles: () -> Unit,
     onRelinkTrack: (Long) -> Unit = {},
+    onCancelImport: () -> Unit = {},
+    onRetryRelink: () -> Unit = {},
+    onPersistJob: (Job) -> Unit = {},
+    cancellationGate: ImportCancellationGate? = null,
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(Unit) { repository.refreshLibraryMediaHealth() }
     val library by repository.library.collectAsState(initial = emptyList())
     val isSaving = importState is ImportState.Writing
     val hasFailed = importState is ImportState.Failure
+    val failure = importState as? ImportState.Failure
     val scope = rememberCoroutineScope()
     val statusText = importState.statusText()
+    val fallbackGate = remember { ImportCancellationGate() }
+    val gate = cancellationGate ?: fallbackGate
+
+    fun performSave(force: Boolean = false) {
+        val currentBundle = bundle ?: return
+        if (isSaving || (hasFailed && !force)) return
+        onImportStateChange(ImportState.Writing)
+        val job = scope.launch {
+            try {
+                // A cancelled run never reaches the transactional write, and a
+                // write that finished after cancellation is discarded here.
+                val message = gate.runIfActive {
+                    when (val result = repository.persist(currentBundle)) {
+                        is TrackImportResult.Saved ->
+                            "已保存到本机曲库：${result.externalUuid}"
+                        is TrackImportResult.Duplicate ->
+                            "该歌曲已存在，已复用原记录：${result.reason.displayLabel()}。"
+                    }
+                } ?: return@launch
+                currentCoroutineContext().ensureActive()
+                onImportStateChange(ImportState.Success(message))
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (exception: RuntimeException) {
+                if (currentCoroutineContext().isActive && !gate.isCancelled) {
+                    onImportStateChange(
+                        ImportState.Failure(
+                            stage = ImportStage.WRITING,
+                            reason = exception.message ?: "未知错误",
+                            recovery = ImportRecoveryAction.RETRY,
+                        ),
+                    )
+                }
+            }
+        }
+        onPersistJob(job)
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        ImportStatusSection(importState = importState)
         Button(
-            onClick = {
-                val currentBundle = bundle ?: return@Button
-                if (isSaving || hasFailed) return@Button
-                onImportStateChange(ImportState.Writing)
-                scope.launch {
-                    try {
-                        val message = when (val result = repository.persist(currentBundle)) {
-                            is TrackImportResult.Saved ->
-                                "已保存到本机曲库：${result.externalUuid}"
-                            is TrackImportResult.Duplicate ->
-                                "该歌曲已存在，已复用原记录：${result.reason.displayLabel()}。"
-                        }
-                        onImportStateChange(ImportState.Success(message))
-                    } catch (exception: RuntimeException) {
-                        onImportStateChange(
-                            ImportState.Failure(
-                                stage = ImportStage.WRITING,
-                                reason = exception.message ?: "未知错误",
-                            ),
-                        )
-                    }
-                }
-            },
+            onClick = { performSave() },
             enabled = bundle != null && !isSaving && !hasFailed,
             modifier = Modifier
                 .fillMaxWidth()
@@ -85,6 +156,14 @@ fun TrackImportPersistenceSection(
                 modifier = Modifier.testTag("track_import_status"),
             )
         }
+        if (importState.canCancel()) {
+            TextButton(
+                onClick = onCancelImport,
+                modifier = Modifier.testTag("cancel_import"),
+            ) {
+                Text("取消导入")
+            }
+        }
         if (hasFailed) {
             TextButton(
                 onClick = {
@@ -94,6 +173,25 @@ fun TrackImportPersistenceSection(
                 modifier = Modifier.testTag("reselect_files_after_failure"),
             ) {
                 Text("重新选择文件")
+            }
+            if (failure?.recovery == ImportRecoveryAction.RETRY && bundle != null) {
+                TextButton(
+                    onClick = {
+                        onImportStateChange(ImportState.Waiting)
+                        performSave(force = true)
+                    },
+                    modifier = Modifier.testTag("retry_import_after_failure"),
+                ) {
+                    Text("重试导入")
+                }
+            }
+            if (failure?.recovery == ImportRecoveryAction.RELINK_AUDIO) {
+                TextButton(
+                    onClick = onRetryRelink,
+                    modifier = Modifier.testTag("relink_after_failure"),
+                ) {
+                    Text("重新关联音频")
+                }
             }
         }
         TrackLibrarySection(items = library, onRelinkTrack = onRelinkTrack)

@@ -149,7 +149,7 @@ T19 → T20
 - [x] Audio can be relinked while lyrics, lexemes and user content remain.
 - [x] Relinking does not change external track identity.
 
-### T02.8 — 导入状态、取消与错误恢复
+### T02.8 — 导入状态、取消与错误恢复 ✅
 
 **Blocked by:** T02.6, T02.7
 
@@ -157,10 +157,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Waiting, parsing, writing, success and failure states are visible.
-- [ ] Cancellation leaves no partial data.
-- [ ] Errors identify the stage and next action.
-- [ ] Valid, malformed and interrupted fixtures are covered.
+- [x] Waiting, parsing, writing, success and failure states are visible.
+- [x] Cancellation leaves no partial data.
+- [x] Errors identify the stage and next action.
+- [x] Valid, malformed and interrupted fixtures are covered.
 
 ## T03 — 语言检测、确认与 Language Pack 状态
 
