@@ -22,6 +22,8 @@ data class LibraryTrack(
     val durationMs: Long?,
     @ColumnInfo(name = "primaryLanguage")
     val primaryLanguage: String?,
+    @ColumnInfo(name = "isMixedLanguage")
+    val isMixedLanguage: Boolean = false,
     @ColumnInfo(name = "sourceFingerprint")
     val sourceFingerprint: String,
     @ColumnInfo(name = "healthState")
@@ -84,7 +86,7 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
 
     @Query(
         "SELECT tracks.id, tracks.externalUuid, tracks.title, tracks.artist, tracks.durationMs, " +
-            "tracks.primaryLanguage, tracks.sourceFingerprint, " +
+            "tracks.primaryLanguage, tracks.isMixedLanguage, tracks.sourceFingerprint, " +
             "(SELECT media_sources.healthState FROM media_sources " +
             "WHERE media_sources.trackId = tracks.id " +
             "ORDER BY media_sources.id ASC LIMIT 1) AS healthState " +

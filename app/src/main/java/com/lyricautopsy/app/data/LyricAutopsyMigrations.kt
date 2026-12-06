@@ -76,4 +76,28 @@ object LyricAutopsyMigrations {
             )
         }
     }
+
+    /**
+     * T03: adds the song-level mixed-language flag and the language pack
+     * descriptor table. Existing tracks default to a non-mixed song and no
+     * language pack rows are inserted here (seeding is repository-level).
+     */
+    val MIGRATION_3_4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `tracks` ADD COLUMN `isMixedLanguage` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `language_packs` (" +
+                    "`language` TEXT NOT NULL, " +
+                    "`version` TEXT NOT NULL, " +
+                    "`sizeBytes` INTEGER NOT NULL, " +
+                    "`license` TEXT NOT NULL, " +
+                    "`installationState` TEXT NOT NULL, " +
+                    "`updatedAt` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`language`))",
+            )
+        }
+    }
 }

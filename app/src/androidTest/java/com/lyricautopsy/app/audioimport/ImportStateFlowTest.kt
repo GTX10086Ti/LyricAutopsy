@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -76,6 +77,12 @@ class ImportStateFlowTest {
         composeRule.onNodeWithTag("track_bundle_summary").assertExists()
         composeRule.onNodeWithTag("import_state_waiting").assertExists()
 
+        // The detected language is only a suggestion; saving stays blocked until
+        // the user confirms it explicitly.
+        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("confirm_language").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithTag("save_track_to_library").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) { repository.persistCompleted == 1 }
         composeRule.waitForIdle()
@@ -130,6 +137,8 @@ class ImportStateFlowTest {
         composeRule.waitUntil(timeoutMillis = 10_000) { importer.createBundleCalls == 1 }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("confirm_language").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("save_track_to_library").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) { repository.persistStarted == 1 }
         composeRule.onNodeWithTag("import_state_writing").assertExists()
@@ -154,6 +163,10 @@ class ImportStateFlowTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("next_import_step").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) { importer.createBundleCalls == 2 }
+        composeRule.waitForIdle()
+        // A fresh run starts unconfirmed again, so the user must confirm once more.
+        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("confirm_language").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("save_track_to_library").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) { repository.persistCompleted == 1 }
@@ -324,6 +337,9 @@ class ImportStateFlowTest {
         override suspend fun persist(
             bundle: TrackBundle,
             externalUuid: String?,
+            primaryLanguage: String?,
+            isMixedLanguage: Boolean,
+            lineLanguages: List<String?>?,
         ): TrackImportResult {
             persistStarted += 1
             if (hangNext) {

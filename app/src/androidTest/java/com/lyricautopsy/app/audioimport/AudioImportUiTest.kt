@@ -283,6 +283,9 @@ class AudioImportUiTest {
         override suspend fun persist(
             bundle: TrackBundle,
             externalUuid: String?,
+            primaryLanguage: String?,
+            isMixedLanguage: Boolean,
+            lineLanguages: List<String?>?,
         ): TrackImportResult = error("persist is not used in relink test")
     }
 }

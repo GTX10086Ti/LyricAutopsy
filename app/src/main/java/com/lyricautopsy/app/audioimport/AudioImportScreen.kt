@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.PrimaryDestination
 import com.lyricautopsy.app.baseline.BaselineContentProvider
+import com.lyricautopsy.app.data.LanguagePackRepository
+import com.lyricautopsy.app.language.LanguageConfirmationSection
+import com.lyricautopsy.app.language.LanguageDetector
+import com.lyricautopsy.app.language.LanguageGate
+import com.lyricautopsy.app.language.LanguagePackSection
+import com.lyricautopsy.app.language.TrackLanguageDetection
 import com.lyricautopsy.app.library.ImportCancellationGate
 import com.lyricautopsy.app.library.ImportRecoveryAction
 import com.lyricautopsy.app.library.ImportStage
@@ -38,6 +45,7 @@ import com.lyricautopsy.app.lyricimport.LrcImportSection
 import com.lyricautopsy.app.lyricimport.LrcLoadOutcome
 import com.lyricautopsy.app.lyricimport.OpenLrcDocument
 import com.lyricautopsy.app.lyricimport.previewRow
+import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.trackbundle.TrackBundle
 import com.lyricautopsy.app.trackbundle.TrackBundleSummary
 import com.lyricautopsy.app.trackbundle.TrackBundleSummarySection
@@ -48,6 +56,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,6 +73,7 @@ fun SongLearningScreen(
     lrcImportInteractor: LrcImportInteractor,
     trackImporter: TrackImporter,
     trackImportRepository: TrackImportRepository,
+    languagePackRepository: LanguagePackRepository? = null,
     modifier: Modifier = Modifier,
 ) {
     var savedUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -75,6 +85,11 @@ fun SongLearningScreen(
     var savedLrcError by rememberSaveable { mutableStateOf<String?>(null) }
     var savedTrackBundleSummary by rememberSaveable { mutableStateOf<TrackBundleSummary?>(null) }
     var currentTrackBundle by remember { mutableStateOf<TrackBundle?>(null) }
+    var languageDetection by remember { mutableStateOf<TrackLanguageDetection?>(null) }
+    var selectedLanguageTag by rememberSaveable { mutableStateOf<String?>(null) }
+    var mixedLanguageFlag by rememberSaveable { mutableStateOf(false) }
+    // Detection only suggests a language; the user must confirm explicitly.
+    var languageConfirmed by rememberSaveable { mutableStateOf(false) }
     var importState by remember { mutableStateOf<ImportState>(ImportState.Waiting) }
     var relinkTrackId by remember { mutableStateOf<Long?>(null) }
     var lastRelinkTrackId by remember { mutableStateOf<Long?>(null) }
@@ -100,6 +115,10 @@ fun SongLearningScreen(
         savedLrcError = null
         savedTrackBundleSummary = null
         currentTrackBundle = null
+        languageDetection = null
+        selectedLanguageTag = null
+        mixedLanguageFlag = false
+        languageConfirmed = false
     }
 
     /** Clears lyric drafts and progress but keeps a freshly selected audio draft. */
@@ -226,9 +245,27 @@ fun SongLearningScreen(
                             savedLrcFileName = outcome.fileName
                             savedLrcPreviewRows = outcome.result.lines.map { it.previewRow() }
                             savedLrcError = null
+                            // Settle the import state before exposing the bundle so
+                            // observers never see a draft while still marked Parsing.
+                            importState = ImportState.Waiting
                             savedTrackBundleSummary = bundle.toSummary()
                             currentTrackBundle = bundle
-                            importState = ImportState.Waiting
+                            val detected = LanguageDetector.detect(
+                                outcome.result.lines.map { it.text },
+                            )
+                            languageDetection = detected
+                            // Preselect only a confident result as a *suggestion*;
+                            // low confidence or an unknown language stays
+                            // unselected. Neither case confirms the language, so
+                            // the user must still act before saving.
+                            selectedLanguageTag = detected.primaryLanguage
+                                ?.takeIf {
+                                    detected.confidence >=
+                                        LanguageDetector.CONFIRMATION_CONFIDENCE_THRESHOLD
+                                }
+                                ?.tag
+                            mixedLanguageFlag = detected.isMixed
+                            languageConfirmed = false
                         }
                     }
                     is LrcLoadOutcome.Failure -> {
@@ -237,6 +274,12 @@ fun SongLearningScreen(
                         savedLrcError = outcome.reason
                         savedTrackBundleSummary = null
                         currentTrackBundle = null
+                        // A failed parse must not leave the previous run's
+                        // detection behind; it would gate saving with stale data.
+                        languageDetection = null
+                        selectedLanguageTag = null
+                        mixedLanguageFlag = false
+                        languageConfirmed = false
                         importState = ImportState.Failure(
                             stage = ImportStage.PARSING,
                             reason = outcome.reason,
@@ -253,6 +296,11 @@ fun SongLearningScreen(
                     savedLrcError = exception.message
                     savedTrackBundleSummary = null
                     currentTrackBundle = null
+                    // Same rule as the LRC failure branch: no stale detection.
+                    languageDetection = null
+                    selectedLanguageTag = null
+                    mixedLanguageFlag = false
+                    languageConfirmed = false
                     importState = ImportState.Failure(
                         stage = ImportStage.PARSING,
                         reason = exception.message ?: "解析歌词时发生未知错误",
@@ -264,6 +312,21 @@ fun SongLearningScreen(
     }
 
     val draft = currentAudioDraft()
+    val selectedLanguage = SupportedLanguage.fromTag(selectedLanguageTag)
+    val languageGate = languageDetection?.let { detection ->
+        LanguageGate(
+            primaryLanguage = selectedLanguage,
+            isMixedLanguage = mixedLanguageFlag,
+            // Per-line languages stay the detection values; they are never
+            // copied from the confirmed track primary language.
+            lineLanguages = detection.lines.map { it.lineLanguage?.tag },
+            confirmed = languageConfirmed,
+        )
+    }
+    val packFlow = remember(languagePackRepository) {
+        languagePackRepository?.packs ?: flowOf(emptyList())
+    }
+    val languagePacks by packFlow.collectAsState(initial = emptyList())
 
     Column(
         // The import form grows with the LRC preview, Track Bundle summary and
@@ -294,6 +357,21 @@ fun SongLearningScreen(
             errorMessage = savedLrcError,
         )
         TrackBundleSummarySection(summary = savedTrackBundleSummary)
+        languageDetection?.let { detection ->
+            LanguageConfirmationSection(
+                detection = detection,
+                selectedLanguage = selectedLanguage,
+                isMixedLanguage = mixedLanguageFlag,
+                confirmed = languageConfirmed,
+                // Picking a language is itself an explicit confirmation.
+                onSelectLanguage = {
+                    selectedLanguageTag = it.tag
+                    languageConfirmed = true
+                },
+                onMixedLanguageChange = { mixedLanguageFlag = it },
+                onConfirmLanguage = { languageConfirmed = true },
+            )
+        }
         TrackImportPersistenceSection(
             bundle = currentTrackBundle,
             repository = trackImportRepository,
@@ -312,11 +390,13 @@ fun SongLearningScreen(
             },
             onPersistJob = { persistJob = it },
             cancellationGate = gate,
+            languageGate = languageGate,
             onRelinkTrack = { trackId ->
                 relinkTrackId = trackId
                 relinkPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
             },
         )
+        LanguagePackSection(packs = languagePacks)
     }
 }
 

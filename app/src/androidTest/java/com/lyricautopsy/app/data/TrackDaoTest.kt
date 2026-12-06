@@ -424,6 +424,7 @@ class TrackDaoTest {
             .addMigrations(
                 LyricAutopsyMigrations.MIGRATION_1_2,
                 LyricAutopsyMigrations.MIGRATION_2_3,
+                LyricAutopsyMigrations.MIGRATION_3_4,
             )
             .build()
         try {
@@ -504,7 +505,10 @@ class TrackDaoTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
-            .addMigrations(LyricAutopsyMigrations.MIGRATION_2_3)
+            .addMigrations(
+                LyricAutopsyMigrations.MIGRATION_2_3,
+                LyricAutopsyMigrations.MIGRATION_3_4,
+            )
             .build()
         try {
             runBlocking {
@@ -521,6 +525,149 @@ class TrackDaoTest {
             }
             assertTrue(indexNames(migrated, "lyric_lines").containsKey("index_lyric_lines_trackId"))
             assertTrue(indexNames(migrated, "lyric_lines").containsKey("index_lyric_lines_lineOrder"))
+        } finally {
+            migrated.close()
+            if (dbPath.exists()) {
+                dbPath.delete()
+            }
+        }
+    }
+
+    @Test
+    fun trackPrimaryLanguageAndLineLanguagesStayIndependent() = runBlocking {
+        val uuid = "aaaabbbb-1111-2222-3333-444444444444"
+        val parsed = listOf(
+            ParsedLyricLine(
+                startTimeMs = 1_000L,
+                text = "Hello world",
+                rawLine = "[00:01.00]Hello world",
+                lineNumber = 1,
+                lineLanguage = "en",
+            ),
+            ParsedLyricLine(
+                startTimeMs = 3_000L,
+                text = "こんにちは",
+                rawLine = "[00:03.00]こんにちは",
+                lineNumber = 2,
+                lineLanguage = "ja",
+            ),
+        )
+        val outcome = dao.persistIfAbsent(
+            track = track(externalUuid = uuid).copy(
+                primaryLanguage = "ja",
+                isMixedLanguage = true,
+            ),
+            mediaSource = mediaSource(),
+            lyricLines = LyricLineImportMapper.map(parsed, durationMs = 225_000L),
+        )
+        val trackId = (outcome as TrackPersistOutcome.Saved).trackId
+        val storedTrack = dao.findByExternalUuid(uuid)!!
+
+        // Track primary, line, and (future) occurrence language are three layers.
+        // The track says "ja" while line 1 is English, so line values are not
+        // copies of the song-level language.
+        assertEquals("ja", storedTrack.primaryLanguage)
+        assertTrue(storedTrack.isMixedLanguage)
+        assertEquals("ja", dao.observeLibrary().first().single().primaryLanguage)
+        assertTrue(dao.observeLibrary().first().single().isMixedLanguage)
+        assertEquals(
+            listOf("en", "ja"),
+            dao.observeLyricLines(trackId).first().map { it.language },
+        )
+    }
+
+    @Test
+    fun migrationFromThreeToFourPreservesTracksAndLyricsAndAddsLanguagePacks() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dbName = "migration_3_to_4_test.db"
+        val dbPath = context.getDatabasePath(dbName)
+        dbPath.parentFile?.mkdirs()
+        if (dbPath.exists()) {
+            assertTrue(dbPath.delete())
+        }
+
+        val legacy = SQLiteDatabase.openOrCreateDatabase(dbPath, null)
+        legacy.execSQL("CREATE TABLE `schema_metadata` (`key` TEXT NOT NULL, `value` TEXT NOT NULL, PRIMARY KEY(`key`))")
+        legacy.execSQL("CREATE TABLE room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
+        legacy.execSQL(
+            "INSERT OR REPLACE INTO room_master_table (id,identity_hash) " +
+                "VALUES(42, '271a5c016dec88df5c3f49a0d40ea86b')",
+        )
+        legacy.execSQL(
+            "CREATE TABLE `tracks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`externalUuid` TEXT NOT NULL, `title` TEXT, `artist` TEXT, " +
+                "`durationMs` INTEGER, `primaryLanguage` TEXT, " +
+                "`sourceFingerprint` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)",
+        )
+        legacy.execSQL("CREATE UNIQUE INDEX `index_tracks_external_uuid` ON `tracks` (`externalUuid`)")
+        legacy.execSQL(
+            "CREATE UNIQUE INDEX `index_tracks_source_fingerprint` ON `tracks` (`sourceFingerprint`)",
+        )
+        legacy.execSQL(
+            "CREATE TABLE `media_sources` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`trackId` INTEGER NOT NULL, `sourceKind` TEXT NOT NULL, `locator` TEXT NOT NULL, " +
+                "`healthState` TEXT NOT NULL, `permissionState` TEXT NOT NULL, " +
+                "`permissionDetail` TEXT, `createdAt` INTEGER NOT NULL, " +
+                "FOREIGN KEY(`trackId`) REFERENCES `tracks`(`id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        legacy.execSQL("CREATE INDEX `index_media_sources_trackId` ON `media_sources` (`trackId`)")
+        legacy.execSQL(
+            "CREATE TABLE `lyric_lines` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`trackId` INTEGER NOT NULL, `lineOrder` INTEGER NOT NULL, " +
+                "`rawStartTimeMs` INTEGER NOT NULL, `rawEndTimeMs` INTEGER, " +
+                "`rawLineNumber` INTEGER NOT NULL, `rawText` TEXT NOT NULL, " +
+                "`startTimeMs` INTEGER NOT NULL, `endTimeMs` INTEGER NOT NULL, " +
+                "`timingSource` TEXT NOT NULL, `normalizedText` TEXT NOT NULL, " +
+                "`language` TEXT, `inlineTimingMs` TEXT, `validityState` TEXT NOT NULL, " +
+                "FOREIGN KEY(`trackId`) REFERENCES `tracks`(`id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        legacy.execSQL("CREATE INDEX `index_lyric_lines_trackId` ON `lyric_lines` (`trackId`)")
+        legacy.execSQL("CREATE INDEX `index_lyric_lines_lineOrder` ON `lyric_lines` (`lineOrder`)")
+        legacy.execSQL(
+            "INSERT INTO `schema_metadata` (`key`, `value`) VALUES ('contract_version', '3')",
+        )
+        legacy.execSQL(
+            "INSERT INTO `tracks` (`id`, `externalUuid`, `title`, `artist`, `durationMs`, " +
+                "`primaryLanguage`, `sourceFingerprint`, `createdAt`) " +
+                "VALUES(1, '44444444-1111-2222-3333-444444444444', 'Legacy Song', " +
+                "'Legacy Artist', 180000, 'ja', 'legacy-fingerprint-3', 1700000000000)",
+        )
+        legacy.execSQL(
+            "INSERT INTO `media_sources` (`trackId`, `sourceKind`, `locator`, `healthState`, " +
+                "`permissionState`, `permissionDetail`, `createdAt`) " +
+                "VALUES(1, 'LOCAL_FILE', 'content://provider/audio/legacy3', 'HEALTHY', " +
+                "'PERSISTED', NULL, 1700000000000)",
+        )
+        legacy.execSQL(
+            "INSERT INTO `lyric_lines` (`trackId`, `lineOrder`, `rawStartTimeMs`, " +
+                "`rawEndTimeMs`, `rawLineNumber`, `rawText`, `startTimeMs`, `endTimeMs`, " +
+                "`timingSource`, `normalizedText`, `language`, `inlineTimingMs`, `validityState`) " +
+                "VALUES(1, 1, 1000, NULL, 1, '[00:01.00]Hello', 1000, 3000, 'DERIVED', " +
+                "'Hello', 'en', NULL, 'VALID')",
+        )
+        legacy.version = 3
+        legacy.close()
+
+        val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
+            .addMigrations(LyricAutopsyMigrations.MIGRATION_3_4)
+            .build()
+        try {
+            runBlocking {
+                val library = migrated.trackDao().observeLibrary().first().single()
+                assertEquals("Legacy Song", library.title)
+                assertEquals("ja", library.primaryLanguage)
+                // New column defaults to 0, preserving "not a mixed song".
+                assertEquals(false, library.isMixedLanguage)
+                val lines = migrated.trackDao().observeLyricLines(1L).first()
+                assertEquals(listOf("en"), lines.map { it.language })
+                // Descriptors are seeded by the repository, not the migration.
+                assertTrue(migrated.languagePackDao().packs().isEmpty())
+                val metadata = migrated.schemaMetadataDao().observeAll().first()
+                    .first { it.key == "contract_version" }
+                assertEquals("3", metadata.value)
+            }
         } finally {
             migrated.close()
             if (dbPath.exists()) {

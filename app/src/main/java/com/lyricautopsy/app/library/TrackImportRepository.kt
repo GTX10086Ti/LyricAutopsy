@@ -60,10 +60,19 @@ interface TrackImportRepository {
     /**
      * Persists one track plus its media source. [externalUuid] is optional for
      * normal SAF imports and is supplied when re-importing stable exported data.
+     *
+     * Language parameters are optional so existing callers keep the previous
+     * UNKNOWN behavior. [primaryLanguage] is the user-confirmed song language
+     * ("en"/"ja"); [isMixedLanguage] marks a mixed-language song;
+     * [lineLanguages] is the per-line language list, which stays independent of
+     * [primaryLanguage] and may contain nulls for undecidable lines.
      */
     suspend fun persist(
         bundle: TrackBundle,
         externalUuid: String? = null,
+        primaryLanguage: String? = null,
+        isMixedLanguage: Boolean = false,
+        lineLanguages: List<String?>? = null,
     ): TrackImportResult
 
     fun observeMediaHealth(trackId: Long): Flow<MediaHealthSnapshot?>

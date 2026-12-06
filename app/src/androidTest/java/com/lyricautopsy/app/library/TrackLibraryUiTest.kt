@@ -207,6 +207,12 @@ class TrackLibraryUiTest {
         var failNext: RuntimeException? = null
         var relinkCount = 0
             private set
+        var lastPrimaryLanguage: String? = null
+            private set
+        var lastIsMixedLanguage: Boolean = false
+            private set
+        var lastLineLanguages: List<String?>? = null
+            private set
 
         override fun observeMediaHealth(trackId: Long): Flow<MediaHealthSnapshot?> = flowOf(null)
 
@@ -232,8 +238,14 @@ class TrackLibraryUiTest {
         override suspend fun persist(
             bundle: TrackBundle,
             externalUuid: String?,
+            primaryLanguage: String?,
+            isMixedLanguage: Boolean,
+            lineLanguages: List<String?>?,
         ): TrackImportResult {
             persistCount += 1
+            lastPrimaryLanguage = primaryLanguage
+            lastIsMixedLanguage = isMixedLanguage
+            lastLineLanguages = lineLanguages
             failNext?.let { throw it }
             if (duplicateNext) {
                 return TrackImportResult.Duplicate(

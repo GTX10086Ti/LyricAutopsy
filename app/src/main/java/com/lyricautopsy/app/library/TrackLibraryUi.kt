@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.MediaHealthState
+import com.lyricautopsy.app.language.LanguageGate
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.trackbundle.TrackBundle
 import com.lyricautopsy.app.trackbundle.formatTrackDuration
@@ -88,6 +89,12 @@ fun TrackImportPersistenceSection(
     onRetryRelink: () -> Unit = {},
     onPersistJob: (Job) -> Unit = {},
     cancellationGate: ImportCancellationGate? = null,
+    /**
+     * Language confirmation gate. When non-null and not confirmed, saving is
+     * blocked with a visible reason. Null keeps pre-T03 behavior for callers
+     * that do not host the language step.
+     */
+    languageGate: LanguageGate? = null,
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(Unit) { repository.refreshLibraryMediaHealth() }
@@ -95,6 +102,7 @@ fun TrackImportPersistenceSection(
     val isSaving = importState is ImportState.Writing
     val hasFailed = importState is ImportState.Failure
     val failure = importState as? ImportState.Failure
+    val languageReady = languageGate?.isConfirmed ?: true
     val scope = rememberCoroutineScope()
     val statusText = importState.statusText()
     val fallbackGate = remember { ImportCancellationGate() }
@@ -102,14 +110,21 @@ fun TrackImportPersistenceSection(
 
     fun performSave(force: Boolean = false) {
         val currentBundle = bundle ?: return
-        if (isSaving || (hasFailed && !force)) return
+        if (isSaving || (hasFailed && !force) || !languageReady) return
         onImportStateChange(ImportState.Writing)
         val job = scope.launch {
             try {
                 // A cancelled run never reaches the transactional write, and a
                 // write that finished after cancellation is discarded here.
                 val message = gate.runIfActive {
-                    when (val result = repository.persist(currentBundle)) {
+                    when (
+                        val result = repository.persist(
+                            bundle = currentBundle,
+                            primaryLanguage = languageGate?.primaryLanguage?.tag,
+                            isMixedLanguage = languageGate?.isMixedLanguage ?: false,
+                            lineLanguages = languageGate?.lineLanguages,
+                        )
+                    ) {
                         is TrackImportResult.Saved ->
                             "已保存到本机曲库：${result.externalUuid}"
                         is TrackImportResult.Duplicate ->
@@ -142,12 +157,19 @@ fun TrackImportPersistenceSection(
         ImportStatusSection(importState = importState)
         Button(
             onClick = { performSave() },
-            enabled = bundle != null && !isSaving && !hasFailed,
+            enabled = bundle != null && !isSaving && !hasFailed && languageReady,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("save_track_to_library"),
         ) {
             Text("保存到本机曲库")
+        }
+        if (bundle != null && !languageReady) {
+            Text(
+                text = "请先确认语言后再保存到曲库。",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("save_blocked_by_language_reason"),
+            )
         }
         if (statusText != null) {
             Text(
@@ -247,7 +269,8 @@ fun TrackLibrarySection(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             Text(
-                                text = "语言：${item.primaryLanguage.languageLabel()}",
+                                text = "语言：${item.primaryLanguage.languageLabel()}" +
+                                    if (item.isMixedLanguage) "（混合语言）" else "",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             Text(
@@ -284,8 +307,8 @@ fun TrackLibrarySection(
 
 private fun String?.languageLabel(): String {
     if (this == null) return "未知（待检测）"
-    val language = SupportedLanguage.entries.firstOrNull { it.tag == this }
-    return if (language == null) this else "${language.name.lowercase().replaceFirstChar { it.uppercaseChar() }}（$this）"
+    val language = SupportedLanguage.fromTag(this)
+    return if (language == null) this else "${language.displayName}（$this）"
 }
 
 private fun String?.healthLabel(): String = when (this) {

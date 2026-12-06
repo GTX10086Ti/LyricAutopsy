@@ -162,7 +162,7 @@ T19 → T20
 - [x] Errors identify the stage and next action.
 - [x] Valid, malformed and interrupted fixtures are covered.
 
-## T03 — 语言检测、确认与 Language Pack 状态
+## T03 — 语言检测、确认与 Language Pack 状态 ✅
 
 **Blocked by:** T02.8
 
@@ -170,11 +170,11 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] The user can manually select English or Japanese.
-- [ ] Mixed-language songs can be marked.
-- [ ] Track primary language, line language and occurrence language are distinct.
-- [ ] Missing packs show an explicit state.
-- [ ] Pack version, size, license and installation state are visible.
+- [x] The user can manually select English or Japanese.
+- [x] Mixed-language songs can be marked.
+- [x] Track primary language, line language and occurrence language are distinct.
+- [x] Missing packs show an explicit state.
+- [x] Pack version, size, license and installation state are visible.
 
 ## T04 — 歌词时间轴与逐句浏览
 

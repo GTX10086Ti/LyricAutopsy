@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
 import com.lyricautopsy.app.baseline.BaselineContentProvider
+import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.trackbundle.TrackImporter
@@ -29,6 +30,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var trackImportRepository: TrackImportRepository
 
+    @Inject
+    lateinit var languagePackRepository: LanguagePackRepository
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -39,6 +43,7 @@ class MainActivity : ComponentActivity() {
                     lrcImportInteractor,
                     trackImporter,
                     trackImportRepository,
+                    languagePackRepository,
                 )
             }
         }

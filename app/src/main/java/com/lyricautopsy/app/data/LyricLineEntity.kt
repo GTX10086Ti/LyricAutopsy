@@ -25,6 +25,12 @@ enum class LyricLineValidityState(val storageKey: String) {
  * [normalizedText] are the normalized layer consumed by playback/detail. Inline
  * word timing is kept as its own serialized layer so later corrections cannot
  * overwrite the imported values.
+ *
+ * [language] is this line's actual language and is never derived from the
+ * track's primary language, so a mixed-language song can store different tags
+ * per line. Occurrence language (T06/T07) is a separate layer that will be
+ * stored on the occurrence entity itself, not copied from this column.
+ * See [com.lyricautopsy.app.language.LanguageLayers] for the explicit contract.
  */
 @Entity(
     tableName = "lyric_lines",

@@ -203,6 +203,9 @@ class ImportStatusUiTest {
         override suspend fun persist(
             bundle: TrackBundle,
             externalUuid: String?,
+            primaryLanguage: String?,
+            isMixedLanguage: Boolean,
+            lineLanguages: List<String?>?,
         ): TrackImportResult {
             persistCount += 1
             failPersist?.let { throw it }
