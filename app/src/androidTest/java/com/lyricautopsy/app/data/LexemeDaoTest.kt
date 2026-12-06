@@ -225,23 +225,122 @@ class LexemeDaoTest {
         assertEquals(1, lexemeDao.occurrences().size)
     }
 
+    @Test
+    fun japaneseLexemeKeepsItsReadingInTheProjection() = runBlocking {
+        val line = seedTrackWithLines(listOf("昨日の約束が胸に残っている。")).single()
+
+        lexemeDao.upsertLexemesForTrack(
+            listOf(
+                write(
+                    "残る",
+                    listOf(line.lyricLineId),
+                    offsets = listOf(8 to 13),
+                    language = "ja",
+                    displayForm = "残っている",
+                    partOfSpeech = "五段動詞",
+                    ipa = null,
+                    reading = "のこる",
+                    baseMeaning = "留下；残留",
+                ),
+            ),
+        )
+
+        val projected = lexemeDao.observeLineLexemes(line.lyricLineId).first().single()
+        assertEquals("ja", projected.language)
+        assertEquals("残る", projected.normalizedForm)
+        assertEquals("残っている", projected.displayForm)
+        assertEquals("のこる", projected.reading)
+        // Japanese rows never borrow the English pronunciation field.
+        assertNull(projected.ipa)
+        assertEquals(8, projected.utf16Start)
+        assertEquals(13, projected.utf16End)
+        assertEquals(
+            "残っている",
+            line.normalizedText.substring(projected.utf16Start, projected.utf16End),
+        )
+    }
+
+    /**
+     * AC4: `(language, normalizedForm)` is the identity, so a head form that
+     * happens to be spelled the same in two languages stays two review units.
+     */
+    @Test
+    fun sameNormalizedFormInTwoLanguagesIsTwoLexemes() = runBlocking {
+        val englishId = lexemeDao.insertLexeme(
+            LexemeEntity(
+                externalUuid = "uuid-homograph-en",
+                language = "en",
+                normalizedForm = "残る",
+                displayForm = "残る",
+                partOfSpeech = "noun",
+                ipa = "/test/",
+                baseMeaning = "英语条目",
+                meaningSource = LexemeProvenance.DICTIONARY.storageKey,
+                createdAt = 1_700_000_000_000L,
+            ),
+        )
+        val japaneseId = lexemeDao.insertLexeme(
+            LexemeEntity(
+                externalUuid = "uuid-homograph-ja",
+                language = "ja",
+                normalizedForm = "残る",
+                displayForm = "残る",
+                partOfSpeech = "五段動詞",
+                ipa = null,
+                reading = "のこる",
+                baseMeaning = "留下；残留",
+                meaningSource = LexemeProvenance.DICTIONARY.storageKey,
+                createdAt = 1_700_000_000_000L,
+            ),
+        )
+
+        assertTrue(englishId > 0L)
+        assertTrue(japaneseId > 0L)
+        assertTrue(englishId != japaneseId)
+        assertEquals(2, lexemeDao.lexemes().size)
+        assertEquals("のこる", lexemeDao.findLexeme("ja", "残る")!!.reading)
+        assertNull(lexemeDao.findLexeme("en", "残る")!!.reading)
+        // The unique index still rejects a duplicate inside one language.
+        assertEquals(
+            -1L,
+            lexemeDao.insertLexeme(
+                LexemeEntity(
+                    externalUuid = "uuid-homograph-ja-2",
+                    language = "ja",
+                    normalizedForm = "残る",
+                    displayForm = "残る",
+                    partOfSpeech = "五段動詞",
+                    ipa = null,
+                    reading = "のこる",
+                    baseMeaning = "留下；残留",
+                    meaningSource = LexemeProvenance.DICTIONARY.storageKey,
+                    createdAt = 1_700_000_100_000L,
+                ),
+            ),
+        )
+        assertEquals(2, lexemeDao.lexemes().size)
+    }
+
     private fun write(
         normalizedForm: String,
         lyricLineIds: List<Long>,
         offsets: List<Pair<Int, Int>> = lyricLineIds.map { 0 to 6 },
         uuid: String = "lexeme-$normalizedForm-${System.nanoTime()}",
+        language: String = "en",
         displayForm: String = normalizedForm,
         partOfSpeech: String? = "verb",
         ipa: String? = "/ˈlɪŋɡər/",
+        reading: String? = null,
         baseMeaning: String? = "逗留；萦绕不去",
     ): LexemeWrite = LexemeWrite(
         lexeme = LexemeEntity(
             externalUuid = uuid,
-            language = "en",
+            language = language,
             normalizedForm = normalizedForm,
             displayForm = displayForm,
             partOfSpeech = partOfSpeech,
             ipa = ipa,
+            reading = reading,
             baseMeaning = baseMeaning,
             meaningSource = if (baseMeaning != null) {
                 LexemeProvenance.DICTIONARY.storageKey
@@ -255,7 +354,7 @@ class LexemeDaoTest {
             OccurrenceEntity(
                 lexemeId = 0L,
                 lyricLineId = lineId,
-                language = "en",
+                language = language,
                 surface = normalizedForm,
                 utf16Start = start,
                 utf16End = end,

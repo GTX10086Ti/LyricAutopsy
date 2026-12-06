@@ -12,12 +12,16 @@ data class ExtractedOccurrence(
 /**
  * A lexeme found in one line, with every occurrence of it in that line.
  * Dictionary fields are optional because the core pack does not cover every word.
+ *
+ * [reading] is the kana reading a Japanese pack exposes; English fills [ipa]
+ * instead and leaves [reading] null, so the two never stand in for each other.
  */
 data class ExtractedLexeme(
     val normalizedForm: String,
     val displayForm: String,
     val partOfSpeech: String?,
     val ipa: String?,
+    val reading: String?,
     val meaning: String?,
     val occurrences: List<ExtractedOccurrence>,
 )
@@ -56,6 +60,7 @@ object LexemeExtractor {
                 displayForm = spans.first().surface,
                 partOfSpeech = pack.partOfSpeech(lemma),
                 ipa = pack.ipa(lemma),
+                reading = pack.reading(lemma),
                 meaning = pack.meaning(lemma),
                 occurrences = spans.map {
                     ExtractedOccurrence(

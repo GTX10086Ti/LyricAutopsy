@@ -10,6 +10,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.data.LanguagePackCatalog
+import com.lyricautopsy.app.data.LanguagePackEntity
+import com.lyricautopsy.app.data.LanguagePackInstallationState
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,7 +22,7 @@ class LanguagePackUiTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun packsShowVersionSizeLicenseAndExplicitState() {
+    fun bothCorePacksShowVersionSizeLicenseAndInstalledState() {
         val packs = LanguagePackCatalog.descriptors(0L)
         composeRule.setContent {
             MaterialTheme { LanguagePackSection(packs = packs) }
@@ -45,28 +47,49 @@ class LanguagePackUiTest {
         composeRule.onNodeWithTag("language_pack_en_state")
             .assert(hasText("已安装", substring = true))
 
-        // Japanese is still a placeholder: placeholder version/size and 未安装.
+        // Japanese is a core pack too since T07 (local rules + kana readings).
         composeRule.onNodeWithTag("language_pack_ja_version")
-            .assert(hasText(LanguagePackCatalog.PLACEHOLDER_VERSION, substring = true))
+            .assert(hasText(LanguagePackCatalog.JAPANESE_CORE_VERSION, substring = true))
         composeRule.onNodeWithTag("language_pack_ja_size")
-            .assert(hasText(LanguagePackCatalog.JAPANESE_SIZE_BYTES.toString(), substring = true))
+            .assert(hasText(LanguagePackCatalog.JAPANESE_CORE_SIZE_BYTES.toString(), substring = true))
         composeRule.onNodeWithTag("language_pack_ja_size")
-            .assert(hasText(LanguagePackCatalog.PLACEHOLDER_SIZE_NOTE, substring = true))
+            .assert(hasText(LanguagePackCatalog.CORE_SIZE_NOTE, substring = true))
         composeRule.onNodeWithTag("language_pack_ja_license")
-            .assert(hasText("CC-BY-SA-4.0", substring = true))
+            .assert(hasText("CC0-1.0", substring = true))
         composeRule.onNodeWithTag("language_pack_ja_state")
-            .assert(hasText("未安装", substring = true))
+            .assert(hasText("已安装", substring = true))
     }
 
+    /**
+     * AC4 survives the promotion of both real packs: a descriptor whose pack
+     * ships no assets is constructed here (not seeded) and must still be stated.
+     */
     @Test
-    fun oneInstalledAndOneMissingPackAreBothStated() {
-        val packs = LanguagePackCatalog.descriptors(0L)
+    fun aMissingPackDescriptorIsStillStatedExplicitly() {
+        val packs = listOf(
+            LanguagePackCatalog.descriptors(0L).first { it.language == "en" },
+            LanguagePackEntity(
+                language = "ja",
+                version = LanguagePackCatalog.PLACEHOLDER_VERSION,
+                sizeBytes = 11_010_048L,
+                license = LanguagePackCatalog.PLACEHOLDER_LICENSE,
+                installationState = LanguagePackInstallationState.MISSING.storageKey,
+                updatedAt = 0L,
+            ),
+        )
         composeRule.setContent {
             MaterialTheme { LanguagePackSection(packs = packs) }
         }
 
-        composeRule.onAllNodesWithText("安装状态：已安装").assertCountEquals(1)
-        composeRule.onAllNodesWithText("安装状态：未安装", substring = true).assertCountEquals(1)
+        composeRule.onAllNodesWithText("安装状态：已安装", substring = true).assertCountEquals(1)
+        composeRule.onNodeWithTag("language_pack_ja_state")
+            .assert(hasText("未安装", substring = true))
+        composeRule.onNodeWithTag("language_pack_ja_version")
+            .assert(hasText(LanguagePackCatalog.PLACEHOLDER_VERSION, substring = true))
+        composeRule.onNodeWithTag("language_pack_ja_size")
+            .assert(hasText(LanguagePackCatalog.PLACEHOLDER_SIZE_NOTE, substring = true))
+        composeRule.onNodeWithTag("language_pack_ja_license")
+            .assert(hasText("CC-BY-SA-4.0", substring = true))
     }
 
     @Test
@@ -82,14 +105,13 @@ class LanguagePackUiTest {
         // The two catalog descriptors are still rendered with an explicit state.
         composeRule.onNodeWithTag("language_pack_en").assertIsDisplayed()
         composeRule.onNodeWithTag("language_pack_ja").assertIsDisplayed()
-        // The bundled English pack stays installed; the missing Japanese pack is
-        // the AC4 proof that a missing pack is an explicit state.
+        // Both packs ship inside the app, so both stay installed...
         composeRule.onNodeWithTag("language_pack_en_state")
             .assert(hasText("已安装", substring = true))
         composeRule.onNodeWithTag("language_pack_en_state")
             .assert(hasText("尚未初始化", substring = true))
         composeRule.onNodeWithTag("language_pack_ja_state")
-            .assert(hasText("未安装", substring = true))
+            .assert(hasText("已安装", substring = true))
         composeRule.onNodeWithTag("language_pack_ja_state")
             .assert(hasText("尚未初始化", substring = true))
     }

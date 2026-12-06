@@ -110,8 +110,36 @@ class TrackDetailLexemeUiTest {
     }
 
     @Test
+    fun japaneseCurrentLineShowsHeadFormWithKanaReading() {
+        val line = lyricLine(order = 1, text = "昨日の約束が胸に残っている。", language = "ja")
+        setContent(
+            lines = listOf(line),
+            // Extraction resolves the surface 残っている to the head form 残る.
+            lexemes = listOf(
+                lineLexeme(
+                    line.lyricLineId, "残る", "残っている", 8, 13, ipa = null,
+                    lexemeId = 300L, language = "ja", reading = "のこる",
+                    partOfSpeech = "五段動詞",
+                ),
+                lineLexeme(
+                    line.lyricLineId, "約束", "約束", 3, 5, ipa = null,
+                    lexemeId = 301L, language = "ja", reading = "やくそく",
+                ),
+            ),
+        )
+
+        composeRule.onNodeWithTag("current_lyric_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("line_lexeme_summary").assert(hasText("本行词条（2 个）"))
+        // The list shows the dictionary form plus its kana reading.
+        composeRule.onNodeWithTag("line_lexeme_残る").assert(hasText("残る（のこる）"))
+        composeRule.onNodeWithTag("line_lexeme_約束").assert(hasText("約束（やくそく）"))
+        // Japanese is a supported language now, so no "暂不支持" marker.
+        composeRule.onAllNodesWithTag("lexeme_language_unsupported").assertCountEquals(0)
+    }
+
+    @Test
     fun aLanguageWithoutACompiledPackIsStatedPerLine() {
-        val line = lyricLine(order = 1, text = "君の声がまだ心に残っている。", language = "ja")
+        val line = lyricLine(order = 1, text = "안녕하세요", language = "ko")
         setContent(
             lines = listOf(line),
             lexemes = emptyList(),
@@ -122,14 +150,15 @@ class TrackDetailLexemeUiTest {
                     lineCount = 0,
                     lexemeCount = 0,
                     occurrenceCount = 0,
-                    skippedLanguages = listOf(SupportedLanguage.JAPANESE),
+                    // `ko` is not a supported language, so it cannot even be listed.
+                    skippedLanguages = emptyList(),
                 ),
             ),
         )
 
         composeRule.onNodeWithTag("lexeme_language_unsupported")
             .assertIsDisplayed()
-            .assert(hasText("日语包将在后续版本提供", substring = true))
+            .assert(hasText("当前内置英语、日语核心包", substring = true))
         // The pack-missing banner is for an installed-pack error, not for this.
         composeRule.onAllNodesWithTag("lexeme_pack_missing").assertCountEquals(0)
     }
@@ -181,19 +210,23 @@ class TrackDetailLexemeUiTest {
         end: Int,
         ipa: String?,
         lexemeId: Long = start.toLong() + 100,
+        language: String = "en",
+        reading: String? = null,
+        partOfSpeech: String = if (lemma.contains(' ')) "PHRASE" else "noun",
     ) = LineLexeme(
         occurrenceId = start.toLong() + 1,
         lexemeId = lexemeId,
         lyricLineId = lineId,
         lineOrder = 1,
-        language = "en",
+        language = language,
         surface = surface,
         utf16Start = start,
         utf16End = end,
         normalizedForm = lemma,
         displayForm = surface,
-        partOfSpeech = if (lemma.contains(' ')) "PHRASE" else "noun",
+        partOfSpeech = partOfSpeech,
         ipa = ipa,
+        reading = reading,
         baseMeaning = "记忆；回忆",
         meaningSource = "DICTIONARY",
         contextualMeaning = null,

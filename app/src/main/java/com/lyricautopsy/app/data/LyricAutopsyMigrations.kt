@@ -182,4 +182,35 @@ object LyricAutopsyMigrations {
             )
         }
     }
+
+    /**
+     * T07: adds the kana reading column to lexemes and promotes the built-in
+     * Japanese core pack to INSTALLED.
+     *
+     * Existing learning data is untouched: the new column is nullable, so every
+     * English lexeme keeps a null reading (English fills `ipa` instead) and every
+     * already-extracted Japanese row simply has no reading until the next
+     * extraction run refreshes it.
+     *
+     * As in [MIGRATION_4_5], the literals below are **frozen history** and are
+     * deliberately not read from `LanguagePackCatalog`. The update only touches
+     * the `ja` row; a database without a seeded JA row updates nothing and is
+     * seeded by the repository afterwards.
+     */
+    val MIGRATION_5_6 = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `lexemes` ADD COLUMN `reading` TEXT")
+            db.execSQL(
+                "UPDATE `language_packs` SET " +
+                    "`version` = '1.0.0-core', " +
+                    "`sizeBytes` = 16384, " +
+                    "`license` = 'CC0-1.0（自建核心包）', " +
+                    "`installationState` = 'INSTALLED', " +
+                    // Same clock as the repository's seeding, so an upgraded row
+                    // and a freshly seeded one carry comparable timestamps.
+                    "`updatedAt` = strftime('%s','now') * 1000 " +
+                    "WHERE `language` = 'ja'",
+            )
+        }
+    }
 }

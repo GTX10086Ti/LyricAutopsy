@@ -11,11 +11,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 4 -> 5: keeps existing learning data, promotes the EN core pack, adds lexeme tables. */
+/**
+ * 4 -> 5 -> 6: keeps existing learning data, adds the lexeme tables, promotes
+ * the EN core pack and (with 5 -> 6) the JA core pack plus the reading column.
+ * [LexemeReadingMigrationTest] pins the 5 -> 6 step on its own.
+ */
 @RunWith(AndroidJUnit4::class)
 class LexemeMigrationTest {
     @Test
-    fun migrationFromFourToFiveKeepsDataAndInstallsEnglishCorePack() {
+    fun migrationFromFourKeepsDataAndInstallsCorePacks() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val dbName = "migration_4_to_5_test.db"
         val dbPath = context.getDatabasePath(dbName)
@@ -108,7 +112,10 @@ class LexemeMigrationTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
-            .addMigrations(LyricAutopsyMigrations.MIGRATION_4_5)
+            .addMigrations(
+                LyricAutopsyMigrations.MIGRATION_4_5,
+                LyricAutopsyMigrations.MIGRATION_5_6,
+            )
             .build()
         try {
             runBlocking {
@@ -132,13 +139,11 @@ class LexemeMigrationTest {
                 // The migrated row is stamped like a freshly seeded one; the exact
                 // value is the migration's clock, so only its presence is asserted.
                 assertTrue(english.updatedAt > 0L)
-                // The Japanese placeholder state is not touched by this migration.
+                // The Japanese row was a placeholder at v4; 5 -> 6 promotes it to
+                // the built-in core pack. English is promoted by 4 -> 5.
                 val japanese = packs.first { it.language == "ja" }
-                assertEquals(
-                    LanguagePackInstallationState.MISSING.storageKey,
-                    japanese.installationState,
-                )
-                assertEquals("0.1.0-placeholder", japanese.version)
+                assertTrue(japanese.isInstalled)
+                assertEquals("1.0.0-core", japanese.version)
 
                 // New tables exist and are usable right away.
                 assertTrue(migrated.lexemeDao().lexemes().isEmpty())
@@ -151,6 +156,8 @@ class LexemeMigrationTest {
                         displayForm = "linger",
                         partOfSpeech = "verb",
                         ipa = "/ˈlɪŋɡər/",
+                        // A migrated DB has the reading column; English leaves it null.
+                        reading = null,
                         baseMeaning = "逗留；萦绕不去",
                         meaningSource = LexemeProvenance.DICTIONARY.storageKey,
                         createdAt = 1700000000000L,

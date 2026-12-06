@@ -68,6 +68,12 @@ data class LexemeEntity(
     @ColumnInfo(name = "ipa")
     val ipa: String?,
     /**
+     * Kana reading of the head form (Japanese). English lexemes leave it null and
+     * carry [ipa] instead; the two are never filled with each other's data.
+     */
+    @ColumnInfo(name = "reading")
+    val reading: String? = null,
+    /**
      * Dictionary base meaning of the head form, identical for every occurrence.
      * A context-specific meaning lives on the occurrence, never here.
      */

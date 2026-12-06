@@ -45,7 +45,7 @@ fun LanguagePackSection(
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                text = "英语为内置核心包（本地规则与核心词表）；未安装的语言包会明确显示状态。",
+                text = "英语与日语均为内置核心包（本地规则与核心词表）；未安装的语言包会明确显示状态。",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (isUninitialized) {

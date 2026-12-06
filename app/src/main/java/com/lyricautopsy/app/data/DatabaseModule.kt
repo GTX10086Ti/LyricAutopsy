@@ -67,6 +67,7 @@ abstract class DatabaseModule {
             LyricAutopsyMigrations.MIGRATION_2_3,
             LyricAutopsyMigrations.MIGRATION_3_4,
             LyricAutopsyMigrations.MIGRATION_4_5,
+            LyricAutopsyMigrations.MIGRATION_5_6,
         ).build()
 
         @Provides

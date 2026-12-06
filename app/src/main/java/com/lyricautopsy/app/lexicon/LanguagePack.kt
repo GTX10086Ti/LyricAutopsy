@@ -13,6 +13,11 @@ import com.lyricautopsy.app.model.SupportedLanguage
  * [normalized] is the display-independent form the pack produces (lower case,
  * apostrophes unified); [lemma] is the dictionary head form used as the lexeme
  * identity.
+ *
+ * [phrase] marks a token the pack matched from its phrase inventory. A phrase is
+ * not always space separated (a Japanese fixed expression such as 心の中 is
+ * one token without any space), so the flag is explicit instead of being derived
+ * from [normalized].
  */
 data class TokenSpan(
     val surface: String,
@@ -20,9 +25,10 @@ data class TokenSpan(
     val utf16End: Int,
     val normalized: String,
     val lemma: String,
+    val phrase: Boolean = false,
 ) {
     /** True when the token covers more than one word (a phrase or fixed expression). */
-    val isPhrase: Boolean get() = normalized.contains(' ')
+    val isPhrase: Boolean get() = phrase || normalized.contains(' ')
 }
 
 /**
@@ -56,6 +62,14 @@ interface LanguagePack {
 
     /** Pronunciation for a head form, or null when the core pack has no entry. */
     fun ipa(lemma: String): String?
+
+    /**
+     * Kana reading of a head form, or null when the pack has none.
+     *
+     * Languages that read by kana expose it here; English keeps the default
+     * `null` and uses [ipa] instead, so a reading is never invented for it.
+     */
+    fun reading(lemma: String): String? = null
 
     /** Base dictionary meaning for a head form, or null when not covered. */
     fun meaning(lemma: String): String?

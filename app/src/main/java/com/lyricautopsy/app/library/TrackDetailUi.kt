@@ -567,10 +567,10 @@ private fun CurrentLineBlock(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("line_lexeme_summary"),
             )
-            // A language without a compiled pack is stated explicitly instead of
-            // being lumped into "no lexemes".
-            line.language == UNSUPPORTED_LEXEME_LANGUAGE_TAG -> Text(
-                text = "该行语言暂不支持词条提取（日语包将在后续版本提供）",
+            // A line whose language has no compiled pack is stated explicitly
+            // instead of being lumped into "no lexemes".
+            !hasCompiledLexemePack(line.language) -> Text(
+                text = "该行语言暂不支持词条提取（当前内置英语、日语核心包）",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("lexeme_language_unsupported"),
@@ -584,7 +584,7 @@ private fun CurrentLineBlock(
         }
         distinctLexemes.forEach { lexeme ->
             Text(
-                text = "${lexeme.displayForm}　${lexeme.ipa ?: "—"}",
+                text = lexemePronunciationLabel(lexeme),
                 style = MaterialTheme.typography.bodyMedium,
                 // Each lemma renders once, so the tag is unique inside the line.
                 modifier = Modifier.testTag("line_lexeme_${lexeme.normalizedForm}"),
@@ -594,10 +594,32 @@ private fun CurrentLineBlock(
 }
 
 /**
- * The only supported language whose pack is missing from the build today. Lines
- * in it are never tokenized with English rules, so the UI says so per line.
+ * One line of the lexeme list.
+ *
+ * A lexeme with a kana reading is listed as head form（reading）, e.g. `残る（のこる）`:
+ * the surface (`残って`) is already visible in the highlighted line, and what a
+ * Japanese learner needs next is the dictionary form plus its reading. A lexeme
+ * without a reading keeps the T06 layout (surface + IPA), and one with neither
+ * shows an explicit dash instead of an empty row.
  */
-private const val UNSUPPORTED_LEXEME_LANGUAGE_TAG = "ja"
+private fun lexemePronunciationLabel(lexeme: LineLexeme): String {
+    val reading = lexeme.reading?.takeIf { it.isNotBlank() }
+    return if (reading != null) {
+        "${lexeme.normalizedForm}（$reading）"
+    } else {
+        "${lexeme.displayForm}　${lexeme.ipa ?: "—"}"
+    }
+}
+
+/**
+ * Languages whose pack is compiled into this build (see `LanguagePackRegistry`).
+ * A line in any other language is never tokenized with English rules, so the UI
+ * says so per line.
+ */
+private val COMPILED_LEXEME_LANGUAGE_TAGS = setOf("en", "ja")
+
+private fun hasCompiledLexemePack(languageTag: String?): Boolean =
+    languageTag.isNullOrBlank() || languageTag in COMPILED_LEXEME_LANGUAGE_TAGS
 
 @Composable
 private fun LyricContextLine(
