@@ -46,6 +46,10 @@ class TrackDetailUiTest {
         composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Second line")
         // Selection is exposed as semantics, not just background color.
         composeRule.onNodeWithTag("lyric_line_1").assertIsSelected()
+        // The context card grows with the current line's lexemes, so the second
+        // row now needs scrolling before it is composed.
+        composeRule.onNodeWithTag("lyric_line_browser")
+            .performScrollToNode(hasTestTag("lyric_line_2"))
         composeRule.onNodeWithTag("lyric_line_2").assertIsNotSelected()
     }
 

@@ -1,7 +1,9 @@
 package com.lyricautopsy.app.language
 
+import com.lyricautopsy.app.data.LanguagePackCatalog
 import com.lyricautopsy.app.data.LanguagePackInstallationState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,5 +39,24 @@ class LanguagePackFormattingTest {
         )
         assertTrue(label.contains("未安装"))
         assertTrue(label.contains("尚未初始化"))
+    }
+
+    @Test
+    fun `bundled core pack stays installed even before its row is seeded`() {
+        val label = installationLabel(
+            LanguagePackInstallationState.INSTALLED.storageKey,
+            uninitialized = true,
+        )
+        assertTrue(label.contains("已安装"))
+        assertTrue(label.contains("内置核心包"))
+        assertFalse(label.contains("未安装"))
+    }
+
+    @Test
+    fun `size note depends on whether the pack is the built-in core pack`() {
+        assertTrue(LanguagePackCatalog.sizeNote(LanguagePackCatalog.ENGLISH_CORE_VERSION) ==
+            LanguagePackCatalog.CORE_SIZE_NOTE)
+        assertTrue(LanguagePackCatalog.sizeNote(LanguagePackCatalog.PLACEHOLDER_VERSION) ==
+            LanguagePackCatalog.PLACEHOLDER_SIZE_NOTE)
     }
 }

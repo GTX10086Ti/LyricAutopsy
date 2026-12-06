@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,9 +28,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lyricautopsy.app.data.LexemeDataSource
+import com.lyricautopsy.app.data.LineLexeme
 import com.lyricautopsy.app.data.LyricLineContext
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.LyricLineEntity
@@ -37,6 +41,8 @@ import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.lexicon.LexemeExtractionResult
+import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
@@ -61,12 +67,18 @@ data class TrackDetailIdentity(
 
 /**
  * Track detail: full-song playback, current lyric line plus previous/next
- * context, per-line preview and the raw/normalized timing layers.
+ * context, per-line preview, the raw/normalized timing layers and the lexemes
+ * found in the current line.
  *
  * Data arrives as a Flow from the data layer ([LyricLineDataSource] /
- * [TrackMediaSourceDataSource]) and is collected with `collectAsState`, so no
- * composable queries the database during recomposition. Playback always goes
- * through [PlaybackController]; this screen never builds a player.
+ * [TrackMediaSourceDataSource] / [LexemeDataSource]) and is collected with
+ * `collectAsState`, so no composable queries the database during recomposition.
+ * Playback always goes through [PlaybackController]; this screen never builds a
+ * player.
+ *
+ * [lexemeExtraction] is run once per opened track: extraction is idempotent, so
+ * re-opening an already-imported song is safe and also covers lines imported
+ * before this feature existed.
  */
 @Composable
 fun TrackDetailScreen(
@@ -75,6 +87,8 @@ fun TrackDetailScreen(
     onBack: () -> Unit,
     mediaSourceDataSource: TrackMediaSourceDataSource? = null,
     playback: PlaybackController? = null,
+    lexemeDataSource: LexemeDataSource? = null,
+    lexemeExtraction: LexemeExtraction? = null,
     modifier: Modifier = Modifier,
 ) {
     val contextFlow = remember(track.trackId, lyricLineDataSource) {
@@ -101,6 +115,15 @@ fun TrackDetailScreen(
     val audioBlocked = health == MediaHealthState.STALE_PERMISSION ||
         health == MediaHealthState.ERROR
     val canPlayAudio = playback != null && audioUri != null && !audioBlocked
+
+    // Extraction is idempotent, so opening the song is a sufficient trigger and
+    // songs imported before this feature get lexemes on their next visit.
+    var extractionResult by remember(track.trackId) {
+        mutableStateOf<LexemeExtractionResult?>(null)
+    }
+    LaunchedEffect(track.trackId, lexemeExtraction) {
+        extractionResult = lexemeExtraction?.extractTrack(track.trackId)
+    }
 
     // Leaving the surface must never leave a preview playing in the background.
     DisposableEffect(playback) {
@@ -129,6 +152,17 @@ fun TrackDetailScreen(
             playback = playback,
             state = playbackState,
         )
+        val packMissing = extractionResult as? LexemeExtractionResult.LanguagePackNotInstalled
+        if (packMissing != null) {
+            // A missing pack is stated, not hidden behind "0 词条".
+            Text(
+                text = "${packMissing.language.displayName}歌词暂不提取词条：" +
+                    "${packMissing.language.displayName}语言包未安装。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("lexeme_pack_missing"),
+            )
+        }
         val lines = contexts
         when {
             lines == null -> Text(
@@ -143,6 +177,7 @@ fun TrackDetailScreen(
             )
             else -> LyricLineBrowser(
                 contexts = lines,
+                lexemeDataSource = lexemeDataSource,
                 // A shrinking line list can leave the saved index past the end.
                 selectedIndex = selectedIndex.coerceIn(0, lines.lastIndex),
                 // Selecting another line is the collapse-equivalent for this
@@ -366,8 +401,14 @@ private fun LyricLineBrowser(
     playbackState: PlaybackState,
     loopLineOrder: Int,
     onToggleLoop: (LyricLineEntity) -> Unit,
+    lexemeDataSource: LexemeDataSource? = null,
 ) {
     val selected = contexts[selectedIndex]
+    val selectedLineId = selected.current.lyricLineId
+    val lexemeFlow = remember(selectedLineId, lexemeDataSource) {
+        lexemeDataSource?.observeLineLexemes(selectedLineId) ?: flowOf(emptyList())
+    }
+    val lineLexemes by lexemeFlow.collectAsState(initial = emptyList())
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -379,6 +420,7 @@ private fun LyricLineBrowser(
             trackDurationMs = trackDurationMs,
             showRawTiming = showRawTiming,
             onToggleRawTiming = onToggleRawTiming,
+            lineLexemes = lineLexemes,
         )
         Text(
             text = "全部歌词（点击任意一句设为当前句）",
@@ -422,6 +464,7 @@ private fun LyricContextCard(
     trackDurationMs: Long?,
     showRawTiming: Boolean,
     onToggleRawTiming: (Boolean) -> Unit,
+    lineLexemes: List<LineLexeme> = emptyList(),
 ) {
     val layers = remember(context.current) { LyricTimingLayers.from(context.current) }
     Card(
@@ -454,6 +497,7 @@ private fun LyricContextCard(
             )
             CurrentLineBlock(
                 line = context.current,
+                lexemes = lineLexemes,
                 modifier = Modifier.testTag("current_lyric_line"),
             )
             LyricContextLine(
@@ -471,9 +515,35 @@ private fun LyricContextCard(
     }
 }
 
-/** Current line: larger type, bold weight and a text marker, never color alone. */
+/**
+ * Current line: larger type, bold weight and a text marker, never color alone.
+ *
+ * Lexeme occurrences are drawn as [SpanStyle] highlights *and* listed as text
+ * below the line, so "which words are learning units" never depends on color.
+ * The list is keyed by lexeme, not by occurrence: a word repeated in the line is
+ * one learning unit with several highlights, counted once.
+ */
 @Composable
-private fun CurrentLineBlock(line: LyricLineEntity, modifier: Modifier = Modifier) {
+private fun CurrentLineBlock(
+    line: LyricLineEntity,
+    modifier: Modifier = Modifier,
+    lexemes: List<LineLexeme> = emptyList(),
+) {
+    val text = line.normalizedText.ifBlank { "（空行）" }
+    val highlightStyle = SpanStyle(
+        background = MaterialTheme.colorScheme.primaryContainer,
+        color = MaterialTheme.colorScheme.onPrimaryContainer,
+        fontWeight = FontWeight.Bold,
+    )
+    val spans = remember(lexemes) {
+        lexemes.map { LexemeHighlightSpan(utf16Start = it.utf16Start, utf16End = it.utf16End) }
+    }
+    val highlighted = remember(text, spans, highlightStyle) {
+        buildHighlightedLine(text, spans, highlightStyle)
+    }
+    // One row per distinct head form; the first surface in offset order wins, so
+    // the learner still sees the word as it is written in this line.
+    val distinctLexemes = remember(lexemes) { lexemes.distinctBy { it.lexemeId } }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -485,13 +555,49 @@ private fun CurrentLineBlock(line: LyricLineEntity, modifier: Modifier = Modifie
             modifier = Modifier.testTag("current_line_marker"),
         )
         Text(
-            text = line.normalizedText.ifBlank { "（空行）" },
+            text = highlighted,
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.testTag("current_lyric_text"),
         )
+        when {
+            distinctLexemes.isNotEmpty() -> Text(
+                text = "本行词条（${distinctLexemes.size} 个）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("line_lexeme_summary"),
+            )
+            // A language without a compiled pack is stated explicitly instead of
+            // being lumped into "no lexemes".
+            line.language == UNSUPPORTED_LEXEME_LANGUAGE_TAG -> Text(
+                text = "该行语言暂不支持词条提取（日语包将在后续版本提供）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("lexeme_language_unsupported"),
+            )
+            else -> Text(
+                text = "本行词条：无（或该行语言暂不支持词条提取）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("line_lexeme_summary"),
+            )
+        }
+        distinctLexemes.forEach { lexeme ->
+            Text(
+                text = "${lexeme.displayForm}　${lexeme.ipa ?: "—"}",
+                style = MaterialTheme.typography.bodyMedium,
+                // Each lemma renders once, so the tag is unique inside the line.
+                modifier = Modifier.testTag("line_lexeme_${lexeme.normalizedForm}"),
+            )
+        }
     }
 }
+
+/**
+ * The only supported language whose pack is missing from the build today. Lines
+ * in it are never tokenized with English rules, so the UI says so per line.
+ */
+private const val UNSUPPORTED_LEXEME_LANGUAGE_TAG = "ja"
 
 @Composable
 private fun LyricContextLine(
