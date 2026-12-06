@@ -224,28 +224,113 @@ class TrackDaoTest {
     }
 
     @Test
-    fun persistIfAbsentRollsBackTrackWhenLyricInsertFails() = runBlocking {
+    fun failedLyricInsertRollsBackAllImportTablesAndRetryWritesOnce() = runBlocking {
+        val unrelatedUuid = "55555555-1111-2222-3333-444444444444"
+        val unrelatedId = (dao.persistIfAbsent(
+            track = track(
+                externalUuid = unrelatedUuid,
+                sourceFingerprint = "unrelated-fingerprint",
+            ),
+            mediaSource = mediaSource().copy(locator = "content://provider/audio/unrelated"),
+            lyricLines = LyricLineImportMapper.map(
+                listOf(ParsedLyricLine(1_000L, "Unrelated", "[00:01.00]Unrelated", 1)),
+                durationMs = 225_000L,
+            ),
+        ) as TrackPersistOutcome.Saved).trackId
+        val beforeTracks = countRows("tracks")
+        val beforeMediaSources = countRows("media_sources")
+        val beforeLyricLines = countRows("lyric_lines")
+
+        val failedUuid = "66666666-1111-2222-3333-444444444444"
+        val failedFingerprint = "failed-lyric-fingerprint"
+        val failedTrack = track(externalUuid = failedUuid, sourceFingerprint = failedFingerprint)
+        val failedMedia = mediaSource().copy(locator = "content://provider/audio/failed-lyrics")
+        val retryableLines = LyricLineImportMapper.map(
+            listOf(ParsedLyricLine(2_000L, "Retryable", "[00:02.00]Retryable", 1)),
+            durationMs = 225_000L,
+        )
         database.openHelper.writableDatabase.execSQL(
             "CREATE TRIGGER fail_lyric_insert BEFORE INSERT ON lyric_lines " +
                 "BEGIN SELECT RAISE(ABORT, 'forced lyric failure'); END",
         )
-        val parsed = listOf(ParsedLyricLine(1_000L, "Hello", "[00:01.00]Hello", 1))
 
         try {
-            dao.persistIfAbsent(
-                track = track(externalUuid = "44444444-1111-2222-3333-444444444444"),
-                mediaSource = mediaSource(),
-                lyricLines = LyricLineImportMapper.map(parsed, durationMs = 225_000L),
-            )
+            dao.persistIfAbsent(failedTrack, failedMedia, retryableLines)
             fail("Expected the forced lyric-line insert failure")
         } catch (_: SQLiteException) {
-            assertTrue(dao.observeLibrary().first().isEmpty())
+            assertEquals(beforeTracks, countRows("tracks"))
+            assertEquals(beforeMediaSources, countRows("media_sources"))
+            assertEquals(beforeLyricLines, countRows("lyric_lines"))
+            assertEquals(0, countRows("tracks", "externalUuid = ?", failedUuid))
+            assertEquals(0, countRows("media_sources", "locator = ?", failedMedia.locator))
+            assertEquals(0, countRows("lyric_lines", "rawText = ?", "[00:02.00]Retryable"))
+            assertEquals(unrelatedId, dao.findByExternalUuid(unrelatedUuid)?.trackId)
+            assertEquals(1, dao.mediaSourcesForTrack(unrelatedId).size)
+            assertEquals(1, dao.observeLyricLines(unrelatedId).first().size)
+        } finally {
+            database.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS fail_lyric_insert")
         }
 
-        database.openHelper.writableDatabase.query("SELECT COUNT(*) FROM lyric_lines").use { cursor ->
-            assertTrue(cursor.moveToFirst())
-            assertEquals(0, cursor.getInt(0))
+        val retry = dao.persistIfAbsent(failedTrack, failedMedia, retryableLines)
+        assertTrue(retry is TrackPersistOutcome.Saved)
+        val retryId = (retry as TrackPersistOutcome.Saved).trackId
+        assertEquals(beforeTracks + 1, countRows("tracks"))
+        assertEquals(beforeMediaSources + 1, countRows("media_sources"))
+        assertEquals(beforeLyricLines + 1, countRows("lyric_lines"))
+        assertEquals(
+            1,
+            countRows(
+                "tracks",
+                "externalUuid = ? AND sourceFingerprint = ?",
+                failedUuid,
+                failedFingerprint,
+            ),
+        )
+        assertEquals(1, dao.mediaSourcesForTrack(retryId).size)
+        assertEquals(1, dao.observeLyricLines(retryId).first().size)
+        assertEquals(unrelatedId, dao.findByExternalUuid(unrelatedUuid)?.trackId)
+    }
+
+    @Test
+    fun failedMediaInsertRollsBackTrackAndRetryWritesOnce() = runBlocking {
+        val failedUuid = "77777777-1111-2222-3333-444444444444"
+        val failedFingerprint = "failed-media-fingerprint"
+        val failedTrack = track(externalUuid = failedUuid, sourceFingerprint = failedFingerprint)
+        val failedMedia = mediaSource().copy(locator = "content://provider/audio/failed-media")
+        val retryableLines = LyricLineImportMapper.map(
+            listOf(
+                ParsedLyricLine(1_000L, "First", "[00:01.00]First", 1),
+                ParsedLyricLine(3_000L, "Second", "[00:03.00]Second", 2),
+            ),
+            durationMs = 225_000L,
+        )
+        database.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_media_insert BEFORE INSERT ON media_sources " +
+                "BEGIN SELECT RAISE(ABORT, 'forced media failure'); END",
+        )
+
+        try {
+            dao.persistIfAbsent(failedTrack, failedMedia, retryableLines)
+            fail("Expected the forced media-source insert failure")
+        } catch (_: SQLiteException) {
+            assertEquals(0, countRows("tracks"))
+            assertEquals(0, countRows("media_sources"))
+            assertEquals(0, countRows("lyric_lines"))
+            assertEquals(0, countRows("tracks", "externalUuid = ?", failedUuid))
+            assertEquals(0, countRows("media_sources", "locator = ?", failedMedia.locator))
+        } finally {
+            database.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS fail_media_insert")
         }
+
+        val retry = dao.persistIfAbsent(failedTrack, failedMedia, retryableLines)
+        assertTrue(retry is TrackPersistOutcome.Saved)
+        val retryId = (retry as TrackPersistOutcome.Saved).trackId
+        assertEquals(1, countRows("tracks"))
+        assertEquals(1, countRows("media_sources"))
+        assertEquals(2, countRows("lyric_lines"))
+        assertEquals(1, countRows("tracks", "externalUuid = ?", failedUuid))
+        assertEquals(1, dao.mediaSourcesForTrack(retryId).size)
+        assertEquals(2, dao.observeLyricLines(retryId).first().size)
     }
 
     @Test
@@ -400,6 +485,24 @@ class TrackDaoTest {
         permissionDetail = null,
         createdAt = 1_700_000_000_000L,
     )
+
+    private fun countRows(
+        table: String,
+        where: String? = null,
+        vararg args: String,
+    ): Int {
+        val sql = if (where == null) {
+            "SELECT COUNT(*) FROM `$table`"
+        } else {
+            "SELECT COUNT(*) FROM `$table` WHERE $where"
+        }
+        database.openHelper.writableDatabase
+            .query(sql, args.toList().toTypedArray())
+            .use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                return cursor.getInt(0)
+            }
+    }
 
     private fun indexNames(table: String): Map<String, Boolean> = indexNames(database, table)
 

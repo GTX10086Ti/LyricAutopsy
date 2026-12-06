@@ -1,7 +1,11 @@
 package com.lyricautopsy.app.library
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -20,6 +24,7 @@ import com.lyricautopsy.app.trackbundle.TrackMediaLocator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,11 +66,7 @@ class TrackLibraryUiTest {
     @Test
     fun savedBundleAppearsInLibrary() {
         val repository = FakeTrackImportRepository()
-        composeRule.setContent {
-            MaterialTheme {
-                TrackImportPersistenceSection(bundle = sampleBundle(), repository = repository)
-            }
-        }
+        setPersistenceContent(repository)
 
         composeRule.onNodeWithTag("save_track_to_library").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) { repository.persistCount == 1 }
@@ -82,17 +83,56 @@ class TrackLibraryUiTest {
     fun duplicateSaveIsExplicitAndDoesNotAddAnotherCard() {
         val repository = FakeTrackImportRepository()
         repository.duplicateNext = true
-        composeRule.setContent {
-            MaterialTheme {
-                TrackImportPersistenceSection(bundle = sampleBundle(), repository = repository)
-            }
-        }
+        setPersistenceContent(repository)
 
         composeRule.onNodeWithTag("save_track_to_library").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) { repository.persistCount == 1 }
 
         composeRule.onNodeWithText("该歌曲已存在，已复用原记录（来源指纹）。").assertIsDisplayed()
         composeRule.onNodeWithTag("track_library_empty").assertIsDisplayed()
+    }
+
+    @Test
+    fun writeFailureShowsStageAndReselectActionRecovers() {
+        var reselectCalls = 0
+        val repository = FakeTrackImportRepository().apply {
+            failNext = RuntimeException("模拟写库失败")
+        }
+        setPersistenceContent(repository, onReselectFiles = { reselectCalls += 1 })
+
+        composeRule.onNodeWithTag("save_track_to_library").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { repository.persistCount == 1 }
+
+        composeRule.onNodeWithTag("track_import_status").assertIsDisplayed()
+        composeRule.onNodeWithText("导入失败（阶段：写入曲库）：模拟写库失败").assertIsDisplayed()
+        composeRule.onNodeWithTag("reselect_files_after_failure").assertIsDisplayed().performClick()
+
+        assertEquals(1, reselectCalls)
+        composeRule.onNodeWithTag("reselect_files_after_failure").assertIsNotDisplayed()
+        composeRule.onNodeWithTag("track_import_status").assertIsNotDisplayed()
+        composeRule.onNodeWithTag("save_track_to_library").assertIsNotEnabled()
+    }
+
+    private fun setPersistenceContent(
+        repository: FakeTrackImportRepository,
+        onReselectFiles: () -> Unit = {},
+    ) {
+        composeRule.setContent {
+            val bundleState = remember { mutableStateOf<TrackBundle?>(sampleBundle()) }
+            val importState = remember { mutableStateOf<ImportState>(ImportState.Waiting) }
+            MaterialTheme {
+                TrackImportPersistenceSection(
+                    bundle = bundleState.value,
+                    repository = repository,
+                    importState = importState.value,
+                    onImportStateChange = { importState.value = it },
+                    onReselectFiles = {
+                        bundleState.value = null
+                        onReselectFiles()
+                    },
+                )
+            }
+        }
     }
 
     private fun sampleBundle(): TrackBundle {
@@ -123,12 +163,14 @@ class TrackLibraryUiTest {
         var persistCount = 0
             private set
         var duplicateNext = false
+        var failNext: RuntimeException? = null
 
         override suspend fun persist(
             bundle: TrackBundle,
             externalUuid: String?,
         ): TrackImportResult {
             persistCount += 1
+            failNext?.let { throw it }
             if (duplicateNext) {
                 return TrackImportResult.Duplicate(
                     trackId = 1L,

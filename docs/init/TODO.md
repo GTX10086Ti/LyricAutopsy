@@ -123,7 +123,7 @@ T19 → T20
 - [x] The final line does not exceed track duration.
 - [x] Invalid timing is marked or rejected explicitly.
 
-### T02.6 — 导入事务与失败回滚
+### T02.6 — 导入事务与失败回滚 ✅
 
 **Blocked by:** T02.4, T02.5
 
@@ -131,10 +131,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Track, Media Source and Lyric Lines are written in one transaction.
-- [ ] Any failure rolls back the complete import.
-- [ ] Retrying does not create partial duplicates.
-- [ ] Errors can be recovered by reselecting files.
+- [x] Track, Media Source and Lyric Lines are written in one transaction.
+- [x] Any failure rolls back the complete import.
+- [x] Retrying does not create partial duplicates.
+- [x] Errors can be recovered by reselecting files.
 
 ### T02.7 — 重复导入、媒体健康与重新关联
 

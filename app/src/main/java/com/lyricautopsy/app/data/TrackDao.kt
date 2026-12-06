@@ -92,6 +92,8 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
      * Single transactional entry point for an import: dedupe lookups and the
      * Track + MediaSource + LyricLine write all happen in one Room transaction,
      * so two concurrent imports of the same content cannot both create a Track.
+     * Any exception from any write escapes the transaction, so Room rolls back
+     * all three tables and a later retry starts from a clean state.
      */
     @Transaction
     override suspend fun persistIfAbsent(

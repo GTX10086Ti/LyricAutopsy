@@ -27,6 +27,8 @@ import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.lyricimport.LrcImportSection
 import com.lyricautopsy.app.lyricimport.LrcLoadOutcome
 import com.lyricautopsy.app.lyricimport.OpenLrcDocument
+import com.lyricautopsy.app.library.ImportStage
+import com.lyricautopsy.app.library.ImportState
 import com.lyricautopsy.app.library.TrackImportPersistenceSection
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.previewRow
@@ -59,6 +61,7 @@ fun SongLearningScreen(
     var savedLrcError by rememberSaveable { mutableStateOf<String?>(null) }
     var savedTrackBundleSummary by rememberSaveable { mutableStateOf<TrackBundleSummary?>(null) }
     var currentTrackBundle by remember { mutableStateOf<TrackBundle?>(null) }
+    var importState by remember { mutableStateOf<ImportState>(ImportState.Waiting) }
 
     fun currentAudioDraft(): AudioImportDraft? = savedUri?.let { uri ->
         AudioImportDraft(
@@ -76,6 +79,11 @@ fun SongLearningScreen(
         currentTrackBundle = null
     }
 
+    fun clearImportDraftState() {
+        clearLrcImportState()
+        importState = ImportState.Waiting
+    }
+
     val audioPicker = rememberLauncherForActivityResult(OpenAudioDocument()) { result ->
         if (result == null) return@rememberLauncherForActivityResult
         val draft = audioImportDraftFactory.createDraft(
@@ -90,14 +98,15 @@ fun SongLearningScreen(
         savedFileName = draft.fileName
         savedPermissionKey = draft.permissionState.storageKey()
         savedPermissionMessage = (draft.permissionState as? AudioUriPermissionState.Error)?.message
-        clearLrcImportState()
+        clearImportDraftState()
     }
 
     val lrcPicker = rememberLauncherForActivityResult(OpenLrcDocument()) { result ->
         if (result == null) {
-            clearLrcImportState()
+            clearImportDraftState()
             return@rememberLauncherForActivityResult
         }
+        importState = ImportState.Parsing
         when (
             val outcome = lrcImportInteractor.load(
                 uriString = result.uriString,
@@ -107,11 +116,13 @@ fun SongLearningScreen(
             is LrcLoadOutcome.Success -> {
                 val audioDraft = currentAudioDraft()
                 if (audioDraft == null || !audioDraft.canProceedToLyrics) {
+                    val reason = "音频草稿不可用，无法生成 Track Bundle。"
                     savedLrcFileName = outcome.fileName
                     savedLrcPreviewRows = outcome.result.lines.map { it.previewRow() }
-                    savedLrcError = "音频草稿不可用，无法生成 Track Bundle。"
+                    savedLrcError = reason
                     savedTrackBundleSummary = null
                     currentTrackBundle = null
+                    importState = ImportState.Failure(ImportStage.PARSING, reason)
                 } else {
                     val bundle = trackImporter.createBundle(
                         audioDraft = audioDraft,
@@ -123,6 +134,7 @@ fun SongLearningScreen(
                     savedLrcError = null
                     savedTrackBundleSummary = bundle.toSummary()
                     currentTrackBundle = bundle
+                    importState = ImportState.Waiting
                 }
             }
             is LrcLoadOutcome.Failure -> {
@@ -131,6 +143,7 @@ fun SongLearningScreen(
                 savedLrcError = outcome.reason
                 savedTrackBundleSummary = null
                 currentTrackBundle = null
+                importState = ImportState.Failure(ImportStage.PARSING, outcome.reason)
             }
         }
     }
@@ -148,7 +161,7 @@ fun SongLearningScreen(
         AudioImportDraftSection(
             draft = draft,
             onSelectAudio = {
-                clearLrcImportState()
+                clearImportDraftState()
                 audioPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
             },
             onCancel = {
@@ -156,7 +169,7 @@ fun SongLearningScreen(
                 savedFileName = ""
                 savedPermissionKey = ""
                 savedPermissionMessage = null
-                clearLrcImportState()
+                clearImportDraftState()
             },
             onNext = {
                 lrcPicker.launch(Unit)
@@ -172,6 +185,12 @@ fun SongLearningScreen(
         TrackImportPersistenceSection(
             bundle = currentTrackBundle,
             repository = trackImportRepository,
+            importState = importState,
+            onImportStateChange = { importState = it },
+            onReselectFiles = {
+                clearImportDraftState()
+                audioPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
+            },
         )
     }
 }
