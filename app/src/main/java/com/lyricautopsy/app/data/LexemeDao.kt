@@ -16,11 +16,17 @@ import kotlinx.coroutines.flow.Flow
  * display text the highlight is drawn on.
  *
  * [baseMeaning] is the dictionary meaning of the head form ([meaningSource] says
- * where it came from); [contextualMeaning] would be the per-line sense and is
- * null until the review tickets fill it, so [provenance] is null today.
+ * where it came from). [contextualMeaning]/[provenance] are the occurrence's own
+ * best meaning: T06 copies the dictionary gloss here and labels it `DICTIONARY`,
+ * so a non-null value is **not** automatically a contextual sense — only a
+ * `GENERATED` provenance is a real per-line sense, and that is not written yet.
  *
  * [reading] is the kana reading of the head form (Japanese) and [ipa] the English
  * pronunciation; a pack fills one of them, never both.
+ *
+ * [lineText]/[lineStartMs]/[lineEndMs] are copied from the joined lyric line (the
+ * normalized layer), so a single-song lexeme card can show the original line and
+ * clip the same range playback uses without a second query per card.
  */
 data class LineLexeme(
     @ColumnInfo(name = "occurrenceId") val occurrenceId: Long,
@@ -40,6 +46,9 @@ data class LineLexeme(
     @ColumnInfo(name = "meaningSource") val meaningSource: String?,
     @ColumnInfo(name = "contextualMeaning") val contextualMeaning: String?,
     @ColumnInfo(name = "provenance") val provenance: String?,
+    @ColumnInfo(name = "lineText") val lineText: String = "",
+    @ColumnInfo(name = "lineStartMs") val lineStartMs: Long = 0L,
+    @ColumnInfo(name = "lineEndMs") val lineEndMs: Long = 0L,
 )
 
 /** A lexeme to persist together with every occurrence found for it in one run. */
@@ -63,7 +72,9 @@ interface LexemeDao : LexemeDataSource {
             "l.normalizedForm AS normalizedForm, l.displayForm AS displayForm, " +
             "l.partOfSpeech AS partOfSpeech, l.ipa AS ipa, l.reading AS reading, " +
             "l.baseMeaning AS baseMeaning, l.meaningSource AS meaningSource, " +
-            "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance " +
+            "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance, " +
+            "ll.normalizedText AS lineText, ll.startTimeMs AS lineStartMs, " +
+            "ll.endTimeMs AS lineEndMs " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
@@ -78,7 +89,9 @@ interface LexemeDao : LexemeDataSource {
             "l.normalizedForm AS normalizedForm, l.displayForm AS displayForm, " +
             "l.partOfSpeech AS partOfSpeech, l.ipa AS ipa, l.reading AS reading, " +
             "l.baseMeaning AS baseMeaning, l.meaningSource AS meaningSource, " +
-            "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance " +
+            "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance, " +
+            "ll.normalizedText AS lineText, ll.startTimeMs AS lineStartMs, " +
+            "ll.endTimeMs AS lineEndMs " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +

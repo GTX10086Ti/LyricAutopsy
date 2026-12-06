@@ -1,6 +1,7 @@
 package com.lyricautopsy.app.library
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Card
@@ -48,7 +50,19 @@ import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOf
+import kotlin.random.Random
+
+/**
+ * The two browsing modes of the detail screen. Lyrics is the default, so every
+ * T04/T05/T06/T07 behaviour is unchanged until the learner asks for lexemes.
+ */
+private const val MODE_LYRICS = false
+private const val MODE_LEXEMES = true
+
+/** `0` is not a lexeme id, so it doubles as "no card is expanded". */
+private const val NO_EXPANDED_LEXEME = 0L
 
 /**
  * What the detail header shows about the open track. Titles and artists come
@@ -79,6 +93,13 @@ data class TrackDetailIdentity(
  * [lexemeExtraction] is run once per opened track: extraction is idempotent, so
  * re-opening an already-imported song is safe and also covers lines imported
  * before this feature existed.
+ *
+ * The screen has two modes over one data layer: the per-line lyric browser (the
+ * default, unchanged since T04) and the single-song lexeme browser. Lexeme
+ * browsing is strictly read-only — it never writes Review State/Event rows, so
+ * the global SRS due dates are untouched by opening, expanding or previewing a
+ * word. [sessionShuffleSeed] is the session's shuffle seed; it is injectable for
+ * tests and otherwise random once per opened song.
  */
 @Composable
 fun TrackDetailScreen(
@@ -89,6 +110,7 @@ fun TrackDetailScreen(
     playback: PlaybackController? = null,
     lexemeDataSource: LexemeDataSource? = null,
     lexemeExtraction: LexemeExtraction? = null,
+    sessionShuffleSeed: Long = Random.Default.nextLong(),
     modifier: Modifier = Modifier,
 ) {
     val contextFlow = remember(track.trackId, lyricLineDataSource) {
@@ -100,6 +122,14 @@ fun TrackDetailScreen(
     var selectedIndex by rememberSaveable(track.trackId) { mutableStateOf(0) }
     var showRawTiming by rememberSaveable(track.trackId) { mutableStateOf(false) }
     var loopLineOrder by rememberSaveable(track.trackId) { mutableStateOf(0) }
+    // Mode, shuffle seed and the expanded card are session state: the seed is
+    // drawn once per opened song and saved, so a process recreation restores the
+    // same order instead of re-shuffling under the learner.
+    var lexemeMode by rememberSaveable(track.trackId) { mutableStateOf(MODE_LYRICS) }
+    val sessionSeed by rememberSaveable(track.trackId) { mutableStateOf(sessionShuffleSeed) }
+    var expandedLexemeId by rememberSaveable(track.trackId) {
+        mutableStateOf(NO_EXPANDED_LEXEME)
+    }
 
     val mediaSourceFlow = remember(track.trackId, mediaSourceDataSource) {
         mediaSourceDataSource?.observeMediaSource(track.trackId) ?: flowOf(null)
@@ -125,6 +155,24 @@ fun TrackDetailScreen(
         extractionResult = lexemeExtraction?.extractTrack(track.trackId)
     }
 
+    // One flat, already ordered projection for the whole song. It is collected
+    // only in lexeme mode: the per-line browser never opens this query, so
+    // reading lyrics does not keep a full-song projection live. null = not
+    // emitted yet, so "0 词条" is never flashed before the first load.
+    var trackLexemes by remember(track.trackId) {
+        mutableStateOf<List<LineLexeme>?>(null)
+    }
+    LaunchedEffect(track.trackId, lexemeDataSource, lexemeMode) {
+        val source = lexemeDataSource
+        if (!lexemeMode || source == null) return@LaunchedEffect
+        source.observeTrackLexemes(track.trackId).collect { trackLexemes = it }
+    }
+    // Group + shuffle once per emitted projection (and per seed), not on every
+    // recomposition or mode toggle.
+    val orderedLexemes = remember(trackLexemes, sessionSeed) {
+        trackLexemes?.let { stableShuffle(groupTrackLexemes(it), sessionSeed) }
+    }
+
     // Leaving the surface must never leave a preview playing in the background.
     DisposableEffect(playback) {
         onDispose {
@@ -139,6 +187,18 @@ fun TrackDetailScreen(
     ) {
         TrackDetailHeader(
             identity = track,
+            lexemeMode = lexemeMode,
+            onSelectMode = { requested ->
+                // A mode change never writes: it only swaps which projection of
+                // the same song is on screen. Any in-flight preview belongs to
+                // the mode being left, so it stops rather than playing on
+                // unseen (spec Playback: leaving the card/mode stops the clip).
+                if (requested != lexemeMode) {
+                    playback?.stopPreview()
+                    expandedLexemeId = NO_EXPANDED_LEXEME
+                    lexemeMode = requested
+                }
+            },
             onBack = {
                 playback?.stopPreview()
                 playback?.release()
@@ -164,18 +224,90 @@ fun TrackDetailScreen(
             )
         }
         val lines = contexts
-        when {
-            lines == null -> Text(
+        if (lexemeMode) {
+            val rows = trackLexemes
+            when {
+                rows == null -> Text(
+                    text = "正在加载词条…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("lexemes_loading"),
+                )
+                rows.isEmpty() -> Text(
+                    text = "本曲暂无可浏览的词条：需要带 LRC 的歌词与对应语言包。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("lexemes_empty"),
+                )
+                else -> LexemeBrowserSection(
+                    lexemes = orderedLexemes.orEmpty(),
+                    expandedLexemeId = expandedLexemeId,
+                    // One card at a time: tapping the open card closes it, tapping
+                    // another card moves the expansion instead of stacking cards.
+                    // Either way the previous card's clip stops (spec Playback:
+                    // a collapsed/switched card no longer previews).
+                    onToggleExpanded = { lexemeId ->
+                        playback?.stopPreview()
+                        expandedLexemeId = if (expandedLexemeId == lexemeId) {
+                            NO_EXPANDED_LEXEME
+                        } else {
+                            lexemeId
+                        }
+                    },
+                    canPlayLine = canPlayAudio,
+                    previewingLineId = (playbackState as? PlaybackState.Previewing)?.lineId,
+                    onPlayLine = { occurrence ->
+                        val previewing =
+                            (playbackState as? PlaybackState.Previewing)?.lineId ==
+                                occurrence.lyricLineId
+                        when {
+                            previewing -> playback?.stopPreview()
+                            playback != null && audioUri != null &&
+                                occurrence.lineEndMs > occurrence.lineStartMs -> {
+                                playback.previewLine(
+                                    PreviewRequest(
+                                        trackId = track.trackId,
+                                        lineId = occurrence.lyricLineId,
+                                        uri = audioUri,
+                                        startMs = occurrence.lineStartMs,
+                                        endMs = occurrence.lineEndMs,
+                                        // AC3 only requires the clip to play this
+                                        // one line; looping is a lyric-per-line
+                                        // control, never a silent card default.
+                                        loop = false,
+                                    ),
+                                )
+                            }
+                        }
+                    },
+                    onBackToLyrics = { occurrence ->
+                        // Locate by line id: lineOrder is not guaranteed to be a
+                        // 0-based index, and a shrinking list must not crash.
+                        val list = contexts
+                        val located = list?.indexOfFirst {
+                            it.current.lyricLineId == occurrence.lyricLineId
+                        } ?: -1
+                        val fallback = (occurrence.lineOrder - 1).coerceAtLeast(0)
+                        val lastIndex = (list?.lastIndex ?: 0).coerceAtLeast(0)
+                        selectedIndex =
+                            (if (located >= 0) located else fallback).coerceIn(0, lastIndex)
+                        expandedLexemeId = NO_EXPANDED_LEXEME
+                        lexemeMode = MODE_LYRICS
+                    },
+                )
+            }
+        } else if (lines == null) {
+            Text(
                 text = "正在加载歌词…",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("lyric_lines_loading"),
             )
-            lines.isEmpty() -> Text(
+        } else if (lines.isEmpty()) {
+            Text(
                 text = "该歌曲没有歌词行；重新导入带 LRC 的歌曲后可逐句浏览。",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("lyric_lines_empty"),
             )
-            else -> LyricLineBrowser(
+        } else {
+            LyricLineBrowser(
                 contexts = lines,
                 lexemeDataSource = lexemeDataSource,
                 // A shrinking line list can leave the saved index past the end.
@@ -248,7 +380,317 @@ fun TrackDetailScreen(
 }
 
 @Composable
-private fun TrackDetailHeader(identity: TrackDetailIdentity, onBack: () -> Unit) {
+private fun TrackDetailModeSwitch(
+    lexemeMode: Boolean,
+    onSelectMode: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.testTag("track_detail_mode_switch"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(
+            selected = !lexemeMode,
+            onClick = { onSelectMode(MODE_LYRICS) },
+            label = { Text("逐句") },
+            modifier = Modifier.testTag("mode_lyrics"),
+        )
+        FilterChip(
+            selected = lexemeMode,
+            onClick = { onSelectMode(MODE_LEXEMES) },
+            label = { Text("词条") },
+            modifier = Modifier.testTag("mode_lexemes"),
+        )
+    }
+}
+
+/**
+ * Single-song lexeme mode: a stable shuffled list of this song's learning units.
+ *
+ * The list is read-only browsing. Nothing here (and nothing it calls) persists a
+ * review verdict, so global SRS due dates cannot move because a learner looked
+ * at a word; Review State/Event is owned by the review tickets.
+ */
+@Composable
+private fun LexemeBrowserSection(
+    lexemes: List<BrowsedLexeme>,
+    expandedLexemeId: Long,
+    onToggleExpanded: (Long) -> Unit,
+    canPlayLine: Boolean,
+    previewingLineId: Long?,
+    onPlayLine: (LineLexeme) -> Unit,
+    onBackToLyrics: (LineLexeme) -> Unit,
+) {
+    val expandedIndex = lexemes.indexOfFirst { it.lexemeId == expandedLexemeId }
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            // Position is 1-based for readers; 0 when nothing is expanded.
+            text = if (expandedIndex >= 0) {
+                "乱序 · 第 ${expandedIndex + 1} / ${lexemes.size} 个词条"
+            } else {
+                "乱序 · 共 ${lexemes.size} 个词条"
+            },
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.testTag("lexeme_browser_summary"),
+        )
+        Text(
+            text = "本次会话顺序固定；单曲浏览只读，不会改动全局复习计划。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("lexeme_browser_readonly_hint"),
+        )
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag("lexeme_browser"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(items = lexemes, key = { it.lexemeId }) { lexeme ->
+                LexemeContextCard(
+                    lexeme = lexeme,
+                    expanded = lexeme.lexemeId == expandedLexemeId,
+                    canPlayLine = canPlayLine,
+                    previewingLineId = previewingLineId,
+                    onToggle = { onToggleExpanded(lexeme.lexemeId) },
+                    onPlayLine = onPlayLine,
+                    onBackToLyrics = onBackToLyrics,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The shared lyric-context card, one lexeme per card.
+ *
+ * Collapsed it shows only the learning unit (head form, pronunciation, part of
+ * speech, occurrence count). Expanded in place it adds the original line with
+ * that Surface highlighted, the Surface itself, the meaning with its source and
+ * the grammar state — the same card shape the global review screen will reuse.
+ *
+ * Only the header is the expand/collapse target: the expanded card contains its
+ * own buttons, and keeping the toggle off them means pressing "试听原句" can
+ * never collapse the card it belongs to.
+ *
+ * Expansion is state-driven ([expanded]) rather than an animated container, so
+ * the expanded content is present in the semantics tree immediately.
+ */
+@Composable
+private fun LexemeContextCard(
+    lexeme: BrowsedLexeme,
+    expanded: Boolean,
+    canPlayLine: Boolean,
+    previewingLineId: Long?,
+    onToggle: () -> Unit,
+    onPlayLine: (LineLexeme) -> Unit,
+    onBackToLyrics: (LineLexeme) -> Unit,
+) {
+    // Keyed by the stable lexeme id, not the surface form: homographs across
+    // languages or scripts can share a normalized form, so the id is the only
+    // unique card key.
+    val tagSuffix = lexeme.lexemeId
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle)
+                    .testTag("lexeme_card_$tagSuffix"),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = lexeme.displayForm,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = lexemePronunciation(lexeme),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = "${lexeme.partOfSpeech ?: "词性未标注"} · 出现 " +
+                        "${lexeme.occurrenceCount} 次",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    text = if (expanded) "▴ 收起语境" else "▾ 展开语境",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (expanded) {
+                LexemeContextExpansion(
+                    lexeme = lexeme,
+                    canPlayLine = canPlayLine,
+                    previewingLineId = previewingLineId,
+                    onPlayLine = onPlayLine,
+                    onBackToLyrics = onBackToLyrics,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LexemeContextExpansion(
+    lexeme: BrowsedLexeme,
+    canPlayLine: Boolean,
+    previewingLineId: Long?,
+    onPlayLine: (LineLexeme) -> Unit,
+    onBackToLyrics: (LineLexeme) -> Unit,
+) {
+    // The first occurrence is the representative context; a repeated word keeps
+    // its other occurrences' ranges available for the review screen.
+    val occurrence = lexeme.occurrences.first()
+    val previewing = previewingLineId == occurrence.lyricLineId
+    // The clip range is the one playback uses; a line with no usable range is
+    // reported as unplayable instead of starting a silent zero-length preview.
+    val playable = canPlayLine && occurrence.lineEndMs > occurrence.lineStartMs
+    val highlightStyle = SpanStyle(
+        background = MaterialTheme.colorScheme.primaryContainer,
+        color = MaterialTheme.colorScheme.onPrimaryContainer,
+        fontWeight = FontWeight.Bold,
+    )
+    val highlightedLine = remember(
+        occurrence.lineText,
+        occurrence.utf16Start,
+        occurrence.utf16End,
+        highlightStyle,
+    ) {
+        buildHighlightedLine(
+            text = occurrence.lineText.ifBlank { "（空行）" },
+            spans = listOf(
+                LexemeHighlightSpan(
+                    utf16Start = occurrence.utf16Start,
+                    utf16End = occurrence.utf16End,
+                ),
+            ),
+            style = highlightStyle,
+        )
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("lexeme_expanded"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "原句 · 第 ${occurrence.lineOrder} 句",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = highlightedLine,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.testTag("lexeme_context_line"),
+        )
+        Text(
+            text = "Surface：${lexeme.surface}",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("lexeme_surface"),
+        )
+        // The base gloss and a genuine per-line sense are separate lines: the
+        // dictionary meaning is what T06 wrote, while "此处（语境义）" only appears
+        // when a GENERATED sense actually exists. A dictionary-sourced
+        // occurrence meaning never renders as a contextual one.
+        lexeme.dictionaryMeaning?.let { base ->
+            Text(
+                text = "基础释义：$base",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("lexeme_base_meaning"),
+            )
+        }
+        lexeme.contextualMeaning?.let { context ->
+            Text(
+                text = "此处（语境义）：$context",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("lexeme_context_meaning"),
+            )
+        }
+        Text(
+            text = "释义来源：${lexeme.meaningSource.label}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("lexeme_meaning_source"),
+        )
+        // No Grammar Pack is installed, and that absence is a normal state: the
+        // card says so in neutral (not error) text instead of flagging a failure.
+        Text(
+            text = GrammarHintState.NOT_GENERATED.label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("grammar_state_none"),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            TextButton(
+                onClick = { onPlayLine(occurrence) },
+                enabled = playable || previewing,
+                modifier = Modifier.testTag("lexeme_play_line"),
+            ) {
+                Text(if (previewing) "停止试听" else "试听原句")
+            }
+            TextButton(
+                onClick = { onBackToLyrics(occurrence) },
+                modifier = Modifier.testTag("lexeme_back_to_lyrics"),
+            ) {
+                Text("回到歌词")
+            }
+        }
+        if (!playable && !previewing) {
+            Text(
+                text = "未关联音频或该句时间轴不可用，无法试听原句" +
+                    "（歌词与学习进度不受影响）。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("lexeme_play_unavailable"),
+            )
+        }
+    }
+}
+
+/** Head form（reading）, else surface + IPA, else an explicit dash. */
+private fun lexemePronunciation(lexeme: BrowsedLexeme): String {
+    val reading = lexeme.reading?.takeIf { it.isNotBlank() }
+    if (reading != null) return "（$reading）"
+    val ipa = lexeme.ipa?.takeIf { it.isNotBlank() }
+    return ipa ?: "—"
+}
+
+/**
+ * Header row: back, the screen title and the mode switch.
+ *
+ * Both modes live in one row so switching never costs vertical space — the
+ * lyric browser below is height-sensitive and must keep its T04 layout.
+ */
+@Composable
+private fun TrackDetailHeader(
+    identity: TrackDetailIdentity,
+    lexemeMode: Boolean,
+    onSelectMode: (Boolean) -> Unit,
+    onBack: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -268,9 +710,20 @@ private fun TrackDetailHeader(identity: TrackDetailIdentity, onBack: () -> Unit)
                 Text("返回曲库")
             }
             Text(
-                text = "逐句浏览",
+                text = "歌曲学习",
                 style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.testTag("track_detail_title"),
+                // The title is the only flexible child: it yields width to the
+                // fixed back button and mode chips so both chips stay reachable
+                // on a narrow screen or at a large font scale.
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("track_detail_title"),
+            )
+            TrackDetailModeSwitch(
+                lexemeMode = lexemeMode,
+                onSelectMode = onSelectMode,
             )
         }
         Text(
