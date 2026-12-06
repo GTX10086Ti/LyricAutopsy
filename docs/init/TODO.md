@@ -230,7 +230,7 @@ T19 → T20
 - [x] Readings and Occurrences are stored.
 - [x] Japanese lexemes do not merge with English homographs.
 
-## T08 — 单曲词条与共享语境卡
+## T08 — 单曲词条与共享语境卡 ✅
 
 **Blocked by:** T05, T06, T07
 
@@ -238,11 +238,11 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Session shuffle order is stable.
-- [ ] Expansion shows original line, Surface, contextual meaning and grammar state.
-- [ ] Line playback and return-to-lyrics are available.
-- [ ] Missing Grammar Pack is a normal state.
-- [ ] Single-song browsing does not change global SRS due dates.
+- [x] Session shuffle order is stable.
+- [x] Expansion shows original line, Surface, contextual meaning and grammar state.
+- [x] Line playback and return-to-lyrics are available.
+- [x] Missing Grammar Pack is a normal state.
+- [x] Single-song browsing does not change global SRS due dates.
 
 ## T09 — 用户内容与覆盖层
 

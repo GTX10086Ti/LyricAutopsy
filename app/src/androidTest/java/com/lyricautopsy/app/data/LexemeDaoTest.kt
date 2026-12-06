@@ -78,6 +78,63 @@ class LexemeDaoTest {
         assertNull(projected.contextualMeaning)
         assertNull(projected.provenance)
         assertTrue(projected.occurrenceId > 0L)
+        // The card context travels with the projection: no second query per card.
+        assertEquals(lines.first().normalizedText, projected.lineText)
+        assertEquals(lines.first().startTimeMs, projected.lineStartMs)
+        assertEquals(lines.first().endTimeMs, projected.lineEndMs)
+    }
+
+    /**
+     * The lexeme card shows the original line and clips the same range playback
+     * uses, so the projection must carry the *normalized* layer, never the raw
+     * LRC stamp or the raw text.
+     */
+    @Test
+    fun projectionCarriesTheNormalizedLineTextAndRange() = runBlocking {
+        val trackId = trackDao.insertTrack(
+            TrackEntity(
+                externalUuid = "uuid-normalized-${System.nanoTime()}",
+                title = "Midnight Static",
+                artist = null,
+                durationMs = null,
+                primaryLanguage = "en",
+                sourceFingerprint = "fingerprint-${System.nanoTime()}",
+                createdAt = 1_700_000_000_000L,
+            ),
+        )
+        trackDao.insertLyricLines(
+            listOf(
+                LyricLineEntity(
+                    trackId = trackId,
+                    lineOrder = 1,
+                    rawStartTimeMs = 900L,
+                    rawEndTimeMs = 2_900L,
+                    rawLineNumber = 1,
+                    rawText = "[00:00.90]Every memory seems to linger",
+                    startTimeMs = 1_000L,
+                    endTimeMs = 3_000L,
+                    timingSource = LyricTimingSource.RAW.storageKey,
+                    normalizedText = "Every memory seems to linger",
+                    language = "en",
+                    inlineTimingMs = null,
+                    validityState = LyricLineValidityState.VALID.storageKey,
+                ),
+            ),
+        )
+        val line = trackDao.observeLyricLines(trackId).first().single()
+        lexemeDao.upsertLexemesForTrack(
+            listOf(write("linger", listOf(line.lyricLineId), offsets = listOf(22 to 28))),
+        )
+
+        val projected = lexemeDao.observeTrackLexemes(trackId).first().single()
+
+        assertEquals("Every memory seems to linger", projected.lineText)
+        assertEquals(1_000L, projected.lineStartMs)
+        assertEquals(3_000L, projected.lineEndMs)
+        assertEquals(
+            "linger",
+            projected.lineText.substring(projected.utf16Start, projected.utf16End),
+        )
     }
 
     @Test
@@ -254,6 +311,8 @@ class LexemeDaoTest {
         assertNull(projected.ipa)
         assertEquals(8, projected.utf16Start)
         assertEquals(13, projected.utf16End)
+        // The line-lexeme projection also carries the line itself.
+        assertEquals("昨日の約束が胸に残っている。", projected.lineText)
         assertEquals(
             "残っている",
             line.normalizedText.substring(projected.utf16Start, projected.utf16End),
