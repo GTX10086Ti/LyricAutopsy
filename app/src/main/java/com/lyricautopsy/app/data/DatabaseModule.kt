@@ -2,6 +2,8 @@ package com.lyricautopsy.app.data
 
 import android.content.Context
 import androidx.room.Room
+import com.lyricautopsy.app.lexicon.LexemeExtraction
+import com.lyricautopsy.app.lexicon.LexemeExtractionService
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
 import dagger.Binds
@@ -41,6 +43,16 @@ abstract class DatabaseModule {
         implementation: LanguagePackRepositoryImpl,
     ): LanguagePackRepository
 
+    @Binds
+    @Singleton
+    abstract fun bindLexemeDataSource(implementation: LexemeDao): LexemeDataSource
+
+    @Binds
+    @Singleton
+    abstract fun bindLexemeExtraction(
+        implementation: LexemeExtractionService,
+    ): LexemeExtraction
+
     companion object {
         @Provides
         @Singleton
@@ -54,6 +66,7 @@ abstract class DatabaseModule {
             LyricAutopsyMigrations.MIGRATION_1_2,
             LyricAutopsyMigrations.MIGRATION_2_3,
             LyricAutopsyMigrations.MIGRATION_3_4,
+            LyricAutopsyMigrations.MIGRATION_4_5,
         ).build()
 
         @Provides
@@ -64,5 +77,10 @@ abstract class DatabaseModule {
         @Singleton
         fun provideLanguagePackDao(database: LyricAutopsyDatabase): LanguagePackDao =
             database.languagePackDao()
+
+        @Provides
+        @Singleton
+        fun provideLexemeDao(database: LyricAutopsyDatabase): LexemeDao =
+            database.lexemeDao()
     }
 }

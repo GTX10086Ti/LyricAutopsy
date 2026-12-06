@@ -7,8 +7,10 @@ import androidx.compose.material3.MaterialTheme
 import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
 import com.lyricautopsy.app.baseline.BaselineContentProvider
 import com.lyricautopsy.app.data.LanguagePackRepository
+import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.playback.PlaybackController
@@ -45,6 +47,12 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var playbackController: PlaybackController
 
+    @Inject
+    lateinit var lexemeDataSource: LexemeDataSource
+
+    @Inject
+    lateinit var lexemeExtractionService: LexemeExtraction
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -59,6 +67,8 @@ class MainActivity : ComponentActivity() {
                     lyricLineDataSource,
                     trackMediaSourceDataSource,
                     playbackController,
+                    lexemeDataSource,
+                    lexemeExtractionService,
                 )
             }
         }

@@ -34,7 +34,7 @@ class LanguagePackDaoTest {
     }
 
     @Test
-    fun seedingInsertsEnglishAndJapaneseMissingPacksOnce() = runBlocking {
+    fun seedingInsertsEnglishInstalledAndJapaneseMissingOnce() = runBlocking {
         val descriptors = LanguagePackCatalog.descriptors(1_700_000_000_000L)
         val firstInsert = dao.insertIfAbsent(descriptors)
         // Second seed must be ignored, not duplicated.
@@ -45,20 +45,31 @@ class LanguagePackDaoTest {
         val packs = dao.packs()
         assertEquals(listOf("en", "ja"), packs.map { it.language })
         packs.forEach { pack ->
-            assertEquals(
-                LanguagePackInstallationState.MISSING.storageKey,
-                pack.installationState,
-            )
-            assertFalse(pack.isInstalled)
             assertTrue(pack.version.isNotBlank())
             assertTrue(pack.license.isNotBlank())
             assertTrue(pack.sizeBytes > 0L)
             assertNotNull(pack.installation)
         }
+
+        // The built-in English core pack is really installed...
+        val english = packs.first { it.language == "en" }
+        assertTrue(english.isInstalled)
+        assertEquals(LanguagePackCatalog.ENGLISH_CORE_VERSION, english.version)
+        assertEquals(LanguagePackCatalog.ENGLISH_CORE_LICENSE, english.license)
+        assertEquals(LanguagePackCatalog.ENGLISH_CORE_SIZE_BYTES, english.sizeBytes)
+
+        // ...while Japanese has no assets and must say so explicitly (AC4).
+        val japanese = packs.first { it.language == "ja" }
+        assertFalse(japanese.isInstalled)
+        assertEquals(
+            LanguagePackInstallationState.MISSING.storageKey,
+            japanese.installationState,
+        )
+        assertEquals(LanguagePackCatalog.PLACEHOLDER_VERSION, japanese.version)
     }
 
     @Test
-    fun repositorySeedsPlaceholderDescriptorsOnFirstCollection() = runBlocking {
+    fun repositorySeedsInstalledEnglishAndMissingJapaneseOnFirstCollection() = runBlocking {
         val repository = LanguagePackRepositoryImpl(dao)
 
         val packs = repository.packs.first()
@@ -66,13 +77,13 @@ class LanguagePackDaoTest {
         assertEquals(2, packs.size)
         assertEquals(
             listOf(
-                LanguagePackInstallationState.MISSING.storageKey,
+                LanguagePackInstallationState.INSTALLED.storageKey,
                 LanguagePackInstallationState.MISSING.storageKey,
             ),
             packs.map { it.installationState },
         )
         assertEquals(
-            LanguagePackCatalog.ENGLISH_SIZE_BYTES,
+            LanguagePackCatalog.ENGLISH_CORE_SIZE_BYTES,
             packs.first { it.language == "en" }.sizeBytes,
         )
         assertEquals(

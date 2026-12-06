@@ -203,7 +203,7 @@ T19 → T20
 - [x] A previously playing full song resumes at its prior position when appropriate.
 - [x] Playback errors do not corrupt learning state.
 
-## T06 — 英语词条提取与词典
+## T06 — 英语词条提取与词典 ✅
 
 **Blocked by:** T03, T04
 
@@ -211,11 +211,11 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Tokenization, normalization and lemmatization are language-pack driven.
-- [ ] Phrases and fixed expressions can be Lexemes.
-- [ ] Surface, UTF-16 offsets, language and contextual meaning are stored.
-- [ ] English IPA is available.
-- [ ] Multiple occurrences do not create duplicate review units.
+- [x] Tokenization, normalization and lemmatization are language-pack driven.
+- [x] Phrases and fixed expressions can be Lexemes.
+- [x] Surface, UTF-16 offsets, language and contextual meaning are stored.
+- [x] English IPA is available.
+- [x] Multiple occurrences do not create duplicate review units.
 
 ## T07 — 日语词条提取与读音
 

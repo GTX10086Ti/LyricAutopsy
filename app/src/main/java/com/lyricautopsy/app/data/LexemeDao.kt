@@ -1,0 +1,182 @@
+package com.lyricautopsy.app.data
+
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * One occurrence joined with its lexeme: a flat projection the UI can render
+ * directly (no nested/recursive object graph, no query inside recomposition).
+ *
+ * [utf16Start]/[utf16End] index the lyric line's `normalizedText`, i.e. the
+ * display text the highlight is drawn on.
+ *
+ * [baseMeaning] is the dictionary meaning of the head form ([meaningSource] says
+ * where it came from); [contextualMeaning] would be the per-line sense and is
+ * null until the review tickets fill it, so [provenance] is null today.
+ */
+data class LineLexeme(
+    @ColumnInfo(name = "occurrenceId") val occurrenceId: Long,
+    @ColumnInfo(name = "lexemeId") val lexemeId: Long,
+    @ColumnInfo(name = "lyricLineId") val lyricLineId: Long,
+    @ColumnInfo(name = "lineOrder") val lineOrder: Int,
+    @ColumnInfo(name = "language") val language: String,
+    @ColumnInfo(name = "surface") val surface: String,
+    @ColumnInfo(name = "utf16Start") val utf16Start: Int,
+    @ColumnInfo(name = "utf16End") val utf16End: Int,
+    @ColumnInfo(name = "normalizedForm") val normalizedForm: String,
+    @ColumnInfo(name = "displayForm") val displayForm: String,
+    @ColumnInfo(name = "partOfSpeech") val partOfSpeech: String?,
+    @ColumnInfo(name = "ipa") val ipa: String?,
+    @ColumnInfo(name = "baseMeaning") val baseMeaning: String?,
+    @ColumnInfo(name = "meaningSource") val meaningSource: String?,
+    @ColumnInfo(name = "contextualMeaning") val contextualMeaning: String?,
+    @ColumnInfo(name = "provenance") val provenance: String?,
+)
+
+/** A lexeme to persist together with every occurrence found for it in one run. */
+data class LexemeWrite(
+    val lexeme: LexemeEntity,
+    val occurrences: List<OccurrenceEntity>,
+)
+
+/** Read seam for the detail screen; projections are flat and offset ordered. */
+interface LexemeDataSource {
+    fun observeLineLexemes(lyricLineId: Long): Flow<List<LineLexeme>>
+    fun observeTrackLexemes(trackId: Long): Flow<List<LineLexeme>>
+}
+
+@Dao
+interface LexemeDao : LexemeDataSource {
+    @Query(
+        "SELECT o.id AS occurrenceId, o.lexemeId AS lexemeId, o.lyricLineId AS lyricLineId, " +
+            "ll.lineOrder AS lineOrder, o.language AS language, o.surface AS surface, " +
+            "o.utf16Start AS utf16Start, o.utf16End AS utf16End, " +
+            "l.normalizedForm AS normalizedForm, l.displayForm AS displayForm, " +
+            "l.partOfSpeech AS partOfSpeech, l.ipa AS ipa, " +
+            "l.baseMeaning AS baseMeaning, l.meaningSource AS meaningSource, " +
+            "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance " +
+            "FROM occurrences o " +
+            "JOIN lexemes l ON l.id = o.lexemeId " +
+            "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
+            "WHERE o.lyricLineId = :lyricLineId ORDER BY o.utf16Start ASC, o.id ASC",
+    )
+    override fun observeLineLexemes(lyricLineId: Long): Flow<List<LineLexeme>>
+
+    @Query(
+        "SELECT o.id AS occurrenceId, o.lexemeId AS lexemeId, o.lyricLineId AS lyricLineId, " +
+            "ll.lineOrder AS lineOrder, o.language AS language, o.surface AS surface, " +
+            "o.utf16Start AS utf16Start, o.utf16End AS utf16End, " +
+            "l.normalizedForm AS normalizedForm, l.displayForm AS displayForm, " +
+            "l.partOfSpeech AS partOfSpeech, l.ipa AS ipa, " +
+            "l.baseMeaning AS baseMeaning, l.meaningSource AS meaningSource, " +
+            "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance " +
+            "FROM occurrences o " +
+            "JOIN lexemes l ON l.id = o.lexemeId " +
+            "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
+            "WHERE ll.trackId = :trackId ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC",
+    )
+    override fun observeTrackLexemes(trackId: Long): Flow<List<LineLexeme>>
+
+    @Query(
+        "SELECT * FROM lexemes WHERE language = :language AND normalizedForm = :normalizedForm LIMIT 1",
+    )
+    suspend fun findLexeme(language: String, normalizedForm: String): LexemeEntity?
+
+    /** Test seam: whole-table read, used by DAO/extraction tests only. */
+    @Query("SELECT * FROM lexemes ORDER BY id ASC")
+    suspend fun lexemes(): List<LexemeEntity>
+
+    @Query("SELECT * FROM occurrences WHERE lyricLineId = :lyricLineId ORDER BY utf16Start ASC")
+    suspend fun occurrencesForLine(lyricLineId: Long): List<OccurrenceEntity>
+
+    /** Test seam: whole-table read, used by DAO/extraction tests only. */
+    @Query("SELECT * FROM occurrences ORDER BY id ASC")
+    suspend fun occurrences(): List<OccurrenceEntity>
+
+    @Query("SELECT * FROM lyric_lines WHERE trackId = :trackId ORDER BY lineOrder ASC, id ASC")
+    suspend fun lyricLinesForTrack(trackId: Long): List<LyricLineEntity>
+
+    /**
+     * IGNORE (not ABORT) so a concurrent extraction that already inserted the
+     * same `(language, normalizedForm)` head form cannot fail the run: the
+     * caller re-reads the stored row instead. Returns `-1` on that conflict.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertLexeme(lexeme: LexemeEntity): Long
+
+    /**
+     * Refreshes the dictionary-derived fields of an existing lexeme after a pack
+     * upgrade. `externalUuid` and `createdAt` are identity/history and stay.
+     */
+    @Query(
+        "UPDATE `lexemes` SET `displayForm` = :displayForm, `partOfSpeech` = :partOfSpeech, " +
+            "`ipa` = :ipa, `baseMeaning` = :baseMeaning, `meaningSource` = :meaningSource " +
+            "WHERE `id` = :lexemeId",
+    )
+    suspend fun refreshLexemeDictionaryFields(
+        lexemeId: Long,
+        displayForm: String,
+        partOfSpeech: String?,
+        ipa: String?,
+        baseMeaning: String?,
+        meaningSource: String?,
+    )
+
+    /** IGNORE keeps the unique occurrence identity authoritative across re-runs. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertOccurrences(occurrences: List<OccurrenceEntity>): List<Long>
+
+    /**
+     * Persists one extraction run in a single Room transaction: an existing
+     * `(language, normalizedForm)` lexeme is reused (with its dictionary fields
+     * refreshed), a new one is inserted, and duplicate occurrences are ignored.
+     * Returns how many occurrences were new.
+     *
+     * Robust against a duplicate run: both the lexeme insert and the occurrence
+     * insert use `OnConflictStrategy.IGNORE`, and the entity id is read back by
+     * the unique head-form key, so re-extraction never throws.
+     */
+    @Transaction
+    suspend fun upsertLexemesForTrack(writes: List<LexemeWrite>): Int {
+        // A local helper keeps the conflict handling next to its only caller.
+        // A reused row gets its dictionary fields refreshed, so a pack upgrade is
+        // visible without re-importing songs; when the insert hits the unique
+        // index (a concurrent run won the race) the stored row is re-read by key.
+        suspend fun resolveLexemeId(lexeme: LexemeEntity): Long {
+            val existing = findLexeme(lexeme.language, lexeme.normalizedForm)
+            if (existing != null) {
+                refreshLexemeDictionaryFields(
+                    lexemeId = existing.lexemeId,
+                    displayForm = lexeme.displayForm,
+                    partOfSpeech = lexeme.partOfSpeech,
+                    ipa = lexeme.ipa,
+                    baseMeaning = lexeme.baseMeaning,
+                    meaningSource = lexeme.meaningSource,
+                )
+                return existing.lexemeId
+            }
+            val insertedId = insertLexeme(lexeme)
+            if (insertedId > 0L) return insertedId
+            return findLexeme(lexeme.language, lexeme.normalizedForm)?.lexemeId ?: 0L
+        }
+
+        var inserted = 0
+        for (write in writes) {
+            val lexemeId = resolveLexemeId(write.lexeme)
+            if (write.occurrences.isEmpty()) continue
+            // An unresolvable row is skipped instead of being written with a
+            // dangling foreign key.
+            if (lexemeId <= 0L) continue
+            val rowIds = insertOccurrences(
+                write.occurrences.map { it.copy(lexemeId = lexemeId) },
+            )
+            inserted += rowIds.count { it != -1L }
+        }
+        return inserted
+    }
+}

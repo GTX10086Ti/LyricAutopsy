@@ -1,0 +1,239 @@
+package com.lyricautopsy.app.library
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lyricautopsy.app.data.LexemeDataSource
+import com.lyricautopsy.app.data.LineLexeme
+import com.lyricautopsy.app.data.LyricLineContext
+import com.lyricautopsy.app.data.LyricLineDataSource
+import com.lyricautopsy.app.data.LyricLineEntity
+import com.lyricautopsy.app.data.LyricLineValidityState
+import com.lyricautopsy.app.data.LyricTimingSource
+import com.lyricautopsy.app.lexicon.LexemeExtraction
+import com.lyricautopsy.app.lexicon.LexemeExtractionResult
+import com.lyricautopsy.app.model.SupportedLanguage
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** The current line shows highlighted lexemes and a readable lexeme list. */
+@RunWith(AndroidJUnit4::class)
+class TrackDetailLexemeUiTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val lineText = "Every memory seems to linger in the dark."
+
+    @Test
+    fun currentLineShowsLexemesWithIpaAndAnExplicitMissingIpaMarker() {
+        val line = lyricLine(order = 1, text = lineText)
+        setContent(
+            lines = listOf(line),
+            lexemes = listOf(
+                lineLexeme(line.lyricLineId, "memory", "memory", 6, 12, "/ˈmeməri/"),
+                lineLexeme(line.lyricLineId, "seems to linger", "seems to linger", 13, 28, null),
+                lineLexeme(line.lyricLineId, "in the dark", "in the dark", 29, 40, "/ɪn ðə dɑːrk/"),
+            ),
+        )
+
+        // The highlighted line still carries the full text. The highlight itself is
+        // a separate, non-color-only marker: the list below the line.
+        composeRule.onNodeWithTag("current_lyric_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("line_lexeme_summary").assert(hasText("本行词条（3 个）"))
+        composeRule.onNodeWithTag("line_lexeme_memory")
+            .assert(hasText("memory", substring = true))
+            .assert(hasText("/ˈmeməri/", substring = true))
+        // A phrase is one lexeme, listed with its spanning surface.
+        composeRule.onNodeWithTag("line_lexeme_seems to linger")
+            .assert(hasText("seems to linger", substring = true))
+        // No pronunciation means an explicit dash, not an empty row.
+        composeRule.onNodeWithTag("line_lexeme_seems to linger")
+            .assert(hasText("—", substring = true))
+    }
+
+    @Test
+    fun openingTheTrackTriggersExtractionOnce() {
+        val extraction = FakeExtraction()
+        val line = lyricLine(order = 1, text = lineText)
+        setContent(lines = listOf(line), lexemes = emptyList(), extraction = extraction)
+
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(7L), extraction.calls)
+    }
+
+    @Test
+    fun aRepeatedWordIsOneLexemeRowAndCountedOnce() {
+        val line = lyricLine(order = 1, text = "Linger, linger")
+        setContent(
+            lines = listOf(line),
+            // Two occurrences of the same learning unit in one line.
+            lexemes = listOf(
+                lineLexeme(line.lyricLineId, "linger", "Linger", 0, 6, "/ˈlɪŋɡər/", lexemeId = 200L),
+                lineLexeme(line.lyricLineId, "linger", "linger", 8, 14, "/ˈlɪŋɡər/", lexemeId = 200L),
+            ),
+        )
+
+        // The count is distinct lexemes, not occurrences.
+        composeRule.onNodeWithTag("line_lexeme_summary").assert(hasText("本行词条（1 个）"))
+        // The lemma renders exactly once, so its test tag stays unique.
+        composeRule.onAllNodesWithTag("line_lexeme_linger").assertCountEquals(1)
+    }
+
+    @Test
+    fun missingEnglishPackIsStatedInsteadOfSilentlyShowingNoLexemes() {
+        val line = lyricLine(order = 1, text = lineText)
+        setContent(
+            lines = listOf(line),
+            lexemes = emptyList(),
+            extraction = FakeExtraction(
+                result = LexemeExtractionResult.LanguagePackNotInstalled(
+                    SupportedLanguage.ENGLISH,
+                ),
+            ),
+        )
+
+        composeRule.onNodeWithTag("lexeme_pack_missing")
+            .assertIsDisplayed()
+            .assert(hasText("英语语言包未安装", substring = true))
+    }
+
+    @Test
+    fun aLanguageWithoutACompiledPackIsStatedPerLine() {
+        val line = lyricLine(order = 1, text = "君の声がまだ心に残っている。", language = "ja")
+        setContent(
+            lines = listOf(line),
+            lexemes = emptyList(),
+            // A mixed song still extracts its other lines, so this is a partial run
+            // rather than a pack error.
+            extraction = FakeExtraction(
+                result = LexemeExtractionResult.Extracted(
+                    lineCount = 0,
+                    lexemeCount = 0,
+                    occurrenceCount = 0,
+                    skippedLanguages = listOf(SupportedLanguage.JAPANESE),
+                ),
+            ),
+        )
+
+        composeRule.onNodeWithTag("lexeme_language_unsupported")
+            .assertIsDisplayed()
+            .assert(hasText("日语包将在后续版本提供", substring = true))
+        // The pack-missing banner is for an installed-pack error, not for this.
+        composeRule.onAllNodesWithTag("lexeme_pack_missing").assertCountEquals(0)
+    }
+
+    private fun setContent(
+        lines: List<LyricLineEntity>,
+        lexemes: List<LineLexeme>,
+        extraction: FakeExtraction = FakeExtraction(),
+    ) {
+        composeRule.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = TrackDetailIdentity(trackId = 7L, title = "Midnight Static"),
+                    lyricLineDataSource = FakeLyricLineDataSource(lines),
+                    onBack = {},
+                    lexemeDataSource = FakeLexemeDataSource(lexemes),
+                    lexemeExtraction = extraction,
+                )
+            }
+        }
+    }
+
+    private fun lyricLine(
+        order: Int,
+        text: String,
+        language: String = "en",
+    ) = LyricLineEntity(
+        lyricLineId = order.toLong(),
+        trackId = 7L,
+        lineOrder = order,
+        rawStartTimeMs = 1_000L,
+        rawEndTimeMs = null,
+        rawLineNumber = order,
+        rawText = "[00:01.00]$text",
+        startTimeMs = 1_000L,
+        endTimeMs = 3_000L,
+        timingSource = LyricTimingSource.DERIVED.storageKey,
+        normalizedText = text,
+        language = language,
+        inlineTimingMs = null,
+        validityState = LyricLineValidityState.VALID.storageKey,
+    )
+
+    private fun lineLexeme(
+        lineId: Long,
+        lemma: String,
+        surface: String,
+        start: Int,
+        end: Int,
+        ipa: String?,
+        lexemeId: Long = start.toLong() + 100,
+    ) = LineLexeme(
+        occurrenceId = start.toLong() + 1,
+        lexemeId = lexemeId,
+        lyricLineId = lineId,
+        lineOrder = 1,
+        language = "en",
+        surface = surface,
+        utf16Start = start,
+        utf16End = end,
+        normalizedForm = lemma,
+        displayForm = surface,
+        partOfSpeech = if (lemma.contains(' ')) "PHRASE" else "noun",
+        ipa = ipa,
+        baseMeaning = "记忆；回忆",
+        meaningSource = "DICTIONARY",
+        contextualMeaning = null,
+        provenance = null,
+    )
+
+    private class FakeExtraction(
+        val result: LexemeExtractionResult = LexemeExtractionResult.Extracted(1, 3, 3),
+    ) : LexemeExtraction {
+        val calls = mutableListOf<Long>()
+
+        override suspend fun extractTrack(trackId: Long): LexemeExtractionResult {
+            calls += trackId
+            return result
+        }
+    }
+
+    private class FakeLyricLineDataSource(
+        private val lines: List<LyricLineEntity>,
+    ) : LyricLineDataSource {
+        override fun observeLyricLines(trackId: Long): Flow<List<LyricLineEntity>> = flowOf(lines)
+
+        override fun observeLyricLineContexts(trackId: Long): Flow<List<LyricLineContext>> =
+            flowOf(lines).map { current ->
+                current.mapIndexed { index, line ->
+                    LyricLineContext(
+                        current = line,
+                        previous = current.getOrNull(index - 1),
+                        next = current.getOrNull(index + 1),
+                    )
+                }
+            }
+    }
+
+    private class FakeLexemeDataSource(
+        private val lexemes: List<LineLexeme>,
+    ) : LexemeDataSource {
+        override fun observeLineLexemes(lyricLineId: Long): Flow<List<LineLexeme>> =
+            flowOf(lexemes.filter { it.lyricLineId == lyricLineId })
+
+        override fun observeTrackLexemes(trackId: Long): Flow<List<LineLexeme>> = flowOf(lexemes)
+    }
+}

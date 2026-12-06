@@ -100,4 +100,86 @@ object LyricAutopsyMigrations {
             )
         }
     }
+
+    /**
+     * T06: promotes the built-in English core pack to INSTALLED on existing
+     * installs and adds the Lexeme / Occurrence tables with their indexes.
+     *
+     * The update only touches the `en` row, so a Japanese descriptor keeps
+     * whatever (placeholder) state it had. Existing tracks, lyric lines and
+     * packages are left untouched; a database without a seeded EN row simply
+     * updates nothing and is seeded by the repository afterwards.
+     *
+     * The version/license/size literals below are **frozen history**: they must
+     * describe what this historical migration wrote, so they are deliberately not
+     * read from `LanguagePackCatalog`. Referencing a constant that evolves (e.g.
+     * `EnglishLanguagePack.CORE_VERSION`) would silently rewrite this step every
+     * time the current pack changes. Keep the `sizeBytes` value in step with
+     * `ENGLISH_CORE_SIZE_BYTES` only when both describe the same release.
+     */
+    val MIGRATION_4_5 = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "UPDATE `language_packs` SET " +
+                    "`version` = '1.0.0-core', " +
+                    "`sizeBytes` = 16384, " +
+                    "`license` = 'CC0-1.0（自建核心包）', " +
+                    "`installationState` = 'INSTALLED', " +
+                    // Same clock as the repository's seeding, so an upgraded row
+                    // and a freshly seeded one carry comparable timestamps.
+                    "`updatedAt` = strftime('%s','now') * 1000 " +
+                    "WHERE `language` = 'en'",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `lexemes` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`externalUuid` TEXT NOT NULL, " +
+                    "`language` TEXT NOT NULL, " +
+                    "`normalizedForm` TEXT NOT NULL, " +
+                    "`displayForm` TEXT NOT NULL, " +
+                    "`partOfSpeech` TEXT, " +
+                    "`ipa` TEXT, " +
+                    "`baseMeaning` TEXT, " +
+                    "`meaningSource` TEXT, " +
+                    "`createdAt` INTEGER NOT NULL)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_lexemes_external_uuid` " +
+                    "ON `lexemes` (`externalUuid`)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_lexemes_language_normalized_form` " +
+                    "ON `lexemes` (`language`, `normalizedForm`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `occurrences` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`lexemeId` INTEGER NOT NULL, " +
+                    "`lyricLineId` INTEGER NOT NULL, " +
+                    "`language` TEXT NOT NULL, " +
+                    "`surface` TEXT NOT NULL, " +
+                    "`utf16Start` INTEGER NOT NULL, " +
+                    "`utf16End` INTEGER NOT NULL, " +
+                    "`contextualMeaning` TEXT, " +
+                    "`provenance` TEXT, " +
+                    "`createdAt` INTEGER NOT NULL, " +
+                    "FOREIGN KEY(`lexemeId`) REFERENCES `lexemes`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE , " +
+                    "FOREIGN KEY(`lyricLineId`) REFERENCES `lyric_lines`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_occurrences_lexemeId` " +
+                    "ON `occurrences` (`lexemeId`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_occurrences_lyricLineId` " +
+                    "ON `occurrences` (`lyricLineId`)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_occurrences_identity` " +
+                    "ON `occurrences` (`lexemeId`, `lyricLineId`, `utf16Start`)",
+            )
+        }
+    }
 }

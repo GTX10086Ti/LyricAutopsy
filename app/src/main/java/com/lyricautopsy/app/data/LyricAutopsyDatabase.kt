@@ -5,7 +5,8 @@ import androidx.room.RoomDatabase
 
 /**
  * Local-first database. Tracks, media sources and lyric lines are the first
- * business tables; lexemes and review data remain deferred to their tickets.
+ * business tables; lexemes and occurrences are the T06 learning units. Review
+ * data remains deferred to its tickets.
  */
 @Database(
     entities = [
@@ -14,12 +15,15 @@ import androidx.room.RoomDatabase
         MediaSourceEntity::class,
         LyricLineEntity::class,
         LanguagePackEntity::class,
+        LexemeEntity::class,
+        OccurrenceEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {
     abstract fun schemaMetadataDao(): SchemaMetadataDao
     abstract fun trackDao(): TrackDao
     abstract fun languagePackDao(): LanguagePackDao
+    abstract fun lexemeDao(): LexemeDao
 }

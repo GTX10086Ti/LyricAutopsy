@@ -45,12 +45,12 @@ fun LanguagePackSection(
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                text = "首版不内置词典资产；未安装状态会明确显示。",
+                text = "英语为内置核心包（本地规则与核心词表）；未安装的语言包会明确显示状态。",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (isUninitialized) {
                 Text(
-                    text = "语言包状态尚未初始化或读取失败，以下为占位描述。",
+                    text = "语言包状态尚未初始化或读取失败，以下为内置描述。",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.testTag("language_pack_uninitialized"),
                 )
@@ -90,7 +90,7 @@ private fun LanguagePackCard(
             )
             Text(
                 text = "体积：约 ${formatByteSize(pack.sizeBytes)}" +
-                    "（${LanguagePackCatalog.PLACEHOLDER_SIZE_NOTE}；${pack.sizeBytes} 字节）",
+                    "（${LanguagePackCatalog.sizeNote(pack.version)}；${pack.sizeBytes} 字节）",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("language_pack_${pack.language}_size"),
             )
@@ -108,11 +108,13 @@ private fun LanguagePackCard(
     }
 }
 
-internal fun installationLabel(value: String, uninitialized: Boolean = false): String {
-    if (uninitialized) return "未安装（尚未初始化或状态读取失败）"
-    return when (LanguagePackInstallationState.fromStorageKey(value)) {
-        LanguagePackInstallationState.INSTALLED -> "已安装"
-        LanguagePackInstallationState.MISSING -> "未安装（首版不内置词典资产）"
+internal fun installationLabel(value: String, uninitialized: Boolean = false): String =
+    when (LanguagePackInstallationState.fromStorageKey(value)) {
+        // The English core pack ships inside the app, so it is installed even
+        // while the descriptor row itself has not been read/seeded yet.
+        LanguagePackInstallationState.INSTALLED ->
+            if (uninitialized) "已安装（内置核心包；数据库状态尚未初始化）" else "已安装"
+        LanguagePackInstallationState.MISSING ->
+            if (uninitialized) "未安装（尚未初始化或状态读取失败）" else "未安装（暂无词典资产）"
         null -> "未知状态：$value"
     }
-}
