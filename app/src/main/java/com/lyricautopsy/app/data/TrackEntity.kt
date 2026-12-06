@@ -10,7 +10,12 @@ import androidx.room.PrimaryKey
  *
  * [trackId] is only for local joins; [externalUuid] is the stable identity used
  * by export, migration and future merging. A null [primaryLanguage] is an
- * explicit UNKNOWN/PENDING state until language detection is implemented.
+ * explicit UNKNOWN/PENDING state until the user confirms a language.
+ *
+ * [primaryLanguage] is the song-level language only. Per-line language lives on
+ * [LyricLineEntity.language], and occurrence language will live on the future
+ * occurrence entity; the three layers are independent and must not be copies.
+ * See [com.lyricautopsy.app.language.LanguageLayers] for the explicit contract.
  */
 @Entity(
     tableName = "tracks",
@@ -30,6 +35,8 @@ data class TrackEntity(
     val durationMs: Long?,
     @ColumnInfo(name = "primaryLanguage")
     val primaryLanguage: String?,
+    @ColumnInfo(name = "isMixedLanguage", defaultValue = "0")
+    val isMixedLanguage: Boolean = false,
     @ColumnInfo(name = "sourceFingerprint")
     val sourceFingerprint: String,
     @ColumnInfo(name = "createdAt")

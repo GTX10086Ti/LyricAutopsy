@@ -14,20 +14,32 @@ import com.lyricautopsy.app.trackbundle.TrackBundle
  * normalized end is clamped to the track duration or an invalid row is flagged.
  */
 object LyricLineImportMapper {
-    fun from(bundle: TrackBundle): List<LyricLineEntity> = map(
+    /**
+     * [lineLanguages] is the per-line language list (index-aligned to the parsed
+     * lines). When supplied it wins over [ParsedLyricLine.lineLanguage]; entries
+     * beyond its size fall back to the parsed value. It is never derived from
+     * the track's primary language.
+     */
+    fun from(
+        bundle: TrackBundle,
+        lineLanguages: List<String?>? = null,
+    ): List<LyricLineEntity> = map(
         lines = bundle.lyrics.parseResult.lines,
         durationMs = bundle.durationMs,
+        lineLanguages = lineLanguages,
     )
 
     fun map(
         lines: List<ParsedLyricLine>,
         durationMs: Long?,
+        lineLanguages: List<String?>? = null,
     ): List<LyricLineEntity> {
         val trackDuration = durationMs?.takeIf { it >= 0L }
         return lines.mapIndexed { index, line ->
             val inlineTiming = line.inlineTimingMs
             val importedEnd = line.endTimeMs ?: inlineTiming.lastOrNull()
             val hasImportedEnd = importedEnd != null
+            val lineLanguage = lineLanguages?.getOrNull(index) ?: line.lineLanguage
             val timingSource = if (hasImportedEnd) {
                 LyricTimingSource.RAW
             } else {
@@ -76,7 +88,7 @@ object LyricLineImportMapper {
                 endTimeMs = boundedEnd,
                 timingSource = timingSource.storageKey,
                 normalizedText = line.text,
-                language = line.lineLanguage,
+                language = lineLanguage,
                 inlineTimingMs = serializeInlineTimingMs(inlineTiming),
                 validityState = if (invalid) {
                     LyricLineValidityState.INVALID_TIMING.storageKey

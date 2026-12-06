@@ -29,6 +29,12 @@ abstract class DatabaseModule {
         implementation: TrackImportRepositoryImpl,
     ): TrackImportRepository
 
+    @Binds
+    @Singleton
+    abstract fun bindLanguagePackRepository(
+        implementation: LanguagePackRepositoryImpl,
+    ): LanguagePackRepository
+
     companion object {
         @Provides
         @Singleton
@@ -41,10 +47,16 @@ abstract class DatabaseModule {
         ).addMigrations(
             LyricAutopsyMigrations.MIGRATION_1_2,
             LyricAutopsyMigrations.MIGRATION_2_3,
+            LyricAutopsyMigrations.MIGRATION_3_4,
         ).build()
 
         @Provides
         @Singleton
         fun provideTrackDao(database: LyricAutopsyDatabase): TrackDao = database.trackDao()
+
+        @Provides
+        @Singleton
+        fun provideLanguagePackDao(database: LyricAutopsyDatabase): LanguagePackDao =
+            database.languagePackDao()
     }
 }

@@ -290,6 +290,40 @@ class TrackImportRepositoryImplTest {
         assertEquals(1, dataSource.mediaSourceUpdates)
     }
 
+    @Test
+    fun `persist writes confirmed language mixed flag and per line languages`() = runBlocking {
+        val dataSource = FakeTrackLibraryDataSource()
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
+
+        repository.persist(
+            bundle = bundle(),
+            primaryLanguage = "ja",
+            isMixedLanguage = true,
+            lineLanguages = listOf("en", "ja"),
+        )
+
+        val track = dataSource.tracks.single()
+        assertEquals("ja", track.primaryLanguage)
+        assertTrue(track.isMixedLanguage)
+        assertEquals(listOf("en", "ja"), dataSource.lyricLines.map { it.language })
+        // The line languages are not copied from the track's primary language.
+        assertNotEquals(track.primaryLanguage, dataSource.lyricLines[0].language)
+    }
+
+    @Test
+    fun `persist without language keeps unknown primary and non mixed state`() = runBlocking {
+        val dataSource = FakeTrackLibraryDataSource()
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
+
+        repository.persist(bundle())
+
+        val track = dataSource.tracks.single()
+        assertNull(track.primaryLanguage)
+        assertEquals(false, track.isMixedLanguage)
+        // Parsed line language is preserved when no confirmed list is supplied.
+        assertTrue(dataSource.lyricLines.all { it.language == null })
+    }
+
     private fun bundle(
         uriString: String = sampleUri,
         lines: List<String> = listOf("[00:03.00]Hello", "[00:05.00]World"),

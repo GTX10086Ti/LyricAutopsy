@@ -13,11 +13,13 @@ import androidx.room.RoomDatabase
         TrackEntity::class,
         MediaSourceEntity::class,
         LyricLineEntity::class,
+        LanguagePackEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {
     abstract fun schemaMetadataDao(): SchemaMetadataDao
     abstract fun trackDao(): TrackDao
+    abstract fun languagePackDao(): LanguagePackDao
 }

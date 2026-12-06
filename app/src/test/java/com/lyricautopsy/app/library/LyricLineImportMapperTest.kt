@@ -141,6 +141,35 @@ class LyricLineImportMapperTest {
         assertEquals(LyricTimingSource.RAW.storageKey, lines[4].timingSource)
     }
 
+    @Test
+    fun `per line languages override parsed values and stay independent`() {
+        val lines = LyricLineImportMapper.map(
+            lines = listOf(
+                parsed(1_000L, "Hello", "[00:01.00]Hello").copy(lineLanguage = "ja"),
+                parsed(3_000L, "こんにちは", "[00:03.00]こんにちは"),
+            ),
+            durationMs = 8_000L,
+            lineLanguages = listOf("en", "ja"),
+        )
+
+        assertEquals(listOf("en", "ja"), lines.map { it.language })
+    }
+
+    @Test
+    fun `missing line language entries fall back to parsed language`() {
+        val lines = LyricLineImportMapper.map(
+            lines = listOf(
+                parsed(1_000L, "Hello", "[00:01.00]Hello").copy(lineLanguage = "ja"),
+                parsed(3_000L, "World", "[00:03.00]World"),
+            ),
+            durationMs = 8_000L,
+            lineLanguages = listOf("en"),
+        )
+
+        assertEquals("en", lines[0].language)
+        assertNull(lines[1].language)
+    }
+
     private fun parsed(
         startTimeMs: Long,
         text: String,

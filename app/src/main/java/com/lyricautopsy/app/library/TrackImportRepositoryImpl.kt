@@ -30,6 +30,9 @@ class TrackImportRepositoryImpl @Inject constructor(
     override suspend fun persist(
         bundle: TrackBundle,
         externalUuid: String?,
+        primaryLanguage: String?,
+        isMixedLanguage: Boolean,
+        lineLanguages: List<String?>?,
     ): TrackImportResult {
         val suppliedUuid = externalUuid?.trim()?.takeIf { it.isNotEmpty() }
         val stableUuid = suppliedUuid ?: UUID.randomUUID().toString()
@@ -39,7 +42,8 @@ class TrackImportRepositoryImpl @Inject constructor(
             title = bundle.metadata.title,
             artist = bundle.metadata.artist,
             durationMs = bundle.metadata.durationMs,
-            primaryLanguage = null,
+            primaryLanguage = primaryLanguage?.trim()?.takeIf { it.isNotEmpty() },
+            isMixedLanguage = isMixedLanguage,
             sourceFingerprint = bundle.sourceFingerprint,
             createdAt = now,
         )
@@ -54,7 +58,7 @@ class TrackImportRepositoryImpl @Inject constructor(
             createdAt = now,
         )
 
-        val lyricLines = LyricLineImportMapper.from(bundle)
+        val lyricLines = LyricLineImportMapper.from(bundle, lineLanguages = lineLanguages)
         val outcome = try {
             dataSource.persistIfAbsent(track, mediaSource, lyricLines)
         } catch (constraint: SQLiteConstraintException) {
