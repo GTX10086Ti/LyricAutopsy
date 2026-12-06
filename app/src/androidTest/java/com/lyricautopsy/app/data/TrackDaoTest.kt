@@ -219,9 +219,11 @@ class TrackDaoTest {
         val trackId = (outcome as TrackPersistOutcome.Saved).trackId
 
         val line = dao.observeLyricLines(trackId).first().single()
-        assertEquals(9_000L, line.rawEndTimeMs)
+        // Word timing never lands in raw: only an explicit LRC line end could.
+        assertNull(line.rawEndTimeMs)
         assertEquals(8_000L, line.endTimeMs)
-        assertEquals(LyricTimingSource.RAW.storageKey, line.timingSource)
+        assertEquals("9000", line.inlineTimingMs)
+        assertEquals(LyricTimingSource.DERIVED.storageKey, line.timingSource)
         assertEquals(LyricLineValidityState.INVALID_TIMING.storageKey, line.validityState)
     }
 

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.PrimaryDestination
 import com.lyricautopsy.app.baseline.BaselineContentProvider
 import com.lyricautopsy.app.data.LanguagePackRepository
+import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.language.LanguageConfirmationSection
 import com.lyricautopsy.app.language.LanguageDetector
 import com.lyricautopsy.app.language.LanguageGate
@@ -74,6 +75,7 @@ fun SongLearningScreen(
     trackImporter: TrackImporter,
     trackImportRepository: TrackImportRepository,
     languagePackRepository: LanguagePackRepository? = null,
+    onOpenTrack: (LibraryTrack) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var savedUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -395,6 +397,7 @@ fun SongLearningScreen(
                 relinkTrackId = trackId
                 relinkPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
             },
+            onOpenTrack = onOpenTrack,
         )
         LanguagePackSection(packs = languagePacks)
     }

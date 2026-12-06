@@ -12,6 +12,10 @@ import com.lyricautopsy.app.trackbundle.TrackBundle
  * The raw layer is never rewritten: [LyricLineEntity.rawText] and
  * [LyricLineEntity.rawStartTimeMs] keep the imported values even when the
  * normalized end is clamped to the track duration or an invalid row is flagged.
+ *
+ * [LyricLineEntity.rawEndTimeMs] (and `RAW` provenance) is only written for an
+ * explicit LRC line end. An end inferred from the next line, the track duration
+ * or inline word timing is normalized/`DERIVED` data and never leaks into raw.
  */
 object LyricLineImportMapper {
     /**
@@ -37,27 +41,28 @@ object LyricLineImportMapper {
         val trackDuration = durationMs?.takeIf { it >= 0L }
         return lines.mapIndexed { index, line ->
             val inlineTiming = line.inlineTimingMs
-            val importedEnd = line.endTimeMs ?: inlineTiming.lastOrNull()
-            val hasImportedEnd = importedEnd != null
+            // Only an explicit LRC line end belongs to the raw layer; inline word
+            // timing is serialized separately and must never become a raw end.
+            val rawEnd = line.endTimeMs
             val lineLanguage = lineLanguages?.getOrNull(index) ?: line.lineLanguage
-            val timingSource = if (hasImportedEnd) {
+            val timingSource = if (rawEnd != null) {
                 LyricTimingSource.RAW
             } else {
                 LyricTimingSource.DERIVED
             }
             val nextStartMs = lines.getOrNull(index + 1)?.startTimeMs
-            val normalizedEnd = when {
-                hasImportedEnd -> importedEnd!!
+            val normalizedEnd: Long = when {
+                rawEnd != null -> rawEnd
                 nextStartMs != null -> nextStartMs
                 trackDuration != null -> trackDuration
                 else -> line.startTimeMs
             }
 
             var invalid = line.startTimeMs < 0L
-            if (importedEnd != null && importedEnd < line.startTimeMs) {
+            if (rawEnd != null && rawEnd < line.startTimeMs) {
                 invalid = true
             }
-            if (!hasImportedEnd && normalizedEnd < line.startTimeMs) {
+            if (rawEnd == null && normalizedEnd < line.startTimeMs) {
                 invalid = true
             }
             if (trackDuration != null && line.startTimeMs > trackDuration) {
@@ -67,6 +72,16 @@ object LyricLineImportMapper {
                 invalid = true
             }
             if (inlineTiming.any { it < 0L } || inlineTiming.zipWithNext().any { (first, second) -> second < first }) {
+                invalid = true
+            }
+            // Word timing no longer feeds the normalized end, so these two checks
+            // keep the same rows flagged invalid as before that separation: a word
+            // timestamp before its own line starts or after the track ends is bad
+            // timing data either way.
+            if (inlineTiming.any { it < line.startTimeMs }) {
+                invalid = true
+            }
+            if (trackDuration != null && inlineTiming.any { it > trackDuration }) {
                 invalid = true
             }
 
@@ -81,7 +96,7 @@ object LyricLineImportMapper {
                 trackId = 0L,
                 lineOrder = index + 1,
                 rawStartTimeMs = line.startTimeMs,
-                rawEndTimeMs = importedEnd,
+                rawEndTimeMs = rawEnd,
                 rawLineNumber = line.lineNumber,
                 rawText = line.rawLine,
                 startTimeMs = line.startTimeMs,
