@@ -15,6 +15,7 @@ enum class MediaSourceKind(val storageKey: String) {
 enum class MediaHealthState(val storageKey: String) {
     HEALTHY("HEALTHY"),
     NOT_PERSISTABLE("NOT_PERSISTABLE"),
+    STALE_PERMISSION("STALE_PERMISSION"),
     ERROR("ERROR"),
     PENDING("PENDING"),
 }

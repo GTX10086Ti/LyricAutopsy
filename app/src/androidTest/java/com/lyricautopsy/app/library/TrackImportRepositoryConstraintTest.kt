@@ -2,6 +2,7 @@ package com.lyricautopsy.app.library
 
 import android.database.sqlite.SQLiteConstraintException
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lyricautopsy.app.audioimport.AudioImportEnvironment
 import com.lyricautopsy.app.audioimport.AudioUriPermissionState
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.LyricLineEntity
@@ -38,7 +39,7 @@ class TrackImportRepositoryConstraintTest {
             createdAt = 1_700_000_000_000L,
         )
         val dataSource = ConstraintRacingDataSource(existing)
-        val repository = TrackImportRepositoryImpl(dataSource)
+        val repository = TrackImportRepositoryImpl(dataSource, NoopAudioImportEnvironment)
 
         val result = repository.persist(bundle())
 
@@ -88,6 +89,20 @@ class TrackImportRepositoryConstraintTest {
             lyricLines: List<LyricLineEntity>,
         ): Long = error("Insert must go through persistIfAbsent")
 
+        override suspend fun mediaSourcesForTrack(trackId: Long): List<MediaSourceEntity> =
+            emptyList()
+
+        override suspend fun updateMediaSource(mediaSource: MediaSourceEntity) = Unit
+
+        override fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?> =
+            kotlinx.coroutines.flow.flowOf(null)
+
         override fun observeLibrary(): Flow<List<LibraryTrack>> = library.asStateFlow()
+    }
+
+    private object NoopAudioImportEnvironment : AudioImportEnvironment {
+        override fun resolveDisplayName(uriString: String): String = "unused"
+        override fun persistReadPermission(uriString: String) = Unit
+        override fun hasPersistedReadPermission(uriString: String): Boolean = true
     }
 }

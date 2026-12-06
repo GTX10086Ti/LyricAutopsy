@@ -1,12 +1,20 @@
 package com.lyricautopsy.app.library
 
+import com.lyricautopsy.app.audioimport.AudioImportDraft
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.trackbundle.TrackBundle
 import kotlinx.coroutines.flow.Flow
 
 enum class DuplicateReason {
     EXTERNAL_UUID,
     SOURCE_FINGERPRINT,
+}
+
+/** Visible duplicate-detection basis; the fingerprint already covers media URI + lyrics. */
+fun DuplicateReason.displayLabel(): String = when (this) {
+    DuplicateReason.EXTERNAL_UUID -> "外部 UUID 相同"
+    DuplicateReason.SOURCE_FINGERPRINT -> "来源指纹相同（媒体 URI + 歌词）"
 }
 
 sealed interface TrackImportResult {
@@ -22,6 +30,29 @@ sealed interface TrackImportResult {
     ) : TrackImportResult
 }
 
+data class MediaHealthSnapshot(
+    val trackId: Long,
+    val mediaSourceId: Long?,
+    val locator: String?,
+    val healthState: MediaHealthState,
+    val detail: String?,
+)
+
+sealed interface TrackRelinkResult {
+    data class Success(
+        val trackId: Long,
+        val healthState: MediaHealthState,
+    ) : TrackRelinkResult
+
+    data class Rejected(
+        val trackId: Long,
+        val healthState: MediaHealthState,
+        val reason: String,
+    ) : TrackRelinkResult
+
+    data object TrackNotFound : TrackRelinkResult
+}
+
 /** Persistence boundary for importing a Track Bundle into the local library. */
 interface TrackImportRepository {
     val library: Flow<List<LibraryTrack>>
@@ -34,4 +65,17 @@ interface TrackImportRepository {
         bundle: TrackBundle,
         externalUuid: String? = null,
     ): TrackImportResult
+
+    fun observeMediaHealth(trackId: Long): Flow<MediaHealthSnapshot?>
+
+    /** Rechecks persisted URI grants and writes the resulting health state. */
+    suspend fun refreshMediaHealth(trackId: Long): MediaHealthSnapshot?
+
+    suspend fun refreshLibraryMediaHealth(): List<MediaHealthSnapshot>
+
+    /**
+     * Replaces only the MediaSource locator/permission fields. Track identity,
+     * fingerprints, metadata and lyric lines are intentionally out of scope.
+     */
+    suspend fun relinkMedia(trackId: Long, draft: AudioImportDraft): TrackRelinkResult
 }

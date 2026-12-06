@@ -7,6 +7,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -23,6 +24,8 @@ data class LibraryTrack(
     val primaryLanguage: String?,
     @ColumnInfo(name = "sourceFingerprint")
     val sourceFingerprint: String,
+    @ColumnInfo(name = "healthState")
+    val mediaHealthState: String? = null,
 )
 
 enum class TrackPersistDuplicateReason {
@@ -60,6 +63,9 @@ interface TrackLibraryDataSource {
     ): Long
 
     fun observeLibrary(): Flow<List<LibraryTrack>>
+    suspend fun mediaSourcesForTrack(trackId: Long): List<MediaSourceEntity>
+    suspend fun updateMediaSource(mediaSource: MediaSourceEntity)
+    fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?>
 }
 
 /** Read seam for track detail; projections are flat and ordered by lineOrder. */
@@ -77,8 +83,12 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
     override suspend fun findBySourceFingerprint(sourceFingerprint: String): TrackEntity?
 
     @Query(
-        "SELECT id, externalUuid, title, artist, durationMs, primaryLanguage, sourceFingerprint " +
-            "FROM tracks ORDER BY createdAt DESC, id DESC",
+        "SELECT tracks.id, tracks.externalUuid, tracks.title, tracks.artist, tracks.durationMs, " +
+            "tracks.primaryLanguage, tracks.sourceFingerprint, " +
+            "(SELECT media_sources.healthState FROM media_sources " +
+            "WHERE media_sources.trackId = tracks.id " +
+            "ORDER BY media_sources.id ASC LIMIT 1) AS healthState " +
+            "FROM tracks ORDER BY tracks.createdAt DESC, tracks.id DESC",
     )
     override fun observeLibrary(): Flow<List<LibraryTrack>>
 
@@ -161,7 +171,13 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
     suspend fun insertLyricLines(lyricLines: List<LyricLineEntity>)
 
     @Query("SELECT * FROM media_sources WHERE trackId = :trackId ORDER BY id")
-    suspend fun mediaSourcesForTrack(trackId: Long): List<MediaSourceEntity>
+    override suspend fun mediaSourcesForTrack(trackId: Long): List<MediaSourceEntity>
+
+    @Query("SELECT * FROM media_sources WHERE trackId = :trackId ORDER BY id ASC LIMIT 1")
+    override fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?>
+
+    @Update(onConflict = OnConflictStrategy.ABORT)
+    override suspend fun updateMediaSource(mediaSource: MediaSourceEntity)
 
     @Query("SELECT * FROM lyric_lines WHERE trackId = :trackId ORDER BY lineOrder ASC, id ASC")
     override fun observeLyricLines(trackId: Long): Flow<List<LyricLineEntity>>

@@ -10,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -18,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.trackbundle.TrackBundle
 import com.lyricautopsy.app.trackbundle.formatTrackDuration
@@ -31,8 +33,10 @@ fun TrackImportPersistenceSection(
     importState: ImportState,
     onImportStateChange: (ImportState) -> Unit,
     onReselectFiles: () -> Unit,
+    onRelinkTrack: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    LaunchedEffect(Unit) { repository.refreshLibraryMediaHealth() }
     val library by repository.library.collectAsState(initial = emptyList())
     val isSaving = importState is ImportState.Writing
     val hasFailed = importState is ImportState.Failure
@@ -54,7 +58,7 @@ fun TrackImportPersistenceSection(
                             is TrackImportResult.Saved ->
                                 "已保存到本机曲库：${result.externalUuid}"
                             is TrackImportResult.Duplicate ->
-                                "该歌曲已存在，已复用原记录（${result.reason.displayLabel()}）。"
+                                "该歌曲已存在，已复用原记录：${result.reason.displayLabel()}。"
                         }
                         onImportStateChange(ImportState.Success(message))
                     } catch (exception: RuntimeException) {
@@ -92,13 +96,14 @@ fun TrackImportPersistenceSection(
                 Text("重新选择文件")
             }
         }
-        TrackLibrarySection(items = library)
+        TrackLibrarySection(items = library, onRelinkTrack = onRelinkTrack)
     }
 }
 
 @Composable
 fun TrackLibrarySection(
     items: List<LibraryTrack>,
+    onRelinkTrack: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -151,6 +156,26 @@ fun TrackLibrarySection(
                                 text = "外部 ID：${item.externalUuid}",
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            Text(
+                                text = "来源指纹：${item.sourceFingerprint.take(12)}…（媒体 URI + 歌词）",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.testTag("library_fingerprint_${item.trackId}"),
+                            )
+                            Text(
+                                text = "媒体：${item.mediaHealthState.healthLabel()}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.testTag("library_media_health_${item.trackId}"),
+                            )
+                            if (!item.mediaHealthState.isHealthy()) {
+                                Button(
+                                    onClick = { onRelinkTrack(item.trackId) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("relink_audio_${item.trackId}"),
+                                ) {
+                                    Text("重新关联音频")
+                                }
+                            }
                         }
                     }
                 }
@@ -165,7 +190,13 @@ private fun String?.languageLabel(): String {
     return if (language == null) this else "${language.name.lowercase().replaceFirstChar { it.uppercaseChar() }}（$this）"
 }
 
-private fun DuplicateReason.displayLabel(): String = when (this) {
-    DuplicateReason.EXTERNAL_UUID -> "外部 UUID"
-    DuplicateReason.SOURCE_FINGERPRINT -> "来源指纹"
+private fun String?.healthLabel(): String = when (this) {
+    MediaHealthState.HEALTHY.storageKey -> "健康"
+    MediaHealthState.STALE_PERMISSION.storageKey -> "读取权限已失效，需重新关联"
+    MediaHealthState.NOT_PERSISTABLE.storageKey -> "无法持久保存读取权限"
+    MediaHealthState.ERROR.storageKey -> "不可用（错误）"
+    MediaHealthState.PENDING.storageKey -> "检查中"
+    else -> "未知"
 }
+
+private fun String?.isHealthy(): Boolean = this == MediaHealthState.HEALTHY.storageKey

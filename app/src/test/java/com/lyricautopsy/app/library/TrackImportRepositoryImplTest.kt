@@ -1,11 +1,13 @@
 package com.lyricautopsy.app.library
 
 import com.lyricautopsy.app.audioimport.AudioImportDraft
+import com.lyricautopsy.app.audioimport.AudioImportEnvironment
 import com.lyricautopsy.app.audioimport.AudioUriPermissionState
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
+import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.TrackEntity
 import com.lyricautopsy.app.data.TrackLibraryDataSource
@@ -23,6 +25,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -37,7 +41,7 @@ class TrackImportRepositoryImplTest {
     @Test
     fun `persist writes track media source and both identities`() = runBlocking {
         val dataSource = FakeTrackLibraryDataSource()
-        val repository = TrackImportRepositoryImpl(dataSource)
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
 
         val result = repository.persist(bundle(permissionState = AudioUriPermissionState.Persisted))
 
@@ -78,7 +82,7 @@ class TrackImportRepositoryImplTest {
     @Test
     fun `duplicate by fingerprint reuses existing track`() = runBlocking {
         val dataSource = FakeTrackLibraryDataSource()
-        val repository = TrackImportRepositoryImpl(dataSource)
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
 
         val first = repository.persist(bundle())
         val second = repository.persist(bundle())
@@ -97,7 +101,7 @@ class TrackImportRepositoryImplTest {
     @Test
     fun `duplicate by external uuid beats a different fingerprint`() = runBlocking {
         val dataSource = FakeTrackLibraryDataSource()
-        val repository = TrackImportRepositoryImpl(dataSource)
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
         val stableUuid = "11111111-2222-3333-4444-555555555555"
 
         val first = repository.persist(bundle(), externalUuid = stableUuid)
@@ -116,7 +120,7 @@ class TrackImportRepositoryImplTest {
     @Test
     fun `concurrent imports go through the atomic entry and write only once`() = runBlocking {
         val dataSource = FakeTrackLibraryDataSource()
-        val repository = TrackImportRepositoryImpl(dataSource)
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
 
         val results = listOf(
             async { repository.persist(bundle()) },
@@ -134,7 +138,7 @@ class TrackImportRepositoryImplTest {
     @Test
     fun `same title with different fingerprint is a new track`() = runBlocking {
         val dataSource = FakeTrackLibraryDataSource()
-        val repository = TrackImportRepositoryImpl(dataSource)
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
 
         repository.persist(bundle())
         val differentMedia = repository.persist(
@@ -150,7 +154,7 @@ class TrackImportRepositoryImplTest {
     @Test
     fun `permission state becomes explicit health state`() = runBlocking {
         val dataSource = FakeTrackLibraryDataSource()
-        val repository = TrackImportRepositoryImpl(dataSource)
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
 
         repository.persist(bundle(permissionState = AudioUriPermissionState.NotPersistable))
         repository.persist(
@@ -165,6 +169,125 @@ class TrackImportRepositoryImplTest {
         assertEquals("ERROR", dataSource.mediaSources[1].healthState)
         assertEquals("ERROR", dataSource.mediaSources[1].permissionState)
         assertEquals("权限丢失", dataSource.mediaSources[1].permissionDetail)
+    }
+
+    @Test
+    fun `fingerprint includes media locator and raw lyrics`() {
+        val base = TrackBundleFingerprint.calculate(sampleUri, listOf("[00:03.00]Hello"))
+
+        assertNotEquals(
+            base,
+            TrackBundleFingerprint.calculate("content://provider/audio/18", listOf("[00:03.00]Hello")),
+        )
+        assertNotEquals(
+            base,
+            TrackBundleFingerprint.calculate(sampleUri, listOf("[00:04.00]Hello")),
+        )
+    }
+
+    @Test
+    fun `refresh marks a lost persisted permission as stale and visible`() = runBlocking {
+        val environment = FakeAudioImportEnvironment(mutableSetOf(sampleUri))
+        val dataSource = FakeTrackLibraryDataSource()
+        val repository = TrackImportRepositoryImpl(dataSource, environment)
+        val saved = repository.persist(bundle()) as TrackImportResult.Saved
+
+        assertEquals(MediaHealthState.HEALTHY, repository.refreshMediaHealth(saved.trackId)?.healthState)
+        environment.persistedUris.remove(sampleUri)
+
+        val stale = repository.refreshMediaHealth(saved.trackId)
+        assertEquals(MediaHealthState.STALE_PERMISSION, stale?.healthState)
+        assertEquals(
+            MediaHealthState.STALE_PERMISSION.storageKey,
+            dataSource.mediaSources.single().healthState,
+        )
+        assertEquals(
+            MediaHealthState.STALE_PERMISSION.storageKey,
+            dataSource.observeLibrary().first().single().mediaHealthState,
+        )
+    }
+
+    @Test
+    fun `relink rejects not persistable permission without replacing media source`() = runBlocking {
+        val dataSource = FakeTrackLibraryDataSource()
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
+        val saved = repository.persist(bundle()) as TrackImportResult.Saved
+        val sourceBefore = dataSource.mediaSources.single()
+
+        val outcome = repository.relinkMedia(
+            trackId = saved.trackId,
+            draft = AudioImportDraft(
+                uriString = "content://provider/audio/not-persistable",
+                fileName = "unusable.flac",
+                permissionState = AudioUriPermissionState.NotPersistable,
+            ),
+        )
+
+        assertTrue(outcome is TrackRelinkResult.Rejected)
+        val rejected = outcome as TrackRelinkResult.Rejected
+        assertEquals(saved.trackId, rejected.trackId)
+        assertEquals(MediaHealthState.NOT_PERSISTABLE, rejected.healthState)
+        assertTrue(rejected.reason.contains("无法持久保存读取权限"))
+        assertEquals(sourceBefore, dataSource.mediaSources.single())
+        assertEquals(sampleUri, dataSource.mediaSources.single().locator)
+        assertEquals(MediaHealthState.HEALTHY.storageKey, dataSource.mediaSources.single().healthState)
+        assertEquals(0, dataSource.mediaSourceUpdates)
+    }
+
+    @Test
+    fun `relink rejects error permission without replacing media source`() = runBlocking {
+        val dataSource = FakeTrackLibraryDataSource()
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
+        val saved = repository.persist(bundle()) as TrackImportResult.Saved
+        val sourceBefore = dataSource.mediaSources.single()
+
+        val outcome = repository.relinkMedia(
+            trackId = saved.trackId,
+            draft = AudioImportDraft(
+                uriString = "content://provider/audio/error",
+                fileName = "unusable.flac",
+                permissionState = AudioUriPermissionState.Error("系统拒绝保存读取权限"),
+            ),
+        )
+
+        assertTrue(outcome is TrackRelinkResult.Rejected)
+        val rejected = outcome as TrackRelinkResult.Rejected
+        assertEquals(saved.trackId, rejected.trackId)
+        assertEquals(MediaHealthState.ERROR, rejected.healthState)
+        assertEquals("系统拒绝保存读取权限", rejected.reason)
+        assertEquals(sourceBefore, dataSource.mediaSources.single())
+        assertEquals(sampleUri, dataSource.mediaSources.single().locator)
+        assertEquals(MediaHealthState.HEALTHY.storageKey, dataSource.mediaSources.single().healthState)
+        assertEquals(0, dataSource.mediaSourceUpdates)
+    }
+
+    @Test
+    fun `relink replaces only media source and keeps identity and lyric lines`() = runBlocking {
+        val stableUuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        val dataSource = FakeTrackLibraryDataSource()
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
+        val saved = repository.persist(bundle(), externalUuid = stableUuid) as TrackImportResult.Saved
+        val trackBefore = dataSource.tracks.single()
+        val linesBefore = dataSource.lyricLines.toList()
+        val newUri = "content://provider/audio/relinked"
+
+        val outcome = repository.relinkMedia(
+            trackId = saved.trackId,
+            draft = AudioImportDraft(newUri, "relinked.flac", AudioUriPermissionState.Persisted),
+        )
+
+        assertTrue(outcome is TrackRelinkResult.Success)
+        assertEquals(MediaHealthState.HEALTHY, (outcome as TrackRelinkResult.Success).healthState)
+        assertEquals(1, dataSource.tracks.size)
+        assertEquals(stableUuid, dataSource.tracks.single().externalUuid)
+        assertEquals(trackBefore.sourceFingerprint, dataSource.tracks.single().sourceFingerprint)
+        assertEquals(trackBefore.title, dataSource.tracks.single().title)
+        assertEquals(linesBefore, dataSource.lyricLines)
+        assertEquals(1, dataSource.mediaSources.size)
+        assertEquals(newUri, dataSource.mediaSources.single().locator)
+        assertEquals("PERSISTED", dataSource.mediaSources.single().permissionState)
+        assertEquals(MediaHealthState.HEALTHY.storageKey, dataSource.mediaSources.single().healthState)
+        assertEquals(1, dataSource.mediaSourceUpdates)
     }
 
     private fun bundle(
@@ -203,11 +326,14 @@ class TrackImportRepositoryImplTest {
         val mediaSources = mutableListOf<MediaSourceEntity>()
         val lyricLines = mutableListOf<LyricLineEntity>()
         private val library = MutableStateFlow<List<LibraryTrack>>(emptyList())
+        private val mediaSourceFlow = MutableStateFlow<MediaSourceEntity?>(null)
         private val persistMutex = Mutex()
         private var nextId = 100L
         var persistIfAbsentCalls = 0
             private set
         var writes = 0
+            private set
+        var mediaSourceUpdates = 0
             private set
 
         override suspend fun findByExternalUuid(externalUuid: String): TrackEntity? =
@@ -252,7 +378,9 @@ class TrackImportRepositoryImplTest {
             val trackId = nextId++
             val savedTrack = track.copy(trackId = trackId)
             tracks += savedTrack
-            mediaSources += mediaSource.copy(trackId = trackId)
+            val savedMediaSource = mediaSource.copy(trackId = trackId)
+            mediaSources += savedMediaSource
+            mediaSourceFlow.value = savedMediaSource
             library.value = library.value + LibraryTrack(
                 trackId = trackId,
                 externalUuid = savedTrack.externalUuid,
@@ -261,11 +389,46 @@ class TrackImportRepositoryImplTest {
                 durationMs = savedTrack.durationMs,
                 primaryLanguage = savedTrack.primaryLanguage,
                 sourceFingerprint = savedTrack.sourceFingerprint,
+                mediaHealthState = savedMediaSource.healthState,
             )
             return trackId
         }
 
+        override suspend fun mediaSourcesForTrack(trackId: Long): List<MediaSourceEntity> =
+            mediaSources.filter { it.trackId == trackId }
+
+        override suspend fun updateMediaSource(mediaSource: MediaSourceEntity) {
+            mediaSourceUpdates += 1
+            val index = mediaSources.indexOfFirst { it.mediaSourceId == mediaSource.mediaSourceId }
+            if (index >= 0) mediaSources[index] = mediaSource
+            mediaSourceFlow.value = mediaSource
+            library.value = library.value.map { item ->
+                if (item.trackId == mediaSource.trackId) {
+                    item.copy(mediaHealthState = mediaSource.healthState)
+                } else {
+                    item
+                }
+            }
+        }
+
+        override fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?> =
+            mediaSourceFlow.map { source -> source?.takeIf { it.trackId == trackId } }
+
         override fun observeLibrary(): Flow<List<LibraryTrack>> = library.asStateFlow()
+    }
+
+    private class FakeAudioImportEnvironment(
+        val persistedUris: MutableSet<String> = mutableSetOf(),
+    ) : AudioImportEnvironment {
+        override fun resolveDisplayName(uriString: String): String =
+            uriString.substringAfterLast('/')
+
+        override fun persistReadPermission(uriString: String) {
+            persistedUris += uriString
+        }
+
+        override fun hasPersistedReadPermission(uriString: String): Boolean =
+            uriString in persistedUris
     }
 
     private companion object {

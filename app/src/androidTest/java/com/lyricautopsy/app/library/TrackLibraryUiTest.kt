@@ -14,6 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.audioimport.AudioImportDraft
 import com.lyricautopsy.app.audioimport.AudioUriPermissionState
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.lyricimport.LrcParseResult
 import com.lyricautopsy.app.lyricimport.ParsedLyricLine
 import com.lyricautopsy.app.trackbundle.AudioMetadata
@@ -24,6 +25,7 @@ import com.lyricautopsy.app.trackbundle.TrackMediaLocator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -64,6 +66,30 @@ class TrackLibraryUiTest {
     }
 
     @Test
+    fun libraryShowsMediaHealthAndRelinkActionForUnhealthyTrack() {
+        var relinkedTrackId: Long? = null
+        composeRule.setContent {
+            MaterialTheme {
+                TrackLibrarySection(
+                    items = listOf(
+                        libraryTrack(1L, MediaHealthState.HEALTHY),
+                        libraryTrack(2L, MediaHealthState.STALE_PERMISSION),
+                    ),
+                    onRelinkTrack = { relinkedTrackId = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("library_media_health_1").assertIsDisplayed()
+        composeRule.onNodeWithText("媒体：健康").assertIsDisplayed()
+        composeRule.onNodeWithTag("relink_audio_1").assertIsNotDisplayed()
+        composeRule.onNodeWithText("媒体：读取权限已失效，需重新关联").assertIsDisplayed()
+        composeRule.onNodeWithTag("relink_audio_2").assertIsDisplayed().performClick()
+
+        assertEquals(2L, relinkedTrackId)
+    }
+
+    @Test
     fun savedBundleAppearsInLibrary() {
         val repository = FakeTrackImportRepository()
         setPersistenceContent(repository)
@@ -88,7 +114,8 @@ class TrackLibraryUiTest {
         composeRule.onNodeWithTag("save_track_to_library").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) { repository.persistCount == 1 }
 
-        composeRule.onNodeWithText("该歌曲已存在，已复用原记录（来源指纹）。").assertIsDisplayed()
+        composeRule.onNodeWithText("该歌曲已存在，已复用原记录：来源指纹相同（媒体 URI + 歌词）。")
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("track_library_empty").assertIsDisplayed()
     }
 
@@ -135,6 +162,20 @@ class TrackLibraryUiTest {
         }
     }
 
+    private fun libraryTrack(
+        trackId: Long,
+        healthState: MediaHealthState,
+    ) = LibraryTrack(
+        trackId = trackId,
+        externalUuid = "external-$trackId",
+        title = "Midnight Static",
+        artist = "Paper Satellites",
+        durationMs = 225_000L,
+        primaryLanguage = null,
+        sourceFingerprint = "fingerprint-$trackId",
+        mediaHealthState = healthState.storageKey,
+    )
+
     private fun sampleBundle(): TrackBundle {
         val draft = AudioImportDraft(
             uriString = "content://provider/audio/17",
@@ -164,6 +205,29 @@ class TrackLibraryUiTest {
             private set
         var duplicateNext = false
         var failNext: RuntimeException? = null
+        var relinkCount = 0
+            private set
+
+        override fun observeMediaHealth(trackId: Long): Flow<MediaHealthSnapshot?> = flowOf(null)
+
+        override suspend fun refreshMediaHealth(trackId: Long): MediaHealthSnapshot? = null
+
+        override suspend fun refreshLibraryMediaHealth(): List<MediaHealthSnapshot> = emptyList()
+
+        override suspend fun relinkMedia(
+            trackId: Long,
+            draft: AudioImportDraft,
+        ): TrackRelinkResult {
+            relinkCount += 1
+            items.value = items.value.map { item ->
+                if (item.trackId == trackId) {
+                    item.copy(mediaHealthState = MediaHealthState.HEALTHY.storageKey)
+                } else {
+                    item
+                }
+            }
+            return TrackRelinkResult.Success(trackId, MediaHealthState.HEALTHY)
+        }
 
         override suspend fun persist(
             bundle: TrackBundle,
