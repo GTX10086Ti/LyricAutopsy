@@ -2,15 +2,19 @@ package com.lyricautopsy.app.data
 
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.lyricautopsy.app.library.LyricLineImportMapper
+import com.lyricautopsy.app.lyricimport.ParsedLyricLine
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -159,6 +163,92 @@ class TrackDaoTest {
     }
 
     @Test
+    fun persistIfAbsentWritesLyricLinesAvailableToTrackDetail() = runBlocking {
+        val parsed = listOf(
+            ParsedLyricLine(1_000L, "Hello", "[00:01.00]Hello", 1),
+            ParsedLyricLine(3_000L, "World", "[00:03.00]World", 2),
+            ParsedLyricLine(5_000L, "Again", "[00:05.00]Again", 3),
+        )
+        val outcome = dao.persistIfAbsent(
+            track = track(externalUuid = "11111111-1111-2222-3333-444444444444")
+                .copy(durationMs = 8_000L),
+            mediaSource = mediaSource(),
+            lyricLines = LyricLineImportMapper.map(parsed, durationMs = 8_000L),
+        )
+        val trackId = (outcome as TrackPersistOutcome.Saved).trackId
+
+        val stored = dao.observeLyricLines(trackId).first()
+        assertEquals(listOf(1, 2, 3), stored.map { it.lineOrder })
+        assertEquals("[00:01.00]Hello", stored[0].rawText)
+        assertEquals("Hello", stored[0].normalizedText)
+        assertEquals(1_000L, stored[0].rawStartTimeMs)
+        assertEquals(3_000L, stored[0].endTimeMs)
+        assertEquals(LyricTimingSource.DERIVED.storageKey, stored[0].timingSource)
+        assertEquals(8_000L, stored[2].endTimeMs)
+        assertTrue(stored.all { it.validityState == LyricLineValidityState.VALID.storageKey })
+
+        val contexts = dao.observeLyricLineContexts(trackId).first()
+        assertEquals(3, contexts.size)
+        assertNull(contexts[0].previous)
+        assertEquals("World", contexts[0].next?.normalizedText)
+        assertEquals("Hello", contexts[1].previous?.normalizedText)
+        assertEquals("Again", contexts[1].next?.normalizedText)
+        assertEquals("World", contexts[2].previous?.normalizedText)
+        assertNull(contexts[2].next)
+    }
+
+    @Test
+    fun finalLyricLineNeverExceedsTrackDuration() = runBlocking {
+        val parsed = listOf(
+            ParsedLyricLine(
+                startTimeMs = 7_000L,
+                text = "Fade",
+                rawLine = "[00:07.00]<00:09.00>Fade",
+                lineNumber = 1,
+                inlineTimingMs = listOf(9_000L),
+            ),
+        )
+        val outcome = dao.persistIfAbsent(
+            track = track(externalUuid = "22222222-1111-2222-3333-444444444444")
+                .copy(durationMs = 8_000L),
+            mediaSource = mediaSource(),
+            lyricLines = LyricLineImportMapper.map(parsed, durationMs = 8_000L),
+        )
+        val trackId = (outcome as TrackPersistOutcome.Saved).trackId
+
+        val line = dao.observeLyricLines(trackId).first().single()
+        assertEquals(9_000L, line.rawEndTimeMs)
+        assertEquals(8_000L, line.endTimeMs)
+        assertEquals(LyricTimingSource.RAW.storageKey, line.timingSource)
+        assertEquals(LyricLineValidityState.INVALID_TIMING.storageKey, line.validityState)
+    }
+
+    @Test
+    fun persistIfAbsentRollsBackTrackWhenLyricInsertFails() = runBlocking {
+        database.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_lyric_insert BEFORE INSERT ON lyric_lines " +
+                "BEGIN SELECT RAISE(ABORT, 'forced lyric failure'); END",
+        )
+        val parsed = listOf(ParsedLyricLine(1_000L, "Hello", "[00:01.00]Hello", 1))
+
+        try {
+            dao.persistIfAbsent(
+                track = track(externalUuid = "44444444-1111-2222-3333-444444444444"),
+                mediaSource = mediaSource(),
+                lyricLines = LyricLineImportMapper.map(parsed, durationMs = 225_000L),
+            )
+            fail("Expected the forced lyric-line insert failure")
+        } catch (_: SQLiteException) {
+            assertTrue(dao.observeLibrary().first().isEmpty())
+        }
+
+        database.openHelper.writableDatabase.query("SELECT COUNT(*) FROM lyric_lines").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(0, cursor.getInt(0))
+        }
+    }
+
+    @Test
     fun migrationFromOneToTwoPreservesSchemaMetadata() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val dbName = "migration_1_to_2_test.db"
@@ -180,7 +270,10 @@ class TrackDaoTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
-            .addMigrations(LyricAutopsyMigrations.MIGRATION_1_2)
+            .addMigrations(
+                LyricAutopsyMigrations.MIGRATION_1_2,
+                LyricAutopsyMigrations.MIGRATION_2_3,
+            )
             .build()
         try {
             runBlocking {
@@ -195,6 +288,88 @@ class TrackDaoTest {
             )
             val hasIndexes = cursor.use { it.count > 0 }
             assertTrue(hasIndexes)
+        } finally {
+            migrated.close()
+            if (dbPath.exists()) {
+                dbPath.delete()
+            }
+        }
+    }
+
+    @Test
+    fun migrationFromTwoToThreePreservesExistingLibraryData() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dbName = "migration_2_to_3_test.db"
+        val dbPath = context.getDatabasePath(dbName)
+        dbPath.parentFile?.mkdirs()
+        if (dbPath.exists()) {
+            assertTrue(dbPath.delete())
+        }
+
+        val legacy = SQLiteDatabase.openOrCreateDatabase(dbPath, null)
+        legacy.execSQL("CREATE TABLE `schema_metadata` (`key` TEXT NOT NULL, `value` TEXT NOT NULL, PRIMARY KEY(`key`))")
+        legacy.execSQL("CREATE TABLE room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
+        legacy.execSQL(
+            "INSERT OR REPLACE INTO room_master_table (id,identity_hash) " +
+                "VALUES(42, 'b90e9aafa9468ac47e7c25c700f27621')",
+        )
+        legacy.execSQL(
+            "CREATE TABLE `tracks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`externalUuid` TEXT NOT NULL, `title` TEXT, `artist` TEXT, " +
+                "`durationMs` INTEGER, `primaryLanguage` TEXT, " +
+                "`sourceFingerprint` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)",
+        )
+        legacy.execSQL(
+            "CREATE UNIQUE INDEX `index_tracks_external_uuid` ON `tracks` (`externalUuid`)",
+        )
+        legacy.execSQL(
+            "CREATE UNIQUE INDEX `index_tracks_source_fingerprint` ON `tracks` (`sourceFingerprint`)",
+        )
+        legacy.execSQL(
+            "CREATE TABLE `media_sources` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`trackId` INTEGER NOT NULL, `sourceKind` TEXT NOT NULL, `locator` TEXT NOT NULL, " +
+                "`healthState` TEXT NOT NULL, `permissionState` TEXT NOT NULL, " +
+                "`permissionDetail` TEXT, `createdAt` INTEGER NOT NULL, " +
+                "FOREIGN KEY(`trackId`) REFERENCES `tracks`(`id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        legacy.execSQL("CREATE INDEX `index_media_sources_trackId` ON `media_sources` (`trackId`)")
+        legacy.execSQL(
+            "INSERT INTO `schema_metadata` (`key`, `value`) VALUES ('contract_version', '2')",
+        )
+        legacy.execSQL(
+            "INSERT INTO `tracks` (`id`, `externalUuid`, `title`, `artist`, `durationMs`, " +
+                "`primaryLanguage`, `sourceFingerprint`, `createdAt`) " +
+                "VALUES(1, '33333333-1111-2222-3333-444444444444', 'Legacy Song', " +
+                "'Legacy Artist', 180000, 'en', 'legacy-fingerprint', 1700000000000)",
+        )
+        legacy.execSQL(
+            "INSERT INTO `media_sources` (`trackId`, `sourceKind`, `locator`, `healthState`, " +
+                "`permissionState`, `permissionDetail`, `createdAt`) " +
+                "VALUES(1, 'LOCAL_FILE', 'content://provider/audio/legacy', 'HEALTHY', " +
+                "'PERSISTED', NULL, 1700000000000)",
+        )
+        legacy.version = 2
+        legacy.close()
+
+        val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
+            .addMigrations(LyricAutopsyMigrations.MIGRATION_2_3)
+            .build()
+        try {
+            runBlocking {
+                val library = migrated.trackDao().observeLibrary().first().single()
+                assertEquals(1L, library.trackId)
+                assertEquals("33333333-1111-2222-3333-444444444444", library.externalUuid)
+                assertEquals("Legacy Song", library.title)
+                assertEquals("en", library.primaryLanguage)
+                assertEquals(1, migrated.trackDao().mediaSourcesForTrack(1L).size)
+                assertTrue(migrated.trackDao().observeLyricLines(1L).first().isEmpty())
+                val metadata = migrated.schemaMetadataDao().observeAll().first()
+                    .first { it.key == "contract_version" }
+                assertEquals("2", metadata.value)
+            }
+            assertTrue(indexNames(migrated, "lyric_lines").containsKey("index_lyric_lines_trackId"))
+            assertTrue(indexNames(migrated, "lyric_lines").containsKey("index_lyric_lines_lineOrder"))
         } finally {
             migrated.close()
             if (dbPath.exists()) {
@@ -226,9 +401,11 @@ class TrackDaoTest {
         createdAt = 1_700_000_000_000L,
     )
 
-    private fun indexNames(table: String): Map<String, Boolean> {
+    private fun indexNames(table: String): Map<String, Boolean> = indexNames(database, table)
+
+    private fun indexNames(db: LyricAutopsyDatabase, table: String): Map<String, Boolean> {
         val result = linkedMapOf<String, Boolean>()
-        database.openHelper.writableDatabase.query("PRAGMA index_list('$table')").use { cursor ->
+        db.openHelper.writableDatabase.query("PRAGMA index_list('$table')").use { cursor ->
             val nameIndex = cursor.getColumnIndexOrThrow("name")
             val uniqueIndex = cursor.getColumnIndexOrThrow("unique")
             while (cursor.moveToNext()) {

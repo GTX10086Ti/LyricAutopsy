@@ -8,6 +8,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /** Flat library projection; screens must not build recursive object graphs. */
 data class LibraryTrack(
@@ -50,17 +51,25 @@ interface TrackLibraryDataSource {
     suspend fun persistIfAbsent(
         track: TrackEntity,
         mediaSource: MediaSourceEntity,
+        lyricLines: List<LyricLineEntity> = emptyList(),
     ): TrackPersistOutcome
     suspend fun insertTrackWithMediaSource(
         track: TrackEntity,
         mediaSource: MediaSourceEntity,
+        lyricLines: List<LyricLineEntity> = emptyList(),
     ): Long
 
     fun observeLibrary(): Flow<List<LibraryTrack>>
 }
 
+/** Read seam for track detail; projections are flat and ordered by lineOrder. */
+interface LyricLineDataSource {
+    fun observeLyricLines(trackId: Long): Flow<List<LyricLineEntity>>
+    fun observeLyricLineContexts(trackId: Long): Flow<List<LyricLineContext>>
+}
+
 @Dao
-interface TrackDao : TrackLibraryDataSource {
+interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
     @Query("SELECT * FROM tracks WHERE externalUuid = :externalUuid LIMIT 1")
     override suspend fun findByExternalUuid(externalUuid: String): TrackEntity?
 
@@ -73,15 +82,22 @@ interface TrackDao : TrackLibraryDataSource {
     )
     override fun observeLibrary(): Flow<List<LibraryTrack>>
 
+    /** Backwards-compatible seam for callers that do not import lyrics. */
+    suspend fun persistIfAbsent(
+        track: TrackEntity,
+        mediaSource: MediaSourceEntity,
+    ): TrackPersistOutcome = persistIfAbsent(track, mediaSource, emptyList())
+
     /**
      * Single transactional entry point for an import: dedupe lookups and the
-     * Track + MediaSource write all happen in one Room transaction, so two
-     * concurrent imports of the same content cannot both create a Track.
+     * Track + MediaSource + LyricLine write all happen in one Room transaction,
+     * so two concurrent imports of the same content cannot both create a Track.
      */
     @Transaction
     override suspend fun persistIfAbsent(
         track: TrackEntity,
         mediaSource: MediaSourceEntity,
+        lyricLines: List<LyricLineEntity>,
     ): TrackPersistOutcome {
         findByExternalUuid(track.externalUuid)?.let { existing ->
             return existing.asDuplicate(TrackPersistDuplicateReason.EXTERNAL_UUID)
@@ -90,8 +106,10 @@ interface TrackDao : TrackLibraryDataSource {
             return existing.asDuplicate(TrackPersistDuplicateReason.SOURCE_FINGERPRINT)
         }
 
+        // Only a Track INSERT can be a duplicate. Catching later writes here
+        // could return Duplicate and commit a partial Track + MediaSource row.
         val trackId = try {
-            insertTrackWithMediaSource(track, mediaSource)
+            insertTrack(track)
         } catch (constraint: SQLiteConstraintException) {
             // The unique indexes are authoritative if another writer committed
             // after the lookups above; resolve the winner instead of failing.
@@ -103,20 +121,31 @@ interface TrackDao : TrackLibraryDataSource {
             }
             throw constraint
         }
+        insertMediaSource(mediaSource.copy(trackId = trackId))
+        if (lyricLines.isNotEmpty()) {
+            insertLyricLines(lyricLines.map { it.copy(trackId = trackId) })
+        }
         return TrackPersistOutcome.Saved(trackId = trackId, externalUuid = track.externalUuid)
     }
 
-    /**
-     * Import write seam. Lyric lines and timing layers can join this transaction
-     * in T02.5 without changing the repository contract.
-     */
+    /** Backwards-compatible seam for callers that do not import lyrics. */
+    suspend fun insertTrackWithMediaSource(
+        track: TrackEntity,
+        mediaSource: MediaSourceEntity,
+    ): Long = insertTrackWithMediaSource(track, mediaSource, emptyList())
+
+    /** Import write seam: every row belongs to the same Room transaction. */
     @Transaction
     override suspend fun insertTrackWithMediaSource(
         track: TrackEntity,
         mediaSource: MediaSourceEntity,
+        lyricLines: List<LyricLineEntity>,
     ): Long {
         val trackId = insertTrack(track)
         insertMediaSource(mediaSource.copy(trackId = trackId))
+        if (lyricLines.isNotEmpty()) {
+            insertLyricLines(lyricLines.map { it.copy(trackId = trackId) })
+        }
         return trackId
     }
 
@@ -126,8 +155,25 @@ interface TrackDao : TrackLibraryDataSource {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertMediaSource(mediaSource: MediaSourceEntity)
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLyricLines(lyricLines: List<LyricLineEntity>)
+
     @Query("SELECT * FROM media_sources WHERE trackId = :trackId ORDER BY id")
     suspend fun mediaSourcesForTrack(trackId: Long): List<MediaSourceEntity>
+
+    @Query("SELECT * FROM lyric_lines WHERE trackId = :trackId ORDER BY lineOrder ASC, id ASC")
+    override fun observeLyricLines(trackId: Long): Flow<List<LyricLineEntity>>
+
+    override fun observeLyricLineContexts(trackId: Long): Flow<List<LyricLineContext>> =
+        observeLyricLines(trackId).map { lines ->
+            lines.mapIndexed { index, line ->
+                LyricLineContext(
+                    current = line,
+                    previous = lines.getOrNull(index - 1),
+                    next = lines.getOrNull(index + 1),
+                )
+            }
+        }
 }
 
 private fun TrackEntity.asDuplicate(reason: TrackPersistDuplicateReason) =

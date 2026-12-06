@@ -3,6 +3,9 @@ package com.lyricautopsy.app.library
 import com.lyricautopsy.app.audioimport.AudioImportDraft
 import com.lyricautopsy.app.audioimport.AudioUriPermissionState
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.data.LyricLineEntity
+import com.lyricautopsy.app.data.LyricLineValidityState
+import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.TrackEntity
 import com.lyricautopsy.app.data.TrackLibraryDataSource
@@ -58,6 +61,18 @@ class TrackImportRepositoryImplTest {
         assertEquals("HEALTHY", source.healthState)
         assertEquals("PERSISTED", source.permissionState)
         assertNull(source.permissionDetail)
+
+        val lines = dataSource.lyricLines
+        assertEquals(2, lines.size)
+        assertEquals(listOf(1, 2), lines.map { it.lineOrder })
+        assertEquals(listOf("[00:03.00]Hello", "[00:05.00]World"), lines.map { it.rawText })
+        assertEquals(listOf("Hello", "World"), lines.map { it.normalizedText })
+        assertEquals(3_000L, lines[0].rawStartTimeMs)
+        assertEquals(5_000L, lines[0].endTimeMs)
+        assertEquals(225_000L, lines[1].endTimeMs)
+        assertEquals(LyricTimingSource.DERIVED.storageKey, lines[1].timingSource)
+        assertTrue(lines.all { it.validityState == LyricLineValidityState.VALID.storageKey })
+        assertEquals(1, dataSource.persistIfAbsentCalls)
     }
 
     @Test
@@ -75,6 +90,8 @@ class TrackImportRepositoryImplTest {
         assertEquals((first as TrackImportResult.Saved).trackId, duplicate.trackId)
         assertEquals(1, dataSource.tracks.size)
         assertEquals(1, dataSource.mediaSources.size)
+        assertEquals(2, dataSource.lyricLines.size)
+        assertEquals(1, dataSource.writes)
     }
 
     @Test
@@ -184,6 +201,7 @@ class TrackImportRepositoryImplTest {
     private class FakeTrackLibraryDataSource : TrackLibraryDataSource {
         val tracks = mutableListOf<TrackEntity>()
         val mediaSources = mutableListOf<MediaSourceEntity>()
+        val lyricLines = mutableListOf<LyricLineEntity>()
         private val library = MutableStateFlow<List<LibraryTrack>>(emptyList())
         private val persistMutex = Mutex()
         private var nextId = 100L
@@ -201,6 +219,7 @@ class TrackImportRepositoryImplTest {
         override suspend fun persistIfAbsent(
             track: TrackEntity,
             mediaSource: MediaSourceEntity,
+            lyricLines: List<LyricLineEntity>,
         ): TrackPersistOutcome = persistMutex.withLock {
             persistIfAbsentCalls += 1
             findByExternalUuid(track.externalUuid)?.let { existing ->
@@ -217,14 +236,18 @@ class TrackImportRepositoryImplTest {
                     reason = TrackPersistDuplicateReason.SOURCE_FINGERPRINT,
                 )
             }
-            val trackId = insertTrackWithMediaSource(track, mediaSource)
+            val trackId = insertTrackWithMediaSource(track, mediaSource, lyricLines)
             writes += 1
+            this@FakeTrackLibraryDataSource.lyricLines += lyricLines.map {
+                it.copy(trackId = trackId)
+            }
             TrackPersistOutcome.Saved(trackId = trackId, externalUuid = track.externalUuid)
         }
 
         override suspend fun insertTrackWithMediaSource(
             track: TrackEntity,
             mediaSource: MediaSourceEntity,
+            lyricLines: List<LyricLineEntity>,
         ): Long {
             val trackId = nextId++
             val savedTrack = track.copy(trackId = trackId)

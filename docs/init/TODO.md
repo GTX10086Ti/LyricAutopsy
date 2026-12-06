@@ -110,7 +110,7 @@ T19 → T20
 - [x] The library shows title, artist, duration and language state.
 - [x] Duplicate detection does not rely only on title.
 
-### T02.5 — 持久化歌词行与时间来源
+### T02.5 — 持久化歌词行与时间来源 ✅
 
 **Blocked by:** T02.4
 
@@ -118,10 +118,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Line order, start time, derived end time and timing source are stored.
-- [ ] Raw and normalized lyric layers remain separate.
-- [ ] The final line does not exceed track duration.
-- [ ] Invalid timing is marked or rejected explicitly.
+- [x] Line order, start time, derived end time and timing source are stored.
+- [x] Raw and normalized lyric layers remain separate.
+- [x] The final line does not exceed track duration.
+- [x] Invalid timing is marked or rejected explicitly.
 
 ### T02.6 — 导入事务与失败回滚
 

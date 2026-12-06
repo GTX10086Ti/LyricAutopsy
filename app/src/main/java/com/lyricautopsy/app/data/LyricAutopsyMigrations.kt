@@ -44,4 +44,36 @@ object LyricAutopsyMigrations {
             )
         }
     }
+
+    val MIGRATION_2_3 = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `lyric_lines` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`trackId` INTEGER NOT NULL, " +
+                    "`lineOrder` INTEGER NOT NULL, " +
+                    "`rawStartTimeMs` INTEGER NOT NULL, " +
+                    "`rawEndTimeMs` INTEGER, " +
+                    "`rawLineNumber` INTEGER NOT NULL, " +
+                    "`rawText` TEXT NOT NULL, " +
+                    "`startTimeMs` INTEGER NOT NULL, " +
+                    "`endTimeMs` INTEGER NOT NULL, " +
+                    "`timingSource` TEXT NOT NULL, " +
+                    "`normalizedText` TEXT NOT NULL, " +
+                    "`language` TEXT, " +
+                    "`inlineTimingMs` TEXT, " +
+                    "`validityState` TEXT NOT NULL, " +
+                    "FOREIGN KEY(`trackId`) REFERENCES `tracks`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_lyric_lines_trackId` " +
+                    "ON `lyric_lines` (`trackId`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_lyric_lines_lineOrder` " +
+                    "ON `lyric_lines` (`lineOrder`)",
+            )
+        }
+    }
 }
