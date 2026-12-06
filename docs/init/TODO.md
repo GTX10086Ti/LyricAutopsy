@@ -176,7 +176,7 @@ T19 → T20
 - [x] Missing packs show an explicit state.
 - [x] Pack version, size, license and installation state are visible.
 
-## T04 — 歌词时间轴与逐句浏览
+## T04 — 歌词时间轴与逐句浏览 ✅
 
 **Blocked by:** T02.5, T03
 
@@ -184,10 +184,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Current and neighboring lines have clear hierarchy.
-- [ ] Raw and normalized timing layers are available.
-- [ ] Derived LRC end times retain their source.
-- [ ] Word timing and manual correction layers can be added later without overwriting raw data.
+- [x] Current and neighboring lines have clear hierarchy.
+- [x] Raw and normalized timing layers are available.
+- [x] Derived LRC end times retain their source.
+- [x] Word timing and manual correction layers can be added later without overwriting raw data.
 
 ## T05 — 主播放器与原句切片
 

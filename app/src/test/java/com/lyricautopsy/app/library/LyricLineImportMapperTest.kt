@@ -38,7 +38,7 @@ class LyricLineImportMapperTest {
     }
 
     @Test
-    fun `enhanced lrc preserves inline end and raw timing source`() {
+    fun `inline word timing stays in its own layer and never becomes a raw end`() {
         val lines = LyricLineImportMapper.map(
             lines = listOf(
                 parsed(
@@ -59,17 +59,43 @@ class LyricLineImportMapperTest {
             durationMs = 5_000L,
         )
 
+        // Word timing is serialized separately and adds no raw end time.
         assertEquals("1300,1600", lines[0].inlineTimingMs)
-        assertEquals(1_600L, lines[0].rawEndTimeMs)
-        assertEquals(1_600L, lines[0].endTimeMs)
-        assertEquals(LyricTimingSource.RAW.storageKey, lines[0].timingSource)
-        assertEquals(3_500L, lines[1].endTimeMs)
-        assertEquals(LyricTimingSource.RAW.storageKey, lines[1].timingSource)
+        assertNull(lines[0].rawEndTimeMs)
+        assertEquals(LyricTimingSource.DERIVED.storageKey, lines[0].timingSource)
+        // The end is the next line's start, not the last word timestamp.
+        assertEquals(3_000L, lines[0].endTimeMs)
+
+        assertNull(lines[1].rawEndTimeMs)
+        assertEquals("3200,3500", lines[1].inlineTimingMs)
+        assertEquals(LyricTimingSource.DERIVED.storageKey, lines[1].timingSource)
+        // Last line: no successor, so the track duration is the end.
+        assertEquals(5_000L, lines[1].endTimeMs)
         assertTrue(lines.all { it.validityState == LyricLineValidityState.VALID.storageKey })
     }
 
     @Test
-    fun `final line is clamped to duration while raw inline end is preserved`() {
+    fun `explicit lrc line end is the only source of a raw end`() {
+        val lines = LyricLineImportMapper.map(
+            lines = listOf(
+                parsed(
+                    startTimeMs = 1_000L,
+                    text = "Stay",
+                    rawLine = "[00:01.00]Stay",
+                    endTimeMs = 1_600L,
+                ),
+            ),
+            durationMs = 8_000L,
+        )
+
+        val line = lines.single()
+        assertEquals(1_600L, line.rawEndTimeMs)
+        assertEquals(1_600L, line.endTimeMs)
+        assertEquals(LyricTimingSource.RAW.storageKey, line.timingSource)
+    }
+
+    @Test
+    fun `final line without explicit end uses track duration and keeps it out of raw`() {
         val lines = LyricLineImportMapper.map(
             lines = listOf(
                 parsed(
@@ -83,9 +109,12 @@ class LyricLineImportMapperTest {
         )
 
         val finalLine = lines.single()
-        assertEquals(9_000L, finalLine.rawEndTimeMs)
+        assertNull(finalLine.rawEndTimeMs)
         assertEquals(8_000L, finalLine.endTimeMs)
-        assertEquals(LyricTimingSource.RAW.storageKey, finalLine.timingSource)
+        // The word layer keeps its own value untouched.
+        assertEquals("9000", finalLine.inlineTimingMs)
+        assertEquals(LyricTimingSource.DERIVED.storageKey, finalLine.timingSource)
+        // A word timestamp past the track end is still bad timing data.
         assertEquals(LyricLineValidityState.INVALID_TIMING.storageKey, finalLine.validityState)
     }
 
@@ -137,8 +166,12 @@ class LyricLineImportMapperTest {
         assertEquals(-1L, lines[0].startTimeMs)
         assertEquals(3_000L, lines[2].endTimeMs)
         assertEquals(8_000L, lines[3].endTimeMs)
-        assertEquals(7_000L, lines[4].endTimeMs)
-        assertEquals(LyricTimingSource.RAW.storageKey, lines[4].timingSource)
+        // Inline word timing 7s sits before the 8s line start, so it never becomes
+        // the raw or normalized end; the normalized end falls back to the duration.
+        assertNull(lines[4].rawEndTimeMs)
+        assertEquals(20_000L, lines[4].endTimeMs)
+        assertEquals("7000", lines[4].inlineTimingMs)
+        assertEquals(LyricTimingSource.DERIVED.storageKey, lines[4].timingSource)
     }
 
     @Test

@@ -1,0 +1,377 @@
+package com.lyricautopsy.app.library
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lyricautopsy.app.data.LyricLineContext
+import com.lyricautopsy.app.data.LyricLineDataSource
+import com.lyricautopsy.app.data.LyricLineEntity
+import com.lyricautopsy.app.data.LyricLineValidityState
+import com.lyricautopsy.app.data.LyricTimingSource
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class TrackDetailUiTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun currentLineHasOwnMarkerWhileNeighborsUsePlaceholdersOnFirstLine() {
+        setDetailContent(lines = threeLines())
+
+        composeRule.onNodeWithTag("track_detail_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
+        // Current line: own marker + large text, not only a color difference.
+        composeRule.onNodeWithTag("current_line_marker").assertTextEquals("▶ 当前句")
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
+        composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("（无上一句）")
+        composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Second line")
+        // Selection is exposed as semantics, not just background color.
+        composeRule.onNodeWithTag("lyric_line_1").assertIsSelected()
+        composeRule.onNodeWithTag("lyric_line_2").assertIsNotSelected()
+    }
+
+    @Test
+    fun headerShowsTitleAndArtistInsteadOfInternalId() {
+        setDetailContent(lines = threeLines())
+
+        composeRule.onNodeWithTag("track_detail_song_title").assertTextEquals("Midnight Static")
+        composeRule.onNodeWithTag("track_detail_artist").assertTextEquals("歌手：Paper Satellites")
+        composeRule.onNodeWithText("歌曲 ID：7", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun missingTitleAndArtistFallBackToUnknownLabels() {
+        setDetailContent(
+            lines = threeLines(),
+            identity = TrackDetailIdentity(trackId = 7L),
+        )
+
+        composeRule.onNodeWithTag("track_detail_song_title").assertTextEquals("未知歌曲")
+        composeRule.onNodeWithTag("track_detail_artist").assertTextEquals("歌手：未知艺人")
+    }
+
+    @Test
+    fun selectingLineMovesCurrentAndNeighbors() {
+        setDetailContent(lines = threeLines())
+
+        selectLine(2)
+
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
+        composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("First line")
+        composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Third line")
+        composeRule.onNodeWithTag("lyric_line_2").assertIsSelected()
+        composeRule.onNodeWithTag("lyric_line_1").assertIsNotSelected()
+    }
+
+    @Test
+    fun contextCardStaysVisibleAfterSelectingADeepLine() {
+        setDetailContent(lines = thirtyLines())
+
+        selectLine(30)
+
+        // The hierarchy card is fixed above the list, so it never scrolls away.
+        composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Line 30")
+    }
+
+    @Test
+    fun shrinkingLineListCoercesSelectionInsteadOfCrashing() {
+        val source = FakeLyricLineDataSource(threeLines())
+        composeRule.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = defaultIdentity().copy(trackDurationMs = 8_000L),
+                    lyricLineDataSource = source,
+                    onBack = {},
+                )
+            }
+        }
+
+        selectLine(3)
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
+
+        // Re-import can drop lines while a deep line is still selected.
+        source.lines.value = listOf(lyricLine(order = 1, text = "First line", start = 1_000L, end = 3_000L))
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
+        composeRule.onNodeWithTag("lyric_line_browser").assertIsDisplayed()
+    }
+
+    @Test
+    fun lastLineShowsExplicitNoNextPlaceholder() {
+        setDetailContent(lines = threeLines())
+
+        selectLine(3)
+
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
+        composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("Second line")
+        composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("（无下一句）")
+    }
+
+    @Test
+    fun timingLayerToggleSwitchesBetweenNormalizedAndRawValues() {
+        setDetailContent(lines = threeLines())
+
+        composeRule.onNodeWithTag("timing_layer_label").assertTextEquals("时间层：规范化时间")
+        composeRule.onNodeWithTag("normalized_start_time").assertTextEquals("规范化开始：0:01.000")
+        composeRule.onNodeWithTag("normalized_end_time").assertTextEquals("规范化结束：0:03.000")
+        composeRule.onNodeWithTag("raw_end_time").assertDoesNotExist()
+        composeRule.onNodeWithTag("timing_source_derived")
+            .assertTextEquals("结束时间来源：派生（非原始 LRC 行结束）")
+        // The wording names the real basis instead of always claiming "next line".
+        composeRule.onNodeWithTag("timing_derivation_basis")
+            .assertTextEquals("推导依据：由下一行开始时间推导")
+
+        composeRule.onNodeWithTag("toggle_raw_timing").performClick()
+
+        composeRule.onNodeWithTag("timing_layer_label").assertTextEquals("时间层：原始时间")
+        composeRule.onNodeWithTag("raw_start_time").assertTextEquals("原始开始：0:01.000")
+        composeRule.onNodeWithTag("raw_end_time").assertTextEquals("原始结束：无原始结束时间")
+        composeRule.onNodeWithTag("normalized_start_time").assertDoesNotExist()
+    }
+
+    @Test
+    fun lastDerivedLineExplainsTrackDurationBasis() {
+        setDetailContent(lines = threeLines(), trackDurationMs = 8_000L)
+
+        selectLine(3)
+
+        composeRule.onNodeWithTag("timing_source_derived").assertIsDisplayed()
+        composeRule.onNodeWithTag("timing_derivation_basis")
+            .assertTextEquals("推导依据：由曲目时长推导")
+    }
+
+    @Test
+    fun lineWithImportedEndKeepsRawTimingSource() {
+        setDetailContent(lines = threeLines())
+
+        selectLine(2)
+        composeRule.onNodeWithTag("toggle_raw_timing").performClick()
+
+        composeRule.onNodeWithTag("timing_source_raw").assertTextEquals("结束时间来源：原始")
+        composeRule.onNodeWithTag("raw_end_time").assertTextEquals("原始结束：0:05.500")
+        composeRule.onNodeWithTag("timing_source_derived").assertDoesNotExist()
+        // A raw end needs no derivation note.
+        composeRule.onNodeWithTag("timing_derivation_basis").assertDoesNotExist()
+    }
+
+    @Test
+    fun unknownTimingSourceIsStatedInsteadOfLookingRaw() {
+        setDetailContent(
+            lines = listOf(
+                lyricLine(
+                    order = 1,
+                    text = "Mystery",
+                    start = 1_000L,
+                    end = 3_000L,
+                    storageKey = "FUTURE_KIND",
+                ),
+            ),
+        )
+
+        composeRule.onNodeWithTag("timing_source_unknown")
+            .assertTextEquals("结束时间来源：来源未知")
+        composeRule.onNodeWithTag("timing_source_raw").assertDoesNotExist()
+    }
+
+    @Test
+    fun invalidTimingIsStatedInTextNotOnlyColor() {
+        setDetailContent(
+            lines = listOf(
+                lyricLine(
+                    order = 1,
+                    text = "Broken",
+                    start = 1_000L,
+                    end = 500L,
+                    validity = LyricLineValidityState.INVALID_TIMING,
+                ),
+            ),
+        )
+
+        composeRule.onNodeWithTag("invalid_timing_warning")
+            .assertTextEquals("时间轴无效：请检查该行的原始 LRC 时间戳")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("line_invalid_timing_1", useUnmergedTree = true)
+            .assertTextEquals("时间轴无效")
+    }
+
+    @Test
+    fun wordTimingSummaryIsReadOnlyWithNoEditorControl() {
+        setDetailContent(
+            lines = listOf(
+                lyricLine(
+                    order = 1,
+                    text = "Stay",
+                    start = 1_000L,
+                    end = 1_800L,
+                    rawEnd = 1_800L,
+                    inlineTiming = "1300,1450,1600,1800",
+                ),
+            ),
+        )
+
+        composeRule.onNodeWithTag("word_timing_summary")
+            .assertTextEquals("逐词时间：4 段（只读，未改写原始时间）")
+        // Read-only means no editing affordance exists at all, not just no label.
+        assertTrue(
+            composeRule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty(),
+        )
+        composeRule.onNodeWithTag("word_timing_editor").assertDoesNotExist()
+    }
+
+    @Test
+    fun lineWithoutWordTimingSaysNone() {
+        setDetailContent(lines = threeLines())
+
+        composeRule.onNodeWithTag("word_timing_summary").assertTextEquals("逐词时间：无")
+    }
+
+    @Test
+    fun emptyLyricLinesShowsExplicitState() {
+        setDetailContent(lines = emptyList())
+
+        composeRule.onNodeWithTag("lyric_lines_empty").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_context_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_line_1").assertDoesNotExist()
+    }
+
+    @Test
+    fun backButtonReportsToCaller() {
+        var backCalls = 0
+        composeRule.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = defaultIdentity(),
+                    lyricLineDataSource = FakeLyricLineDataSource(threeLines()),
+                    onBack = { backCalls += 1 },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("track_detail_back").performClick()
+
+        assertEquals(1, backCalls)
+    }
+
+    private fun setDetailContent(
+        lines: List<LyricLineEntity>,
+        identity: TrackDetailIdentity = defaultIdentity(),
+        trackDurationMs: Long? = identity.trackDurationMs,
+    ) {
+        composeRule.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = identity.copy(trackDurationMs = trackDurationMs),
+                    lyricLineDataSource = FakeLyricLineDataSource(lines),
+                    onBack = {},
+                )
+            }
+        }
+    }
+
+    private fun defaultIdentity() = TrackDetailIdentity(
+        trackId = 7L,
+        title = "Midnight Static",
+        artist = "Paper Satellites",
+        trackDurationMs = null,
+    )
+
+    private fun selectLine(order: Int) {
+        val list = composeRule.onNodeWithTag("lyric_line_browser")
+        list.performScrollToNode(hasTestTag("lyric_line_$order"))
+        composeRule.onNodeWithTag("lyric_line_$order").performClick()
+        // The context card is fixed above the list, so it needs no scroll-back.
+        composeRule.waitForIdle()
+    }
+
+    private fun threeLines(): List<LyricLineEntity> = listOf(
+        lyricLine(order = 1, text = "First line", start = 1_000L, end = 3_000L),
+        lyricLine(
+            order = 2,
+            text = "Second line",
+            start = 3_000L,
+            end = 5_500L,
+            rawEnd = 5_500L,
+        ),
+        lyricLine(order = 3, text = "Third line", start = 5_500L, end = 8_000L),
+    )
+
+    private fun thirtyLines(): List<LyricLineEntity> = (1..30).map { index ->
+        lyricLine(
+            order = index,
+            text = "Line $index",
+            start = index * 1_000L,
+            end = (index + 1) * 1_000L,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun lyricLine(
+        order: Int,
+        text: String,
+        start: Long,
+        end: Long,
+        rawEnd: Long? = null,
+        inlineTiming: String? = null,
+        validity: LyricLineValidityState = LyricLineValidityState.VALID,
+        storageKey: String = if (rawEnd == null) {
+            LyricTimingSource.DERIVED.storageKey
+        } else {
+            LyricTimingSource.RAW.storageKey
+        },
+    ) = LyricLineEntity(
+        lyricLineId = order.toLong(),
+        trackId = 7L,
+        lineOrder = order,
+        rawStartTimeMs = start,
+        rawEndTimeMs = rawEnd,
+        rawLineNumber = order,
+        rawText = "[raw]$text",
+        startTimeMs = start,
+        endTimeMs = end,
+        timingSource = storageKey,
+        normalizedText = text,
+        language = "en",
+        inlineTimingMs = inlineTiming,
+        validityState = validity.storageKey,
+    )
+
+    private class FakeLyricLineDataSource(
+        initialLines: List<LyricLineEntity>,
+    ) : LyricLineDataSource {
+        val lines = MutableStateFlow(initialLines)
+
+        override fun observeLyricLines(trackId: Long): Flow<List<LyricLineEntity>> = lines
+
+        override fun observeLyricLineContexts(trackId: Long): Flow<List<LyricLineContext>> =
+            lines.map { current ->
+                current.mapIndexed { index, line ->
+                    LyricLineContext(
+                        current = line,
+                        previous = current.getOrNull(index - 1),
+                        next = current.getOrNull(index + 1),
+                    )
+                }
+            }
+    }
+}

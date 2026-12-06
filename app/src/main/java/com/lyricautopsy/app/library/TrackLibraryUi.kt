@@ -85,6 +85,8 @@ fun TrackImportPersistenceSection(
     onImportStateChange: (ImportState) -> Unit,
     onReselectFiles: () -> Unit,
     onRelinkTrack: (Long) -> Unit = {},
+    // Opens the per-line detail browser for a saved track.
+    onOpenTrack: (LibraryTrack) -> Unit = {},
     onCancelImport: () -> Unit = {},
     onRetryRelink: () -> Unit = {},
     onPersistJob: (Job) -> Unit = {},
@@ -216,7 +218,11 @@ fun TrackImportPersistenceSection(
                 }
             }
         }
-        TrackLibrarySection(items = library, onRelinkTrack = onRelinkTrack)
+        TrackLibrarySection(
+            items = library,
+            onRelinkTrack = onRelinkTrack,
+            onOpenTrack = onOpenTrack,
+        )
     }
 }
 
@@ -224,6 +230,7 @@ fun TrackImportPersistenceSection(
 fun TrackLibrarySection(
     items: List<LibraryTrack>,
     onRelinkTrack: (Long) -> Unit = {},
+    onOpenTrack: (LibraryTrack) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -296,6 +303,14 @@ fun TrackLibrarySection(
                                 ) {
                                     Text("重新关联音频")
                                 }
+                            }
+                            TextButton(
+                                onClick = { onOpenTrack(item) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("open_track_${item.trackId}"),
+                            ) {
+                                Text("逐句浏览")
                             }
                         }
                     }

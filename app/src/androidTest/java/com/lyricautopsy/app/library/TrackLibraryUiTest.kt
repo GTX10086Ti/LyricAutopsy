@@ -90,6 +90,27 @@ class TrackLibraryUiTest {
     }
 
     @Test
+    fun libraryCardOpensPerLineDetailWithTheWholeRow() {
+        var opened: LibraryTrack? = null
+        composeRule.setContent {
+            MaterialTheme {
+                TrackLibrarySection(
+                    items = listOf(libraryTrack(4L, MediaHealthState.HEALTHY)),
+                    onOpenTrack = { opened = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("open_track_4").assertIsDisplayed().performClick()
+
+        // The detail header needs title/artist/duration, not just the row id.
+        assertEquals(4L, opened?.trackId)
+        assertEquals("Midnight Static", opened?.title)
+        assertEquals("Paper Satellites", opened?.artist)
+        assertEquals(225_000L, opened?.durationMs)
+    }
+
+    @Test
     fun savedBundleAppearsInLibrary() {
         val repository = FakeTrackImportRepository()
         setPersistenceContent(repository)
