@@ -34,7 +34,7 @@ class LanguagePackDaoTest {
     }
 
     @Test
-    fun seedingInsertsEnglishInstalledAndJapaneseMissingOnce() = runBlocking {
+    fun seedingInsertsBothCorePacksOnce() = runBlocking {
         val descriptors = LanguagePackCatalog.descriptors(1_700_000_000_000L)
         val firstInsert = dao.insertIfAbsent(descriptors)
         // Second seed must be ignored, not duplicated.
@@ -58,18 +58,45 @@ class LanguagePackDaoTest {
         assertEquals(LanguagePackCatalog.ENGLISH_CORE_LICENSE, english.license)
         assertEquals(LanguagePackCatalog.ENGLISH_CORE_SIZE_BYTES, english.sizeBytes)
 
-        // ...while Japanese has no assets and must say so explicitly (AC4).
+        // ...and so is the Japanese one: T07 ships a real (if small) core pack.
         val japanese = packs.first { it.language == "ja" }
-        assertFalse(japanese.isInstalled)
-        assertEquals(
-            LanguagePackInstallationState.MISSING.storageKey,
-            japanese.installationState,
+        assertTrue(japanese.isInstalled)
+        assertEquals(LanguagePackCatalog.JAPANESE_CORE_VERSION, japanese.version)
+        assertEquals(LanguagePackCatalog.JAPANESE_CORE_LICENSE, japanese.license)
+        assertEquals(LanguagePackCatalog.JAPANESE_CORE_SIZE_BYTES, japanese.sizeBytes)
+    }
+
+    /**
+     * AC4 does not depend on today's seeding: a descriptor whose pack ships no
+     * assets still stores an explicit MISSING state that the UI can state.
+     */
+    @Test
+    fun aPackWithoutAssetsKeepsAnExplicitMissingState() = runBlocking {
+        dao.insertIfAbsent(
+            listOf(
+                LanguagePackEntity(
+                    language = "ja",
+                    version = LanguagePackCatalog.PLACEHOLDER_VERSION,
+                    sizeBytes = 11_010_048L,
+                    license = LanguagePackCatalog.PLACEHOLDER_LICENSE,
+                    installationState = LanguagePackInstallationState.MISSING.storageKey,
+                    updatedAt = 1_700_000_000_000L,
+                ),
+            ),
         )
+
+        val japanese = dao.find("ja")!!
+
+        assertFalse(japanese.isInstalled)
+        assertEquals(LanguagePackInstallationState.MISSING.storageKey, japanese.installationState)
         assertEquals(LanguagePackCatalog.PLACEHOLDER_VERSION, japanese.version)
+        // Re-seeding the installed catalog must not overwrite an existing row.
+        dao.insertIfAbsent(LanguagePackCatalog.descriptors(1_700_000_100_000L))
+        assertFalse(dao.find("ja")!!.isInstalled)
     }
 
     @Test
-    fun repositorySeedsInstalledEnglishAndMissingJapaneseOnFirstCollection() = runBlocking {
+    fun repositorySeedsTwoInstalledCorePacksOnFirstCollection() = runBlocking {
         val repository = LanguagePackRepositoryImpl(dao)
 
         val packs = repository.packs.first()
@@ -78,7 +105,7 @@ class LanguagePackDaoTest {
         assertEquals(
             listOf(
                 LanguagePackInstallationState.INSTALLED.storageKey,
-                LanguagePackInstallationState.MISSING.storageKey,
+                LanguagePackInstallationState.INSTALLED.storageKey,
             ),
             packs.map { it.installationState },
         )
@@ -87,7 +114,7 @@ class LanguagePackDaoTest {
             packs.first { it.language == "en" }.sizeBytes,
         )
         assertEquals(
-            LanguagePackCatalog.JAPANESE_SIZE_BYTES,
+            LanguagePackCatalog.JAPANESE_CORE_SIZE_BYTES,
             packs.first { it.language == "ja" }.sizeBytes,
         )
         // Repeated collection stays at two rows.

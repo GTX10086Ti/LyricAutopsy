@@ -14,8 +14,9 @@ import javax.inject.Singleton
 class LanguagePackRegistry @Inject constructor() {
     fun packFor(language: SupportedLanguage?): LanguagePack? = when (language) {
         SupportedLanguage.ENGLISH -> EnglishLanguagePack.INSTANCE
-        // T07 adds the Japanese pack; until then the language is explicitly unsupported.
-        SupportedLanguage.JAPANESE -> null
+        // The Japanese core pack segments without whitespace and reads by kana;
+        // it is a separate pack so Japanese text is never run through English rules.
+        SupportedLanguage.JAPANESE -> JapaneseLanguagePack.INSTANCE
         null -> null
     }
 }

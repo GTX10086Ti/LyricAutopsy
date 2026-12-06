@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.Flow
  * [baseMeaning] is the dictionary meaning of the head form ([meaningSource] says
  * where it came from); [contextualMeaning] would be the per-line sense and is
  * null until the review tickets fill it, so [provenance] is null today.
+ *
+ * [reading] is the kana reading of the head form (Japanese) and [ipa] the English
+ * pronunciation; a pack fills one of them, never both.
  */
 data class LineLexeme(
     @ColumnInfo(name = "occurrenceId") val occurrenceId: Long,
@@ -32,6 +35,7 @@ data class LineLexeme(
     @ColumnInfo(name = "displayForm") val displayForm: String,
     @ColumnInfo(name = "partOfSpeech") val partOfSpeech: String?,
     @ColumnInfo(name = "ipa") val ipa: String?,
+    @ColumnInfo(name = "reading") val reading: String?,
     @ColumnInfo(name = "baseMeaning") val baseMeaning: String?,
     @ColumnInfo(name = "meaningSource") val meaningSource: String?,
     @ColumnInfo(name = "contextualMeaning") val contextualMeaning: String?,
@@ -57,7 +61,7 @@ interface LexemeDao : LexemeDataSource {
             "ll.lineOrder AS lineOrder, o.language AS language, o.surface AS surface, " +
             "o.utf16Start AS utf16Start, o.utf16End AS utf16End, " +
             "l.normalizedForm AS normalizedForm, l.displayForm AS displayForm, " +
-            "l.partOfSpeech AS partOfSpeech, l.ipa AS ipa, " +
+            "l.partOfSpeech AS partOfSpeech, l.ipa AS ipa, l.reading AS reading, " +
             "l.baseMeaning AS baseMeaning, l.meaningSource AS meaningSource, " +
             "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance " +
             "FROM occurrences o " +
@@ -72,7 +76,7 @@ interface LexemeDao : LexemeDataSource {
             "ll.lineOrder AS lineOrder, o.language AS language, o.surface AS surface, " +
             "o.utf16Start AS utf16Start, o.utf16End AS utf16End, " +
             "l.normalizedForm AS normalizedForm, l.displayForm AS displayForm, " +
-            "l.partOfSpeech AS partOfSpeech, l.ipa AS ipa, " +
+            "l.partOfSpeech AS partOfSpeech, l.ipa AS ipa, l.reading AS reading, " +
             "l.baseMeaning AS baseMeaning, l.meaningSource AS meaningSource, " +
             "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance " +
             "FROM occurrences o " +
@@ -115,7 +119,8 @@ interface LexemeDao : LexemeDataSource {
      */
     @Query(
         "UPDATE `lexemes` SET `displayForm` = :displayForm, `partOfSpeech` = :partOfSpeech, " +
-            "`ipa` = :ipa, `baseMeaning` = :baseMeaning, `meaningSource` = :meaningSource " +
+            "`ipa` = :ipa, `reading` = :reading, `baseMeaning` = :baseMeaning, " +
+            "`meaningSource` = :meaningSource " +
             "WHERE `id` = :lexemeId",
     )
     suspend fun refreshLexemeDictionaryFields(
@@ -123,6 +128,7 @@ interface LexemeDao : LexemeDataSource {
         displayForm: String,
         partOfSpeech: String?,
         ipa: String?,
+        reading: String?,
         baseMeaning: String?,
         meaningSource: String?,
     )
@@ -155,6 +161,7 @@ interface LexemeDao : LexemeDataSource {
                     displayForm = lexeme.displayForm,
                     partOfSpeech = lexeme.partOfSpeech,
                     ipa = lexeme.ipa,
+                    reading = lexeme.reading,
                     baseMeaning = lexeme.baseMeaning,
                     meaningSource = lexeme.meaningSource,
                 )

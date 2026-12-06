@@ -164,29 +164,105 @@ class LexemeExtractionServiceTest {
     }
 
     @Test
-    fun japaneseLinesAreSkippedWithoutBlockingTheEnglishLines() = runBlocking {
+    fun japaneseLinesProduceLexemesWithKanaReadings() = runBlocking {
         val lines = seedTrack(
             listOf(
-                "Every memory seems to linger in the dark." to "en",
                 "君の声がまだ心に残っている。" to "ja",
+                "昨日の約束が胸に残っている。" to "ja",
+                "言葉が胸に残って、消えない。" to "ja",
             ),
         )
-        val japaneseLine = lines.first { it.language == "ja" }
+
+        val first = service.extractTrack(lines[0].trackId, now = 1_700_000_000_000L)
+        first as LexemeExtractionResult.Extracted
+        // No whitespace anywhere: the Japanese pack still segmented every line.
+        assertEquals(3, first.lineCount)
+        assertEquals(emptyList<SupportedLanguage>(), first.skippedLanguages)
+        assertTrue(first.occurrenceCount > 0)
+
+        // AC2 + AC3: 残っている and 残って share the head form 残る, and the kana
+        // reading is persisted next to it.
+        val nokoru = lexemeDao.findLexeme("ja", "残る")!!
+        assertEquals("残る", nokoru.normalizedForm)
+        val nokoruHits = lexemeDao.occurrences().filter { it.lexemeId == nokoru.lexemeId }
+        assertEquals(listOf("残っている", "残っている", "残って"), nokoruHits.map { it.surface })
+        // The lexeme is shown by its dictionary form; the surface (which changes
+        // with every inflection) stays on the occurrence.
+        assertEquals("残る", nokoru.displayForm)
+        assertEquals("のこる", nokoru.reading)
+        assertEquals("五段動詞", nokoru.partOfSpeech)
+        // Japanese never borrows the English pronunciation field.
+        assertNull(nokoru.ipa)
+        assertNotNull(nokoru.baseMeaning)
+        assertTrue(nokoru.baseMeaning!!.contains("留"))
+        assertTrue(nokoruHits.all { it.language == "ja" })
+
+        // Offsets index the stored line text, so a highlight lands on the word.
+        val second = lines.first { it.lineOrder == 2 }
+        val secondHit = nokoruHits.single { it.lyricLineId == second.lyricLineId }
+        assertEquals(
+            "残っている",
+            second.normalizedText.substring(secondHit.utf16Start, secondHit.utf16End),
+        )
+        val third = lines.first { it.lineOrder == 3 }
+        val thirdHit = nokoruHits.single { it.lyricLineId == third.lyricLineId }
+        assertEquals(
+            "残って",
+            third.normalizedText.substring(thirdHit.utf16Start, thirdHit.utf16End),
+        )
+
+        // 消えない is the same lexeme as its head form 消える.
+        val kieru = lexemeDao.findLexeme("ja", "消える")!!
+        assertEquals("きえる", kieru.reading)
+
+        // Phrase extraction is covered by JapaneseLanguagePackTest; this fixture
+        // deliberately keeps the prototype's exact lines, where 残る is a word.
+        // Particles are never lexemes.
+        assertNull(lexemeDao.findLexeme("ja", "の"))
+        assertNull(lexemeDao.findLexeme("ja", "まだ"))
+
+        // Re-extraction is idempotent: no duplicate lexemes or occurrences.
+        val again = service.extractTrack(lines[0].trackId, now = 1_700_000_100_000L)
+        again as LexemeExtractionResult.Extracted
+        assertEquals(0, again.occurrenceCount)
+        assertEquals(first.lexemeCount, again.lexemeCount)
+        assertEquals(
+            nokoruHits.size,
+            lexemeDao.occurrences().count { it.lexemeId == nokoru.lexemeId },
+        )
+    }
+
+    @Test
+    fun mixedSongExtractsBothLanguagesWithoutMergingThem() = runBlocking {
+        val lines = seedTrack(
+            listOf(
+                "昨日の約束が胸に残っている。" to "ja",
+                "I still linger in the silence." to "en",
+            ),
+        )
 
         val result = service.extractTrack(lines[0].trackId)
         result as LexemeExtractionResult.Extracted
 
-        // The missing Japanese pack must not silence the English line: the mixed
-        // song still yields English lexemes, and the Japanese line is untouched.
-        assertEquals(1, result.lineCount)
-        assertEquals(listOf(SupportedLanguage.JAPANESE), result.skippedLanguages)
-        assertTrue(lexemeDao.occurrences().all { it.language == "en" })
-        assertTrue(lexemeDao.lexemes().all { it.language == "en" })
-        assertTrue(lexemeDao.occurrencesForLine(japaneseLine.lyricLineId).isEmpty())
-        assertTrue(
-            lexemeDao.observeTrackLexemes(lines[0].trackId).first()
-                .none { it.lyricLineId == japaneseLine.lyricLineId },
-        )
+        assertEquals(2, result.lineCount)
+        assertEquals(emptyList<SupportedLanguage>(), result.skippedLanguages)
+        // Both packs ran, each on its own lines only.
+        assertNotNull(lexemeDao.findLexeme("ja", "残る"))
+        assertNotNull(lexemeDao.findLexeme("en", "linger"))
+        assertTrue(lexemeDao.lexemes().any { it.language == "en" })
+        assertTrue(lexemeDao.lexemes().any { it.language == "ja" })
+        // English rows carry IPA and no reading; Japanese rows the reverse.
+        val english = lexemeDao.lexemes().filter { it.language == "en" }
+        assertTrue(english.all { it.reading == null })
+        assertTrue(english.all { it.ipa != null })
+        val japanese = lexemeDao.lexemes().filter { it.language == "ja" }
+        assertTrue(japanese.all { it.ipa == null })
+        assertTrue(japanese.all { it.reading != null })
+        // Every occurrence belongs to the line language it came from.
+        for (occurrence in lexemeDao.occurrences()) {
+            val line = lines.single { it.lyricLineId == occurrence.lyricLineId }
+            assertEquals(line.language, occurrence.language)
+        }
     }
 
     private suspend fun seedTrack(lines: List<Pair<String, String>>): List<LyricLineEntity> {

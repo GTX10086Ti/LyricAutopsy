@@ -217,7 +217,7 @@ T19 → T20
 - [x] English IPA is available.
 - [x] Multiple occurrences do not create duplicate review units.
 
-## T07 — 日语词条提取与读音
+## T07 — 日语词条提取与读音 ✅
 
 **Blocked by:** T03, T04, T06
 
@@ -225,10 +225,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Kanji and kana normalization is supported.
-- [ ] `残って` can normalize to `残る`.
-- [ ] Readings and Occurrences are stored.
-- [ ] Japanese lexemes do not merge with English homographs.
+- [x] Kanji and kana normalization is supported.
+- [x] `残って` can normalize to `残る`.
+- [x] Readings and Occurrences are stored.
+- [x] Japanese lexemes do not merge with English homographs.
 
 ## T08 — 单曲词条与共享语境卡
 

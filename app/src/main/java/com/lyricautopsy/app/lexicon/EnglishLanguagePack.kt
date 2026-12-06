@@ -15,6 +15,8 @@ import java.util.Locale
  *   only claims correctness for the words in [entries] and the irregular table;
  * - dictionary: [entries] holds IPA, a Chinese base gloss and a coarse part of
  *   speech for the core vocabulary (prototype corpus plus common lyric words);
+ * - reading(): deliberately not overridden. English is described by [ipa], so the
+ *   pack returns null and never invents a kana reading;
  * - phrases: [phrases] are matched greedily, longest first.
  */
 class EnglishLanguagePack internal constructor() : LanguagePack {

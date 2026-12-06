@@ -51,10 +51,9 @@ interface LexemeExtraction {
  *
  * Contract:
  * - language is decided per line, never per track: only lines whose own
- *   `language` has a compiled-in pack are processed (English in T06; Japanese
- *   arrives with T07 and is skipped until then, never tokenized with English
- *   rules). A mixed song therefore still yields its English lexemes when the
- *   Japanese pack is unavailable;
+ *   `language` has a compiled-in pack are processed (English and Japanese), so a
+ *   mixed song yields both languages' lexemes without either being run through
+ *   the other's rules; a line whose language has no compiled pack is skipped;
  * - a language whose pack is not INSTALLED in `language_packs` is skipped as
  *   well, and reported in [LexemeExtractionResult.Extracted.skippedLanguages];
  * - only when no language of the run is usable *and* a pack exists but is not
@@ -104,7 +103,7 @@ class LexemeExtractionService @Inject constructor(
                     notInstalled += lookup.language
                     skipped += lookup.language
                 }
-                // No compiled pack for this language (e.g. Japanese until T07).
+                // No compiled pack for this language at all.
                 PackLookup.Unsupported -> {
                     SupportedLanguage.fromTag(tag)?.let { skipped += it }
                 }
@@ -134,9 +133,10 @@ class LexemeExtractionService @Inject constructor(
                             externalUuid = UUID.randomUUID().toString(),
                             language = tag,
                             normalizedForm = lexeme.normalizedForm,
-                            displayForm = lexeme.displayForm,
+                            displayForm = displayFormOf(lexeme),
                             partOfSpeech = lexeme.partOfSpeech,
                             ipa = lexeme.ipa,
+                            reading = lexeme.reading,
                             // Dictionary base meaning only; the per-line sense is
                             // left to the later review tickets.
                             baseMeaning = lexeme.meaning,
@@ -184,6 +184,17 @@ class LexemeExtractionService @Inject constructor(
             skippedLanguages = skippedLanguages,
         )
     }
+
+    /**
+     * Form stored on the lexeme row.
+     *
+     * A pack that exposes a reading (Japanese) is shown by its dictionary form:
+     * a surface such as 残って changes with every inflection, so it cannot name
+     * the review unit, and the learner sees it in the highlighted line anyway.
+     * English keeps the T06 behaviour of storing the first surface found.
+     */
+    private fun displayFormOf(lexeme: ExtractedLexeme): String =
+        if (lexeme.reading != null) lexeme.normalizedForm else lexeme.displayForm
 
     private fun lookupPack(
         tag: String,

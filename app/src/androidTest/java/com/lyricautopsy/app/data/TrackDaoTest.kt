@@ -428,6 +428,7 @@ class TrackDaoTest {
                 LyricAutopsyMigrations.MIGRATION_2_3,
                 LyricAutopsyMigrations.MIGRATION_3_4,
                 LyricAutopsyMigrations.MIGRATION_4_5,
+                LyricAutopsyMigrations.MIGRATION_5_6,
             )
             .build()
         try {
@@ -512,6 +513,7 @@ class TrackDaoTest {
                 LyricAutopsyMigrations.MIGRATION_2_3,
                 LyricAutopsyMigrations.MIGRATION_3_4,
                 LyricAutopsyMigrations.MIGRATION_4_5,
+                LyricAutopsyMigrations.MIGRATION_5_6,
             )
             .build()
         try {
@@ -655,10 +657,11 @@ class TrackDaoTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
-                            .addMigrations(
-                    LyricAutopsyMigrations.MIGRATION_3_4,
-                    LyricAutopsyMigrations.MIGRATION_4_5,
-                )
+            .addMigrations(
+                LyricAutopsyMigrations.MIGRATION_3_4,
+                LyricAutopsyMigrations.MIGRATION_4_5,
+                LyricAutopsyMigrations.MIGRATION_5_6,
+            )
             .build()
         try {
             runBlocking {

@@ -5,8 +5,9 @@ import androidx.room.RoomDatabase
 
 /**
  * Local-first database. Tracks, media sources and lyric lines are the first
- * business tables; lexemes and occurrences are the T06 learning units. Review
- * data remains deferred to its tickets.
+ * business tables; lexemes and occurrences are the T06 learning units, and T07
+ * adds the Japanese kana reading to a lexeme. Review data remains deferred to its
+ * tickets.
  */
 @Database(
     entities = [
@@ -18,7 +19,7 @@ import androidx.room.RoomDatabase
         LexemeEntity::class,
         OccurrenceEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {
