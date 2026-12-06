@@ -4,15 +4,19 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 
 /**
- * Room skeleton for the local-first database.
- * Business entities and DAOs are intentionally deferred to later tickets so that
- * the source/generated/user-override and timing-layer contracts stay open.
+ * Local-first database. Tracks and media sources are the first business tables;
+ * lyric lines, lexemes and review data remain deferred to their owning tickets.
  */
 @Database(
-    entities = [SchemaMetadataEntity::class],
-    version = 1,
+    entities = [
+        SchemaMetadataEntity::class,
+        TrackEntity::class,
+        MediaSourceEntity::class,
+    ],
+    version = 2,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {
     abstract fun schemaMetadataDao(): SchemaMetadataDao
+    abstract fun trackDao(): TrackDao
 }

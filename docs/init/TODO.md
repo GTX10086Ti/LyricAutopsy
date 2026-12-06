@@ -97,7 +97,7 @@ T19 → T20
 - [x] A stable import draft is produced.
 - [x] Missing metadata is explicitly represented or surfaced.
 
-### T02.4 — 持久化 Track 与 Media Source
+### T02.4 — 持久化 Track 与 Media Source ✅
 
 **Blocked by:** T02.3
 
@@ -105,10 +105,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Internal IDs and external UUIDs are both stored.
-- [ ] Source kind, locator and health state are stored.
-- [ ] The library shows title, artist, duration and language state.
-- [ ] Duplicate detection does not rely only on title.
+- [x] Internal IDs and external UUIDs are both stored.
+- [x] Source kind, locator and health state are stored.
+- [x] The library shows title, artist, duration and language state.
+- [x] Duplicate detection does not rely only on title.
 
 ### T02.5 — 持久化歌词行与时间来源
 

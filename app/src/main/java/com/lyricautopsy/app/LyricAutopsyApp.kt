@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
 import com.lyricautopsy.app.audioimport.SongLearningScreen
 import com.lyricautopsy.app.baseline.BaselineContentProvider
+import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.trackbundle.TrackImporter
 
@@ -30,6 +31,7 @@ fun LyricAutopsyApp(
     audioImportDraftFactory: AudioImportDraftFactory,
     lrcImportInteractor: LrcImportInteractor,
     trackImporter: TrackImporter,
+    trackImportRepository: TrackImportRepository,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -60,6 +62,7 @@ fun LyricAutopsyApp(
             audioImportDraftFactory = audioImportDraftFactory,
             lrcImportInteractor = lrcImportInteractor,
             trackImporter = trackImporter,
+            trackImportRepository = trackImportRepository,
             modifier = Modifier
                 .padding(innerPadding)
                 .fillMaxSize()
@@ -75,6 +78,7 @@ private fun DestinationScreen(
     audioImportDraftFactory: AudioImportDraftFactory,
     lrcImportInteractor: LrcImportInteractor,
     trackImporter: TrackImporter,
+    trackImportRepository: TrackImportRepository,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -91,6 +95,7 @@ private fun DestinationScreen(
                 audioImportDraftFactory = audioImportDraftFactory,
                 lrcImportInteractor = lrcImportInteractor,
                 trackImporter = trackImporter,
+                trackImportRepository = trackImportRepository,
             )
         } else {
             Text(
