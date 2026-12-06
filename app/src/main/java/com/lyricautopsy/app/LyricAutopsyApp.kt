@@ -30,10 +30,12 @@ import com.lyricautopsy.app.baseline.BaselineContentProvider
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.LyricLineDataSource
+import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.library.TrackDetailIdentity
 import com.lyricautopsy.app.library.TrackDetailScreen
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
+import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.trackbundle.TrackImporter
 
 @Composable
@@ -45,6 +47,8 @@ fun LyricAutopsyApp(
     trackImportRepository: TrackImportRepository,
     languagePackRepository: LanguagePackRepository? = null,
     lyricLineDataSource: LyricLineDataSource? = null,
+    trackMediaSourceDataSource: TrackMediaSourceDataSource? = null,
+    playbackController: PlaybackController? = null,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -119,6 +123,8 @@ fun LyricAutopsyApp(
                     track = openTrack,
                     lyricLineDataSource = detailDataSource,
                     onBack = { closeDetail() },
+                    mediaSourceDataSource = trackMediaSourceDataSource,
+                    playback = playbackController,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()

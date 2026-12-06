@@ -189,7 +189,7 @@ T19 → T20
 - [x] Derived LRC end times retain their source.
 - [x] Word timing and manual correction layers can be added later without overwriting raw data.
 
-## T05 — 主播放器与原句切片
+## T05 — 主播放器与原句切片 ✅
 
 **Blocked by:** T04
 
@@ -197,11 +197,11 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Media3 clipping uses the line start and end positions.
-- [ ] Consecutive previews do not repeatedly resume the main player.
-- [ ] Preview ends, card collapse and page exit stop the preview correctly.
-- [ ] A previously playing full song resumes at its prior position when appropriate.
-- [ ] Playback errors do not corrupt learning state.
+- [x] Media3 clipping uses the line start and end positions.
+- [x] Consecutive previews do not repeatedly resume the main player.
+- [x] Preview ends, card collapse and page exit stop the preview correctly.
+- [x] A previously playing full song resumes at its prior position when appropriate.
+- [x] Playback errors do not corrupt learning state.
 
 ## T06 — 英语词条提取与词典
 

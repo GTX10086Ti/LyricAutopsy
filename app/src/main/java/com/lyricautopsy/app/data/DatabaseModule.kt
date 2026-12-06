@@ -25,6 +25,12 @@ abstract class DatabaseModule {
 
     @Binds
     @Singleton
+    abstract fun bindTrackMediaSourceDataSource(
+        implementation: TrackDao,
+    ): TrackMediaSourceDataSource
+
+    @Binds
+    @Singleton
     abstract fun bindTrackImportRepository(
         implementation: TrackImportRepositoryImpl,
     ): TrackImportRepository
