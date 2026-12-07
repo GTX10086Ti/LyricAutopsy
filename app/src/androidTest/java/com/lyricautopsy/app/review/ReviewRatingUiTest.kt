@@ -14,8 +14,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -91,18 +89,25 @@ class ReviewRatingUiTest {
 
         composeRule.onNodeWithTag("review_detail_pending_note")
             .assertTextEquals(
-                "详情内容由 T12 提供；改判与下一词由 T11.4–T11.5 提供；暂定判断尚未记录。",
+                "详情内容由 T12 提供；下一词由 T11.5 提供；暂定判断尚未记录。",
             )
 
         // Exact whole-tree assertion: locale badge, provisional rating, exit,
-        // the lexeme and the honest scope note — nothing else.
+        // the lexeme, the T11.4 re-rating row (title plus three options) and
+        // the honest scope note — nothing else. The current option is not
+        // repeated as a separate "当前判断：X" line; it is drawn as a filled
+        // button (see ReviewReratingUiTest).
         assertEqualsIgnoringOrder(
             expected = listOf(
                 "英语 EN",
                 "暂定判断：模糊",
                 "退出",
                 "apple",
-                "详情内容由 T12 提供；改判与下一词由 T11.4–T11.5 提供；暂定判断尚未记录。",
+                "改判",
+                "认识",
+                "模糊",
+                "忘记",
+                "详情内容由 T12 提供；下一词由 T11.5 提供；暂定判断尚未记录。",
             ),
             actual = visibleTexts(),
         )
@@ -117,8 +122,16 @@ class ReviewRatingUiTest {
 
         composeRule.onNodeWithTag("review_detail_lexeme", useUnmergedTree = true)
             .assertTextEquals("apple")
+        // The lexeme keeps its own description and the three re-rating options
+        // each read as "认识：能回忆起词义" rather than a bare two-character
+        // button.
         assertEqualsIgnoringOrder(
-            expected = listOf("复习词条：apple，语言：英语"),
+            expected = listOf(
+                "复习词条：apple，语言：英语",
+                "认识：能回忆起词义",
+                "模糊：见过但记不牢",
+                "忘记：想不起词义",
+            ),
             actual = contentDescriptions(),
         )
     }
@@ -206,30 +219,6 @@ class ReviewRatingUiTest {
         assertTrue(
             "expected $expected but the screen rendered $actual",
             expected.sorted() == actual.sorted(),
-        )
-    }
-
-    private class FakeReviewRepository : ReviewRepository {
-        val summaries = MutableStateFlow(
-            listOf(
-                ReviewLanguageSummary("en", due = 0, newCount = 3),
-                ReviewLanguageSummary("ja", due = 0, newCount = 2),
-            ),
-        )
-        val entries = MutableStateFlow(ENTRIES)
-
-        override fun observeLanguageSummaries(): Flow<List<ReviewLanguageSummary>> = summaries
-
-        override fun observeLexemeEntries(): Flow<List<ReviewLexemeEntry>> = entries
-    }
-
-    private companion object {
-        val ENTRIES = listOf(
-            ReviewLexemeEntry(1L, "en", "memory"),
-            ReviewLexemeEntry(2L, "en", "linger"),
-            ReviewLexemeEntry(3L, "en", "apple"),
-            ReviewLexemeEntry(4L, "ja", "残る"),
-            ReviewLexemeEntry(5L, "ja", "消える"),
         )
     }
 }

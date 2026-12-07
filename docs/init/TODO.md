@@ -312,7 +312,7 @@ T19 → T20
 - [x] The initial rating is provisional.
 - [x] No completed Review Event or Review State update occurs yet.
 
-### T11.4 — 详情页改判
+### T11.4 — 详情页改判 ✅
 
 **Blocked by:** T11.3
 
@@ -320,10 +320,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Current rating is visible.
-- [ ] Rerating updates only the provisional value.
-- [ ] Rerating does not create a second event.
-- [ ] Rerating does not advance the queue.
+- [x] Current rating is visible.
+- [x] Rerating updates only the provisional value.
+- [x] Rerating does not create a second event.
+- [x] Rerating does not advance the queue.
 
 ### T11.5 — 下一词与队列完成
 

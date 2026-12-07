@@ -126,6 +126,10 @@ fun ReviewHomeScreen(
                     rating = current.provisionalRating!!,
                     lexemeId = current.currentLexemeId!!,
                     onExit = { session = null },
+                    // Read the session again instead of reusing `current`: a
+                    // re-rating only re-writes the provisional value, so the
+                    // stage, the bound lexeme and the queue stay as they are.
+                    onRerate = { rating -> session = session?.rerate(rating) },
                 )
             } else {
                 // A detail stage missing the rating or the bound lexeme is not

@@ -127,12 +127,7 @@ private fun cardAt(
 }
 
 /** Test tag of the recall-page button for [rating]; one stable name per option. */
-fun ratingTestTag(rating: ReviewRating): String =
-    "review_rating_" + when (rating) {
-        ReviewRating.KNOW -> "know"
-        ReviewRating.FUZZY -> "fuzzy"
-        ReviewRating.FORGET -> "forget"
-    }
+fun ratingTestTag(rating: ReviewRating): String = "review_rating_" + rating.slug
 
 /**
  * S5 recall stage: judge first, expand later (T11.3).

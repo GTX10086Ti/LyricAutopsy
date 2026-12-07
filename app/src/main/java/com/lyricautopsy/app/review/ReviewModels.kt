@@ -52,21 +52,22 @@ enum class ReviewQueueMode {
  *
  * [label] is the button text; [description] is the spoken/additional meaning so
  * the option reads as "认识：能回忆起词义" to a screen reader instead of a bare
- * two-character button. The judgement picked here is *provisional*: see
- * [ReviewSessionState.provisionalRating].
+ * two-character button. [slug] is the stable ASCII name both stages build their
+ * test tags from, so the two screens cannot drift apart. The judgement picked
+ * here is *provisional*: see [ReviewSessionState.provisionalRating].
  */
-enum class ReviewRating(val label: String, val description: String) {
-    KNOW("认识", "能回忆起词义"),
-    FUZZY("模糊", "见过但记不牢"),
-    FORGET("忘记", "想不起词义"),
+enum class ReviewRating(val label: String, val description: String, val slug: String) {
+    KNOW("认识", "能回忆起词义", "know"),
+    FUZZY("模糊", "见过但记不牢", "fuzzy"),
+    FORGET("忘记", "想不起词义", "forget"),
     ;
 }
 
 /**
  * Where the session sits in the spec's `recall → detail` machine.
  *
- * T11.3 only implements `recall → detail`; `detail → detail` (re-rating) is
- * T11.4 and `detail → recall` (next lexeme) is T11.5.
+ * Implemented so far: `recall → detail` (T11.3) and `detail → detail`
+ * (re-rating, T11.4). `detail → recall` (next lexeme) is T11.5.
  */
 enum class ReviewStage {
     RECALL,
@@ -112,9 +113,8 @@ data class ReviewSessionState(
      * over untouched: selecting a rating neither completes the current lexeme
      * nor advances the session. [lexemeId] is the card the user actually read,
      * so later queue/entry emissions cannot rebind the judgement to another
-     * word. Called from detail (a re-rating) this is a no-op, because changing
-     * the rating after reading the detail belongs to T11.4 and must not be
-     * faked here.
+     * word. Called from detail (a re-rating) this is a no-op: re-rating is a
+     * separate seam ([rerate]) that must not also re-bind the lexeme.
      */
     fun selectRating(rating: ReviewRating, lexemeId: Long): ReviewSessionState =
         if (stage == ReviewStage.RECALL) {
@@ -123,6 +123,29 @@ data class ReviewSessionState(
                 provisionalRating = rating,
                 currentLexemeId = lexemeId,
             )
+        } else {
+            this
+        }
+
+    /**
+     * Changes the judgement made before the detail was read (`detail → detail`).
+     *
+     * Only the *provisional* value changes; [stage], [currentLexemeId] and
+     * [queue] are carried over as-is, so a re-rating neither completes the
+     * current lexeme nor advances the queue and produces no second review
+     * event. The final result is still recorded only on "next" (T11.5), which
+     * writes exactly one result for this lexeme — the last value chosen here.
+     * The *initial* rating (what was chosen on the recall page, before any
+     * re-rating) is recorded on the Event side by T11.6; this session state
+     * only keeps the current provisional value.
+     *
+     * Outside a renderable detail this is a no-op: recall has no judgement to
+     * change, and a half-restored detail (missing rating or lexeme) must not
+     * gain one through this seam either.
+     */
+    fun rerate(rating: ReviewRating): ReviewSessionState =
+        if (showsDetail) {
+            copy(provisionalRating = rating)
         } else {
             this
         }

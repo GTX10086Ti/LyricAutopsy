@@ -2,9 +2,12 @@ package com.lyricautopsy.app.review
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -12,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -25,20 +29,42 @@ import androidx.compose.ui.unit.dp
 fun provisionalRatingLabel(rating: ReviewRating): String = "暂定判断：${rating.label}"
 
 /**
- * S5 detail stage, the minimal form owned by T11.3.
+ * Title of the detail-page re-rating row, mirroring the prototype's
+ * "改判：[认识][模糊][忘记]".
+ *
+ * The row itself has no separate "当前判断：X" line: which option is current is
+ * carried by the row's button styles (filled for the current one) and by the
+ * `selected` semantics state, and the head already spells the provisional
+ * judgement out as text.
+ */
+const val RERATE_TITLE = "改判"
+
+/** Test tag of the detail-page re-rating button for [rating]. */
+fun reratingTestTag(rating: ReviewRating): String =
+    "review_detail_rate_" + rating.slug
+
+/**
+ * S5 detail stage: the minimal form owned by T11.3, plus the re-rating row
+ * owned by T11.4.
  *
  * This screen only proves that a judgement moves the session to `detail` with a
  * provisional rating attached to the current lexeme. The answer-side body of
  * the prototype (part of speech, reading, base meaning, lyric contexts,
  * contextual meanings, grammar hints, other song contexts, notes/tags) belongs
- * to T12 and is not implemented here; re-rating is T11.4 and "下一词" is T11.5.
- * Nothing on this screen writes a Review Event or Review State row.
+ * to T12 and is not implemented here; "下一词"/completion is T11.5. Re-rating
+ * (T11.4) is the only action that touches the session, and it changes the
+ * *provisional* value alone. Nothing on this screen writes a Review Event or
+ * Review State row.
  *
  * [lexemeId] is the id the judgement was recorded against, not "the first
  * remaining lexeme": entries can be re-emitted or a lexeme deleted while this
  * stage is open, and re-deriving the card would show the wrong word. Resolving
  * the bound id keeps the screen on the lexeme the user judged, and shows the
  * empty state when that lexeme no longer exists.
+ *
+ * [onRerate] reports a changed judgement; the caller only re-writes the
+ * provisional value, so the stage stays `detail`, the queue is untouched and
+ * the user is never advanced by a re-rating.
  *
  * Exiting (`onExit`) *semantics*, which T11.5 must honour: the button leaves
  * detail and returns to the review home. It records nothing — no Review Event,
@@ -52,6 +78,7 @@ fun ReviewDetailScreen(
     rating: ReviewRating,
     lexemeId: Long,
     onExit: () -> Unit,
+    onRerate: (ReviewRating) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val card = remember(queue, entries, lexemeId) {
@@ -98,10 +125,47 @@ fun ReviewDetailScreen(
                 },
         )
 
+        // Re-rating (T11.4): the same three options as recall, but here they
+        // rewrite the provisional value only. The current option is drawn as a
+        // filled tonal button and the others as outlined ones, so the selection
+        // is carried by shape/fill and not by colour alone; the `selected`
+        // semantics state is exposed for assistive technology.
+        Text(
+            text = RERATE_TITLE,
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier
+                .padding(top = 16.dp)
+                .testTag("review_detail_rerate_title"),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ReviewRating.entries.forEach { option ->
+                val isCurrent = option == rating
+                val buttonModifier = Modifier
+                    .weight(1f)
+                    .testTag(reratingTestTag(option))
+                    .semantics {
+                        contentDescription = "${option.label}：${option.description}"
+                        selected = isCurrent
+                    }
+                if (isCurrent) {
+                    FilledTonalButton(onClick = { onRerate(option) }, modifier = buttonModifier) {
+                        Text(option.label)
+                    }
+                } else {
+                    OutlinedButton(onClick = { onRerate(option) }, modifier = buttonModifier) {
+                        Text(option.label)
+                    }
+                }
+            }
+        }
+
         // Honest scope statement: this stage is a state transition, not the
         // answer body, and the provisional rating is not stored yet.
         Text(
-            text = "详情内容由 T12 提供；改判与下一词由 T11.4–T11.5 提供；暂定判断尚未记录。",
+            text = "详情内容由 T12 提供；下一词由 T11.5 提供；暂定判断尚未记录。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("review_detail_pending_note"),
