@@ -14,6 +14,7 @@ import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.search.SearchRepository
 import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import dagger.hilt.android.AndroidEntryPoint
@@ -57,6 +58,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var userContentRepository: UserContentRepository
 
+    @Inject
+    lateinit var searchRepository: SearchRepository
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -74,6 +78,7 @@ class MainActivity : ComponentActivity() {
                     lexemeDataSource,
                     lexemeExtractionService,
                     userContentRepository,
+                    searchRepository,
                 )
             }
         }

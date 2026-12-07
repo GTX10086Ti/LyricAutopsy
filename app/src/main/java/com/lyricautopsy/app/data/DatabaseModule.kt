@@ -6,6 +6,9 @@ import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LexemeExtractionService
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
+import com.lyricautopsy.app.search.SearchDao
+import com.lyricautopsy.app.search.SearchRepository
+import com.lyricautopsy.app.search.SearchRepositoryImpl
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import com.lyricautopsy.app.usercontent.UserContentRepositoryImpl
 import dagger.Binds
@@ -61,6 +64,12 @@ abstract class DatabaseModule {
         implementation: UserContentRepositoryImpl,
     ): UserContentRepository
 
+    @Binds
+    @Singleton
+    abstract fun bindSearchRepository(
+        implementation: SearchRepositoryImpl,
+    ): SearchRepository
+
     companion object {
         @Provides
         @Singleton
@@ -97,5 +106,9 @@ abstract class DatabaseModule {
         @Singleton
         fun provideUserContentDao(database: LyricAutopsyDatabase): UserContentDao =
             database.userContentDao()
+
+        @Provides
+        @Singleton
+        fun provideSearchDao(database: LyricAutopsyDatabase): SearchDao = database.searchDao()
     }
 }

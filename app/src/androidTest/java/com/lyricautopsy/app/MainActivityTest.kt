@@ -44,6 +44,24 @@ class MainActivityTest {
     }
 
     @Test
+    fun searchIsReachableFromBothPrimaryDestinations() {
+        composeRule.onNodeWithTag("open_search").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("destination_GlobalReview").performClick()
+        composeRule.onNodeWithTag("open_search").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_search").performClick()
+
+        composeRule.onNodeWithTag("search_query").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_hint").assertIsDisplayed()
+        // Search hides the destination content while it is open.
+        composeRule.onNodeWithText(FakeBaselineContentProvider.REVIEW_SUMMARY)
+            .assertIsNotDisplayed()
+
+        composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        composeRule.onNodeWithTag("search_query").assertIsNotDisplayed()
+    }
+
+    @Test
     fun audioImportEntryStaysInsideSongLearningDestination() {
         composeRule.onNodeWithTag("select_audio").assertIsDisplayed()
         composeRule.onNodeWithTag("next_import_step").assertIsNotEnabled()

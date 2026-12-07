@@ -257,7 +257,7 @@ T19 → T20
 - [x] Individual grammar points or lexemes can be hidden.
 - [x] Overrides can be exported and restored.
 
-## T10 — 本地多语言搜索
+## T10 — 本地多语言搜索 ✅
 
 **Blocked by:** T06, T07, T09
 
@@ -265,11 +265,11 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] English search finds Lemma and Surface.
-- [ ] Japanese search finds kanji, kana and normalized lexemes.
-- [ ] Results identify their content type.
-- [ ] Notes and tags are searchable.
-- [ ] Search works without network access.
+- [x] English search finds Lemma and Surface.
+- [x] Japanese search finds kanji, kana and normalized lexemes.
+- [x] Results identify their content type.
+- [x] Notes and tags are searchable.
+- [x] Search works without network access.
 
 ## T11 — 全局复习状态机与 SRS 事件
 

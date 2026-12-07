@@ -2,6 +2,7 @@ package com.lyricautopsy.app.data
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import com.lyricautopsy.app.search.SearchDao
 
 /**
  * Local-first database. Tracks, media sources and lyric lines are the first
@@ -37,4 +38,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
     abstract fun languagePackDao(): LanguagePackDao
     abstract fun lexemeDao(): LexemeDao
     abstract fun userContentDao(): UserContentDao
+
+    /** T10 read-only search over the existing tables; not a schema change. */
+    abstract fun searchDao(): SearchDao
 }
