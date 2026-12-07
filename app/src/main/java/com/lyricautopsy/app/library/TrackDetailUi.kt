@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -96,6 +98,10 @@ data class TrackDetailIdentity(
     val title: String? = null,
     val artist: String? = null,
     val trackDurationMs: Long? = null,
+    /** Search deep link: open the lyric browser on this exact line. */
+    val initialLineId: Long? = null,
+    /** Search deep link: open lexeme mode with this card expanded. */
+    val initialLexemeId: Long? = null,
 ) {
     val displayTitle: String get() = title?.takeIf { it.isNotBlank() } ?: "未知歌曲"
     val displayArtist: String get() = artist?.takeIf { it.isNotBlank() } ?: "未知艺人"
@@ -129,6 +135,10 @@ data class TrackDetailIdentity(
  * the dictionary meaning and the Grammar Pack data the card renders are never
  * changed by editing a card. With `userContentRepository == null` the card is
  * exactly the read-only T08 card.
+ *
+ * [TrackDetailIdentity.initialLineId] and [TrackDetailIdentity.initialLexemeId]
+ * are optional T10 search deep links. Both default to null, so every existing
+ * caller keeps the original lyric-first behaviour byte for byte.
  */
 @Composable
 fun TrackDetailScreen(
@@ -148,17 +158,38 @@ fun TrackDetailScreen(
     }
     // null = not emitted yet, so an empty library is never reported before load.
     val contexts by contextFlow.collectAsState(initial = null)
+    // A second search result can target a different line/card of the same song,
+    // so deep-link state is keyed by the whole identity, not just the track id.
+    val deepLinkKey =
+        "${track.trackId}|${track.initialLineId}|${track.initialLexemeId}"
     // Selection, timing-layer choice and the loop target survive process recreation.
-    var selectedIndex by rememberSaveable(track.trackId) { mutableStateOf(0) }
+    var selectedIndex by rememberSaveable(deepLinkKey) { mutableStateOf(0) }
     var showRawTiming by rememberSaveable(track.trackId) { mutableStateOf(false) }
     var loopLineOrder by rememberSaveable(track.trackId) { mutableStateOf(0) }
+    // A search result pointing at a line wins only on the first emission, so a
+    // later lyric re-import can never yank the learner's current line away.
+    var initialLineApplied by rememberSaveable(deepLinkKey) { mutableStateOf(false) }
+    LaunchedEffect(contexts, track.initialLineId) {
+        if (!initialLineApplied && track.initialLineId != null) {
+            val target = contexts?.indexOfFirst {
+                it.current.lyricLineId == track.initialLineId
+            } ?: -1
+            if (target >= 0) {
+                selectedIndex = target
+                initialLineApplied = true
+            }
+        }
+    }
     // Mode, shuffle seed and the expanded card are session state: the seed is
     // drawn once per opened song and saved, so a process recreation restores the
-    // same order instead of re-shuffling under the learner.
-    var lexemeMode by rememberSaveable(track.trackId) { mutableStateOf(MODE_LYRICS) }
+    // same order instead of re-shuffling under the learner. A lexeme deep link
+    // starts directly in the card view instead of the default lyric view.
+    var lexemeMode by rememberSaveable(deepLinkKey) {
+        mutableStateOf(if (track.initialLexemeId != null) MODE_LEXEMES else MODE_LYRICS)
+    }
     val sessionSeed by rememberSaveable(track.trackId) { mutableStateOf(sessionShuffleSeed) }
-    var expandedLexemeId by rememberSaveable(track.trackId) {
-        mutableStateOf(NO_EXPANDED_LEXEME)
+    var expandedLexemeId by rememberSaveable(deepLinkKey) {
+        mutableStateOf(track.initialLexemeId ?: NO_EXPANDED_LEXEME)
     }
 
     val mediaSourceFlow = remember(track.trackId, mediaSourceDataSource) {
@@ -214,7 +245,18 @@ fun TrackDetailScreen(
         if (!lexemeMode || repository == null) return@LaunchedEffect
         repository.observeTrackUserContent(track.trackId).collect { userContent = it }
     }
-    var showHiddenLexemes by rememberSaveable(track.trackId) { mutableStateOf(false) }
+    var showHiddenLexemes by rememberSaveable(deepLinkKey) { mutableStateOf(false) }
+    var initialHiddenApplied by remember(deepLinkKey) { mutableStateOf(false) }
+    LaunchedEffect(userContent, track.initialLexemeId) {
+        // A searched card must be visible even if the learner hid it earlier;
+        // this only reveals the list, it never changes the hidden flag itself.
+        if (!initialHiddenApplied && track.initialLexemeId != null &&
+            userContent[track.initialLexemeId]?.hidden == true
+        ) {
+            showHiddenLexemes = true
+            initialHiddenApplied = true
+        }
+    }
     // Hidden lexemes are removed from the list by default and can be shown again
     // to be un-hidden; the count is what makes that state discoverable.
     val hiddenLexemeCount = remember(orderedLexemes, userContent) {
@@ -223,6 +265,15 @@ fun TrackDetailScreen(
     val visibleLexemes = remember(orderedLexemes, userContent, showHiddenLexemes) {
         orderedLexemes.orEmpty().filter {
             showHiddenLexemes || userContent[it.lexemeId]?.hidden != true
+        }
+    }
+    val lexemeListState = rememberLazyListState()
+    var initialScrollApplied by remember(deepLinkKey) { mutableStateOf(false) }
+    LaunchedEffect(visibleLexemes, track.initialLexemeId, lexemeListState) {
+        val target = visibleLexemes.indexOfFirst { it.lexemeId == track.initialLexemeId }
+        if (!initialScrollApplied && track.initialLexemeId != null && target >= 0) {
+            lexemeListState.scrollToItem(target)
+            initialScrollApplied = true
         }
     }
     val scope = rememberCoroutineScope()
@@ -341,6 +392,7 @@ fun TrackDetailScreen(
                     cardActions = cardActions,
                     userContentRepository = userContentRepository,
                     expandedLexemeId = expandedLexemeId,
+                    listState = lexemeListState,
                     // One card at a time: tapping the open card closes it, tapping
                     // another card moves the expansion instead of stacking cards.
                     // Either way the previous card's clip stops (spec Playback:
@@ -531,6 +583,7 @@ internal data class LexemeCardActions(
 private fun LexemeBrowserSection(
     lexemes: List<BrowsedLexeme>,
     expandedLexemeId: Long,
+    listState: LazyListState = rememberLazyListState(),
     onToggleExpanded: (Long) -> Unit,
     canPlayLine: Boolean,
     previewingLineId: Long?,
@@ -610,6 +663,7 @@ private fun LexemeBrowserSection(
             )
         }
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()

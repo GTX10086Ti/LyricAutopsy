@@ -38,6 +38,10 @@ import com.lyricautopsy.app.library.TrackDetailScreen
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.search.SearchRepository
+import com.lyricautopsy.app.search.SearchResult
+import com.lyricautopsy.app.search.SearchResultKind
+import com.lyricautopsy.app.search.SearchScreen
 import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.usercontent.UserContentRepository
 
@@ -55,6 +59,7 @@ fun LyricAutopsyApp(
     lexemeDataSource: LexemeDataSource? = null,
     lexemeExtractionService: LexemeExtraction? = null,
     userContentRepository: UserContentRepository? = null,
+    searchRepository: SearchRepository? = null,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -64,6 +69,9 @@ fun LyricAutopsyApp(
         mutableStateOf(TrackDetailIdentity(trackId = 0L))
     }
     var unavailableMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    // Search is a local overlay over both destinations; it hides any open detail
+    // while it is on screen and closes first on system back.
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
     val detailOpen = openTrack.trackId != 0L
     val detailDataSource = lyricLineDataSource
 
@@ -71,8 +79,26 @@ fun LyricAutopsyApp(
         openTrack = TrackDetailIdentity(trackId = 0L)
     }
 
+    fun openSearchResult(result: SearchResult) {
+        searchOpen = false
+        if (detailDataSource == null) {
+            // Same explicit, user-facing reason as the library entry point.
+            unavailableMessage =
+                "无法打开逐句浏览：歌词数据层不可用，请重新导入该歌曲后重试。"
+            return
+        }
+        unavailableMessage = null
+        openTrack = TrackDetailIdentity(
+            trackId = result.trackId,
+            title = result.title.takeIf { result.kind == SearchResultKind.TRACK },
+            initialLineId = result.lyricLineId,
+            initialLexemeId = result.lexemeId,
+        )
+    }
+
+    BackHandler(enabled = searchOpen) { searchOpen = false }
     // System back leaves the detail screen instead of finishing the activity.
-    BackHandler(enabled = detailOpen) { closeDetail() }
+    BackHandler(enabled = detailOpen && !searchOpen) { closeDetail() }
 
     Scaffold(
         bottomBar = {
@@ -80,8 +106,9 @@ fun LyricAutopsyApp(
                 PrimaryDestination.entries.forEach { destination ->
                     TextButton(
                         onClick = {
-                            // Switching a bottom tab always leaves the detail screen.
+                            // Switching a bottom tab leaves both overlay and detail.
                             closeDetail()
+                            searchOpen = false
                             selectedDestination = destination
                         },
                         modifier = Modifier
@@ -124,7 +151,16 @@ fun LyricAutopsyApp(
                     }
                 }
             }
-            if (detailOpen && detailDataSource != null) {
+            if (searchOpen && searchRepository != null) {
+                SearchScreen(
+                    repository = searchRepository,
+                    onOpenResult = { result -> openSearchResult(result) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .padding(24.dp),
+                )
+            } else if (detailOpen && detailDataSource != null) {
                 TrackDetailScreen(
                     track = openTrack,
                     lyricLineDataSource = detailDataSource,
@@ -148,6 +184,15 @@ fun LyricAutopsyApp(
                     trackImporter = trackImporter,
                     trackImportRepository = trackImportRepository,
                     languagePackRepository = languagePackRepository,
+                    onOpenSearch = {
+                        if (searchRepository == null) {
+                            unavailableMessage = "无法打开搜索：本机搜索数据层不可用。"
+                        } else {
+                            closeDetail()
+                            unavailableMessage = null
+                            searchOpen = true
+                        }
+                    },
                     onOpenTrack = { track ->
                         if (detailDataSource == null) {
                             // Never fail silently: say why the detail screen cannot open.
@@ -176,7 +221,14 @@ fun LyricAutopsyApp(
 /** Keeps the open-detail header data across process recreation without a nav graph. */
 private val TrackDetailIdentitySaver: Saver<TrackDetailIdentity, Any> = listSaver(
     save = {
-        listOf(it.trackId, it.title, it.artist, it.trackDurationMs)
+        listOf(
+            it.trackId,
+            it.title,
+            it.artist,
+            it.trackDurationMs,
+            it.initialLineId,
+            it.initialLexemeId,
+        )
     },
     restore = {
         TrackDetailIdentity(
@@ -184,6 +236,9 @@ private val TrackDetailIdentitySaver: Saver<TrackDetailIdentity, Any> = listSave
             title = it[1] as String?,
             artist = it[2] as String?,
             trackDurationMs = it[3] as Long?,
+            // Older saved states have fewer slots; both deep links are optional.
+            initialLineId = it.getOrNull(4) as? Long,
+            initialLexemeId = it.getOrNull(5) as? Long,
         )
     },
 )
@@ -197,6 +252,7 @@ private fun DestinationScreen(
     trackImporter: TrackImporter,
     trackImportRepository: TrackImportRepository,
     languagePackRepository: LanguagePackRepository? = null,
+    onOpenSearch: () -> Unit = {},
     onOpenTrack: (LibraryTrack) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -204,10 +260,23 @@ private fun DestinationScreen(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(
-            text = destination.label,
-            style = MaterialTheme.typography.headlineLarge,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = destination.label,
+                style = MaterialTheme.typography.headlineLarge,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = onOpenSearch,
+                modifier = Modifier.testTag("open_search"),
+            ) {
+                Text("搜索")
+            }
+        }
         if (destination == PrimaryDestination.SongLearning) {
             SongLearningScreen(
                 contentProvider = contentProvider,
