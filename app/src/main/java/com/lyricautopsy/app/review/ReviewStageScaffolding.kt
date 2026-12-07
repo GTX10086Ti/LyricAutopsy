@@ -1,0 +1,95 @@
+package com.lyricautopsy.app.review
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+
+/**
+ * The header shared by the recall and detail stages: language badge, one middle
+ * label and the exit action.
+ *
+ * Both stages drew this Row line by line identically, so the layout lives in one
+ * place. The test tags stay owned by the caller ([badgeTag], [centerTag],
+ * [exitTag]) because each stage pins its own stable names for the UI tests;
+ * [centerLabel] is nullable so a stage can keep a two-slot header later.
+ */
+@Composable
+fun ReviewStageHeader(
+    badgeLabel: String,
+    badgeTag: String,
+    centerLabel: String?,
+    centerTag: String?,
+    onExit: () -> Unit,
+    exitTag: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = badgeLabel,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag(badgeTag),
+        )
+        if (centerLabel != null && centerTag != null) {
+            Text(
+                text = centerLabel,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.testTag(centerTag),
+            )
+        }
+        TextButton(
+            onClick = onExit,
+            modifier = Modifier.testTag(exitTag),
+        ) {
+            Text("退出")
+        }
+    }
+}
+
+/**
+ * The empty state shared by both stages: one message and one way back.
+ *
+ * [modifier] is applied to the container so a stage that tags its root (detail
+ * does, with `review_detail`) keeps that tag on the empty branch too.
+ */
+@Composable
+fun ReviewEmptyState(
+    message: String,
+    messageTag: String,
+    exitTag: String,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.testTag(messageTag),
+        )
+        Button(
+            onClick = onExit,
+            modifier = Modifier.testTag(exitTag),
+        ) {
+            Text("返回复习首页")
+        }
+    }
+}

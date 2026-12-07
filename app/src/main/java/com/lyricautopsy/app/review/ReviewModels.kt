@@ -48,6 +48,87 @@ enum class ReviewQueueMode {
 }
 
 /**
+ * The three judgement options offered by the recall stage.
+ *
+ * [label] is the button text; [description] is the spoken/additional meaning so
+ * the option reads as "认识：能回忆起词义" to a screen reader instead of a bare
+ * two-character button. The judgement picked here is *provisional*: see
+ * [ReviewSessionState.provisionalRating].
+ */
+enum class ReviewRating(val label: String, val description: String) {
+    KNOW("认识", "能回忆起词义"),
+    FUZZY("模糊", "见过但记不牢"),
+    FORGET("忘记", "想不起词义"),
+    ;
+}
+
+/**
+ * Where the session sits in the spec's `recall → detail` machine.
+ *
+ * T11.3 only implements `recall → detail`; `detail → detail` (re-rating) is
+ * T11.4 and `detail → recall` (next lexeme) is T11.5.
+ */
+enum class ReviewStage {
+    RECALL,
+    DETAIL,
+    ;
+}
+
+/**
+ * Session state of the global review: the queue plus the judging stage.
+ *
+ * [provisionalRating] is deliberately *provisional*: per the spec ("The initial
+ * rating is provisional. The final rating is recorded only on next.") the
+ * judgement made on the recall page is kept in memory and only becomes a final
+ * result when T11.5 records it on "next". T11.3 writes no Review Event and no
+ * Review State row, so nothing here touches the database.
+ *
+ * [currentLexemeId] pins *which* lexeme the provisional judgement belongs to.
+ * The queue answer ("first not-yet-completed id") can change while the detail
+ * stage is open — entries re-emitted or a lexeme deleted — so the detail must
+ * never be re-derived from the queue alone. T11.5 records exactly this id, per
+ * the spec's "recorded only on next".
+ */
+data class ReviewSessionState(
+    val queue: ReviewQueueState,
+    val stage: ReviewStage = ReviewStage.RECALL,
+    val provisionalRating: ReviewRating? = null,
+    val currentLexemeId: Long? = null,
+) {
+    /**
+     * A detail stage is only renderable when it knows *both* the judgement and
+     * the lexeme it belongs to. Anything less falls back to recall instead of
+     * showing a wrong word to the user.
+     */
+    val showsDetail: Boolean
+        get() = stage == ReviewStage.DETAIL &&
+            provisionalRating != null &&
+            currentLexemeId != null
+
+    /**
+     * Applies a judgement made on the recall page to [lexemeId].
+     *
+     * Recall is the only stage that may enter detail, and the queue is carried
+     * over untouched: selecting a rating neither completes the current lexeme
+     * nor advances the session. [lexemeId] is the card the user actually read,
+     * so later queue/entry emissions cannot rebind the judgement to another
+     * word. Called from detail (a re-rating) this is a no-op, because changing
+     * the rating after reading the detail belongs to T11.4 and must not be
+     * faked here.
+     */
+    fun selectRating(rating: ReviewRating, lexemeId: Long): ReviewSessionState =
+        if (stage == ReviewStage.RECALL) {
+            copy(
+                stage = ReviewStage.DETAIL,
+                provisionalRating = rating,
+                currentLexemeId = lexemeId,
+            )
+        } else {
+            this
+        }
+}
+
+/**
  * Session-local review queue.
  *
  * [orderedLexemeIds] and [completedIds] are local DB ids valid for this

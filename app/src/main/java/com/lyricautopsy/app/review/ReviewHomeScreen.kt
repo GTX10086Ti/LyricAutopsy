@@ -55,9 +55,11 @@ fun ReviewHomeScreen(
     val entries: List<ReviewLexemeEntry>? by
         entriesFlow.collectAsState(initial = null as List<ReviewLexemeEntry>?)
 
-    // Session queue: created by an explicit click, never rebuilt by a recomposition.
-    var queue by rememberSaveable(stateSaver = ReviewQueueStateSaver) {
-        mutableStateOf<ReviewQueueState?>(initialQueue)
+    // Session: created by an explicit click, never rebuilt by a recomposition.
+    // T11.3 holds the stage and the provisional rating here instead of a bare
+    // queue, so recall → detail survives process recreation without a nav graph.
+    var session by rememberSaveable(stateSaver = ReviewSessionStateSaver) {
+        mutableStateOf(initialQueue?.let { ReviewSessionState(it) })
     }
 
     Column(
@@ -75,7 +77,8 @@ fun ReviewHomeScreen(
             )
         }
 
-        if (queue == null) {
+        val current = session
+        if (current == null) {
             ReviewHomeCards(
                 summaries = summaries,
                 entriesReady = entries != null,
@@ -83,17 +86,21 @@ fun ReviewHomeScreen(
                     // The buttons are disabled until entries arrive; the guard
                     // keeps a queue from being frozen over a half-loaded list.
                     val available = entries ?: return@start
-                    queue = ReviewQueueState.fromEntries(
-                        entries = available,
-                        mode = ReviewQueueMode.SINGLE,
-                        languageTag = tag,
+                    session = ReviewSessionState(
+                        ReviewQueueState.fromEntries(
+                            entries = available,
+                            mode = ReviewQueueMode.SINGLE,
+                            languageTag = tag,
+                        ),
                     )
                 },
                 onStartMixed = mixed@{
                     val available = entries ?: return@mixed
-                    queue = ReviewQueueState.fromEntries(
-                        entries = available,
-                        mode = ReviewQueueMode.MIXED,
+                    session = ReviewSessionState(
+                        ReviewQueueState.fromEntries(
+                            entries = available,
+                            mode = ReviewQueueMode.MIXED,
+                        ),
                     )
                 },
             )
@@ -108,11 +115,31 @@ fun ReviewHomeScreen(
                         .padding(16.dp)
                         .testTag("review_recall_loading"),
                 )
-            } else {
-                ReviewRecallScreen(
-                    queue = queue!!,
+            } else if (current.showsDetail) {
+                // showsDetail pins both the judgement and the lexeme it was made
+                // on; the detail then resolves that exact id instead of asking
+                // the queue again, so a re-emitted entry list cannot swap the
+                // word under the rating.
+                ReviewDetailScreen(
+                    queue = current.queue,
                     entries = loadedEntries,
-                    onExit = { queue = null },
+                    rating = current.provisionalRating!!,
+                    lexemeId = current.currentLexemeId!!,
+                    onExit = { session = null },
+                )
+            } else {
+                // A detail stage missing the rating or the bound lexeme is not
+                // reachable through selectRating; falling back to recall keeps
+                // such a restored state usable instead of blank.
+                ReviewRecallScreen(
+                    queue = current.queue,
+                    entries = loadedEntries,
+                    onExit = { session = null },
+                    // Read the session again instead of reusing `current`: the
+                    // composition-time value may already be stale.
+                    onSelectRating = { rating, lexemeId ->
+                        session = session?.selectRating(rating, lexemeId)
+                    },
                 )
             }
         }
@@ -233,33 +260,67 @@ private fun ReviewHomeCards(
     )
 }
 
-/** Persists the session queue through process recreation without a nav graph. */
-private val ReviewQueueStateSaver = listSaver<ReviewQueueState?, Any>(
+/**
+ * Persists the session (queue, stage, provisional rating, bound lexeme) through
+ * process recreation without a nav graph.
+ *
+ * Anything suspicious restores as `null` (back to the review home) rather than
+ * half a session: an older 4/6-slot queue, an unknown mode/stage/rating name, or
+ * a detail stage whose provisional rating or bound lexeme id went missing. A
+ * detail stage missing either half is downgraded to recall (the restored value
+ * of both stays null), so a restored session can never show a judgement that
+ * belongs to no word — or a word that was never judged.
+ */
+private val ReviewSessionStateSaver = listSaver<ReviewSessionState?, Any>(
     save = { state ->
         if (state == null) {
             emptyList()
         } else {
             listOf(
-                state.languageTag ?: "",
-                state.mode.name,
-                state.orderedLexemeIds,
-                state.completedIds.toList(),
+                state.queue.languageTag ?: "",
+                state.queue.mode.name,
+                state.queue.orderedLexemeIds,
+                state.queue.completedIds.toList(),
+                state.stage.name,
+                state.provisionalRating?.name ?: "",
+                state.currentLexemeId?.toString() ?: "",
             )
         }
     },
     restore = { slots ->
         runCatching {
-            if (slots.size < 4) return@runCatching null
-            ReviewQueueState(
-                languageTag = (slots[0] as? String)?.takeIf { it.isNotBlank() },
-                mode = ReviewQueueMode.valueOf(slots[1] as? String ?: return@runCatching null),
-                orderedLexemeIds = (slots[2] as? List<*>)
-                    ?.mapNotNull { (it as? Number)?.toLong() }
-                    .orEmpty(),
-                completedIds = (slots[3] as? List<*>)
-                    ?.mapNotNull { (it as? Number)?.toLong() }
-                    ?.toSet()
-                    .orEmpty(),
+            if (slots.size < 7) return@runCatching null
+            val rating = (slots[5] as? String)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { ReviewRating.valueOf(it) }
+            val lexemeId = (slots[6] as? String)
+                ?.takeIf { it.isNotBlank() }
+                ?.toLongOrNull()
+            val stage = ReviewStage.valueOf(
+                slots[4] as? String ?: return@runCatching null,
+            )
+            val detailReady = rating != null && lexemeId != null
+            val restoredStage = if (stage == ReviewStage.DETAIL && !detailReady) {
+                ReviewStage.RECALL
+            } else {
+                stage
+            }
+            val keepsDetail = restoredStage == ReviewStage.DETAIL
+            ReviewSessionState(
+                queue = ReviewQueueState(
+                    languageTag = (slots[0] as? String)?.takeIf { it.isNotBlank() },
+                    mode = ReviewQueueMode.valueOf(slots[1] as? String ?: return@runCatching null),
+                    orderedLexemeIds = (slots[2] as? List<*>)
+                        ?.mapNotNull { (it as? Number)?.toLong() }
+                        .orEmpty(),
+                    completedIds = (slots[3] as? List<*>)
+                        ?.mapNotNull { (it as? Number)?.toLong() }
+                        ?.toSet()
+                        .orEmpty(),
+                ),
+                stage = restoredStage,
+                provisionalRating = if (keepsDetail) rating else null,
+                currentLexemeId = if (keepsDetail) lexemeId else null,
             )
         }.getOrNull()
     },
