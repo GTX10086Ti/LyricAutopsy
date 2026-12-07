@@ -286,7 +286,7 @@ T19 → T20
 - [x] Completed lexemes do not re-enter the current queue.
 - [x] Mixed-language review requires explicit selection.
 
-### T11.2 — 判断页只显示词条
+### T11.2 — 判断页只显示词条 ✅
 
 **Blocked by:** T11.1
 
@@ -294,10 +294,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Meaning, pronunciation, lyrics, grammar and context are hidden.
-- [ ] Progress and exit actions are visible.
-- [ ] The lexeme is accessible to screen readers.
-- [ ] Queue state is not regenerated during recomposition.
+- [x] Meaning, pronunciation, lyrics, grammar and context are hidden.
+- [x] Progress and exit actions are visible.
+- [x] The lexeme is accessible to screen readers.
+- [x] Queue state is not regenerated during recomposition.
 
 ### T11.3 — 三档判断进入详情状态
 

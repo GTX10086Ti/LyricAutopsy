@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -14,8 +15,10 @@ import com.lyricautopsy.app.BackfillStatusBanner
 import com.lyricautopsy.app.backfillStatusMessage
 import com.lyricautopsy.app.lexicon.BackfillResult
 import com.lyricautopsy.app.lexicon.LexemeBackfillFailure
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,13 +52,20 @@ class ReviewHomeUiTest {
         setReviewHome()
 
         composeRule.onNodeWithTag("review_start_ja").performClick()
-        composeRule.onNodeWithTag("review_queue_ready")
-            .assert(hasText("日语 · 2 个词条", substring = true))
+        composeRule.onNodeWithTag("review_recall_language").assertTextEquals("日语 JA")
+        composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 1 / 2 词条")
+        composeRule.onNodeWithTag("review_recall_lexeme").assertTextEquals("残る")
         composeRule.onNodeWithTag("review_card_en").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("review_queue_back").performClick()
+        composeRule.onNodeWithTag("review_recall_exit").performClick()
         composeRule.onNodeWithTag("review_card_en").assertIsDisplayed()
         composeRule.onNodeWithTag("review_card_ja").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_recall_progress").assertDoesNotExist()
+
+        // Exiting wrote no completion: the same word is still first.
+        composeRule.onNodeWithTag("review_start_ja").performClick()
+        composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 1 / 2 词条")
+        composeRule.onNodeWithTag("review_recall_lexeme").assertTextEquals("残る")
     }
 
     @Test
@@ -65,9 +75,9 @@ class ReviewHomeUiTest {
         composeRule.onNodeWithText("主动选择；可能增加语言切换负担。").assertIsDisplayed()
         composeRule.onNodeWithTag("review_start_mixed").performClick()
 
-        composeRule.onNodeWithTag("review_queue_ready").assert(
-            hasText("混合 · 5 个词条（英语 3 · 日语 2）", substring = true),
-        )
+        composeRule.onNodeWithTag("review_recall_language").assertTextEquals("英语 EN")
+        composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 1 / 5 词条")
+        composeRule.onNodeWithTag("review_recall_lexeme").assertTextEquals("apple")
     }
 
     @Test
@@ -87,8 +97,8 @@ class ReviewHomeUiTest {
         repository.entries.value = repository.entries.value + ReviewLexemeEntry(99L, "en", "zzz")
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("review_queue_ready")
-            .assert(hasText("英语 · 3 个词条", substring = true))
+        composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 1 / 3 词条")
+        composeRule.onNodeWithTag("review_recall_lexeme").assertTextEquals("apple")
     }
 
     @Test
@@ -126,6 +136,52 @@ class ReviewHomeUiTest {
             .assertIsDisplayed()
     }
 
+    @Test
+    fun startIsBlockedWhileEntriesAreStillLoading() {
+        composeRule.setContent {
+            MaterialTheme {
+                ReviewHomeScreen(repository = FakeReviewRepository(entriesNeverEmit = true))
+            }
+        }
+
+        // Counts arrive from a separate Flow, so the cards are already there
+        // while the candidate lexemes are still missing.
+        composeRule.onNodeWithTag("review_card_ja").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_entries_loading").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("review_start_ja").performClick()
+
+        // A click before entries arrive must not freeze an empty session queue:
+        // no recall screen, so neither the empty state nor progress may appear.
+        composeRule.onNodeWithTag("review_recall_empty").assertDoesNotExist()
+        composeRule.onNodeWithTag("review_recall_progress").assertDoesNotExist()
+        composeRule.onNodeWithTag("review_entries_loading").assertIsDisplayed()
+    }
+
+    @Test
+    fun restoredQueueShowsLoadingInsteadOfFalseEmptyState() {
+        val restoredQueue = ReviewQueueState.fromEntries(
+            entries = listOf(ReviewLexemeEntry(3L, "en", "apple")),
+            mode = ReviewQueueMode.SINGLE,
+            languageTag = "en",
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                ReviewHomeScreen(
+                    repository = FakeReviewRepository(entriesNeverEmit = true),
+                    initialQueue = restoredQueue,
+                )
+            }
+        }
+
+        // Restored queue + entries still in flight is "loading", never "no words
+        // left", and never a card built from incomplete entries.
+        composeRule.onNodeWithTag("review_recall_loading").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_recall_empty").assertDoesNotExist()
+        composeRule.onNodeWithTag("review_recall_lexeme").assertDoesNotExist()
+    }
+
     private fun setReviewHome(repository: FakeReviewRepository = FakeReviewRepository()) {
         composeRule.setContent {
             MaterialTheme {
@@ -134,7 +190,10 @@ class ReviewHomeUiTest {
         }
     }
 
-    private class FakeReviewRepository : ReviewRepository {
+    private class FakeReviewRepository(
+        /** Simulates entries that are still loading: the Flow never emits. */
+        private val entriesNeverEmit: Boolean = false,
+    ) : ReviewRepository {
         val summaries = MutableStateFlow(
             listOf(
                 ReviewLanguageSummary("en", due = 0, newCount = 3),
@@ -153,6 +212,7 @@ class ReviewHomeUiTest {
 
         override fun observeLanguageSummaries(): Flow<List<ReviewLanguageSummary>> = summaries
 
-        override fun observeLexemeEntries(): Flow<List<ReviewLexemeEntry>> = entries
+        override fun observeLexemeEntries(): Flow<List<ReviewLexemeEntry>> =
+            if (entriesNeverEmit) flow { awaitCancellation() } else entries
     }
 }

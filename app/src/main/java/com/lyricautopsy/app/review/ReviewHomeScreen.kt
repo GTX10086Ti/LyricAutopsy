@@ -12,7 +12,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -25,7 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.lyricautopsy.app.model.SupportedLanguage
+import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -38,6 +37,9 @@ import kotlinx.coroutines.flow.flowOf
 fun ReviewHomeScreen(
     repository: ReviewRepository?,
     modifier: Modifier = Modifier,
+    // Test seam: production always starts from a null (no) session queue, but a
+    // restored process may come back with a saved queue while entries reload.
+    initialQueue: ReviewQueueState? = null,
 ) {
     val summariesFlow: Flow<List<ReviewLanguageSummary>> = remember(repository) {
         repository?.observeLanguageSummaries() ?: flowOf(emptyList())
@@ -46,11 +48,16 @@ fun ReviewHomeScreen(
         repository?.observeLexemeEntries() ?: flowOf(emptyList())
     }
     val summaries by summariesFlow.collectAsState(initial = emptyList())
-    val entries by entriesFlow.collectAsState(initial = emptyList())
+    // Null until entries actually arrive. The session queue is restored
+    // synchronously from saved state while this Flow comes back asynchronously,
+    // so "not loaded yet" must never look like "nothing left to review".
+    // The cast only pins the state type: a bare `null` would infer `Nothing?`.
+    val entries: List<ReviewLexemeEntry>? by
+        entriesFlow.collectAsState(initial = null as List<ReviewLexemeEntry>?)
 
     // Session queue: created by an explicit click, never rebuilt by a recomposition.
     var queue by rememberSaveable(stateSaver = ReviewQueueStateSaver) {
-        mutableStateOf<ReviewQueueState?>(null)
+        mutableStateOf<ReviewQueueState?>(initialQueue)
     }
 
     Column(
@@ -71,26 +78,43 @@ fun ReviewHomeScreen(
         if (queue == null) {
             ReviewHomeCards(
                 summaries = summaries,
-                onStart = { tag ->
+                entriesReady = entries != null,
+                onStart = start@{ tag ->
+                    // The buttons are disabled until entries arrive; the guard
+                    // keeps a queue from being frozen over a half-loaded list.
+                    val available = entries ?: return@start
                     queue = ReviewQueueState.fromEntries(
-                        entries = entries,
+                        entries = available,
                         mode = ReviewQueueMode.SINGLE,
                         languageTag = tag,
                     )
                 },
-                onStartMixed = {
+                onStartMixed = mixed@{
+                    val available = entries ?: return@mixed
                     queue = ReviewQueueState.fromEntries(
-                        entries = entries,
+                        entries = available,
                         mode = ReviewQueueMode.MIXED,
                     )
                 },
             )
         } else {
-            ReviewQueueReady(
-                queue = queue!!,
-                entries = entries,
-                onBack = { queue = null },
-            )
+            val loadedEntries = entries
+            if (loadedEntries == null) {
+                Text(
+                    text = "正在加载词条…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .testTag("review_recall_loading"),
+                )
+            } else {
+                ReviewRecallScreen(
+                    queue = queue!!,
+                    entries = loadedEntries,
+                    onExit = { queue = null },
+                )
+            }
         }
     }
 }
@@ -98,6 +122,7 @@ fun ReviewHomeScreen(
 @Composable
 private fun ReviewHomeCards(
     summaries: List<ReviewLanguageSummary>,
+    entriesReady: Boolean,
     onStart: (String) -> Unit,
     onStartMixed: () -> Unit,
 ) {
@@ -116,9 +141,16 @@ private fun ReviewHomeCards(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    if (!entriesReady) {
+        Text(
+            text = "正在加载词条…",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("review_entries_loading"),
+        )
+    }
 
     summaries.forEach { summary ->
-        val language = SupportedLanguage.fromTag(summary.tag)
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -134,11 +166,11 @@ private fun ReviewHomeCards(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "${language?.displayName ?: summary.tag} ${summary.tag.uppercase()}",
+                        text = languageBadgeLabel(summary.tag),
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = summary.tag.uppercase(),
+                        text = summary.tag.uppercase(Locale.ROOT),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -150,6 +182,7 @@ private fun ReviewHomeCards(
                 )
                 Button(
                     onClick = { onStart(summary.tag) },
+                    enabled = entriesReady,
                     modifier = Modifier.testTag("review_start_${summary.tag}"),
                 ) {
                     Text("开始")
@@ -178,6 +211,7 @@ private fun ReviewHomeCards(
             )
             Button(
                 onClick = onStartMixed,
+                enabled = entriesReady,
                 modifier = Modifier.testTag("review_start_mixed"),
             ) {
                 Text("开始混合复习")
@@ -197,56 +231,6 @@ private fun ReviewHomeCards(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.testTag("review_due_explanation"),
     )
-}
-
-@Composable
-private fun ReviewQueueReady(
-    queue: ReviewQueueState,
-    entries: List<ReviewLexemeEntry>,
-    onBack: () -> Unit,
-) {
-    val byId = entries.associateBy { it.lexemeId }
-    val selected = queue.orderedLexemeIds.mapNotNull(byId::get)
-    val label = when (queue.mode) {
-        ReviewQueueMode.SINGLE ->
-            SupportedLanguage.fromTag(queue.languageTag)?.displayName ?: queue.languageTag ?: "未知语言"
-        ReviewQueueMode.MIXED -> "混合"
-    }
-    val breakdown = if (queue.mode == ReviewQueueMode.MIXED) {
-        val counts = SupportedLanguage.entries.joinToString(" · ") { language ->
-            "${language.displayName} ${selected.count { entry -> entry.languageTag == language.tag }}"
-        }
-        "（$counts）"
-    } else {
-        ""
-    }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = "背词",
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.testTag("review_home_title"),
-        )
-        Text(
-            text = "队列已生成：$label · ${queue.remaining.size} 个词条$breakdown",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.testTag("review_queue_ready"),
-        )
-        Text(
-            text = "判断页与词条详情由 T11.2–T11.5 提供。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        TextButton(
-            onClick = onBack,
-            modifier = Modifier.testTag("review_queue_back"),
-        ) {
-            Text("返回复习首页")
-        }
-    }
 }
 
 /** Persists the session queue through process recreation without a nav graph. */
