@@ -299,7 +299,7 @@ T19 → T20
 - [x] The lexeme is accessible to screen readers.
 - [x] Queue state is not regenerated during recomposition.
 
-### T11.3 — 三档判断进入详情状态
+### T11.3 — 三档判断进入详情状态 ✅
 
 **Blocked by:** T11.2
 
@@ -307,10 +307,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] All three options have clear semantics and labels.
-- [ ] Selection changes state to `detail`.
-- [ ] The initial rating is provisional.
-- [ ] No completed Review Event or Review State update occurs yet.
+- [x] All three options have clear semantics and labels.
+- [x] Selection changes state to `detail`.
+- [x] The initial rating is provisional.
+- [x] No completed Review Event or Review State update occurs yet.
 
 ### T11.4 — 详情页改判
 

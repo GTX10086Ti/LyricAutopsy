@@ -39,7 +39,7 @@ class ReviewRecallUiTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun recallRendersOnlyTheLexemeLanguageProgressAndExit() {
+    fun recallRendersOnlyTheLexemeLanguageProgressRatingAndExit() {
         setRecall(singleLanguageQueue("en"))
 
         composeRule.onNodeWithTag("review_recall_language").assertTextEquals("英语 EN")
@@ -50,9 +50,55 @@ class ReviewRecallUiTest {
 
         // Strongest form of AC1: the whole tree carries no other text at all.
         assertEqualsIgnoringOrder(
-            expected = listOf("英语 EN", "第 1 / 3 词条", "apple", "先判断，再展开详情", "退出"),
+            expected = listOf(
+                "英语 EN", "第 1 / 3 词条", "apple", "先判断，再展开详情", "退出",
+                "认识", "模糊", "忘记",
+            ),
             actual = visibleTexts(),
         )
+    }
+
+    @Test
+    fun threeRatingOptionsCarryLabelsAndReadableSemantics() {
+        setRecall(singleLanguageQueue("en"))
+
+        ReviewRating.entries.forEach { rating ->
+            composeRule.onNodeWithTag(ratingTestTag(rating))
+                .assertIsDisplayed()
+                .assertTextEquals(rating.label)
+                .assert(
+                    SemanticsMatcher.expectValue(
+                        SemanticsProperties.ContentDescription,
+                        listOf("${rating.label}：${rating.description}"),
+                    ),
+                )
+        }
+        assertEquals(
+            listOf("review_rating_know", "review_rating_fuzzy", "review_rating_forget"),
+            ReviewRating.entries.map(::ratingTestTag),
+        )
+    }
+
+    @Test
+    fun selectingARatingReportsItWithoutChangingTheCard() {
+        var selected: ReviewRating? = null
+        var selectedLexemeId: Long? = null
+        setRecall(
+            singleLanguageQueue("en"),
+            onSelectRating = { rating, lexemeId ->
+                selected = rating
+                selectedLexemeId = lexemeId
+            },
+        )
+
+        composeRule.onNodeWithTag("review_rating_forget").performClick()
+
+        // The screen itself only reports the judgement *and* the lexeme it was
+        // made on; moving to the detail stage is the caller's state change.
+        assertEquals(ReviewRating.FORGET, selected)
+        assertEquals(3L, selectedLexemeId)
+        composeRule.onNodeWithTag("review_recall_lexeme").assertTextEquals("apple")
+        composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 1 / 3 词条")
     }
 
     @Test
@@ -160,10 +206,16 @@ class ReviewRecallUiTest {
         queue: ReviewQueueState,
         entries: List<ReviewLexemeEntry> = ENTRIES,
         onExit: () -> Unit = {},
+        onSelectRating: (ReviewRating, Long) -> Unit = { _, _ -> },
     ) {
         composeRule.setContent {
             MaterialTheme {
-                ReviewRecallScreen(queue = queue, entries = entries, onExit = onExit)
+                ReviewRecallScreen(
+                    queue = queue,
+                    entries = entries,
+                    onExit = onExit,
+                    onSelectRating = onSelectRating,
+                )
             }
         }
     }

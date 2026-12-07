@@ -97,6 +97,39 @@ class ReviewRecallProgressTest {
     }
 
     @Test
+    fun `a bound lexeme id resolves its own card instead of the queue head`() {
+        val queue = ReviewQueueState.fromEntries(ENTRIES, ReviewQueueMode.SINGLE, "en")
+
+        // The head is apple (3); asking for linger (2) must not return the head.
+        val bound = recallCardOf(queue, ENTRIES, lexemeId = 2L)!!
+
+        assertEquals(2L, bound.lexemeId)
+        assertEquals("linger", bound.normalizedForm)
+        assertEquals(2, bound.position)
+        assertEquals(3, bound.total)
+        assertEquals("第 2 / 3 词条", bound.progressLabel)
+
+        // A completed lexeme still resolves to itself: the binding outranks the
+        // "first not-yet-completed" answer used by the recall page.
+        assertEquals(3L, recallCardOf(queue.markCompleted(3L), ENTRIES, 3L)!!.lexemeId)
+
+        // Ids the database no longer has, or never had, yield the empty state.
+        assertNull(recallCardOf(queue, ENTRIES, lexemeId = 404L))
+        assertNull(recallCardOf(queue, ENTRIES, lexemeId = 4L))
+        assertNull(
+            recallCardOf(
+                ReviewQueueState(
+                    languageTag = "en",
+                    mode = ReviewQueueMode.SINGLE,
+                    orderedLexemeIds = listOf(404L, 3L),
+                ),
+                ENTRIES,
+                lexemeId = 404L,
+            ),
+        )
+    }
+
+    @Test
     fun `language badge resolves known tags and keeps unknown tags readable`() {
         assertEquals("英语 EN", languageBadgeLabel("en"))
         assertEquals("日语 JA", languageBadgeLabel("ja"))

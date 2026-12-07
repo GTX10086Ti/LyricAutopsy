@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -86,15 +85,54 @@ fun recallCardOf(
     if (present.isEmpty()) return null
     val position = present.indexOfFirst { it !in queue.completedIds }
     if (position < 0) return null
-    val entry = byId.getValue(present[position])
+    return cardAt(present, byId, present[position])
+}
+
+/**
+ * Resolves the card for one *specific* lexeme id.
+ *
+ * The detail stage must not re-derive "the first not-yet-completed lexeme": a
+ * repository emission can change that answer while the detail is open, and the
+ * provisional judgement would then be shown — and later recorded by T11.5 —
+ * against the wrong word. [present] keeps only ids the current database still
+ * has, so progress matches the recall stage; an id that is no longer present
+ * (deleted lexeme, stale saved queue) returns null and the stage shows its empty
+ * state instead of a blank card.
+ */
+fun recallCardOf(
+    queue: ReviewQueueState,
+    entries: List<ReviewLexemeEntry>,
+    lexemeId: Long,
+): ReviewRecallCard? {
+    val byId = entries.associateBy { it.lexemeId }
+    val present = queue.orderedLexemeIds.filter(byId::containsKey)
+    if (lexemeId !in present) return null
+    return cardAt(present, byId, lexemeId)
+}
+
+/** 1-based slot of [lexemeId] inside the ids the database still has. */
+private fun cardAt(
+    present: List<Long>,
+    byId: Map<Long, ReviewLexemeEntry>,
+    lexemeId: Long,
+): ReviewRecallCard {
+    val entry = byId.getValue(lexemeId)
     return ReviewRecallCard(
         lexemeId = entry.lexemeId,
         languageTag = entry.languageTag,
         normalizedForm = entry.normalizedForm,
-        position = position + 1,
+        position = present.indexOf(lexemeId) + 1,
         total = present.size,
     )
 }
+
+/** Test tag of the recall-page button for [rating]; one stable name per option. */
+fun ratingTestTag(rating: ReviewRating): String =
+    "review_rating_" + when (rating) {
+        ReviewRating.KNOW -> "know"
+        ReviewRating.FUZZY -> "fuzzy"
+        ReviewRating.FORGET -> "forget"
+    }
 
 /**
  * S5 recall stage: judge first, expand later (T11.3).
@@ -102,17 +140,29 @@ fun recallCardOf(
  * Rendering only reads [queue] and [entries]; it never rebuilds the queue, so a
  * recomposition or an unrelated repository emission cannot reshuffle the
  * session. [onExit] returns to the review home without recording any result.
+ * [onSelectRating] reports the judgement together with the [ReviewRecallCard]
+ * it was made on, because only the screen knows which lexeme the user actually
+ * read; the caller binds that id into the session so the detail stage cannot
+ * drift onto another word. The final record happens in T11.5 and the re-rating
+ * in T11.4.
  */
 @Composable
 fun ReviewRecallScreen(
     queue: ReviewQueueState,
     entries: List<ReviewLexemeEntry>,
     onExit: () -> Unit,
+    onSelectRating: (ReviewRating, Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val card = remember(queue, entries) { recallCardOf(queue = queue, entries = entries) }
     if (card == null) {
-        ReviewRecallEmpty(onExit = onExit, modifier = modifier)
+        ReviewEmptyState(
+            message = "本轮没有待复习词条",
+            messageTag = "review_recall_empty",
+            exitTag = "review_recall_empty_exit",
+            onExit = onExit,
+            modifier = modifier,
+        )
         return
     }
 
@@ -122,30 +172,14 @@ fun ReviewRecallScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = card.badgeLabel,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.testTag("review_recall_language"),
-            )
-            Text(
-                text = card.progressLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("review_recall_progress"),
-            )
-            TextButton(
-                onClick = onExit,
-                modifier = Modifier.testTag("review_recall_exit"),
-            ) {
-                Text("退出")
-            }
-        }
+        ReviewStageHeader(
+            badgeLabel = card.badgeLabel,
+            badgeTag = "review_recall_language",
+            centerLabel = card.progressLabel,
+            centerTag = "review_recall_progress",
+            onExit = onExit,
+            exitTag = "review_recall_exit",
+        )
 
         Column(
             modifier = Modifier
@@ -171,31 +205,30 @@ fun ReviewRecallScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("review_recall_hint"),
             )
+            // The only three judgement entry points. Each carries its label as
+            // text and a readable description for screen readers, so the option
+            // is never a bare two-character button.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ReviewRating.entries.forEach { rating ->
+                    Button(
+                        onClick = { onSelectRating(rating, card.lexemeId) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag(ratingTestTag(rating))
+                            .semantics {
+                                contentDescription = "${rating.label}：${rating.description}"
+                            },
+                    ) {
+                        Text(rating.label)
+                    }
+                }
+            }
         }
     }
 }
 
-@Composable
-private fun ReviewRecallEmpty(
-    onExit: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = "本轮没有待复习词条",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.testTag("review_recall_empty"),
-        )
-        Button(
-            onClick = onExit,
-            modifier = Modifier.testTag("review_recall_empty_exit"),
-        ) {
-            Text("返回复习首页")
-        }
-    }
-}
