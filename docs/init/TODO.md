@@ -338,7 +338,7 @@ T19 → T20
 - [x] Queue completion returns to review home.
 - [x] Exiting does not mark the current lexeme complete.
 
-### T11.6 — 写入 Review Event
+### T11.6 — 写入 Review Event ✅
 
 **Blocked by:** T11.5
 
@@ -346,10 +346,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Lexeme, final rating and timestamp are stored.
-- [ ] Initial rating and rerating flag are stored.
-- [ ] Detail-opened state is stored.
-- [ ] Events are not overwritten by ordinary updates.
+- [x] Lexeme, final rating and timestamp are stored.
+- [x] Initial rating and rerating flag are stored.
+- [x] Detail-opened state is stored.
+- [x] Events are not overwritten by ordinary updates.
 
 ### T11.7 — 更新 Review State
 

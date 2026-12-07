@@ -15,12 +15,14 @@ import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewRepository
 import com.lyricautopsy.app.search.SearchRepository
 import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -69,6 +71,12 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var libraryLexemeBackfill: LibraryLexemeBackfill
 
+    @Inject
+    lateinit var reviewEventWriter: ReviewEventWriter
+
+    @Inject
+    lateinit var applicationScope: CoroutineScope
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -89,6 +97,8 @@ class MainActivity : ComponentActivity() {
                     searchRepository,
                     reviewRepository,
                     libraryLexemeBackfill,
+                    reviewEventWriter,
+                    applicationScope,
                 )
             }
         }

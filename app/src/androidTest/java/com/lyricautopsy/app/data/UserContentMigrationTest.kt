@@ -155,7 +155,10 @@ class UserContentMigrationTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
-            .addMigrations(LyricAutopsyMigrations.MIGRATION_6_7)
+            .addMigrations(
+                LyricAutopsyMigrations.MIGRATION_6_7,
+                LyricAutopsyMigrations.MIGRATION_7_8,
+            )
             .build()
         try {
             runBlocking {

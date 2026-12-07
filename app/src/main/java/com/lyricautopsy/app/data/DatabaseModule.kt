@@ -8,6 +8,8 @@ import com.lyricautopsy.app.lexicon.LexemeExtractionService
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
+import com.lyricautopsy.app.review.ReviewEventWriter
+import com.lyricautopsy.app.review.ReviewEventWriterImpl
 import com.lyricautopsy.app.review.ReviewLexemeDataSource
 import com.lyricautopsy.app.review.ReviewRepository
 import com.lyricautopsy.app.review.ReviewRepositoryImpl
@@ -23,6 +25,9 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -89,11 +94,29 @@ abstract class DatabaseModule {
 
     @Binds
     @Singleton
+    abstract fun bindReviewEventWriter(
+        implementation: ReviewEventWriterImpl,
+    ): ReviewEventWriter
+
+    @Binds
+    @Singleton
     abstract fun bindSearchRepository(
         implementation: SearchRepositoryImpl,
     ): SearchRepository
 
     companion object {
+        /**
+         * Application-level scope for fire-and-forget work such as appending a
+         * Review Event. A composition-scoped `rememberCoroutineScope` is
+         * cancelled when the Activity is recreated (rotation), which would drop
+         * a write after the session already advanced; this scope outlives the
+         * composition so the judgement is still persisted.
+         */
+        @Provides
+        @Singleton
+        fun provideApplicationScope(): CoroutineScope =
+            CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
         @Provides
         @Singleton
         fun provideDatabase(
@@ -109,6 +132,7 @@ abstract class DatabaseModule {
             LyricAutopsyMigrations.MIGRATION_4_5,
             LyricAutopsyMigrations.MIGRATION_5_6,
             LyricAutopsyMigrations.MIGRATION_6_7,
+            LyricAutopsyMigrations.MIGRATION_7_8,
         ).build()
 
         @Provides
@@ -129,6 +153,11 @@ abstract class DatabaseModule {
         @Singleton
         fun provideUserContentDao(database: LyricAutopsyDatabase): UserContentDao =
             database.userContentDao()
+
+        @Provides
+        @Singleton
+        fun provideReviewEventDao(database: LyricAutopsyDatabase): ReviewEventDao =
+            database.reviewEventDao()
 
         @Provides
         @Singleton

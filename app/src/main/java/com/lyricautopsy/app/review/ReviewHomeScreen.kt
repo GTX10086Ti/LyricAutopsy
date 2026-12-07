@@ -40,10 +40,14 @@ fun ReviewHomeScreen(
     // Test seam: production always starts from a null (no) session queue, but a
     // restored process may come back with a saved queue while entries reload.
     initialQueue: ReviewQueueState? = null,
-    // T11.6 seam: every confirmed judgement is handed to the caller here. The
-    // production default records nothing on purpose — persisting the result is
-    // T11.6, and wiring it must not change the state machine below.
+    // T11.6 seam: every confirmed judgement is handed to the caller here, which
+    // is where the app appends the Review Event. The default records nothing so
+    // the screen stays usable without a database (tests, previews); wiring it
+    // does not change the state machine below.
     onFinalResult: (ReviewFinalResult) -> Unit = {},
+    // Called when a fresh round starts, so the caller can drop a stale
+    // "not recorded" notice from the previous round.
+    onRoundStart: () -> Unit = {},
 ) {
     val summariesFlow: Flow<List<ReviewLanguageSummary>> = remember(repository) {
         repository?.observeLanguageSummaries() ?: flowOf(emptyList())
@@ -133,6 +137,7 @@ fun ReviewHomeScreen(
                     // keeps a queue from being frozen over a half-loaded list.
                     val available = entries ?: return@start
                     completionNotice = false
+                    onRoundStart()
                     session = ReviewSessionState(
                         ReviewQueueState.fromEntries(
                             entries = available,
@@ -144,6 +149,7 @@ fun ReviewHomeScreen(
                 onStartMixed = mixed@{
                     val available = entries ?: return@mixed
                     completionNotice = false
+                    onRoundStart()
                     session = ReviewSessionState(
                         ReviewQueueState.fromEntries(
                             entries = available,
