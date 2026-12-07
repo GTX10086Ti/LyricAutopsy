@@ -288,4 +288,44 @@ object LyricAutopsyMigrations {
             )
         }
     }
+
+    /**
+     * T11.6: adds the append-only review-event history as one new table.
+     *
+     * No existing table is altered, so tracks, lyric lines, lexemes, occurrences,
+     * language packs and the whole user-content layer keep every row and column.
+     * The table starts empty because no judgement has been recorded yet on an
+     * upgraded install. The DDL and the three indexes must stay identical to what
+     * Room generates for `ReviewEventEntity` (validated when the database is
+     * opened and by `ReviewEventMigrationTest`).
+     */
+    val MIGRATION_7_8 = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `review_events` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`externalUuid` TEXT NOT NULL, " +
+                    "`lexemeId` INTEGER NOT NULL, " +
+                    "`initialRating` TEXT NOT NULL, " +
+                    "`finalRating` TEXT NOT NULL, " +
+                    "`wasRerated` INTEGER NOT NULL, " +
+                    "`detailOpened` INTEGER NOT NULL, " +
+                    "`occurredAt` INTEGER NOT NULL, " +
+                    "FOREIGN KEY(`lexemeId`) REFERENCES `lexemes`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_review_events_external_uuid` " +
+                    "ON `review_events` (`externalUuid`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_review_events_lexemeId` " +
+                    "ON `review_events` (`lexemeId`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_review_events_occurredAt` " +
+                    "ON `review_events` (`occurredAt`)",
+            )
+        }
+    }
 }

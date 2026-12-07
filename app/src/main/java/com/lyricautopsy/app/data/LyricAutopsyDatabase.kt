@@ -11,8 +11,11 @@ import com.lyricautopsy.app.search.SearchDao
  *
  * T09 adds the **user-content/override layer**: notes, tags, hidden state,
  * familiarity, meaning overrides and hidden grammar-point markers live in their
- * own tables, so no write to them can change a source or generated row. Review
- * data remains deferred to its tickets.
+ * own tables, so no write to them can change a source or generated row.
+ *
+ * T11.6 adds the append-only **review event history** (`review_events`): one row
+ * per confirmed judgement. Review State (the current scheduling value) is still
+ * absent and arrives with T11.7.
  */
 @Database(
     entities = [
@@ -28,8 +31,9 @@ import com.lyricautopsy.app.search.SearchDao
         LexemeTagEntity::class,
         UserOverrideEntity::class,
         HiddenGrammarPointEntity::class,
+        ReviewEventEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {
@@ -38,6 +42,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
     abstract fun languagePackDao(): LanguagePackDao
     abstract fun lexemeDao(): LexemeDao
     abstract fun userContentDao(): UserContentDao
+    abstract fun reviewEventDao(): ReviewEventDao
 
     /** T10 read-only search over the existing tables; not a schema change. */
     abstract fun searchDao(): SearchDao

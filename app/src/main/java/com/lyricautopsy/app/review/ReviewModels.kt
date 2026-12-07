@@ -30,9 +30,10 @@ data class LexemeCountByLanguage(
 /**
  * One language card on the review home.
  *
- * [newCount] is the number of stored lexemes for the tag: until Review State and
- * Review Event tables arrive in T11.7 there is no honest way to know which of
- * them are due. [due] is therefore always 0 and the UI says why; no placeholder
+ * [newCount] is the number of stored lexemes for the tag: until the Review State
+ * table arrives in T11.7 there is no honest way to know which of them are due.
+ * The append-only event history (T11.6) records past judgements, not the current
+ * schedule. [due] is therefore always 0 and the UI says why; no placeholder
  * scheduling data is fabricated.
  */
 data class ReviewLanguageSummary(
@@ -55,12 +56,32 @@ enum class ReviewQueueMode {
  * two-character button. [slug] is the stable ASCII name both stages build their
  * test tags from, so the two screens cannot drift apart. The judgement picked
  * here is *provisional*: see [ReviewSessionState.provisionalRating].
+ *
+ * [slug] is the UI/test-tag name; [storageKey] is the durable database value
+ * (T11.6 writes it into `review_events`) and derives from the enum name, so the
+ * three ratings cannot drift from the strings already stored. [fromStorageKey]
+ * is its inverse, so a stored event can be read back as the rating the user
+ * actually picked.
  */
-enum class ReviewRating(val label: String, val description: String, val slug: String) {
+enum class ReviewRating(
+    val label: String,
+    val description: String,
+    val slug: String,
+) {
     KNOW("认识", "能回忆起词义", "know"),
     FUZZY("模糊", "见过但记不牢", "fuzzy"),
     FORGET("忘记", "想不起词义", "forget"),
     ;
+
+    /** Durable database value; derived from the enum name (e.g. `"KNOW"`). */
+    val storageKey: String
+        get() = name
+
+    companion object {
+        /** Null only for a value no [ReviewRating] was ever written under. */
+        fun fromStorageKey(value: String?): ReviewRating? =
+            entries.firstOrNull { it.storageKey == value?.trim() }
+    }
 }
 
 /**
@@ -89,8 +110,8 @@ enum class ReviewStage {
  * rating is provisional. The final rating is recorded only on next.") the
  * judgement made on the recall page is kept in memory and only becomes a final
  * result when [advance] turns it into a [ReviewFinalResult]. Nothing here
- * writes a Review Event or a Review State row; that seam is T11.6, so this
- * ticket produces the result and hands it to the caller without persisting it.
+ * writes a Review Event or a Review State row; [ReviewEventWriter] is the seam
+ * that persists the result, and the caller hands it over.
  *
  * [currentLexemeId] pins *which* lexeme the provisional judgement belongs to.
  * The queue answer ("first not-yet-completed id") can change while the detail
@@ -172,9 +193,10 @@ data class ReviewSessionState(
      * exactly once — with the last provisional value the user saw. The result
      * carries [ReviewFinalResult.initialRating] (what the recall page recorded),
      * [ReviewFinalResult.finalRating] (what "next" confirms) and
-     * [ReviewFinalResult.wasRerated] — the starting shape of T11.6's event
-     * input. Response time and "detail opened" are T11.6's own additions, not
-     * this payload's; nothing here is persisted.
+     * [ReviewFinalResult.wasRerated] — the input [ReviewEventWriter] appends as
+     * one event. Response time and the scheduler version are later tickets'
+     * additions; "detail opened" is supplied by the writer rather than by this
+     * payload, and nothing here is persisted.
      *
      * The current lexeme is marked completed on the queue, so it can never
      * reappear in this session. When something is left, the returned session is
@@ -183,9 +205,10 @@ data class ReviewSessionState(
      * [ReviewAdvance.Completed] and should return to the review home. Outside a
      * renderable detail this returns `null` and changes nothing.
      *
-     * **This does not write the database.** No Review Event and no Review State
-     * row is inserted here; persisting the returned [ReviewFinalResult] is
-     * T11.6's seam, and this ticket deliberately keeps the repository read-only.
+     * **This does not write the database.** [ReviewEventWriter] is the seam that
+     * appends the returned [ReviewFinalResult] as a Review Event; no Review State
+     * row exists yet (T11.7), and this ticket deliberately keeps the repository
+     * read-only.
      */
     fun advance(): ReviewAdvance? {
         if (!showsDetail) return null
@@ -222,8 +245,8 @@ data class ReviewSessionState(
  * enums. [lexemeId] is the lexeme the judgement was made on, not "the queue's
  * next id".
  *
- * Produced in memory by [ReviewSessionState.advance]; writing it to a Review
- * Event row is T11.6 and is not done here.
+ * Produced in memory by [ReviewSessionState.advance]; [ReviewEventWriter] appends
+ * it to the review-event history.
  */
 data class ReviewFinalResult(
     val lexemeId: Long,

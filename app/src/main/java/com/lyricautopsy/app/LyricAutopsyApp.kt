@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,15 +43,21 @@ import com.lyricautopsy.app.library.TrackDetailScreen
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.review.REVIEW_EVENT_WRITE_ERROR_TEST_TAG
+import com.lyricautopsy.app.review.ReviewEventWriter
+import com.lyricautopsy.app.review.ReviewFinalResult
 import com.lyricautopsy.app.review.ReviewHomeScreen
 import com.lyricautopsy.app.review.ReviewRepository
+import com.lyricautopsy.app.review.recordReviewEventOrNull
 import com.lyricautopsy.app.search.SearchRepository
 import com.lyricautopsy.app.search.SearchResult
 import com.lyricautopsy.app.search.SearchResultKind
 import com.lyricautopsy.app.search.SearchScreen
 import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.usercontent.UserContentRepository
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -70,6 +77,12 @@ fun LyricAutopsyApp(
     searchRepository: SearchRepository? = null,
     reviewRepository: ReviewRepository? = null,
     libraryLexemeBackfill: LibraryLexemeBackfill? = null,
+    // T11.6 production seam: every confirmed judgement is appended to the review
+    // event history. A null writer (previews/tests) records nothing.
+    reviewEventWriter: ReviewEventWriter? = null,
+    // Application-level scope for the event write. Null falls back to the
+    // composition scope so tests and previews still run without Hilt.
+    applicationScope: CoroutineScope? = null,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -103,6 +116,25 @@ fun LyricAutopsyApp(
 
     fun closeDetail() {
         openTrack = TrackDetailIdentity(trackId = 0L)
+    }
+
+    // Review Event write (T11.6): the confirmed result is persisted off the
+    // click, never throwing into the UI. A failure only shows a one-line notice
+    // and the session keeps going; a later successful write or the start of a
+    // new round clears it. `remember`, not rememberSaveable: a stale error must
+    // not be resurrected after a process recreation.
+    var reviewEventError by remember { mutableStateOf<String?>(null) }
+    // Prefer the application scope so a rotation between the click and the
+    // write cannot cancel it after the session already advanced; the fallback
+    // keeps previews/tests, which pass no scope, usable.
+    val reviewEventScope = applicationScope ?: rememberCoroutineScope()
+    val onReviewFinalResult: (ReviewFinalResult) -> Unit = { result ->
+        val writer = reviewEventWriter
+        if (writer != null) {
+            reviewEventScope.launch {
+                reviewEventError = recordReviewEventOrNull(writer, result)
+            }
+        }
     }
 
     fun openSearchResult(result: SearchResult) {
@@ -177,7 +209,8 @@ fun LyricAutopsyApp(
                     }
                 }
             }
-            BackfillStatusBanner(backfillMessage)
+            StatusNotice(backfillMessage, "lexeme_backfill_status")
+            StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
             if (searchOpen && searchRepository != null) {
                 SearchScreen(
                     repository = searchRepository,
@@ -212,6 +245,8 @@ fun LyricAutopsyApp(
                     trackImportRepository = trackImportRepository,
                     languagePackRepository = languagePackRepository,
                     reviewRepository = reviewRepository,
+                    onFinalResult = onReviewFinalResult,
+                    onReviewRoundStart = { reviewEventError = null },
                     onOpenSearch = {
                         if (searchRepository == null) {
                             unavailableMessage = "无法打开搜索：本机搜索数据层不可用。"
@@ -281,6 +316,8 @@ private fun DestinationScreen(
     trackImportRepository: TrackImportRepository,
     languagePackRepository: LanguagePackRepository? = null,
     reviewRepository: ReviewRepository? = null,
+    onFinalResult: (ReviewFinalResult) -> Unit = {},
+    onReviewRoundStart: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
     onOpenTrack: (LibraryTrack) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -317,7 +354,11 @@ private fun DestinationScreen(
                 onOpenTrack = onOpenTrack,
             )
         } else {
-            ReviewHomeScreen(repository = reviewRepository)
+            ReviewHomeScreen(
+                repository = reviewRepository,
+                onFinalResult = onFinalResult,
+                onRoundStart = onReviewRoundStart,
+            )
         }
     }
 }
@@ -343,10 +384,16 @@ fun backfillStatusMessage(result: BackfillResult): String? {
     return "词条回填：成功 ${result.extractedTracks} 首，${details.joinToString("；")}。"
 }
 
-/** Exposed so the startup banner's visibility can be tested without Hilt. */
+/**
+ * One-line, non-blocking error notice shared by the startup backfill result and
+ * the Review Event write failure (T11.6). Renders nothing for a null [message],
+ * so "no problem" and "not known yet" look the same; [testTag] lets each caller
+ * be asserted on independently.
+ */
 @Composable
-fun BackfillStatusBanner(
+fun StatusNotice(
     message: String?,
+    testTag: String,
     modifier: Modifier = Modifier,
 ) {
     if (message != null) {
@@ -354,7 +401,7 @@ fun BackfillStatusBanner(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp, vertical = 8.dp)
-                .testTag("lexeme_backfill_status"),
+                .testTag(testTag),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -365,4 +412,13 @@ fun BackfillStatusBanner(
             )
         }
     }
+}
+
+/** Backfill-specific name for [StatusNotice]; kept so its banner test stays put. */
+@Composable
+fun BackfillStatusBanner(
+    message: String?,
+    modifier: Modifier = Modifier,
+) {
+    StatusNotice(message, "lexeme_backfill_status", modifier)
 }
