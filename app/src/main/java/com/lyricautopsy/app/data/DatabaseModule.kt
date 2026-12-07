@@ -2,10 +2,15 @@ package com.lyricautopsy.app.data
 
 import android.content.Context
 import androidx.room.Room
+import com.lyricautopsy.app.lexicon.DefaultLibraryLexemeBackfill
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LexemeExtractionService
+import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
+import com.lyricautopsy.app.review.ReviewLexemeDataSource
+import com.lyricautopsy.app.review.ReviewRepository
+import com.lyricautopsy.app.review.ReviewRepositoryImpl
 import com.lyricautopsy.app.search.SearchDao
 import com.lyricautopsy.app.search.SearchRepository
 import com.lyricautopsy.app.search.SearchRepositoryImpl
@@ -57,6 +62,24 @@ abstract class DatabaseModule {
     abstract fun bindLexemeExtraction(
         implementation: LexemeExtractionService,
     ): LexemeExtraction
+
+    @Binds
+    @Singleton
+    abstract fun bindLibraryLexemeBackfill(
+        implementation: DefaultLibraryLexemeBackfill,
+    ): LibraryLexemeBackfill
+
+    @Binds
+    @Singleton
+    abstract fun bindReviewLexemeDataSource(
+        implementation: LexemeDao,
+    ): ReviewLexemeDataSource
+
+    @Binds
+    @Singleton
+    abstract fun bindReviewRepository(
+        implementation: ReviewRepositoryImpl,
+    ): ReviewRepository
 
     @Binds
     @Singleton

@@ -7,10 +7,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.lyricautopsy.app.di.BaselineContentModule
-import com.lyricautopsy.app.testing.FakeBaselineContentProvider
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.UninstallModules
@@ -37,10 +35,15 @@ class MainActivityTest {
     }
 
     @Test
-    fun switchingDestinationUsesInjectedFakeContent() {
+    fun switchingDestinationOpensTheReviewHome() {
         composeRule.onNodeWithTag("destination_GlobalReview").performClick()
-        composeRule.onNodeWithText(FakeBaselineContentProvider.REVIEW_SUMMARY)
-            .assertIsDisplayed()
+        composeRule.onNodeWithTag("review_home_title").assertIsDisplayed()
+        // The cards live in a scrollable home; a startup backfill banner can push
+        // the second card below the viewport in a shared-process suite. Presence
+        // is the integration contract here; visibility/counts are covered by
+        // ReviewHomeUiTest with a deterministic fake repository.
+        composeRule.onNodeWithTag("review_card_en").assertExists()
+        composeRule.onNodeWithTag("review_card_ja").assertExists()
     }
 
     @Test
@@ -53,9 +56,8 @@ class MainActivityTest {
 
         composeRule.onNodeWithTag("search_query").assertIsDisplayed()
         composeRule.onNodeWithTag("search_hint").assertIsDisplayed()
-        // Search hides the destination content while it is open.
-        composeRule.onNodeWithText(FakeBaselineContentProvider.REVIEW_SUMMARY)
-            .assertIsNotDisplayed()
+        // Search hides the destination content while it is open (not just scrolls it away).
+        composeRule.onNodeWithTag("review_card_en").assertDoesNotExist()
 
         composeRule.activity.onBackPressedDispatcher.onBackPressed()
         composeRule.onNodeWithTag("search_query").assertIsNotDisplayed()

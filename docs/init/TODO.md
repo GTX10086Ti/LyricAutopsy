@@ -273,7 +273,7 @@ T19 → T20
 
 ## T11 — 全局复习状态机与 SRS 事件
 
-### T11.1 — 按语言生成复习队列
+### T11.1 — 按语言生成复习队列 ✅
 
 **Blocked by:** T06, T07
 
@@ -281,10 +281,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] English and Japanese queues are separate.
-- [ ] Due and new counts are visible.
-- [ ] Completed lexemes do not re-enter the current queue.
-- [ ] Mixed-language review requires explicit selection.
+- [x] English and Japanese queues are separate.
+- [x] Due and new counts are visible.
+- [x] Completed lexemes do not re-enter the current queue.
+- [x] Mixed-language review requires explicit selection.
 
 ### T11.2 — 判断页只显示词条
 

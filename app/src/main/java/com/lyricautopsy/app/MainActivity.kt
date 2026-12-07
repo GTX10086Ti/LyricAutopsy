@@ -11,9 +11,11 @@ import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.lexicon.LexemeExtraction
+import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.review.ReviewRepository
 import com.lyricautopsy.app.search.SearchRepository
 import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.usercontent.UserContentRepository
@@ -61,6 +63,12 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var searchRepository: SearchRepository
 
+    @Inject
+    lateinit var reviewRepository: ReviewRepository
+
+    @Inject
+    lateinit var libraryLexemeBackfill: LibraryLexemeBackfill
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -79,6 +87,8 @@ class MainActivity : ComponentActivity() {
                     lexemeExtractionService,
                     userContentRepository,
                     searchRepository,
+                    reviewRepository,
+                    libraryLexemeBackfill,
                 )
             }
         }
