@@ -226,11 +226,207 @@ class ReviewSessionTest {
             .rerate(ReviewRating.FUZZY)
             .rerate(ReviewRating.FORGET)
 
-        // T11.5 records one final result for this lexeme, so the session must
+        // "next" records one final result for this lexeme, so the session must
         // hold one value: the last one the user chose.
         assertEquals(ReviewRating.FORGET, reRated.provisionalRating)
         assertEquals(ReviewStage.DETAIL, reRated.stage)
         assertEquals(3L, reRated.currentLexemeId)
+        // ...while the recall-page judgement it started from stays frozen.
+        assertEquals(ReviewRating.KNOW, reRated.initialRating)
+    }
+
+    @Test
+    fun `selecting a rating freezes it as the initial rating`() {
+        ReviewRating.entries.forEach { rating ->
+            val detail = ReviewSessionState(QUEUE).selectRating(rating, 3L)
+
+            // AC1: the recall-page value is kept as *initial* so "next" can
+            // report it next to the final value; before any re-rating the two
+            // are the same, so the result must not claim a change.
+            assertEquals(rating, detail.initialRating)
+            assertEquals(rating, detail.provisionalRating)
+            assertEquals(detail.initialRating, detail.provisionalRating)
+        }
+    }
+
+    @Test
+    fun `advance is only valid inside a renderable detail`() {
+        // AC1: recall has no confirmed judgement, so it cannot produce a result.
+        assertNull(ReviewSessionState(QUEUE).advance())
+        // A stray judgement on the recall stage must not be confirmable either.
+        assertNull(
+            ReviewSessionState(QUEUE, ReviewStage.RECALL, ReviewRating.KNOW, 3L, ReviewRating.KNOW)
+                .advance(),
+        )
+        // Half a detail (no lexeme, or no initial rating to report) is not
+        // renderable, so it yields nothing instead of a half-filled result.
+        assertNull(ReviewSessionState(QUEUE, ReviewStage.DETAIL, null, null, null).advance())
+        assertNull(
+            ReviewSessionState(QUEUE, ReviewStage.DETAIL, ReviewRating.KNOW, null, ReviewRating.KNOW)
+                .advance(),
+        )
+        assertNull(
+            ReviewSessionState(QUEUE, ReviewStage.DETAIL, ReviewRating.KNOW, 3L).advance(),
+        )
+    }
+
+    @Test
+    fun `advancing confirms the judgement and returns to recall with the next lexeme`() {
+        val detail = ReviewSessionState(QUEUE).selectRating(ReviewRating.KNOW, 3L)
+
+        val advance = detail.advance()
+
+        // AC2: the returned state is a bare recall state — same queue, no stage
+        // leftovers — and it carries the result of the lexeme just judged.
+        val next = advance as ReviewAdvance.Next
+        assertEquals(ReviewStage.RECALL, next.session.stage)
+        assertNull(next.session.provisionalRating)
+        assertNull(next.session.initialRating)
+        assertNull(next.session.currentLexemeId)
+        assertFalse(next.session.showsDetail)
+        assertEquals(setOf(3L), next.session.queue.completedIds)
+        assertEquals(2L, next.session.queue.next)
+        // The queue's order, mode and language survive the advance.
+        assertEquals(QUEUE.orderedLexemeIds, next.session.queue.orderedLexemeIds)
+        assertEquals(ReviewQueueMode.SINGLE, next.session.queue.mode)
+        assertEquals("en", next.session.queue.languageTag)
+
+        assertEquals(
+            ReviewFinalResult(
+                lexemeId = 3L,
+                initialRating = ReviewRating.KNOW,
+                finalRating = ReviewRating.KNOW,
+            ),
+            next.result,
+        )
+        // The session the advance was called on is untouched: transitions are
+        // pure, so a re-emission cannot see a half-completed queue.
+        assertEquals(emptySet<Long>(), detail.queue.completedIds)
+        assertEquals(3L, detail.queue.next)
+    }
+
+    @Test
+    fun `advancing the last lexeme completes the queue`() {
+        val single = ReviewQueueState.fromEntries(
+            entries = listOf(ReviewLexemeEntry(3L, "en", "apple")),
+            mode = ReviewQueueMode.SINGLE,
+            languageTag = "en",
+        )
+
+        val advance = ReviewSessionState(single)
+            .selectRating(ReviewRating.FUZZY, 3L)
+            .advance()
+
+        // AC3: nothing is left, so there is no next session to show — the caller
+        // returns to the review home and still gets the final result.
+        val completed = advance as ReviewAdvance.Completed
+        assertEquals(
+            ReviewFinalResult(3L, ReviewRating.FUZZY, ReviewRating.FUZZY),
+            completed.result,
+        )
+    }
+
+    @Test
+    fun `a rerating before next makes the rerated value the final one`() {
+        val advance = ReviewSessionState(QUEUE)
+            .selectRating(ReviewRating.KNOW, 3L)
+            .rerate(ReviewRating.FORGET)
+            .advance() as ReviewAdvance.Next
+
+        // AC1: the provisional value becomes the final one only on "next"; the
+        // recall-page value is still reported as the initial one, and the change
+        // is stated rather than left for every consumer to infer.
+        assertEquals(ReviewRating.KNOW, advance.result.initialRating)
+        assertEquals(ReviewRating.FORGET, advance.result.finalRating)
+        assertTrue(advance.result.wasRerated)
+        assertEquals(3L, advance.result.lexemeId)
+    }
+
+    @Test
+    fun `advancing after a rerating still yields exactly one result`() {
+        val next = ReviewSessionState(QUEUE)
+            .selectRating(ReviewRating.KNOW, 3L)
+            .rerate(ReviewRating.FUZZY)
+            .rerate(ReviewRating.FORGET)
+            .advance() as ReviewAdvance.Next
+
+        // The re-ratings collapsed into the single confirmed value, and the
+        // next lexeme has not been judged yet, so it cannot produce a second
+        // result either.
+        assertEquals(ReviewRating.FORGET, next.result.finalRating)
+        assertNull(next.session.advance())
+    }
+
+    @Test
+    fun `walking the whole queue yields one result per lexeme then completion`() {
+        var session = ReviewSessionState(QUEUE)
+        val results = mutableListOf<ReviewFinalResult>()
+
+        while (true) {
+            val lexemeId = requireNotNull(session.queue.next)
+            session = session.selectRating(ReviewRating.KNOW, lexemeId)
+            val advance = requireNotNull(session.advance())
+            when (advance) {
+                is ReviewAdvance.Next -> {
+                    results += advance.result
+                    session = advance.session
+                }
+                is ReviewAdvance.Completed -> {
+                    results += advance.result
+                    break
+                }
+            }
+        }
+
+        // One result per queued lexeme, in queue order, and the queue ends
+        // completed instead of wrapping around.
+        assertEquals(QUEUE.orderedLexemeIds, results.map { it.lexemeId })
+        assertEquals(listOf(3L, 2L, 1L), results.map { it.lexemeId })
+        assertEquals(results.size, results.map { it.lexemeId }.toSet().size)
+        assertTrue(results.none { it.wasRerated })
+        assertTrue(results.all { it.finalRating == ReviewRating.KNOW })
+    }
+
+    @Test
+    fun `exiting a detail advances nothing`() {
+        val detail = ReviewSessionState(QUEUE).selectRating(ReviewRating.FORGET, 3L)
+
+        // AC4: "退出" is not "下一词". The session is simply dropped by the
+        // caller, so the queue it held still has the same head — and the only
+        // result-producing seam stays unused.
+        assertEquals(QUEUE, detail.queue)
+        assertEquals(emptySet<Long>(), detail.queue.completedIds)
+        assertEquals(3L, detail.queue.next)
+        // Restarting from the same entries reproduces the same first card.
+        val restarted = ReviewQueueState.fromEntries(ENTRIES, ReviewQueueMode.SINGLE, "en")
+        assertEquals(QUEUE, restarted)
+    }
+
+    @Test
+    fun `the final result is an in-memory payload without Room mapping`() {
+        val fields = ReviewFinalResult::class.java.declaredFields
+            .filterNot { it.isSynthetic || it.name.startsWith("$") }
+
+        // T11.6 owns the Review Event row; this payload must stay a plain value
+        // so nothing here can be mistaken for (or become) a table. Only the
+        // three values an event needs are stored: `wasRerated` is derived from
+        // the two ratings, so it cannot be supplied disagreeing with them.
+        assertEquals(
+            setOf("lexemeId", "initialRating", "finalRating"),
+            fields.map { it.name }.toSet(),
+        )
+        assertTrue(
+            "wasRerated must stay a derived property, not a stored field",
+            ReviewFinalResult::class.java.declaredMethods.any { it.name == "getWasRerated" },
+        )
+        fields.forEach { field ->
+            field.annotations.forEach { annotation ->
+                assertFalse(
+                    "${field.name} is a Room annotation (${annotation.annotationClass.simpleName})",
+                    annotation.annotationClass.java.name.startsWith("androidx.room"),
+                )
+            }
+        }
     }
 
     @Test
@@ -239,9 +435,10 @@ class ReviewSessionTest {
         // that returns a `ReviewSessionState` may only take pure, session-local
         // values, so no DAO, database, Context or executor can reach these
         // seams and no Review Event or State row can be written from here.
-        // The method *names* are deliberately not pinned: T11.5 adds
-        // `advance(queue)` and a later ticket may widen `copy`, and either is
-        // still an in-memory transition rather than a persistence seam.
+        // The method *names* are deliberately not pinned: T11.5 added `advance()`
+        // (the result-carrying seam, covered by the test above) and a later
+        // ticket may widen `copy`, and either is still an in-memory transition
+        // rather than a persistence seam.
         val transitions = ReviewSessionState::class.java.declaredMethods.filter {
             !it.isSynthetic &&
                 !it.name.contains('$') &&

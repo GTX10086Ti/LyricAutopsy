@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -43,18 +44,24 @@ const val RERATE_TITLE = "改判"
 fun reratingTestTag(rating: ReviewRating): String =
     "review_detail_rate_" + rating.slug
 
+/** Label of the primary detail action that confirms the judgement. */
+const val NEXT_LEXEME_LABEL = "下一词"
+
+/** Test tag of the detail-page "下一词" button. */
+const val NEXT_LEXEME_TEST_TAG = "review_detail_next"
+
 /**
- * S5 detail stage: the minimal form owned by T11.3, plus the re-rating row
- * owned by T11.4.
+ * S5 detail stage: the minimal form owned by T11.3, the re-rating row owned by
+ * T11.4 and the "下一词" action owned by T11.5.
  *
  * This screen only proves that a judgement moves the session to `detail` with a
  * provisional rating attached to the current lexeme. The answer-side body of
  * the prototype (part of speech, reading, base meaning, lyric contexts,
  * contextual meanings, grammar hints, other song contexts, notes/tags) belongs
- * to T12 and is not implemented here; "下一词"/completion is T11.5. Re-rating
- * (T11.4) is the only action that touches the session, and it changes the
- * *provisional* value alone. Nothing on this screen writes a Review Event or
- * Review State row.
+ * to T12 and is not implemented here. Re-rating (T11.4) changes the
+ * *provisional* value alone, and "下一词" (T11.5) is the single action that
+ * confirms it. Nothing on this screen writes a Review Event or Review State
+ * row.
  *
  * [lexemeId] is the id the judgement was recorded against, not "the first
  * remaining lexeme": entries can be re-emitted or a lexeme deleted while this
@@ -66,10 +73,16 @@ fun reratingTestTag(rating: ReviewRating): String =
  * provisional value, so the stage stays `detail`, the queue is untouched and
  * the user is never advanced by a re-rating.
  *
- * Exiting (`onExit`) *semantics*, which T11.5 must honour: the button leaves
- * detail and returns to the review home. It records nothing — no Review Event,
- * no Review State, no completion — so the provisional judgement is discarded
- * and the same queue is shown again on re-entry. Exiting is not "next".
+ * [onNext] is the only path that produces a final result; per the spec ("The
+ * final rating is recorded only on next") the caller confirms the current
+ * provisional value, completes this lexeme and moves on. The button is the
+ * primary action of the stage, drawn full width below the re-rating row like
+ * the prototype's `[下一词]`.
+ *
+ * Exiting (`onExit`) *semantics*: the button leaves detail and returns to the
+ * review home. It records nothing — no Review Event, no Review State, no
+ * completion — so the provisional judgement is discarded and the same queue is
+ * shown again on re-entry. Exiting is not "next".
  */
 @Composable
 fun ReviewDetailScreen(
@@ -79,6 +92,7 @@ fun ReviewDetailScreen(
     lexemeId: Long,
     onExit: () -> Unit,
     onRerate: (ReviewRating) -> Unit,
+    onNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val card = remember(queue, entries, lexemeId) {
@@ -162,10 +176,22 @@ fun ReviewDetailScreen(
             }
         }
 
+        // "下一词": the primary action of the detail. Only this click confirms
+        // the provisional judgement, so it is a full-width filled button below
+        // the re-rating row — not a variant of "退出", which records nothing.
+        Button(
+            onClick = onNext,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(NEXT_LEXEME_TEST_TAG),
+        ) {
+            Text(NEXT_LEXEME_LABEL)
+        }
+
         // Honest scope statement: this stage is a state transition, not the
-        // answer body, and the provisional rating is not stored yet.
+        // answer body, and the result is still not stored.
         Text(
-            text = "详情内容由 T12 提供；下一词由 T11.5 提供；暂定判断尚未记录。",
+            text = "详情内容由 T12 提供；点击下一词才确认本次判断，结果尚未写入存储。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("review_detail_pending_note"),

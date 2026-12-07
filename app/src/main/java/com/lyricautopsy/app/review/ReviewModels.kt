@@ -66,8 +66,8 @@ enum class ReviewRating(val label: String, val description: String, val slug: St
 /**
  * Where the session sits in the spec's `recall → detail` machine.
  *
- * Implemented so far: `recall → detail` (T11.3) and `detail → detail`
- * (re-rating, T11.4). `detail → recall` (next lexeme) is T11.5.
+ * Implemented so far: `recall → detail` (T11.3), `detail → detail` (re-rating,
+ * T11.4) and `detail → recall` / `detail → review home` on "next" (T11.5).
  */
 enum class ReviewStage {
     RECALL,
@@ -78,31 +78,42 @@ enum class ReviewStage {
 /**
  * Session state of the global review: the queue plus the judging stage.
  *
+ * [initialRating] is the judgement the user picked on the recall page; it is
+ * frozen from that moment on and only re-rating (T11.4) moves
+ * [provisionalRating] away from it. Keeping both lets "next" (T11.5) report the
+ * initial rating, the final rating and whether the judgement changed, per the
+ * spec's "record response time, initial rating, final rating, ... whether the
+ * rating changed".
+ *
  * [provisionalRating] is deliberately *provisional*: per the spec ("The initial
  * rating is provisional. The final rating is recorded only on next.") the
  * judgement made on the recall page is kept in memory and only becomes a final
- * result when T11.5 records it on "next". T11.3 writes no Review Event and no
- * Review State row, so nothing here touches the database.
+ * result when [advance] turns it into a [ReviewFinalResult]. Nothing here
+ * writes a Review Event or a Review State row; that seam is T11.6, so this
+ * ticket produces the result and hands it to the caller without persisting it.
  *
  * [currentLexemeId] pins *which* lexeme the provisional judgement belongs to.
  * The queue answer ("first not-yet-completed id") can change while the detail
  * stage is open — entries re-emitted or a lexeme deleted — so the detail must
- * never be re-derived from the queue alone. T11.5 records exactly this id, per
- * the spec's "recorded only on next".
+ * never be re-derived from the queue alone. [advance] records exactly this id,
+ * per the spec's "recorded only on next".
  */
 data class ReviewSessionState(
     val queue: ReviewQueueState,
     val stage: ReviewStage = ReviewStage.RECALL,
     val provisionalRating: ReviewRating? = null,
     val currentLexemeId: Long? = null,
+    val initialRating: ReviewRating? = null,
 ) {
     /**
-     * A detail stage is only renderable when it knows *both* the judgement and
-     * the lexeme it belongs to. Anything less falls back to recall instead of
-     * showing a wrong word to the user.
+     * A detail stage is only renderable when it knows the *initial* judgement,
+     * the current one and the lexeme they belong to. Anything less falls back
+     * to recall instead of showing a wrong word to the user — or confirming a
+     * judgement that was never made.
      */
     val showsDetail: Boolean
         get() = stage == ReviewStage.DETAIL &&
+            initialRating != null &&
             provisionalRating != null &&
             currentLexemeId != null
 
@@ -113,13 +124,17 @@ data class ReviewSessionState(
      * over untouched: selecting a rating neither completes the current lexeme
      * nor advances the session. [lexemeId] is the card the user actually read,
      * so later queue/entry emissions cannot rebind the judgement to another
-     * word. Called from detail (a re-rating) this is a no-op: re-rating is a
-     * separate seam ([rerate]) that must not also re-bind the lexeme.
+     * word. The value is stored twice on purpose: as [initialRating] (frozen)
+     * and as [provisionalRating] (the value a re-rating may still change).
+     * Called from detail (a re-rating) this is a no-op: re-rating is a separate
+     * seam ([rerate]) that must not also re-bind the lexeme or reset the
+     * initial judgement.
      */
     fun selectRating(rating: ReviewRating, lexemeId: Long): ReviewSessionState =
         if (stage == ReviewStage.RECALL) {
             copy(
                 stage = ReviewStage.DETAIL,
+                initialRating = rating,
                 provisionalRating = rating,
                 currentLexemeId = lexemeId,
             )
@@ -130,18 +145,16 @@ data class ReviewSessionState(
     /**
      * Changes the judgement made before the detail was read (`detail → detail`).
      *
-     * Only the *provisional* value changes; [stage], [currentLexemeId] and
-     * [queue] are carried over as-is, so a re-rating neither completes the
-     * current lexeme nor advances the queue and produces no second review
-     * event. The final result is still recorded only on "next" (T11.5), which
-     * writes exactly one result for this lexeme — the last value chosen here.
-     * The *initial* rating (what was chosen on the recall page, before any
-     * re-rating) is recorded on the Event side by T11.6; this session state
-     * only keeps the current provisional value.
+     * Only the *provisional* value changes; [stage], [currentLexemeId],
+     * [initialRating] and [queue] are carried over as-is, so a re-rating neither
+     * completes the current lexeme nor advances the queue and produces no
+     * second review event. [initialRating] staying put is what makes the
+     * "was the rating changed?" half of the result knowable on "next": [advance]
+     * compares it with the provisional value.
      *
      * Outside a renderable detail this is a no-op: recall has no judgement to
-     * change, and a half-restored detail (missing rating or lexeme) must not
-     * gain one through this seam either.
+     * change, and a half-restored detail (missing initial rating, current
+     * rating or lexeme) must not gain one through this seam either.
      */
     fun rerate(rating: ReviewRating): ReviewSessionState =
         if (showsDetail) {
@@ -149,6 +162,100 @@ data class ReviewSessionState(
         } else {
             this
         }
+
+    /**
+     * Confirms the current judgement and moves on (`detail → recall` or
+     * `detail → review home`), the only seam that produces a final result.
+     *
+     * The spec's "final rating is recorded only on next" lives here: opening the
+     * detail, re-rating or exiting never yields a result, so a lexeme is judged
+     * exactly once — with the last provisional value the user saw. The result
+     * carries [ReviewFinalResult.initialRating] (what the recall page recorded),
+     * [ReviewFinalResult.finalRating] (what "next" confirms) and
+     * [ReviewFinalResult.wasRerated] — the starting shape of T11.6's event
+     * input. Response time and "detail opened" are T11.6's own additions, not
+     * this payload's; nothing here is persisted.
+     *
+     * The current lexeme is marked completed on the queue, so it can never
+     * reappear in this session. When something is left, the returned session is
+     * a bare recall state for the next lexeme (no stage leftovers, no stale
+     * rating, no stale lexeme id); when nothing is left the caller gets
+     * [ReviewAdvance.Completed] and should return to the review home. Outside a
+     * renderable detail this returns `null` and changes nothing.
+     *
+     * **This does not write the database.** No Review Event and no Review State
+     * row is inserted here; persisting the returned [ReviewFinalResult] is
+     * T11.6's seam, and this ticket deliberately keeps the repository read-only.
+     */
+    fun advance(): ReviewAdvance? {
+        if (!showsDetail) return null
+        val initial = initialRating ?: return null
+        val final = provisionalRating ?: return null
+        val lexemeId = currentLexemeId ?: return null
+
+        val result = ReviewFinalResult(
+            lexemeId = lexemeId,
+            initialRating = initial,
+            finalRating = final,
+        )
+        val newQueue = queue.markCompleted(lexemeId)
+        return if (newQueue.remaining.isEmpty()) {
+            ReviewAdvance.Completed(result)
+        } else {
+            // A fresh recall state: the stage resets, so both judgement values
+            // and the bound lexeme id must reset with it, otherwise a stale
+            // rating could be re-confirmed on the next lexeme.
+            ReviewAdvance.Next(
+                session = ReviewSessionState(queue = newQueue),
+                result = result,
+            )
+        }
+    }
+}
+
+/**
+ * One confirmed judgement: the payload of a single review event.
+ *
+ * [initialRating] is what the recall page recorded, [finalRating] what "next"
+ * confirmed (the same value unless the user re-rated in detail), and
+ * [wasRerated] derives that difference once, so no consumer has to compare two
+ * enums. [lexemeId] is the lexeme the judgement was made on, not "the queue's
+ * next id".
+ *
+ * Produced in memory by [ReviewSessionState.advance]; writing it to a Review
+ * Event row is T11.6 and is not done here.
+ */
+data class ReviewFinalResult(
+    val lexemeId: Long,
+    val initialRating: ReviewRating,
+    val finalRating: ReviewRating,
+) {
+    /**
+     * Whether the judgement changed after the detail was read.
+     *
+     * Derived, not stored: the two ratings are the only truth, so this value
+     * cannot contradict them or be passed in wrong, and the payload keeps
+     * exactly the three values an event needs to carry.
+     */
+    val wasRerated: Boolean
+        get() = initialRating != finalRating
+}
+
+/**
+ * Outcome of [ReviewSessionState.advance].
+ *
+ * [Next] carries both the confirmed result and the recall state for the next
+ * lexeme; [Completed] only carries the result because there is no session left
+ * to show — the caller returns to the review home, per the spec's
+ * `detail → review home when the queue is complete`.
+ */
+sealed interface ReviewAdvance {
+    data class Next(
+        val session: ReviewSessionState,
+        val result: ReviewFinalResult,
+    ) : ReviewAdvance
+
+    data class Completed(val result: ReviewFinalResult) : ReviewAdvance
 }
 
 /**
