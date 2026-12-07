@@ -1,0 +1,49 @@
+package com.lyricautopsy.app.review
+
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+
+/**
+ * The review entries every UI test judges against: three English lexemes in
+ * head-form order plus two Japanese ones.
+ *
+ * Kept in one place so progress ("第 1 / 3 词条") and the `apple`/`残る` heads
+ * cannot drift between the home, recall, rating and re-rating contracts.
+ */
+val ENTRIES = listOf(
+    ReviewLexemeEntry(1L, "en", "memory"),
+    ReviewLexemeEntry(2L, "en", "linger"),
+    ReviewLexemeEntry(3L, "en", "apple"),
+    ReviewLexemeEntry(4L, "ja", "残る"),
+    ReviewLexemeEntry(5L, "ja", "消える"),
+)
+
+/** The honest S4 counts: nothing is scheduled until Review State (T11.7). */
+private val DEFAULT_SUMMARIES = listOf(
+    ReviewLanguageSummary("en", due = 0, newCount = 3),
+    ReviewLanguageSummary("ja", due = 0, newCount = 2),
+)
+
+/**
+ * In-memory [ReviewRepository] for the review UI tests: no Hilt, no Room.
+ *
+ * [summaries] and [entries] are exposed as public `MutableStateFlow`s so a test
+ * can push a new emission and prove a session is not rebuilt by it.
+ * [entriesNeverEmit] simulates entries that are still loading: the Flow then
+ * stays open and never emits, while the counts already have.
+ */
+class FakeReviewRepository(
+    summaries: List<ReviewLanguageSummary> = DEFAULT_SUMMARIES,
+    entries: List<ReviewLexemeEntry> = ENTRIES,
+    private val entriesNeverEmit: Boolean = false,
+) : ReviewRepository {
+    val summaries = MutableStateFlow(summaries)
+    val entries = MutableStateFlow(entries)
+
+    override fun observeLanguageSummaries(): Flow<List<ReviewLanguageSummary>> = summaries
+
+    override fun observeLexemeEntries(): Flow<List<ReviewLexemeEntry>> =
+        if (entriesNeverEmit) flow { awaitCancellation() } else entries
+}

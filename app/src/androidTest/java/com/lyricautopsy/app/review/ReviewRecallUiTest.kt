@@ -20,8 +20,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -244,30 +242,6 @@ class ReviewRecallUiTest {
         assertTrue(
             "expected texts $expected but the screen rendered $actual",
             expected.sorted() == actual.sorted(),
-        )
-    }
-
-    private class FakeReviewRepository : ReviewRepository {
-        val summaries = MutableStateFlow(
-            listOf(
-                ReviewLanguageSummary("en", due = 0, newCount = 3),
-                ReviewLanguageSummary("ja", due = 0, newCount = 2),
-            ),
-        )
-        val entries = MutableStateFlow(ENTRIES)
-
-        override fun observeLanguageSummaries(): Flow<List<ReviewLanguageSummary>> = summaries
-
-        override fun observeLexemeEntries(): Flow<List<ReviewLexemeEntry>> = entries
-    }
-
-    private companion object {
-        val ENTRIES = listOf(
-            ReviewLexemeEntry(1L, "en", "memory"),
-            ReviewLexemeEntry(2L, "en", "linger"),
-            ReviewLexemeEntry(3L, "en", "apple"),
-            ReviewLexemeEntry(4L, "ja", "残る"),
-            ReviewLexemeEntry(5L, "ja", "消える"),
         )
     }
 }

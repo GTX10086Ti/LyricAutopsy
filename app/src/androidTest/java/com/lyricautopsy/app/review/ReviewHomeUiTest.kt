@@ -15,10 +15,6 @@ import com.lyricautopsy.app.BackfillStatusBanner
 import com.lyricautopsy.app.backfillStatusMessage
 import com.lyricautopsy.app.lexicon.BackfillResult
 import com.lyricautopsy.app.lexicon.LexemeBackfillFailure
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flow
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -188,31 +184,5 @@ class ReviewHomeUiTest {
                 ReviewHomeScreen(repository = repository)
             }
         }
-    }
-
-    private class FakeReviewRepository(
-        /** Simulates entries that are still loading: the Flow never emits. */
-        private val entriesNeverEmit: Boolean = false,
-    ) : ReviewRepository {
-        val summaries = MutableStateFlow(
-            listOf(
-                ReviewLanguageSummary("en", due = 0, newCount = 3),
-                ReviewLanguageSummary("ja", due = 0, newCount = 2),
-            ),
-        )
-        val entries = MutableStateFlow(
-            listOf(
-                ReviewLexemeEntry(1L, "en", "memory"),
-                ReviewLexemeEntry(2L, "en", "linger"),
-                ReviewLexemeEntry(3L, "en", "apple"),
-                ReviewLexemeEntry(4L, "ja", "残る"),
-                ReviewLexemeEntry(5L, "ja", "消える"),
-            ),
-        )
-
-        override fun observeLanguageSummaries(): Flow<List<ReviewLanguageSummary>> = summaries
-
-        override fun observeLexemeEntries(): Flow<List<ReviewLexemeEntry>> =
-            if (entriesNeverEmit) flow { awaitCancellation() } else entries
     }
 }
