@@ -13,6 +13,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,8 +50,17 @@ fun ReviewHomeScreen(
     // "not recorded" notice from the previous round.
     onRoundStart: () -> Unit = {},
 ) {
-    val summariesFlow: Flow<List<ReviewLanguageSummary>> = remember(repository) {
-        repository?.observeLanguageSummaries() ?: flowOf(emptyList())
+    // The instant the "due" count is computed at. Held per home visit rather than
+    // per process: a `dueAt` can pass while the home stays composed, and a Flow
+    // created once would keep asking about the old instant for its whole life.
+    // Plain `remember`, not `rememberSaveable`: a restored stale instant is
+    // exactly the bug this exists to avoid.
+    var dueReferenceTime by remember { mutableStateOf(System.currentTimeMillis()) }
+    val summariesFlow: Flow<List<ReviewLanguageSummary>> = remember(
+        repository,
+        dueReferenceTime,
+    ) {
+        repository?.observeLanguageSummaries(dueReferenceTime) ?: flowOf(emptyList())
     }
     val entriesFlow: Flow<List<ReviewLexemeEntry>> = remember(repository) {
         repository?.observeLexemeEntries() ?: flowOf(emptyList())
@@ -74,6 +84,21 @@ fun ReviewHomeScreen(
     // instead of a separate screen. Saving it keeps the notice across
     // recreation, and starting a new round clears it.
     var completionNotice by rememberSaveable { mutableStateOf(false) }
+
+    // Re-reads the wall clock when the user comes back to the home, so a lexeme
+    // whose `dueAt` passed during the round counts as due again. Only on a
+    // *return*: the first composition already took the clock above, and
+    // rewriting it there would recreate the Flow (blanking the counts for a
+    // frame) without changing any number.
+    var wasInSession by remember { mutableStateOf(false) }
+    LaunchedEffect(session == null) {
+        if (session != null) {
+            wasInSession = true
+        } else if (wasInSession) {
+            wasInSession = false
+            dueReferenceTime = System.currentTimeMillis()
+        }
+    }
 
     // Confirms the current judgement and moves on. The only path that produces a
     // final result: Next continues with the next lexeme's recall state,
@@ -332,7 +357,7 @@ private fun ReviewHomeCards(
         modifier = Modifier.testTag("review_all_lexemes_placeholder"),
     )
     Text(
-        text = "到期调度随 T11.7 引入；当前到期数恒为 0。",
+        text = "到期数量按本机复习记录计算；调度策略见 T11.9。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.testTag("review_due_explanation"),

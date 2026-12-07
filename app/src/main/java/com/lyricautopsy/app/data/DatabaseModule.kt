@@ -133,6 +133,7 @@ abstract class DatabaseModule {
             LyricAutopsyMigrations.MIGRATION_5_6,
             LyricAutopsyMigrations.MIGRATION_6_7,
             LyricAutopsyMigrations.MIGRATION_7_8,
+            LyricAutopsyMigrations.MIGRATION_8_9,
         ).build()
 
         @Provides
@@ -158,6 +159,16 @@ abstract class DatabaseModule {
         @Singleton
         fun provideReviewEventDao(database: LyricAutopsyDatabase): ReviewEventDao =
             database.reviewEventDao()
+
+        @Provides
+        @Singleton
+        fun provideReviewStateDao(database: LyricAutopsyDatabase): ReviewStateDao =
+            database.reviewStateDao()
+
+        @Provides
+        @Singleton
+        fun provideReviewRecordingDao(database: LyricAutopsyDatabase): ReviewRecordingDao =
+            database.reviewRecordingDao()
 
         @Provides
         @Singleton

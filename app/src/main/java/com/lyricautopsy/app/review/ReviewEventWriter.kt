@@ -1,7 +1,8 @@
 package com.lyricautopsy.app.review
 
-import com.lyricautopsy.app.data.ReviewEventDao
 import com.lyricautopsy.app.data.ReviewEventEntity
+import com.lyricautopsy.app.data.ReviewRecordingDao
+import com.lyricautopsy.app.data.ReviewStateEntity
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -9,13 +10,17 @@ import kotlinx.coroutines.CancellationException
 
 /**
  * Persistence seam for "下一词": one confirmed [ReviewFinalResult] becomes one
- * append-only Review Event row.
+ * append-only Review Event **and** the lexeme's single Review State row (T11.7).
  *
- * The writer never reads the review history first and never updates an existing
- * row, so completing the same lexeme again appends a second event. It also does
- * not catch exceptions: a failed insert surfaces to the caller, which is what
- * lets the app show "this judgement was not recorded" instead of silently
- * dropping the judgement.
+ * Both rows are written by [ReviewRecordingDao.record] in one transaction, so the
+ * durable history and the current scheduling value can never disagree. The writer
+ * still never rewrites history: completing the same lexeme again appends a second
+ * event and updates the same state row (its `reviewCount` grows).
+ *
+ * It does not catch exceptions: a failed write surfaces to the caller, which is
+ * what lets the app show "this judgement was not recorded" instead of silently
+ * dropping the judgement — and, because the two rows share a transaction, the
+ * lexeme is not left half-recorded either.
  *
  * [detailOpened] is required so every caller states the fact explicitly:
  * today's only path confirms from the detail page and passes `true`, while a
@@ -32,14 +37,20 @@ interface ReviewEventWriter {
 
 @Singleton
 class ReviewEventWriterImpl @Inject constructor(
-    private val dao: ReviewEventDao,
+    private val dao: ReviewRecordingDao,
+    private val schedulePolicy: ReviewSchedulePolicy,
+    // Clock seam for `updatedAt`; the app injects the wall clock through
+    // `ReviewModule`, keyed by `@ReviewWallClock` so no other `() -> Long` can be
+    // injected here by accident. Direct construction in tests keeps the default.
+    @ReviewWallClock
+    private val now: () -> Long = System::currentTimeMillis,
 ) : ReviewEventWriter {
     override suspend fun record(
         result: ReviewFinalResult,
         detailOpened: Boolean,
         occurredAt: Long,
-    ): Long = dao.insert(
-        ReviewEventEntity(
+    ): Long {
+        val event = ReviewEventEntity(
             // Fresh per event: the local row id is not an export identity.
             externalUuid = UUID.randomUUID().toString(),
             lexemeId = result.lexemeId,
@@ -48,8 +59,20 @@ class ReviewEventWriterImpl @Inject constructor(
             wasRerated = result.wasRerated,
             detailOpened = detailOpened,
             occurredAt = occurredAt,
-        ),
-    )
+        )
+        // The final rating, not the provisional one, decides when the lexeme is
+        // due again. `reviewCount` is a placeholder: the transaction derives it
+        // from the stored row, so two confirmations in a row cannot both write 1.
+        val state = ReviewStateEntity(
+            lexemeId = result.lexemeId,
+            lastRating = result.finalRating.storageKey,
+            lastReviewedAt = occurredAt,
+            dueAt = schedulePolicy.nextDueAt(result.finalRating, occurredAt),
+            reviewCount = 0,
+            updatedAt = now(),
+        )
+        return dao.record(event, state)
+    }
 }
 
 /** Shown when a confirmed judgement could not be written to the history. */

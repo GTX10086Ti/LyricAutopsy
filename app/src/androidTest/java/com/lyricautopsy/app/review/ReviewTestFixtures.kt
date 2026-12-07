@@ -20,7 +20,12 @@ val ENTRIES = listOf(
     ReviewLexemeEntry(5L, "ja", "消える"),
 )
 
-/** The honest S4 counts: nothing is scheduled until Review State (T11.7). */
+/**
+ * The review counts the fake offers by default: nothing reviewed yet, so every
+ * seeded lexeme is new and none is due. The production numbers are computed from
+ * `review_states` (T11.7) and are asserted against the real database in
+ * `ReviewEventRecordingUiTest`; this fake only feeds the UI contract tests.
+ */
 private val DEFAULT_SUMMARIES = listOf(
     ReviewLanguageSummary("en", due = 0, newCount = 3),
     ReviewLanguageSummary("ja", due = 0, newCount = 2),
@@ -42,7 +47,8 @@ class FakeReviewRepository(
     val summaries = MutableStateFlow(summaries)
     val entries = MutableStateFlow(entries)
 
-    override fun observeLanguageSummaries(): Flow<List<ReviewLanguageSummary>> = summaries
+    override fun observeLanguageSummaries(now: Long): Flow<List<ReviewLanguageSummary>> =
+        summaries
 
     override fun observeLexemeEntries(): Flow<List<ReviewLexemeEntry>> =
         if (entriesNeverEmit) flow { awaitCancellation() } else entries

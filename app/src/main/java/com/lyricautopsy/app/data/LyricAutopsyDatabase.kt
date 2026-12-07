@@ -14,8 +14,9 @@ import com.lyricautopsy.app.search.SearchDao
  * own tables, so no write to them can change a source or generated row.
  *
  * T11.6 adds the append-only **review event history** (`review_events`): one row
- * per confirmed judgement. Review State (the current scheduling value) is still
- * absent and arrives with T11.7.
+ * per confirmed judgement. T11.7 adds the companion **review state**
+ * (`review_states`): exactly one current scheduling row per lexeme, written in
+ * the same transaction as the event that produced it.
  */
 @Database(
     entities = [
@@ -32,8 +33,9 @@ import com.lyricautopsy.app.search.SearchDao
         UserOverrideEntity::class,
         HiddenGrammarPointEntity::class,
         ReviewEventEntity::class,
+        ReviewStateEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {
@@ -43,6 +45,12 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
     abstract fun lexemeDao(): LexemeDao
     abstract fun userContentDao(): UserContentDao
     abstract fun reviewEventDao(): ReviewEventDao
+
+    /** T11.7 read seam over `review_states` (one row per lexeme). */
+    abstract fun reviewStateDao(): ReviewStateDao
+
+    /** T11.7 write gateway: one transaction for event + state. */
+    abstract fun reviewRecordingDao(): ReviewRecordingDao
 
     /** T10 read-only search over the existing tables; not a schema change. */
     abstract fun searchDao(): SearchDao

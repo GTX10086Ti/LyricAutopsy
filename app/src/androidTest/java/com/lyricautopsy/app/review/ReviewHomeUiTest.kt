@@ -40,7 +40,9 @@ class ReviewHomeUiTest {
         composeRule.onNodeWithTag("review_count_ja")
             .assert(hasText("到期 0 · 新词 2", substring = true))
         composeRule.onNodeWithTag("review_due_explanation")
-            .assert(hasText("T11.7", substring = true))
+            .assert(hasText("到期数量按本机复习记录计算", substring = true))
+        composeRule.onNodeWithTag("review_due_explanation")
+            .assert(hasText("T11.9", substring = true))
     }
 
     @Test

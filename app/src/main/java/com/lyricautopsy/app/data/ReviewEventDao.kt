@@ -2,23 +2,24 @@ package com.lyricautopsy.app.data
 
 import androidx.annotation.VisibleForTesting
 import androidx.room.Dao
-import androidx.room.Insert
 import androidx.room.Query
 
 /**
- * Append-only access to the review-event history (T11.6).
+ * Read-only access to the review-event history (T11.6).
  *
- * There is deliberately **no update and no delete**: the only write is [insert],
- * so completing the same lexeme twice keeps both rows and every previously
- * stored field stays exactly as it was. Reads are ordered by [ReviewEventEntity]
- * `occurredAt` then `id`, so two events of one lexeme stay in the order they
- * happened even when their timestamps collide.
+ * The write side moved to [ReviewRecordingDao] in T11.7, because "append the
+ * event" and "update the lexeme's Review State" must happen in one transaction;
+ * keeping a bare insert here would invite a caller to do only half of it. What
+ * remains is reads only — no update, no delete — so an ordinary update elsewhere
+ * in the app cannot rewrite history and a later re-judgement of the same lexeme
+ * stays a second row rather than replacing the old one.
+ *
+ * Reads are ordered by [ReviewEventEntity] `occurredAt` then `id`, so two events
+ * of one lexeme stay in the order they happened even when their timestamps
+ * collide.
  */
 @Dao
 interface ReviewEventDao {
-    @Insert
-    suspend fun insert(event: ReviewEventEntity): Long
-
     @Query(
         "SELECT * FROM review_events WHERE lexemeId = :lexemeId " +
             "ORDER BY occurredAt ASC, id ASC",

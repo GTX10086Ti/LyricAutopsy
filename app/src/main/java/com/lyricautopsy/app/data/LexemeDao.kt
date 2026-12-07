@@ -119,14 +119,54 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
     suspend fun lexemes(): List<LexemeEntity>
 
     /**
-     * T11.1 review-home read seam. Counts are grouped in SQL so the UI never
-     * walks the whole lexeme table just to render two numbers.
+     * T11.1 review-home read seam: every stored lexeme per language, grouped in
+     * SQL so the UI never walks the whole lexeme table just to render a number.
+     *
+     * Since T11.7 this is no longer what the home shows (a stored lexeme is not
+     * necessarily new); it stays as the raw "how many words does this language
+     * have?" count that the due/new pair is derived from, and to keep the earlier
+     * counts contract testable. It is a regular implementation of
+     * `ReviewLexemeDataSource.observeLexemeCounts`, so it carries no
+     * `@VisibleForTesting`: callers of the interface are entitled to it.
      */
     @Query(
         "SELECT language, COUNT(*) AS count FROM lexemes " +
             "WHERE language IN (:languages) GROUP BY language",
     )
     override fun observeLexemeCounts(languages: List<String>): Flow<List<LexemeCountByLanguage>>
+
+    /**
+     * Words of these languages whose Review State has come due at [now].
+     *
+     * Joins `review_states` rather than counting reviews: the append-only event
+     * history records what happened, not when the lexeme is next expected. A
+     * lexeme that was never reviewed has no state row and is therefore **not**
+     * due — it is [observeNewCounts].
+     */
+    @Query(
+        "SELECT l.language AS language, COUNT(*) AS count FROM lexemes l " +
+            "JOIN review_states s ON s.lexemeId = l.id " +
+            "WHERE l.language IN (:languages) AND s.dueAt <= :now GROUP BY l.language",
+    )
+    override fun observeDueCounts(
+        languages: List<String>,
+        now: Long,
+    ): Flow<List<LexemeCountByLanguage>>
+
+    /**
+     * Words of these languages that have never been reviewed (no state row).
+     *
+     * A LEFT JOIN with `IS NULL` rather than `NOT EXISTS`: Room's Flow
+     * invalidation watches every table in the statement's FROM clause, so a new
+     * state row (i.e. a word that just stopped being new) re-emits this count.
+     */
+    @Query(
+        "SELECT l.language AS language, COUNT(*) AS count FROM lexemes l " +
+            "LEFT JOIN review_states s ON s.lexemeId = l.id " +
+            "WHERE l.language IN (:languages) AND s.lexemeId IS NULL " +
+            "GROUP BY l.language",
+    )
+    override fun observeNewCounts(languages: List<String>): Flow<List<LexemeCountByLanguage>>
 
     /**
      * Stable review candidates: ordered by the `(language, normalizedForm)`

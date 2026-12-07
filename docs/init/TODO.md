@@ -351,7 +351,7 @@ T19 → T20
 - [x] Detail-opened state is stored.
 - [x] Events are not overwritten by ordinary updates.
 
-### T11.7 — 更新 Review State
+### T11.7 — 更新 Review State ✅
 
 **Blocked by:** T11.6
 
@@ -359,10 +359,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Each Lexeme has one Review State.
-- [ ] State and event update in one transaction.
-- [ ] Scheduling failure leaves event and state consistent.
-- [ ] Multiple songs do not create multiple states.
+- [x] Each Lexeme has one Review State.
+- [x] State and event update in one transaction.
+- [x] Scheduling failure leaves event and state consistent.
+- [x] Multiple songs do not create multiple states.
 
 ### T11.8 — 记录响应时间与算法版本
 

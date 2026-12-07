@@ -3,6 +3,7 @@ package com.lyricautopsy.app.data
 import androidx.room.Room
 import androidx.room.Update
 import androidx.room.Delete
+import androidx.room.Insert
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.first
@@ -27,6 +28,7 @@ import java.util.UUID
 class ReviewEventDaoTest {
     private lateinit var database: LyricAutopsyDatabase
     private lateinit var dao: ReviewEventDao
+    private lateinit var recordingDao: ReviewRecordingDao
     private lateinit var lexemeDao: LexemeDao
     private lateinit var trackDao: TrackDao
 
@@ -37,6 +39,7 @@ class ReviewEventDaoTest {
             .allowMainThreadQueries()
             .build()
         dao = database.reviewEventDao()
+        recordingDao = database.reviewRecordingDao()
         lexemeDao = database.lexemeDao()
         trackDao = database.trackDao()
     }
@@ -50,8 +53,8 @@ class ReviewEventDaoTest {
     fun twoConfirmationsOfOneLexemeAreBothKeptInOrderWithAllFields() = runBlocking {
         val lexemeId = seedLexeme("linger")
 
-        dao.insert(event(lexemeId, "FUZZY", "FORGET", wasRerated = true, occurredAt = 200L))
-        dao.insert(event(lexemeId, "KNOW", "KNOW", wasRerated = false, occurredAt = 100L))
+        recordingDao.insertEvent(event(lexemeId, "FUZZY", "FORGET", wasRerated = true, occurredAt = 200L))
+        recordingDao.insertEvent(event(lexemeId, "KNOW", "KNOW", wasRerated = false, occurredAt = 100L))
 
         // AC4: two rows, not one overwritten row.
         assertEquals(2, dao.count())
@@ -75,9 +78,9 @@ class ReviewEventDaoTest {
     fun theWholeHistoryIsReadableAndThePerLexemeReadMatchesIt() = runBlocking {
         val linger = seedLexeme("linger")
         val memory = seedLexeme("memory")
-        dao.insert(event(linger, "KNOW", "KNOW", false, 10L))
-        dao.insert(event(memory, "FUZZY", "FUZZY", false, 20L))
-        dao.insert(event(linger, "FORGET", "FORGET", false, 30L))
+        recordingDao.insertEvent(event(linger, "KNOW", "KNOW", false, 10L))
+        recordingDao.insertEvent(event(memory, "FUZZY", "FUZZY", false, 20L))
+        recordingDao.insertEvent(event(linger, "FORGET", "FORGET", false, 30L))
 
         assertEquals(3, dao.events().size)
         assertEquals(listOf(10L, 30L), dao.eventsForLexeme(linger).map { it.occurredAt })
@@ -88,14 +91,20 @@ class ReviewEventDaoTest {
         val methods = ReviewEventDao::class.java.declaredMethods
 
         // Structural AC4: neither a room @Update nor a @Delete method exists on
-        // the seam at all. Behavioural evidence (two rows for one lexeme, the
-        // older row unchanged) lives in the first test; no reflection over
-        // method names, which would false-alarm when a read method is added.
+        // the seam at all, and since T11.7 not even an @Insert: writing an event
+        // only happens through `ReviewRecordingDao.record`, which also updates
+        // the lexeme's Review State in the same transaction. Behavioural evidence
+        // (two rows for one lexeme, the older row unchanged) lives in the first
+        // test; no reflection over method names, which would false-alarm when a
+        // read method is added.
         assertTrue(
             methods.none { it.isAnnotationPresent(Update::class.java) },
         )
         assertTrue(
             methods.none { it.isAnnotationPresent(Delete::class.java) },
+        )
+        assertTrue(
+            methods.none { it.isAnnotationPresent(Insert::class.java) },
         )
     }
 
@@ -103,8 +112,8 @@ class ReviewEventDaoTest {
     fun deletingALexemeCascadesToItsEventsOnly() = runBlocking {
         val linger = seedLexeme("linger")
         val memory = seedLexeme("memory")
-        dao.insert(event(linger, "KNOW", "KNOW", false, 1L))
-        dao.insert(event(memory, "FORGET", "FORGET", false, 2L))
+        recordingDao.insertEvent(event(linger, "KNOW", "KNOW", false, 1L))
+        recordingDao.insertEvent(event(memory, "FORGET", "FORGET", false, 2L))
 
         database.openHelper.writableDatabase.execSQL("DELETE FROM lexemes WHERE id = $linger")
 
