@@ -134,9 +134,13 @@ class ReviewHomeUiTest {
 
     @Test
     fun startIsBlockedWhileEntriesAreStillLoading() {
+        // Hoisted: a fake built inside setContent is a new instance on every
+        // recomposition, so its flows restart and a restored/recomposed screen
+        // can never idle.
+        val repository = FakeReviewRepository(entriesNeverEmit = true)
         composeRule.setContent {
             MaterialTheme {
-                ReviewHomeScreen(repository = FakeReviewRepository(entriesNeverEmit = true))
+                ReviewHomeScreen(repository = repository)
             }
         }
 
@@ -161,11 +165,14 @@ class ReviewHomeUiTest {
             mode = ReviewQueueMode.SINGLE,
             languageTag = "en",
         )
+        // Hoisted for the same reason as above: the never-emitting fake must not
+        // be rebuilt by a recomposition.
+        val repository = FakeReviewRepository(entriesNeverEmit = true)
 
         composeRule.setContent {
             MaterialTheme {
                 ReviewHomeScreen(
-                    repository = FakeReviewRepository(entriesNeverEmit = true),
+                    repository = repository,
                     initialQueue = restoredQueue,
                 )
             }

@@ -5,14 +5,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,9 +67,11 @@ class ReviewReratingUiTest {
         composeRule.onNodeWithTag(reratingTestTag(ReviewRating.FORGET)).assertIsSelected()
         composeRule.onNodeWithTag(reratingTestTag(ReviewRating.FUZZY)).assertIsNotSelected()
 
-        // AC3/AC4: no second event, no advancement — there is no "下一词" or
-        // completion affordance anywhere on the re-rated detail.
-        assertNoAdvancementAffordance()
+        // AC3/AC4: a re-rating alone produces no result and no advancement. The
+        // "下一词" action exists (T11.5) but was not clicked, so the detail is
+        // still open on the same word and no recall progress has appeared.
+        composeRule.onNodeWithTag(NEXT_LEXEME_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithTag("review_detail").assertIsDisplayed()
         composeRule.onNodeWithTag("review_recall_progress").assertDoesNotExist()
     }
 
@@ -110,10 +109,14 @@ class ReviewReratingUiTest {
 
     @Test
     fun reratedDetailSurvivesStateRestoration() {
+        // One repository instance for the whole composition: building it inside
+        // setContent would hand a new instance to every recomposition, restart
+        // the collected flows and spin forever instead of settling.
+        val repository = FakeReviewRepository()
         val restorationTester = StateRestorationTester(composeRule)
         restorationTester.setContent {
             MaterialTheme {
-                ReviewHomeScreen(repository = FakeReviewRepository())
+                ReviewHomeScreen(repository = repository)
             }
         }
 
@@ -130,42 +133,17 @@ class ReviewReratingUiTest {
     }
 
     private fun enterDetailFromFuzzy() {
+        // Hoisted for the same reason: a per-recomposition fake restarts both
+        // repository flows and never lets the composition idle.
+        val repository = FakeReviewRepository()
         composeRule.setContent {
             MaterialTheme {
-                ReviewHomeScreen(repository = FakeReviewRepository())
+                ReviewHomeScreen(repository = repository)
             }
         }
         composeRule.onNodeWithTag("review_start_en").performClick()
         composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
         composeRule.onNodeWithTag("review_detail").assertIsDisplayed()
-    }
-
-    /**
-     * The detail must not offer "下一词" or a completion state: advancing is
-     * T11.5 and a re-rating never produces a result.
-     *
-     * The scope note may *name* the future tickets ("下一词由 T11.5 提供"), so
-     * a bare substring match would fire on that sentence. Both groups below are
-     * therefore filtered to clickable nodes: 改判后的详情不得存在可点击的推进/完成控件.
-     */
-    private fun assertNoAdvancementAffordance() {
-        listOf("下一词", "下一个").forEach(::assertNoClickableAdvancementControl)
-        // One "完成" token already covers "已完成"/"复习完成"/"本轮完成"; the
-        // clickable filter keeps an explanatory "本轮尚未完成" note out of it.
-        assertNoClickableAdvancementControl("完成")
-        composeRule.onNodeWithTag("review_detail_next").assertDoesNotExist()
-    }
-
-    private fun assertNoClickableAdvancementControl(token: String) {
-        val matches = composeRule.onAllNodes(
-            hasText(token, substring = true) and hasClickAction(),
-            useUnmergedTree = true,
-        ).fetchSemanticsNodes()
-        assertEquals(
-            "改判后的详情不得存在可点击的推进/完成控件（匹配 \"$token\"）",
-            0,
-            matches.size,
-        )
     }
 }
 

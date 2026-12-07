@@ -139,9 +139,11 @@ class ReviewRecallUiTest {
 
     @Test
     fun exitingAndReenteringKeepsTheSessionAtTheFirstCard() {
+        // Hoisted so recomposition cannot swap in a new repository instance.
+        val repository = FakeReviewRepository()
         composeRule.setContent {
             MaterialTheme {
-                ReviewHomeScreen(repository = FakeReviewRepository())
+                ReviewHomeScreen(repository = repository)
             }
         }
 

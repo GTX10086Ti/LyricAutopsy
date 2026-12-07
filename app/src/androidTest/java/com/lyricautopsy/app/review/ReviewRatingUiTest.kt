@@ -89,14 +89,14 @@ class ReviewRatingUiTest {
 
         composeRule.onNodeWithTag("review_detail_pending_note")
             .assertTextEquals(
-                "详情内容由 T12 提供；下一词由 T11.5 提供；暂定判断尚未记录。",
+                "详情内容由 T12 提供；点击下一词才确认本次判断，结果尚未写入存储。",
             )
 
         // Exact whole-tree assertion: locale badge, provisional rating, exit,
-        // the lexeme, the T11.4 re-rating row (title plus three options) and
-        // the honest scope note — nothing else. The current option is not
-        // repeated as a separate "当前判断：X" line; it is drawn as a filled
-        // button (see ReviewReratingUiTest).
+        // the lexeme, the T11.4 re-rating row (title plus three options), the
+        // T11.5 "下一词" primary action and the honest scope note — nothing
+        // else. The current option is not repeated as a separate "当前判断：X"
+        // line; it is drawn as a filled button (see ReviewReratingUiTest).
         assertEqualsIgnoringOrder(
             expected = listOf(
                 "英语 EN",
@@ -107,7 +107,8 @@ class ReviewRatingUiTest {
                 "认识",
                 "模糊",
                 "忘记",
-                "详情内容由 T12 提供；下一词由 T11.5 提供；暂定判断尚未记录。",
+                "下一词",
+                "详情内容由 T12 提供；点击下一词才确认本次判断，结果尚未写入存储。",
             ),
             actual = visibleTexts(),
         )
@@ -153,10 +154,13 @@ class ReviewRatingUiTest {
 
     @Test
     fun detailSurvivesStateRestoration() {
+        // Keep one repository instance outside the composition; a per-recompose
+        // fake restarts its flows and the restored screen never idles.
+        val repository = FakeReviewRepository()
         val restorationTester = StateRestorationTester(composeRule)
         restorationTester.setContent {
             MaterialTheme {
-                ReviewHomeScreen(repository = FakeReviewRepository())
+                ReviewHomeScreen(repository = repository)
             }
         }
 
@@ -166,9 +170,9 @@ class ReviewRatingUiTest {
 
         restorationTester.emulateSavedInstanceStateRestore()
 
-        // The saved 7-slot session keeps the stage, the rating and the lexeme it
-        // was bound to, so a restored process shows the same word — not the
-        // queue's first remaining id.
+        // The saved 8-slot session keeps the stage, both judgement values and
+        // the lexeme it was bound to, so a restored process shows the same word
+        // — not the queue's first remaining id.
         composeRule.onNodeWithTag("review_detail").assertIsDisplayed()
         composeRule.onNodeWithTag("review_detail_provisional")
             .assertTextEquals("暂定判断：模糊")

@@ -325,7 +325,7 @@ T19 → T20
 - [x] Rerating does not create a second event.
 - [x] Rerating does not advance the queue.
 
-### T11.5 — 下一词与队列完成
+### T11.5 — 下一词与队列完成 ✅
 
 **Blocked by:** T11.3
 
@@ -333,10 +333,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] The final result is submitted only on next.
-- [ ] The next lexeme returns to `recall`.
-- [ ] Queue completion returns to review home.
-- [ ] Exiting does not mark the current lexeme complete.
+- [x] The final result is submitted only on next.
+- [x] The next lexeme returns to `recall`.
+- [x] Queue completion returns to review home.
+- [x] Exiting does not mark the current lexeme complete.
 
 ### T11.6 — 写入 Review Event
 
