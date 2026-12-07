@@ -431,6 +431,7 @@ class TrackDaoTest {
                 LyricAutopsyMigrations.MIGRATION_5_6,
                 LyricAutopsyMigrations.MIGRATION_6_7,
                 LyricAutopsyMigrations.MIGRATION_7_8,
+                LyricAutopsyMigrations.MIGRATION_8_9,
             )
             .build()
         try {
@@ -518,6 +519,7 @@ class TrackDaoTest {
                 LyricAutopsyMigrations.MIGRATION_5_6,
                 LyricAutopsyMigrations.MIGRATION_6_7,
                 LyricAutopsyMigrations.MIGRATION_7_8,
+                LyricAutopsyMigrations.MIGRATION_8_9,
             )
             .build()
         try {
@@ -667,6 +669,7 @@ class TrackDaoTest {
                 LyricAutopsyMigrations.MIGRATION_5_6,
                 LyricAutopsyMigrations.MIGRATION_6_7,
                 LyricAutopsyMigrations.MIGRATION_7_8,
+                LyricAutopsyMigrations.MIGRATION_8_9,
             )
             .build()
         try {

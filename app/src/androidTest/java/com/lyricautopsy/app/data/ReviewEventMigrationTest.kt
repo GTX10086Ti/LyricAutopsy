@@ -36,7 +36,10 @@ class ReviewEventMigrationTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
-            .addMigrations(LyricAutopsyMigrations.MIGRATION_7_8)
+            .addMigrations(
+                LyricAutopsyMigrations.MIGRATION_7_8,
+                LyricAutopsyMigrations.MIGRATION_8_9,
+            )
             .build()
         try {
             runBlocking {
@@ -61,7 +64,7 @@ class ReviewEventMigrationTest {
                 assertEquals(0, eventDao.count())
 
                 // ...and is writable immediately without touching the lexeme.
-                val eventId = eventDao.insert(
+                val eventId = migrated.reviewRecordingDao().insertEvent(
                     ReviewEventEntity(
                         externalUuid = UUID.randomUUID().toString(),
                         lexemeId = lexeme.lexemeId,

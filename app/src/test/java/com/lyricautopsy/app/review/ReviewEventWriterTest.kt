@@ -1,7 +1,8 @@
 package com.lyricautopsy.app.review
 
-import com.lyricautopsy.app.data.ReviewEventDao
 import com.lyricautopsy.app.data.ReviewEventEntity
+import com.lyricautopsy.app.data.ReviewRecordingDao
+import com.lyricautopsy.app.data.ReviewStateEntity
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -13,16 +14,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * T11.6 write seam: one final result becomes exactly one appended event with the
- * lexeme, both ratings, the re-rating flag, the detail flag and the timestamp.
+ * T11.6/T11.7 write seam: one final result becomes exactly one appended event
+ * **and** one Review State row (updated in place on the next confirmation).
  *
  * The DAO is an in-memory fake here so the mapping from the in-memory result to
- * the row can be checked without Room; the real insert/read/cascade contract is
- * covered by `ReviewEventDaoTest` on a device.
+ * the two rows can be checked without Room — including that the state's dueAt
+ * comes from the policy.
+ *
+ * The fake derives `reviewCount` itself (`RecordingReviewRecordingDao.record`
+ * repeats the "previous + 1" arithmetic), so **this test only verifies the
+ * writer's field mapping**. That the real `@Transaction record` derives the count
+ * inside the transaction, and that a failed second statement rolls the first one
+ * back, is covered on a device by `ReviewSchedulingTransactionTest`; the
+ * insert/upsert/cascade contract by `ReviewEventDaoTest` and
+ * `ReviewStateDaoTest`.
  */
 class ReviewEventWriterTest {
-    private val dao = RecordingReviewEventDao()
-    private val writer = ReviewEventWriterImpl(dao)
+    private val dao = RecordingReviewRecordingDao()
+    private val policy = FixedSchedulePolicy()
+    private val writer = ReviewEventWriterImpl(dao, policy, now = { 999L })
 
     @Test
     fun `a confirmed result is appended with lexeme ratings timestamp and flags`() = runBlocking {
@@ -48,6 +58,26 @@ class ReviewEventWriterTest {
         assertTrue(stored.detailOpened)
         // Export identity is fresh and stable, never the local row number.
         assertEquals(stored.externalUuid, UUID.fromString(stored.externalUuid).toString())
+    }
+
+    @Test
+    fun `the confirmed rating also writes the lexeme state with the policy due time`() = runBlocking {
+        writer.record(
+            ReviewFinalResult(42L, ReviewRating.KNOW, ReviewRating.FUZZY),
+            detailOpened = true,
+            occurredAt = 1_000L,
+        )
+
+        val state = dao.states.single()
+        // T11.7: one state row describing the *final* rating, not the initial one.
+        assertEquals(42L, state.lexemeId)
+        assertEquals(ReviewRating.FUZZY.storageKey, state.lastRating)
+        assertEquals(1_000L, state.lastReviewedAt)
+        // The due time is the policy's answer for that rating and instant; the
+        // writer does not do the interval arithmetic itself.
+        assertEquals(policy.nextDueAt(ReviewRating.FUZZY, 1_000L), state.dueAt)
+        assertEquals(1, state.reviewCount)
+        assertEquals(999L, state.updatedAt)
     }
 
     @Test
@@ -111,6 +141,29 @@ class ReviewEventWriterTest {
     }
 
     @Test
+    fun `the same lexeme reviewed twice updates one state row and grows the count`() = runBlocking {
+        writer.record(
+            ReviewFinalResult(9L, ReviewRating.FUZZY, ReviewRating.FUZZY),
+            detailOpened = true,
+            occurredAt = 100L,
+        )
+        writer.record(
+            ReviewFinalResult(9L, ReviewRating.FORGET, ReviewRating.FORGET),
+            detailOpened = true,
+            occurredAt = 200L,
+        )
+
+        // AC1: two events, but still exactly one state row for the lexeme.
+        assertEquals(2, dao.events.size)
+        val state = dao.states.single()
+        assertEquals(2, state.reviewCount)
+        // The later judgement wins the single row.
+        assertEquals(ReviewRating.FORGET.storageKey, state.lastRating)
+        assertEquals(200L, state.lastReviewedAt)
+        assertEquals(policy.nextDueAt(ReviewRating.FORGET, 200L), state.dueAt)
+    }
+
+    @Test
     fun `a failed write is reported to the caller and a later success clears it`() = runBlocking {
         val failing = object : ReviewEventWriter {
             override suspend fun record(
@@ -129,6 +182,7 @@ class ReviewEventWriterTest {
         // A successful write reports nothing, which is what clears the notice.
         assertNull(recordReviewEventOrNull(writer, result))
         assertEquals(1, dao.events.size)
+        assertEquals(1, dao.states.size)
     }
 
     @Test
@@ -163,26 +217,45 @@ class ReviewEventWriterTest {
         assertNull(ReviewRating.fromStorageKey(null))
     }
 
-    /** Ordered in-memory stand-in for the Room DAO; no update/delete exists. */
-    private class RecordingReviewEventDao : ReviewEventDao {
+    /** One fixed interval per rating, so the writer's mapping is checkable. */
+    private class FixedSchedulePolicy : ReviewSchedulePolicy {
+        override fun nextDueAt(rating: ReviewRating, reviewedAt: Long): Long =
+            reviewedAt + when (rating) {
+                ReviewRating.KNOW -> 70L
+                ReviewRating.FUZZY -> 30L
+                ReviewRating.FORGET -> 10L
+            }
+    }
+
+    /**
+     * Ordered in-memory stand-in for the Room write gateway: append events, keep
+     * one state row per lexeme, and derive `reviewCount` the same way the real
+     * `@Transaction record` does.
+     */
+    private class RecordingReviewRecordingDao : ReviewRecordingDao {
         val events = mutableListOf<ReviewEventEntity>()
+        val states = mutableListOf<ReviewStateEntity>()
         private var nextId = 1L
 
-        override suspend fun insert(event: ReviewEventEntity): Long {
+        override suspend fun insertEvent(event: ReviewEventEntity): Long {
             val id = nextId++
             events += event.copy(eventId = id)
             return id
         }
 
-        override suspend fun eventsForLexeme(lexemeId: Long): List<ReviewEventEntity> =
-            events.filter { it.lexemeId == lexemeId }.sortedWith(ORDER)
+        override suspend fun upsertState(state: ReviewStateEntity) {
+            states.removeAll { it.lexemeId == state.lexemeId }
+            states += state
+        }
 
-        override suspend fun events(): List<ReviewEventEntity> = events.sortedWith(ORDER)
+        override suspend fun storedState(lexemeId: Long): ReviewStateEntity? =
+            states.firstOrNull { it.lexemeId == lexemeId }
 
-        override suspend fun count(): Int = events.size
-
-        private companion object {
-            val ORDER = compareBy<ReviewEventEntity>({ it.occurredAt }, { it.eventId })
+        override suspend fun record(event: ReviewEventEntity, state: ReviewStateEntity): Long {
+            val count = (storedState(event.lexemeId)?.reviewCount ?: 0) + 1
+            val id = insertEvent(event)
+            upsertState(state.copy(reviewCount = count))
+            return id
         }
     }
 }

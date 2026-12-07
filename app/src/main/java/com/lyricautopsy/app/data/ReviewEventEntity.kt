@@ -9,11 +9,13 @@ import androidx.room.PrimaryKey
 /**
  * One confirmed judgement, appended when the learner presses "下一词".
  *
- * The table is **append-only**: `ReviewEventDao` offers insert and reads only,
- * so an ordinary update elsewhere in the app cannot rewrite history and a later
- * re-judgement of the same lexeme adds another row instead of replacing the old
- * one. Statistics and future scheduling changes can therefore be reconstructed
- * from the full sequence.
+ * The table is **append-only**: the only write path is
+ * [ReviewRecordingDao.record] (T11.7, which also updates the lexeme's Review
+ * State in the same transaction) and [ReviewEventDao] reads only, so an ordinary
+ * update elsewhere in the app cannot rewrite history and a later re-judgement of
+ * the same lexeme adds another row instead of replacing the old one. Statistics
+ * and future scheduling changes can therefore be reconstructed from the full
+ * sequence.
  *
  * [initialRating]/[finalRating] store `ReviewRating.storageKey`; both values and
  * [wasRerated] are kept (the flag is redundant but is what the spec records, and

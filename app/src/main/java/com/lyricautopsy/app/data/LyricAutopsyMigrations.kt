@@ -328,4 +328,42 @@ object LyricAutopsyMigrations {
             )
         }
     }
+
+    /**
+     * T11.7: adds the one-row-per-lexeme review state as one new table.
+     *
+     * No existing table is altered, so tracks, lyric lines, lexemes, occurrences,
+     * language packs, the whole user-content layer and the append-only review
+     * event history keep every row and column. This migration only **creates the
+     * empty** `review_states` table: the review events an upgraded install may
+     * already have (added by [MIGRATION_7_8]) are not turned into states here,
+     * because the event table stores no `dueAt` to derive one from. The visible
+     * consequence is that a lexeme reviewed before the upgrade has no state row
+     * and therefore shows up as a "new word" again, with `reviewCount` restarting
+     * from 0 — an accepted behaviour difference, since T11.6/T11.7 are not
+     * released yet. Backfilling old events into states is a migration ticket's
+     * decision, not this one's. The DDL and the `dueAt` index must stay identical
+     * to what Room generates for `ReviewStateEntity` (validated when the database
+     * is opened and by `ReviewStateMigrationTest`).
+     */
+    val MIGRATION_8_9 = object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `review_states` (" +
+                    "`lexemeId` INTEGER NOT NULL, " +
+                    "`lastRating` TEXT NOT NULL, " +
+                    "`lastReviewedAt` INTEGER NOT NULL, " +
+                    "`dueAt` INTEGER NOT NULL, " +
+                    "`reviewCount` INTEGER NOT NULL, " +
+                    "`updatedAt` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`lexemeId`), " +
+                    "FOREIGN KEY(`lexemeId`) REFERENCES `lexemes`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_review_states_dueAt` " +
+                    "ON `review_states` (`dueAt`)",
+            )
+        }
+    }
 }

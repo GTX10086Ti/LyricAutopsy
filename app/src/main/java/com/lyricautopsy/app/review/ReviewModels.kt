@@ -30,11 +30,12 @@ data class LexemeCountByLanguage(
 /**
  * One language card on the review home.
  *
- * [newCount] is the number of stored lexemes for the tag: until the Review State
- * table arrives in T11.7 there is no honest way to know which of them are due.
- * The append-only event history (T11.6) records past judgements, not the current
- * schedule. [due] is therefore always 0 and the UI says why; no placeholder
- * scheduling data is fabricated.
+ * Both numbers are computed from the local database (T11.7): [due] counts
+ * lexemes whose single Review State exists and is due now, [newCount] counts
+ * lexemes that have no Review State row at all. A lexeme that was just reviewed
+ * is therefore neither due nor new until its next due time passes — the home
+ * never fabricates a placeholder number, and a plain "how many words exist"
+ * count is not shown because it would not mean "learning work left today".
  */
 data class ReviewLanguageSummary(
     val tag: String,
@@ -109,9 +110,9 @@ enum class ReviewStage {
  * [provisionalRating] is deliberately *provisional*: per the spec ("The initial
  * rating is provisional. The final rating is recorded only on next.") the
  * judgement made on the recall page is kept in memory and only becomes a final
- * result when [advance] turns it into a [ReviewFinalResult]. Nothing here
- * writes a Review Event or a Review State row; [ReviewEventWriter] is the seam
- * that persists the result, and the caller hands it over.
+ * result when [advance] turns it into a [ReviewFinalResult]. This state machine
+ * writes nothing itself; [ReviewEventWriter] is the seam that persists the
+ * result (Review Event + Review State, T11.6/T11.7), and the caller hands it over.
  *
  * [currentLexemeId] pins *which* lexeme the provisional judgement belongs to.
  * The queue answer ("first not-yet-completed id") can change while the detail
@@ -206,9 +207,9 @@ data class ReviewSessionState(
      * renderable detail this returns `null` and changes nothing.
      *
      * **This does not write the database.** [ReviewEventWriter] is the seam that
-     * appends the returned [ReviewFinalResult] as a Review Event; no Review State
-     * row exists yet (T11.7), and this ticket deliberately keeps the repository
-     * read-only.
+     * persists the returned [ReviewFinalResult] as one Review Event plus the
+     * lexeme's Review State; this state machine stays pure so the ordering and
+     * the judgement can be tested without a database.
      */
     fun advance(): ReviewAdvance? {
         if (!showsDetail) return null
@@ -246,7 +247,7 @@ data class ReviewSessionState(
  * next id".
  *
  * Produced in memory by [ReviewSessionState.advance]; [ReviewEventWriter] appends
- * it to the review-event history.
+ * it to the review-event history and updates the lexeme's Review State.
  */
 data class ReviewFinalResult(
     val lexemeId: Long,

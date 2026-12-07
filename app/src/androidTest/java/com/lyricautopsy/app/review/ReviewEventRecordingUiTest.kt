@@ -1,8 +1,11 @@
 package com.lyricautopsy.app.review
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.room.Room
@@ -10,6 +13,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.data.LyricAutopsyDatabase
 import com.lyricautopsy.app.data.ReviewEventDao
+import com.lyricautopsy.app.data.ReviewStateDao
+import com.lyricautopsy.app.data.ReviewStateEntity
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,13 +32,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * T11.6 on the real run path: `ReviewHomeScreen.onFinalResult` is wired to the
- * production [ReviewEventWriterImpl] over an in-memory database, so pressing
- * "下一词" actually appends a Review Event.
+ * T11.6/T11.7 on the real run path: `ReviewHomeScreen.onFinalResult` is wired to
+ * the production [ReviewEventWriterImpl] over an in-memory database, so pressing
+ * "下一词" appends a Review Event **and** updates the lexeme's Review State.
  *
- * AC1–AC3 are read back from the rows (lexeme, both ratings, re-rating flag,
- * detail flag, timestamp); AC4 is proved by running a second round over the same
- * lexeme: the row count grows and the earlier rows are byte-for-byte unchanged.
+ * The first test reads the event rows back and proves append-only behaviour; the
+ * second proves the home's "到期 / 新词" numbers are the ones the recorded state
+ * actually implies (new drops after a judgement, due turns non-zero only once a
+ * past due time exists).
  */
 @RunWith(AndroidJUnit4::class)
 class ReviewEventRecordingUiTest {
@@ -42,6 +48,7 @@ class ReviewEventRecordingUiTest {
 
     private lateinit var database: LyricAutopsyDatabase
     private lateinit var dao: ReviewEventDao
+    private lateinit var stateDao: ReviewStateDao
     private lateinit var scope: CoroutineScope
     private val written = AtomicInteger(0)
 
@@ -52,6 +59,7 @@ class ReviewEventRecordingUiTest {
             .allowMainThreadQueries()
             .build()
         dao = database.reviewEventDao()
+        stateDao = database.reviewStateDao()
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         // Seed the same lexemes the fake repository offers, so ids and forms do
         // not drift from ReviewTestFixtures.ENTITY when a fixture entry changes.
@@ -66,7 +74,7 @@ class ReviewEventRecordingUiTest {
 
     @Test
     fun eachNextAppendsOneEventAndASecondRoundAppendsWithoutRewriting() {
-        val writer = ReviewEventWriterImpl(dao)
+        val writer = productionWriter()
         setReviewHome { result ->
             scope.launchRecord(written) { writer.record(result, detailOpened = true) }
         }
@@ -117,6 +125,75 @@ class ReviewEventRecordingUiTest {
         assertEquals("FUZZY", appended.initialRating)
         assertEquals("FUZZY", appended.finalRating)
         assertNotEquals(firstRound.first().externalUuid, appended.externalUuid)
+
+        // T11.7: the three lexemes judged in the first round each have one state
+        // row, and re-judging "apple" grew that same row instead of adding one.
+        val states = runBlocking { stateDao.states() }
+        assertEquals(listOf(1L, 2L, 3L), states.map { it.lexemeId })
+        assertEquals(2, states.first { it.lexemeId == 3L }.reviewCount)
+        assertEquals("FUZZY", states.first { it.lexemeId == 3L }.lastRating)
+    }
+
+    /**
+     * T11.7: the home shows the counts the stored state implies.
+     *
+     * Starting point is "nothing reviewed": every seeded lexeme is new and none
+     * is due. Judging one English lexeme gives it a state that is not due yet, so
+     * the new count drops and the due count stays 0 — that is exactly the "review
+     * one word and its new-count goes down" contract. Seeding a state whose
+     * `dueAt` is already in the past then makes the due count non-zero, proving
+     * the number comes from `review_states` and not from the event history.
+     */
+    @Test
+    fun homeCountsComeFromTheRecordedStateNotFromAConstant() {
+        val writer = productionWriter()
+        val repository = ReviewRepositoryImpl(database.lexemeDao())
+        // The due count is computed at the app's real wall clock, so the seeded
+        // instants have to be relative to it: `NOW` alone is a fixed 2023
+        // instant that every judgement would already have outlived.
+        val nowInstant = System.currentTimeMillis()
+        composeRule.setContent {
+            MaterialTheme {
+                ReviewHomeScreen(
+                    repository = repository,
+                    onFinalResult = { result ->
+                        scope.launchRecord(written) {
+                            writer.record(result, detailOpened = true, occurredAt = nowInstant)
+                        }
+                    },
+                )
+            }
+        }
+
+        awaitCount("review_count_en", "到期 0 · 新词 3")
+        awaitCount("review_count_ja", "到期 0 · 新词 2")
+
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        answerAndAdvance("第 1 / 3 词条", "apple", ReviewRating.KNOW)
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 1 }
+        // The state written by that judgement is scheduled into the future, so it
+        // is neither due nor new any more.
+        composeRule.onNodeWithTag("review_recall_exit").performClick()
+        awaitCount("review_count_en", "到期 0 · 新词 2")
+        awaitCount("review_count_ja", "到期 0 · 新词 2")
+
+        // A lexeme whose state is already overdue is due; the rest stay as they
+        // were. Written through the real DAO, so this is the same table the app
+        // reads.
+        runBlocking {
+            stateDao.upsertState(
+                ReviewStateEntity(
+                    lexemeId = 2L,
+                    lastRating = ReviewRating.FUZZY.storageKey,
+                    lastReviewedAt = nowInstant - 4_000L,
+                    dueAt = nowInstant - 1L,
+                    reviewCount = 1,
+                    updatedAt = nowInstant - 4_000L,
+                ),
+            )
+        }
+        awaitCount("review_count_en", "到期 1 · 新词 1")
+        awaitCount("review_count_ja", "到期 0 · 新词 2")
     }
 
     private fun setReviewHome(onFinalResult: (ReviewFinalResult) -> Unit) {
@@ -127,6 +204,26 @@ class ReviewEventRecordingUiTest {
                     repository = repository,
                     onFinalResult = onFinalResult,
                 )
+            }
+        }
+    }
+
+    /** The production write path: event + state through one transaction. */
+    private fun productionWriter(): ReviewEventWriterImpl = ReviewEventWriterImpl(
+        dao = database.reviewRecordingDao(),
+        schedulePolicy = SimpleReviewSchedulePolicy(),
+        now = { NOW },
+    )
+
+    /**
+     * Waits until the node with [tag] shows [expected] (substring), because the
+     * counts arrive from a Room Flow and can lag the click/seed that changed them.
+     */
+    private fun awaitCount(tag: String, expected: String) {
+        composeRule.waitUntil(TIMEOUT_MS) {
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().any { node ->
+                (node.config.getOrNull(SemanticsProperties.Text) ?: emptyList())
+                    .any { it.text.contains(expected) }
             }
         }
     }
@@ -166,5 +263,6 @@ class ReviewEventRecordingUiTest {
 
     private companion object {
         const val TIMEOUT_MS = 10_000L
+        const val NOW = 1_700_000_000_000L
     }
 }

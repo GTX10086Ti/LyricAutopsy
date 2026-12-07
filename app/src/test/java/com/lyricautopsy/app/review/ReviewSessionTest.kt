@@ -140,7 +140,12 @@ class ReviewSessionTest {
             repositoryMethods,
         )
         assertEquals(
-            setOf("observeLexemeCounts", "observeLexemeEntries"),
+            setOf(
+                "observeLexemeCounts",
+                "observeDueCounts",
+                "observeNewCounts",
+                "observeLexemeEntries",
+            ),
             dataSourceMethods,
         )
     }
