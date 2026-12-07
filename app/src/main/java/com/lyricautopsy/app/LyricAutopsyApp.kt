@@ -13,8 +13,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -32,18 +34,24 @@ import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.lexicon.BackfillResult
 import com.lyricautopsy.app.lexicon.LexemeExtraction
+import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.TrackDetailIdentity
 import com.lyricautopsy.app.library.TrackDetailScreen
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.review.ReviewHomeScreen
+import com.lyricautopsy.app.review.ReviewRepository
 import com.lyricautopsy.app.search.SearchRepository
 import com.lyricautopsy.app.search.SearchResult
 import com.lyricautopsy.app.search.SearchResultKind
 import com.lyricautopsy.app.search.SearchScreen
 import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.usercontent.UserContentRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun LyricAutopsyApp(
@@ -60,6 +68,8 @@ fun LyricAutopsyApp(
     lexemeExtractionService: LexemeExtraction? = null,
     userContentRepository: UserContentRepository? = null,
     searchRepository: SearchRepository? = null,
+    reviewRepository: ReviewRepository? = null,
+    libraryLexemeBackfill: LibraryLexemeBackfill? = null,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -74,6 +84,22 @@ fun LyricAutopsyApp(
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     val detailOpen = openTrack.trackId != 0L
     val detailDataSource = lyricLineDataSource
+
+    // T11.1 prerequisite: one idempotent whole-library pass per app start.
+    // `remember` guards against a second trigger from recomposition; a trigger
+    // after a configuration change is acceptable because the pass is idempotent
+    // and now runs off the main thread. Not rememberSaveable: a process
+    // recreation needs the backfill to run again.
+    var backfillMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    val backfillStarted = remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (backfillStarted.value) return@LaunchedEffect
+        backfillStarted.value = true
+        val backfill = libraryLexemeBackfill ?: return@LaunchedEffect
+        backfillMessage = withContext(Dispatchers.Default) {
+            backfillStatusMessage(backfill.backfillAll())
+        }
+    }
 
     fun closeDetail() {
         openTrack = TrackDetailIdentity(trackId = 0L)
@@ -151,6 +177,7 @@ fun LyricAutopsyApp(
                     }
                 }
             }
+            BackfillStatusBanner(backfillMessage)
             if (searchOpen && searchRepository != null) {
                 SearchScreen(
                     repository = searchRepository,
@@ -184,6 +211,7 @@ fun LyricAutopsyApp(
                     trackImporter = trackImporter,
                     trackImportRepository = trackImportRepository,
                     languagePackRepository = languagePackRepository,
+                    reviewRepository = reviewRepository,
                     onOpenSearch = {
                         if (searchRepository == null) {
                             unavailableMessage = "无法打开搜索：本机搜索数据层不可用。"
@@ -252,6 +280,7 @@ private fun DestinationScreen(
     trackImporter: TrackImporter,
     trackImportRepository: TrackImportRepository,
     languagePackRepository: LanguagePackRepository? = null,
+    reviewRepository: ReviewRepository? = null,
     onOpenSearch: () -> Unit = {},
     onOpenTrack: (LibraryTrack) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -288,9 +317,51 @@ private fun DestinationScreen(
                 onOpenTrack = onOpenTrack,
             )
         } else {
+            ReviewHomeScreen(repository = reviewRepository)
+        }
+    }
+}
+
+/** Non-blocking startup result: visible only when a pass skipped or failed songs. */
+fun backfillStatusMessage(result: BackfillResult): String? {
+    if (result.skippedTracks == 0 &&
+        result.failedTrackCount == 0 &&
+        result.skippedLanguages.isEmpty()
+    ) {
+        return null
+    }
+    val details = mutableListOf<String>()
+    if (result.skippedTracks > 0) {
+        details += "跳过 ${result.skippedTracks} 首（语言包未安装）"
+    }
+    if (result.failedTrackCount > 0) {
+        details += "失败 ${result.failedTrackCount} 首"
+    }
+    if (result.skippedLanguages.isNotEmpty()) {
+        details += "部分语言未处理（${result.skippedLanguages.sorted().joinToString(", ")}）"
+    }
+    return "词条回填：成功 ${result.extractedTracks} 首，${details.joinToString("；")}。"
+}
+
+/** Exposed so the startup banner's visibility can be tested without Hilt. */
+@Composable
+fun BackfillStatusBanner(
+    message: String?,
+    modifier: Modifier = Modifier,
+) {
+    if (message != null) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 8.dp)
+                .testTag("lexeme_backfill_status"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text(
-                text = contentProvider.summary(destination),
-                style = MaterialTheme.typography.bodyLarge,
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
             )
         }
     }

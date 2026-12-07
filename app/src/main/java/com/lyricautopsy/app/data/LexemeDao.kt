@@ -6,6 +6,9 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import com.lyricautopsy.app.review.LexemeCountByLanguage
+import com.lyricautopsy.app.review.ReviewLexemeDataSource
+import com.lyricautopsy.app.review.ReviewLexemeEntry
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -64,7 +67,7 @@ interface LexemeDataSource {
 }
 
 @Dao
-interface LexemeDao : LexemeDataSource {
+interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
     @Query(
         "SELECT o.id AS occurrenceId, o.lexemeId AS lexemeId, o.lyricLineId AS lyricLineId, " +
             "ll.lineOrder AS lineOrder, o.language AS language, o.surface AS surface, " +
@@ -114,6 +117,29 @@ interface LexemeDao : LexemeDataSource {
     /** Test seam: whole-table read, used by DAO/extraction tests only. */
     @Query("SELECT * FROM lexemes ORDER BY id ASC")
     suspend fun lexemes(): List<LexemeEntity>
+
+    /**
+     * T11.1 review-home read seam. Counts are grouped in SQL so the UI never
+     * walks the whole lexeme table just to render two numbers.
+     */
+    @Query(
+        "SELECT language, COUNT(*) AS count FROM lexemes " +
+            "WHERE language IN (:languages) GROUP BY language",
+    )
+    override fun observeLexemeCounts(languages: List<String>): Flow<List<LexemeCountByLanguage>>
+
+    /**
+     * Stable review candidates: ordered by the `(language, normalizedForm)`
+     * identity, never by the local auto-increment id alone.
+     */
+    @Query(
+        "SELECT id AS lexemeId, language, normalizedForm FROM lexemes " +
+            "WHERE language IN (:languages) " +
+            "ORDER BY language ASC, normalizedForm ASC, id ASC",
+    )
+    override fun observeLexemeEntries(
+        languages: List<String>,
+    ): Flow<List<ReviewLexemeEntry>>
 
     @Query("SELECT * FROM occurrences WHERE lyricLineId = :lyricLineId ORDER BY utf16Start ASC")
     suspend fun occurrencesForLine(lyricLineId: Long): List<OccurrenceEntity>
