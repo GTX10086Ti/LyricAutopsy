@@ -507,10 +507,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Lyrics mismatch cannot import.
-- [ ] Metadata warning requires confirmation.
-- [ ] Line-level errors can be skipped.
-- [ ] Errors identify line and reason.
+- [x] Lyrics mismatch cannot import.
+- [x] Metadata warning requires confirmation.
+- [x] Line-level errors can be skipped.
+- [x] Errors identify line and reason.
 
 ### T14.6 — 导入预览模型
 
