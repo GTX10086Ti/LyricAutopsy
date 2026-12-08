@@ -47,6 +47,40 @@ internal fun JsonValue.Obj.boolOrNull(key: String): Boolean? =
 internal fun JsonValue.Obj.arrayOrNull(key: String): List<JsonValue>? =
     (entries[key] as? JsonValue.Arr)?.items
 
+/**
+ * Longest string a rejection message quotes in full before it is truncated.
+ */
+private const val MAX_DESCRIBED_STRING = 60
+
+/**
+ * Human-readable rendering of an unexpected JSON value, for a rejection reason.
+ *
+ * Shared by every reader that has to say "I expected X, got Y": strings are
+ * quoted and truncated, so a runaway model answer cannot bloat an error message,
+ * and the ellipsis makes clear the value was cut rather than genuinely ending
+ * there. `null` means the field was missing entirely.
+ */
+internal fun JsonValue?.describeForError(): String {
+    val node = this
+    return when (node) {
+        null -> "缺失"
+        is JsonValue.Str -> {
+            val text = node.value
+            val shown = if (text.length > MAX_DESCRIBED_STRING) {
+                text.take(MAX_DESCRIBED_STRING) + "…"
+            } else {
+                text
+            }
+            "\"$shown\""
+        }
+        is JsonValue.Num -> node.value.toString()
+        is JsonValue.Bool -> node.value.toString()
+        is JsonValue.Arr -> "数组"
+        is JsonValue.Obj -> "对象"
+        JsonValue.Null -> "null"
+    }
+}
+
 internal object Json {
     fun parse(text: String): JsonValue {
         // Size and depth are checked before the recursive walk: a huge or deeply
@@ -267,8 +301,14 @@ internal object Json {
                 index++
             }
             val literal = text.substring(start, index)
+            // Fractions and exponents are refused instead of truncated: a silent
+            // `toLong()` would turn 0.9 into 0 and make an invalid document look
+            // valid. No field in any versioned document is a decimal or an
+            // exponent, so a loud failure costs nothing real.
+            if (literal.any { it == '.' || it == 'e' || it == 'E' }) {
+                throw JsonException("不支持小数或指数：$literal")
+            }
             val value = literal.toLongOrNull()
-                ?: literal.toDoubleOrNull()?.toLong()
                 ?: throw JsonException("非法数字 '$literal'")
             return JsonValue.Num(value)
         }
