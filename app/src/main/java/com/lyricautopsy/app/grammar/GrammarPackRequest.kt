@@ -114,12 +114,13 @@ fun textHash(text: String): String = Sha256.hexOf(text)
 /**
  * SHA-256 over `lineKey\0text\0language` of every line, in the order given.
  *
- * Callers pass the lines **already sorted by `lineOrder`** (see [buildRequest]),
- * so the fingerprint depends on text, order and language only: editing LRC
- * timestamps — which never changes line order or text — leaves it identical,
- * while changing a word, moving a line or re-tagging its language always
- * changes it. No field of the surrounding request (title, time, model) is
- * included, so only the lyrics decide it.
+ * Callers pass the lines **already sorted by `lineOrder`** — both call sites go
+ * through [toRequestLines], the only such mapping — so the fingerprint depends
+ * on text, order and language only: editing LRC timestamps — which never
+ * changes line order or text — leaves it identical, while changing a word,
+ * moving a line or re-tagging its language always changes it. No field of the
+ * surrounding request (title, time, model) is included, so only the lyrics
+ * decide it.
  */
 fun lyricsFingerprint(lines: List<GrammarRequestLine>): String {
     val builder = StringBuilder()
@@ -130,6 +131,39 @@ fun lyricsFingerprint(lines: List<GrammarRequestLine>): String {
     }
     return textHash(builder.toString())
 }
+
+/**
+ * The one mapping from persisted rows to request lines: sorted by `lineOrder`,
+ * `text` the normalized text, `language` the raw per-line language (empty when
+ * untagged, matching the language segment of the key).
+ *
+ * [buildRequest] and [lyricsFingerprintOf] both go through this, so the
+ * fingerprint an import checks against the database can never disagree with
+ * the fingerprint of the same lines as they were exported. It is therefore the
+ * unique mapping shared by export and verification — never re-implement the
+ * ordering or the language fallback anywhere else.
+ */
+internal fun List<LyricLineEntity>.toRequestLines(): List<GrammarRequestLine> =
+    sortedBy { it.lineOrder }
+        .map { line ->
+            GrammarRequestLine(
+                lineKey = line.lineKey,
+                text = line.normalizedText,
+                textHash = textHash(line.normalizedText),
+                // Must match the language segment of lineKey (see LineKey):
+                // the raw language, empty when the line is not tagged.
+                language = line.language ?: "",
+            )
+        }
+
+/**
+ * Fingerprint of these persisted lines, using exactly the export mapping
+ * ([toRequestLines]). This is the "current lyrics" side of the manifest match:
+ * a pack whose manifest fingerprint differs from this value was produced for
+ * another revision of the lyrics and is rejected as a whole.
+ */
+fun lyricsFingerprintOf(lines: List<LyricLineEntity>): String =
+    lyricsFingerprint(lines.toRequestLines())
 
 /**
  * Builds the request for one track.
@@ -163,18 +197,7 @@ fun buildRequest(
     explanationLanguage: String = GRAMMAR_PACK_EXPLANATION_LANGUAGE,
 ): GrammarPackRequest {
     val effectiveBatchSize = batchSize.coerceAtLeast(1)
-    val requestLines = lines
-        .sortedBy { it.lineOrder }
-        .map { line ->
-            GrammarRequestLine(
-                lineKey = line.lineKey,
-                text = line.normalizedText,
-                textHash = textHash(line.normalizedText),
-                // Must match the language segment of lineKey (see LineKey):
-                // the raw language, empty when the line is not tagged.
-                language = line.language ?: "",
-            )
-        }
+    val requestLines = lines.toRequestLines()
     val chunks = if (requestLines.isEmpty()) {
         emptyList()
     } else {

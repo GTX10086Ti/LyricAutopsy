@@ -468,10 +468,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Lyrics fingerprint is checked.
-- [ ] Track fingerprint is checked.
-- [ ] Lyrics mismatch rejects the package.
-- [ ] Metadata-only mismatch produces a warning.
+- [x] Lyrics fingerprint is checked.
+- [x] Track fingerprint is checked.
+- [x] Lyrics mismatch rejects the package.
+- [x] Metadata-only mismatch produces a warning.
 
 ### T14.3 — 歌词行匹配
 
