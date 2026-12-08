@@ -481,10 +481,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Line key, text hash and language are used.
-- [ ] Database auto-increment IDs are not required.
-- [ ] Duplicate lyric lines use a duplicate ordinal.
-- [ ] Unmatched lines appear as invalid or uncovered.
+- [x] Line key, text hash and language are used.
+- [x] Database auto-increment IDs are not required.
+- [x] Duplicate lyric lines use a duplicate ordinal.
+- [x] Unmatched lines appear as invalid or uncovered.
 
 ### T14.4 — Grammar Point 校验
 
