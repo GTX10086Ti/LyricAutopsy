@@ -94,8 +94,9 @@ data class ReviewEventEntity(
     @ColumnInfo(name = "responseTimeMs")
     val responseTimeMs: Long? = null,
     /**
-     * T11.8: `ReviewSchedulePolicy.version` of the algorithm that scheduled this
-     * judgement. [LEGACY_SCHEDULER_VERSION] marks rows that predate the column.
+     * T11.8/T11.9: `ReviewScheduleDecision.version` of the algorithm that
+     * scheduled this judgement. [LEGACY_SCHEDULER_VERSION] marks rows that predate
+     * the column.
      */
     @ColumnInfo(name = "schedulerVersion", defaultValue = LEGACY_SCHEDULER_VERSION_SQL)
     val schedulerVersion: String,
@@ -106,7 +107,7 @@ data class ReviewEventEntity(
  *
  * Frozen history: `MIGRATION_9_10` writes exactly this value into every existing
  * row and the column default is the same string, so it must never be renamed.
- * No scheduler may use it as its own `ReviewSchedulePolicy.version`: it means
+ * No scheduler may use it as its own decision version: it means
  * "scheduled by an algorithm that never recorded itself", not "the current one".
  */
 const val LEGACY_SCHEDULER_VERSION = "legacy"

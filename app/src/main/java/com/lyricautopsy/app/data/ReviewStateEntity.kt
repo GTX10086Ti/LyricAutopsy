@@ -32,10 +32,10 @@ import androidx.room.PrimaryKey
  * never lose a count. [updatedAt] is the wall clock of that write.
  *
  * How far in the future [dueAt] lies is deliberately **not** decided here: the
- * interval arithmetic lives behind `ReviewSchedulePolicy`, T11.8 records the
- * scheduler's algorithm version with each event, and T11.9 replaces the
- * placeholder policy. The FSRS-style ease/interval modelling is therefore absent
- * from this entity.
+ * interval arithmetic lives behind `ReviewSchedulePolicy`'s pure
+ * request/decision boundary, T11.8 records the scheduler's algorithm version
+ * with each event, and T11.9 makes that boundary replaceable. The FSRS-style
+ * ease/interval modelling is therefore absent from this entity.
  *
  * The foreign key cascades on lexeme deletion, exactly like `review_events`.
  */

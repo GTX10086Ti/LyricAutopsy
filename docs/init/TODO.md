@@ -385,10 +385,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] The scheduler does not depend on UI.
-- [ ] Scheduling results are testable.
-- [ ] The current algorithm can be replaced.
-- [ ] FSRS-specific parameters are not hard-coded into screens.
+- [x] The scheduler does not depend on UI.
+- [x] Scheduling results are testable.
+- [x] The current algorithm can be replaced.
+- [x] FSRS-specific parameters are not hard-coded into screens.
 
 ### T11.10 — 复习中断与恢复
 
