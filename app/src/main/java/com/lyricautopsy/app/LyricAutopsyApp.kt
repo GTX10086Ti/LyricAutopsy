@@ -299,6 +299,12 @@ fun LyricAutopsyApp(
                                 title = track.title,
                                 artist = track.artist,
                                 trackDurationMs = track.durationMs,
+                                // The library row is the only entry point that
+                                // carries the stable identity a Grammar Pack
+                                // request needs (external UUID + fingerprint).
+                                externalUuid = track.externalUuid,
+                                sourceFingerprint = track.sourceFingerprint,
+                                primaryLanguage = track.primaryLanguage,
                             )
                         }
                     },
@@ -322,6 +328,9 @@ private val TrackDetailIdentitySaver: Saver<TrackDetailIdentity, Any> = listSave
             it.trackDurationMs,
             it.initialLineId,
             it.initialLexemeId,
+            it.externalUuid,
+            it.sourceFingerprint,
+            it.primaryLanguage,
         )
     },
     restore = {
@@ -333,6 +342,11 @@ private val TrackDetailIdentitySaver: Saver<TrackDetailIdentity, Any> = listSave
             // Older saved states have fewer slots; both deep links are optional.
             initialLineId = it.getOrNull(4) as? Long,
             initialLexemeId = it.getOrNull(5) as? Long,
+            // T13 added these three; a save written before them simply has no
+            // library identity, which leaves the request export disabled.
+            externalUuid = it.getOrNull(6) as? String,
+            sourceFingerprint = it.getOrNull(7) as? String,
+            primaryLanguage = it.getOrNull(8) as? String,
         )
     },
 )

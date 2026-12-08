@@ -56,6 +56,12 @@ import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserOverrideField
+import com.lyricautopsy.app.grammar.GRAMMAR_PACK_BATCH_SIZE
+import com.lyricautopsy.app.grammar.GRAMMAR_PACK_EXPLANATION_LANGUAGE
+import com.lyricautopsy.app.grammar.GRAMMAR_PACK_REQUEST_FILE_NAME
+import com.lyricautopsy.app.grammar.GRAMMAR_PACK_REQUEST_MIME_TYPE
+import com.lyricautopsy.app.grammar.buildRequest
+import com.lyricautopsy.app.grammar.encode
 import com.lyricautopsy.app.lexicon.LexemeExtractionResult
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.playback.PlaybackController
@@ -102,6 +108,18 @@ data class TrackDetailIdentity(
     val initialLineId: Long? = null,
     /** Search deep link: open lexeme mode with this card expanded. */
     val initialLexemeId: Long? = null,
+    /**
+     * Library identity of the track, needed by the Grammar Pack request (it is
+     * matched across installations, so the file names the track by its external
+     * UUID, never by [trackId]). Search/review entry points only carry a row id
+     * and leave these null, which disables the request export there instead of
+     * exporting a file that could never be matched back.
+     */
+    val externalUuid: String? = null,
+    /** Import-time fingerprint of the source audio, see [LibraryTrack]. */
+    val sourceFingerprint: String? = null,
+    /** Track-level language; a line without its own language falls back to it. */
+    val primaryLanguage: String? = null,
 ) {
     val displayTitle: String get() = title?.takeIf { it.isNotBlank() } ?: "未知歌曲"
     val displayArtist: String get() = artist?.takeIf { it.isNotBlank() } ?: "未知艺人"
@@ -151,6 +169,15 @@ fun TrackDetailScreen(
     lexemeExtraction: LexemeExtraction? = null,
     userContentRepository: UserContentRepository? = null,
     sessionShuffleSeed: Long = Random.Default.nextLong(),
+    /**
+     * T13 test seam: when non-null, "导出语法请求" hands the generated JSON to
+     * this lambda instead of starting the SAF Create Document flow, so a test
+     * can assert the document content. The document itself is built by exactly
+     * the same code path either way, so the seam does not change the format.
+     */
+    grammarPackSink: ((String) -> Unit)? = null,
+    /** Injectable clock for `generatedAt`; production uses the wall clock. */
+    now: () -> Long = { System.currentTimeMillis() },
     modifier: Modifier = Modifier,
 ) {
     val contextFlow = remember(track.trackId, lyricLineDataSource) {
@@ -366,6 +393,16 @@ fun TrackDetailScreen(
             // yet, or every card hidden) — that is exactly when a learner needs
             // to bring content back, so it cannot live inside the list.
             userContentRepository?.let { UserContentTransferControls(it) }
+            // Same fixed area as the user-content transfer: a file export must
+            // stay reachable whatever the lexeme list looks like, and the
+            // request is the one place where lyrics leave the app, so its
+            // warning sits right next to its button.
+            GrammarPackExportControls(
+                track = track,
+                lyricLines = lines?.map { it.current },
+                now = now,
+                sink = grammarPackSink,
+            )
             when {
                 rows == null -> Text(
                     text = "正在加载词条…",
@@ -792,6 +829,131 @@ private fun UserContentTransferControls(repository: UserContentRepository) {
                 text = message,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("user_content_transfer_status"),
+            )
+        }
+    }
+}
+
+/**
+ * T13: hand-off for a Grammar Pack request.
+ *
+ * The app never uploads lyrics and never calls a model (spec: "Do not
+ * automatically upload lyrics or call an LLM from the application"). What it
+ * does is write a versioned request file, which the learner may take to an
+ * external model themselves — hence the plaintext warning right above the
+ * button. The request names the track by its external UUID and carries the
+ * track/lyrics fingerprints and the stable line keys, so the returned pack can
+ * be matched back (T14 does the validation and import; this ticket only exports).
+ *
+ * The export needs a library identity: a search/review entry point opens the
+ * song by row id alone, and a request built from that could never be matched
+ * again, so the button is disabled there with the reason spelled out.
+ */
+@Composable
+private fun GrammarPackExportControls(
+    track: TrackDetailIdentity,
+    lyricLines: List<LyricLineEntity>?,
+    now: () -> Long,
+    sink: ((String) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf<String?>(null) }
+    val unavailableReason = when {
+        track.externalUuid == null || track.sourceFingerprint == null ->
+            "无法导出语法请求：该歌曲缺少外部标识或来源指纹" +
+                "（从搜索或复习进入时不可用），请回到曲库打开此歌曲。"
+        lyricLines == null -> "无法导出语法请求：歌词仍在加载。"
+        lyricLines.isEmpty() -> "无法导出语法请求：该歌曲没有歌词行。"
+        else -> null
+    }
+    // One builder for both paths, so the test seam cannot drift from the file.
+    fun requestPayload(): Pair<String, String> {
+        val built = buildRequest(
+            trackExternalUuid = track.externalUuid.orEmpty(),
+            trackTitle = track.title,
+            primaryLanguage = track.primaryLanguage,
+            trackFingerprint = track.sourceFingerprint.orEmpty(),
+            lines = lyricLines.orEmpty(),
+            generatedAt = now(),
+            batchSize = GRAMMAR_PACK_BATCH_SIZE,
+            explanationLanguage = GRAMMAR_PACK_EXPLANATION_LANGUAGE,
+        )
+        val summary = "已导出语法请求：${built.batches.size} 批 / " +
+            "${built.batches.sumOf { it.lines.size }} 行歌词。"
+        return encode(built) to summary
+    }
+    val createDocument = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(GRAMMAR_PACK_REQUEST_MIME_TYPE),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            status = runCatching {
+                // Hashing and the file write are both blocking: keep them off
+                // the main thread. Nothing here touches the network.
+                val (json, summary) = withContext(Dispatchers.Default) { requestPayload() }
+                withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: error("无法写入所选文件")
+                    stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                }
+                summary
+            }.getOrElse { "导出失败：${it.message ?: "无法写入文件"}" }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = "语法请求（Grammar Pack）",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("grammar_pack_export_title"),
+        )
+        Text(
+            text = "语法提示需由外部模型生成：导出文件包含完整歌词，可能被发送给外部模型；" +
+                "应用不会上传或调用任何 LLM。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("grammar_pack_export_warning"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(
+                onClick = {
+                    val target = sink
+                    if (target != null) {
+                        // Same hand-off as the SAF branch: building the request
+                        // hashes every line, so it must not run on the main
+                        // thread just because the destination is a test sink.
+                        scope.launch {
+                            status = runCatching {
+                                val (json, summary) =
+                                    withContext(Dispatchers.Default) { requestPayload() }
+                                target(json)
+                                summary
+                            }.getOrElse { "导出失败：${it.message ?: "无法生成文件"}" }
+                        }
+                    } else {
+                        createDocument.launch(GRAMMAR_PACK_REQUEST_FILE_NAME)
+                    }
+                },
+                enabled = unavailableReason == null,
+                modifier = Modifier.testTag("grammar_pack_export"),
+            ) {
+                Text("导出语法请求")
+            }
+        }
+        unavailableReason?.let { reason ->
+            Text(
+                text = reason,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("grammar_pack_export_unavailable"),
+            )
+        }
+        status?.let { message ->
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("grammar_pack_export_status"),
             )
         }
     }

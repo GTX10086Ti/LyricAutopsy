@@ -439,11 +439,11 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Request includes schema version, fingerprints, language, prompt version and stable line keys.
-- [ ] Each line includes text, text hash and actual language.
-- [ ] Long songs can be exported in batches.
-- [ ] Export warns that lyrics may be sent to an external model.
-- [ ] The app does not upload or call an LLM.
+- [x] Request includes schema version, fingerprints, language, prompt version and stable line keys.
+- [x] Each line includes text, text hash and actual language.
+- [x] Long songs can be exported in batches.
+- [x] Export warns that lyrics may be sent to an external model.
+- [x] The app does not upload or call an LLM.
 
 ## T14 — Grammar Pack 校验、预览与导入
 

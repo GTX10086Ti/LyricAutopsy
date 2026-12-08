@@ -7,7 +7,8 @@ package com.lyricautopsy.app.usercontent
  * would enlarge the app for one file; this codec supports exactly what the
  * versioned document needs (objects, arrays, strings, integers, booleans, null)
  * and rejects everything else loudly. It is pure Kotlin, so the format is unit
- * tested off-device.
+ * tested off-device. The same codec is reused for the Grammar Pack request
+ * export (same module, so `internal` is enough).
  */
 internal sealed interface JsonValue {
     data class Obj(val entries: Map<String, JsonValue>) : JsonValue
