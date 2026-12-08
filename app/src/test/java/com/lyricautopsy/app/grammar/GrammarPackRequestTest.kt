@@ -287,6 +287,33 @@ class GrammarPackRequestTest {
     }
 
     @Test
+    fun `each prompt enumerates the grammar types the validator accepts`() {
+        val english = promptFor("en")
+        val japanese = promptFor("ja")
+        val generic = promptFor("ko")
+
+        // Same source as the whitelist: the prompt spells out the very tokens
+        // T14.4 accepts, so a model following it cannot answer "articles" or
+        // "tense and aspect" and be rejected as UNSUPPORTED_TYPE.
+        assertTrue(english.contains("article"))
+        assertTrue(english.contains("word-order"))
+        assertTrue(japanese.contains("particle"))
+        assertTrue(japanese.contains("conjugation"))
+        assertTrue(english.contains("other"))
+        assertTrue(japanese.contains("other"))
+        // The whole enumeration is the constant, in its declared order, so the
+        // prompt and the whitelist can never drift apart.
+        assertTrue(english.contains(ENGLISH_GRAMMAR_TYPES.joinToString(", ")))
+        assertTrue(japanese.contains(JAPANESE_GRAMMAR_TYPES.joinToString(", ")))
+        // A Japanese prompt must not offer English categories, and the generic
+        // prompt reuses the English set, as the validator falls back to.
+        assertFalse(japanese.contains("word-order"))
+        assertTrue(generic.contains(ENGLISH_GRAMMAR_TYPES.joinToString(", ")))
+        // The per-line cap is still stated.
+        assertTrue(english.contains("at most 3 grammar points per line"))
+    }
+
+    @Test
     fun `the prompt states the pack header the parser requires`() {
         // T13 exported only `lines`, but T14.1's parser demands the pack header;
         // a prompt that omits it makes every real answer a rejection.

@@ -20,8 +20,12 @@ const val GRAMMAR_PACK_REQUEST_SCHEMA_VERSION = 1
  * Version of the prewritten prompt. It is written into the request so an
  * imported pack can record which instruction produced it (spec: show the prompt
  * version), and so two prompt revisions never look alike.
+ *
+ * v2 added the closed type-token list (the same constants T14.4 validates
+ * against) and the pack header the parser requires, so a pack written by a v1
+ * prompt is not interchangeable with one written by v2.
  */
-const val GRAMMAR_PACK_PROMPT_VERSION = "grammar-request-v1"
+const val GRAMMAR_PACK_PROMPT_VERSION = "grammar-request-v2"
 
 /**
  * Lines per batch. Long songs are exported in pieces of about this size so one
@@ -236,14 +240,21 @@ fun buildRequest(
  * [explanationLanguage] is the language the points are explained in; it also
  * shapes the rules block, so the prompt can never ask for Chinese explanations
  * while the request declares another language.
+ *
+ * The `type` enumeration in the rules block is the **same constant** the
+ * validator checks against ([ENGLISH_GRAMMAR_TYPES] / [JAPANESE_GRAMMAR_TYPES]),
+ * so a model that follows the prompt cannot produce a type the import then
+ * rejects as [GrammarPointIssue.UNSUPPORTED_TYPE]. Generic (non-Japanese)
+ * tracks get the English set, matching the validator's fallback.
  */
 fun promptFor(
     language: String?,
     explanationLanguage: String = GRAMMAR_PACK_EXPLANATION_LANGUAGE,
 ): String {
     val code = language?.trim()?.lowercase().orEmpty()
+    val japanese = code.startsWith(LANGUAGE_JAPANESE_PREFIX)
     val intro = when {
-        code.startsWith(LANGUAGE_JAPANESE_PREFIX) -> JAPANESE_INTRO
+        japanese -> JAPANESE_INTRO
         code.startsWith(LANGUAGE_ENGLISH) -> ENGLISH_INTRO
         // No primary language, or an unknown one: the generic wording, which
         // states that the categories may not fit rather than silently claiming
@@ -252,9 +263,19 @@ fun promptFor(
     }
     // Joined as whole blocks: interpolating a multi-line string inside another
     // `trimIndent` raw string would keep the outer indentation.
-    return listOf(intro, rulesFor(explanationLanguage), OUTPUT_TITLE, OUTPUT_SHAPE)
+    return listOf(intro, rulesFor(explanationLanguage, grammarTypesFor(japanese)), OUTPUT_TITLE, OUTPUT_SHAPE)
         .joinToString("\n\n")
 }
+
+/**
+ * The `type` vocabulary the prompt offers for this prompt variant. It is read
+ * from the validator's constants, never copied: the prompt and the whitelist
+ * are one contract, so a type added to (or removed from) the whitelist changes
+ * both in the same edit. Everything that is not Japanese gets the English set,
+ * exactly as [validateGrammarPoints] falls back.
+ */
+private fun grammarTypesFor(japanese: Boolean): Set<String> =
+    if (japanese) JAPANESE_GRAMMAR_TYPES else ENGLISH_GRAMMAR_TYPES
 
 /** Human name of an explanation language code, used inside the rules block. */
 private fun explanationLanguageName(code: String): String = when (code.trim().lowercase()) {
@@ -266,9 +287,11 @@ private fun explanationLanguageName(code: String): String = when (code.trim().lo
 /**
  * The hard rules shared by every prompt variant. [explanationLanguage] names
  * the language the explanations must be written in, so the instruction and the
- * `explanationLanguage` field of the request always agree.
+ * `explanationLanguage` field of the request always agree. [grammarTypes] is
+ * the closed `type` vocabulary of this variant, rendered verbatim into rule 11
+ * so the model is told the exact tokens the validator accepts.
  */
-private fun rulesFor(explanationLanguage: String): String = """
+private fun rulesFor(explanationLanguage: String, grammarTypes: Set<String>): String = """
 Hard rules:
 1. Output JSON only. No prose, no Markdown fences, no comments before or after the JSON.
 2. Copy every lineKey from the request exactly, and copy each lyric line's text exactly.
@@ -280,6 +303,7 @@ Hard rules:
 8. The answer must carry the pack header: `format` (the literal "$GRAMMAR_PACK_FORMAT"), `schemaVersion` (`$GRAMMAR_PACK_SCHEMA_VERSION`) and `manifest`.
 9. `manifest` must copy `trackExternalUuid`, `trackFingerprint`, `lyricsFingerprint`, `primaryLanguage`, `promptVersion` and `explanationLanguage` verbatim from the request. Do not rewrite a fingerprint.
 10. Answer exactly one batch: copy that batch's index and total into `batchIndex` and `batchTotal`, and put your model name in `model`.
+11. `type` must be exactly one of these tokens, copied verbatim in lowercase. Never invent a synonym or a phrase of your own (not "articles", not "tense and aspect"): ${grammarTypes.joinToString(", ")}.
 """.trimIndent()
 
 private val OUTPUT_TITLE = "Output structure:"
@@ -303,7 +327,7 @@ private val OUTPUT_SHAPE = """
     {
       "lineKey": "<the lineKey copied from the request, unchanged>",
       "points": [
-        {"type": "<short type>", "quote": "<exact substring of the line>",
+        {"type": "<a type token from rule 11>", "quote": "<exact substring of the line>",
          "explanation": "<plain text>", "order": 1}
       ]
     }
