@@ -84,6 +84,70 @@ class ReviewEventWriterTest {
     }
 
     @Test
+    fun `the writer passes the full confirmed context to the scheduling policy`() = runBlocking {
+        val captureDao = RecordingReviewRecordingDao()
+        val capturing = CapturingSchedulePolicy()
+        val capturingWriter = ReviewEventWriterImpl(captureDao, capturing, now = { 999L })
+
+        capturingWriter.record(
+            ReviewFinalResult(
+                lexemeId = 42L,
+                initialRating = ReviewRating.FUZZY,
+                finalRating = ReviewRating.KNOW,
+                responseTimeMs = 2_750L,
+            ),
+            detailOpened = true,
+            occurredAt = 1_700_000_123_456L,
+        )
+
+        // AC(a): no field is dropped or reconstructed from a clock/UI value.
+        assertEquals(
+            ReviewScheduleRequest(
+                rating = ReviewRating.KNOW,
+                reviewedAt = 1_700_000_123_456L,
+                responseTimeMs = 2_750L,
+                initialRating = ReviewRating.FUZZY,
+                wasRerated = true,
+            ),
+            capturing.requests.single(),
+        )
+    }
+
+    @Test
+    fun `replacing the policy changes both the stored due time and version`() = runBlocking {
+        val baselineDao = RecordingReviewRecordingDao()
+        val replacedDao = RecordingReviewRecordingDao()
+        val baselineWriter = ReviewEventWriterImpl(
+            baselineDao,
+            FixedSchedulePolicy(version = "test-v9"),
+            now = { 999L },
+        )
+        val replacedWriter = ReviewEventWriterImpl(
+            replacedDao,
+            ReplacedSchedulePolicy(),
+            now = { 999L },
+        )
+        val result = ReviewFinalResult(
+            lexemeId = 42L,
+            initialRating = ReviewRating.FUZZY,
+            finalRating = ReviewRating.KNOW,
+            responseTimeMs = 100L,
+        )
+
+        baselineWriter.record(result, detailOpened = true, occurredAt = 1_000L)
+        replacedWriter.record(result, detailOpened = true, occurredAt = 1_000L)
+
+        // AC(b): swapping one implementation changes both persisted outputs.
+        assertEquals("test-v9", baselineDao.events.single().schedulerVersion)
+        assertEquals(1_070L, baselineDao.states.single().dueAt)
+        assertEquals("replaced-v2", replacedDao.events.single().schedulerVersion)
+        assertEquals(1_060L, replacedDao.states.single().dueAt)
+        assertNotEquals(baselineDao.events.single().schedulerVersion, replacedDao.events.single().schedulerVersion)
+        assertNotEquals("unused-policy-property", replacedDao.events.single().schedulerVersion)
+        assertNotEquals(baselineDao.states.single().dueAt, replacedDao.states.single().dueAt)
+    }
+
+    @Test
     fun `the scheduler version comes from the injected policy not from a constant`() = runBlocking {
         writer.record(
             ReviewFinalResult(1L, ReviewRating.KNOW, ReviewRating.KNOW),
@@ -138,9 +202,20 @@ class ReviewEventWriterTest {
         assertEquals(42L, state.lexemeId)
         assertEquals(ReviewRating.FUZZY.storageKey, state.lastRating)
         assertEquals(1_000L, state.lastReviewedAt)
-        // The due time is the policy's answer for that rating and instant; the
+        // The due time is the policy's answer for that confirmed result; the
         // writer does not do the interval arithmetic itself.
-        assertEquals(policy.nextDueAt(ReviewRating.FUZZY, 1_000L), state.dueAt)
+        assertEquals(
+            policy.schedule(
+                ReviewScheduleRequest(
+                    rating = ReviewRating.FUZZY,
+                    reviewedAt = 1_000L,
+                    responseTimeMs = null,
+                    initialRating = ReviewRating.KNOW,
+                    wasRerated = true,
+                ),
+            ).dueAt,
+            state.dueAt,
+        )
         assertEquals(1, state.reviewCount)
         assertEquals(999L, state.updatedAt)
     }
@@ -225,7 +300,18 @@ class ReviewEventWriterTest {
         // The later judgement wins the single row.
         assertEquals(ReviewRating.FORGET.storageKey, state.lastRating)
         assertEquals(200L, state.lastReviewedAt)
-        assertEquals(policy.nextDueAt(ReviewRating.FORGET, 200L), state.dueAt)
+        assertEquals(
+            policy.schedule(
+                ReviewScheduleRequest(
+                    rating = ReviewRating.FORGET,
+                    reviewedAt = 200L,
+                    responseTimeMs = null,
+                    initialRating = ReviewRating.FORGET,
+                    wasRerated = false,
+                ),
+            ).dueAt,
+            state.dueAt,
+        )
     }
 
     @Test
@@ -286,12 +372,41 @@ class ReviewEventWriterTest {
     private class FixedSchedulePolicy(
         override val version: String = "test-v9",
     ) : ReviewSchedulePolicy {
-        override fun nextDueAt(rating: ReviewRating, reviewedAt: Long): Long =
-            reviewedAt + when (rating) {
-                ReviewRating.KNOW -> 70L
-                ReviewRating.FUZZY -> 30L
-                ReviewRating.FORGET -> 10L
-            }
+        override fun schedule(request: ReviewScheduleRequest): ReviewScheduleDecision =
+            ReviewScheduleDecision(
+                dueAt = request.reviewedAt + when (request.rating) {
+                    ReviewRating.KNOW -> 70L
+                    ReviewRating.FUZZY -> 30L
+                    ReviewRating.FORGET -> 10L
+                },
+                version = version,
+            )
+    }
+
+    /**
+     * A genuinely different algorithm: different interval *and* a version that
+     * deliberately disagrees with the policy's property, proving the writer uses
+     * the per-call decision rather than a class literal or a UI constant.
+     */
+    private class ReplacedSchedulePolicy : ReviewSchedulePolicy {
+        override val version: String = "unused-policy-property"
+
+        override fun schedule(request: ReviewScheduleRequest): ReviewScheduleDecision =
+            ReviewScheduleDecision(
+                dueAt = request.reviewedAt + 60L,
+                version = "replaced-v2",
+            )
+    }
+
+    /** Records the exact request the writer sent across the strategy boundary. */
+    private class CapturingSchedulePolicy : ReviewSchedulePolicy {
+        override val version: String = "capturing-v1"
+        val requests = mutableListOf<ReviewScheduleRequest>()
+
+        override fun schedule(request: ReviewScheduleRequest): ReviewScheduleDecision {
+            requests += request
+            return ReviewScheduleDecision(request.reviewedAt + 1L, version)
+        }
     }
 
     /** A second algorithm identity, to prove the version travels from the policy. */

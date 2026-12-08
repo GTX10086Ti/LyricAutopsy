@@ -25,9 +25,11 @@ annotation class ReviewWallClock
 /**
  * Hilt wiring for the review scheduling seam (T11.7).
  *
- * [ReviewSchedulePolicy] is an interface so T11.9 can swap the algorithm, which
+ * [ReviewSchedulePolicy] is an interface so the algorithm can be swapped, which
  * means the placeholder implementation needs an explicit binding instead of
- * being constructed by its consumer.
+ * being constructed by its consumer. This is the only production policy binding:
+ * replacing the algorithm = change this provider + give the new policy a new
+ * version string. No screen, DAO, schema or runtime configuration chooses it.
  *
  * The wall clock is injected as a `@ReviewWallClock () -> Long` rather than read
  * from `System.currentTimeMillis()` inside the writer: "was this state written
@@ -38,6 +40,7 @@ annotation class ReviewWallClock
 @Module
 @InstallIn(SingletonComponent::class)
 object ReviewModule {
+    // 替换算法 = 换这个 provider + 新版本字符串；这里是唯一生产绑定点。
     @Provides
     @Singleton
     fun provideReviewSchedulePolicy(): ReviewSchedulePolicy = SimpleReviewSchedulePolicy()

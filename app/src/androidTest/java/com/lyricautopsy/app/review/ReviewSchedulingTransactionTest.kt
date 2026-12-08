@@ -81,7 +81,32 @@ class ReviewSchedulingTransactionTest {
         assertEquals(event.finalRating, state.lastRating)
         assertEquals(event.occurredAt, state.lastReviewedAt)
         assertEquals(NOW + 30L, state.dueAt)
+        assertEquals("recording-test-v1", event.schedulerVersion)
         assertEquals(1, state.reviewCount)
+    }
+
+    @Test
+    fun aReplacedPolicyWritesItsOwnDueTimeAndVersion() = runBlocking {
+        val lexemeId = seedLexeme("linger")
+        val replacementWriter = ReviewEventWriterImpl(
+            dao = database.reviewRecordingDao(),
+            schedulePolicy = ReplacementPolicy,
+            now = { NOW },
+        )
+
+        replacementWriter.record(
+            ReviewFinalResult(lexemeId, ReviewRating.KNOW, ReviewRating.FUZZY),
+            detailOpened = true,
+            occurredAt = NOW,
+        )
+
+        // T11.9 on real Room: changing only the injected strategy changes both
+        // the durable schedule and the algorithm identity on the event.
+        val event = database.reviewEventDao().eventsForLexeme(lexemeId).single()
+        val state = database.reviewStateDao().stateFor(lexemeId)!!
+        assertEquals("replacement-device-v2", event.schedulerVersion)
+        assertEquals(NOW + 60L, state.dueAt)
+        assertEquals(event.occurredAt, state.lastReviewedAt)
     }
 
     @Test
@@ -160,7 +185,7 @@ class ReviewSchedulingTransactionTest {
             schedulePolicy = object : ReviewSchedulePolicy {
                 override val version: String = "throwing-test-v1"
 
-                override fun nextDueAt(rating: ReviewRating, reviewedAt: Long): Long =
+                override fun schedule(request: ReviewScheduleRequest): ReviewScheduleDecision =
                     error("policy unavailable")
             },
             now = { NOW },
@@ -220,12 +245,23 @@ class ReviewSchedulingTransactionTest {
     private object RecordingPolicy : ReviewSchedulePolicy {
         override val version: String = "recording-test-v1"
 
-        override fun nextDueAt(rating: ReviewRating, reviewedAt: Long): Long =
-            reviewedAt + when (rating) {
-                ReviewRating.KNOW -> 70L
-                ReviewRating.FUZZY -> 30L
-                ReviewRating.FORGET -> 10L
-            }
+        override fun schedule(request: ReviewScheduleRequest): ReviewScheduleDecision =
+            ReviewScheduleDecision(
+                dueAt = request.reviewedAt + when (request.rating) {
+                    ReviewRating.KNOW -> 70L
+                    ReviewRating.FUZZY -> 30L
+                    ReviewRating.FORGET -> 10L
+                },
+                version = version,
+            )
+    }
+
+    /** A different strategy with a different interval and version. */
+    private object ReplacementPolicy : ReviewSchedulePolicy {
+        override val version: String = "replacement-device-v2"
+
+        override fun schedule(request: ReviewScheduleRequest): ReviewScheduleDecision =
+            ReviewScheduleDecision(request.reviewedAt + 60L, version)
     }
 
     /** One lexeme, one occurrence, one track around it. */

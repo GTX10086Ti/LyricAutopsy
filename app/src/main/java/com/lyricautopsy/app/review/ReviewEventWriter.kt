@@ -27,13 +27,14 @@ import kotlinx.coroutines.CancellationException
  * future flow that confirms without opening it passes `false` and the column
  * records that independently of the ratings.
  *
- * Two values come from outside the result on purpose (T11.8):
+ * Two values come from outside the result on purpose (T11.8/T11.9):
  * [ReviewFinalResult.responseTimeMs] travels *with* the result (the session
- * measured it once), while `schedulerVersion` is read from the injected
- * [ReviewSchedulePolicy]. Taking the version from the policy that also computes
- * `dueAt` is what makes the column describe the arithmetic that actually ran —
- * a constant in this class, or a UI string, could disagree with the schedule a
- * swapped-in algorithm produced.
+ * measured it once), while `schedulerVersion` is read from the
+ * [ReviewScheduleDecision] returned by the injected [ReviewSchedulePolicy].
+ * Taking the version from the decision that also computes `dueAt` is what makes
+ * the column describe the arithmetic that actually ran — a constant in this
+ * class, or a UI string, could disagree with the schedule a swapped-in algorithm
+ * produced.
  */
 interface ReviewEventWriter {
     suspend fun record(
@@ -58,6 +59,18 @@ class ReviewEventWriterImpl @Inject constructor(
         detailOpened: Boolean,
         occurredAt: Long,
     ): Long {
+        // T11.9: the whole confirmed context crosses the boundary. The writer
+        // does not choose an algorithm, an interval or a version; it only maps
+        // the result into the pure request and persists the returned decision.
+        val decision = schedulePolicy.schedule(
+            ReviewScheduleRequest(
+                rating = result.finalRating,
+                reviewedAt = occurredAt,
+                responseTimeMs = result.responseTimeMs,
+                initialRating = result.initialRating,
+                wasRerated = result.wasRerated,
+            ),
+        )
         val event = ReviewEventEntity(
             // Fresh per event: the local row id is not an export identity.
             externalUuid = UUID.randomUUID().toString(),
@@ -70,9 +83,9 @@ class ReviewEventWriterImpl @Inject constructor(
             // T11.8: the measurement the session made, not re-derived from a
             // clock that has already moved past the rating.
             responseTimeMs = result.responseTimeMs,
-            // Taken from the policy that computes `dueAt` below, so the row's
-            // version names the algorithm that actually scheduled it.
-            schedulerVersion = schedulePolicy.version,
+            // Taken from the same decision that computes `dueAt` below, so the
+            // row's version names the algorithm that actually scheduled it.
+            schedulerVersion = decision.version,
         )
         // The final rating, not the provisional one, decides when the lexeme is
         // due again. `reviewCount` is a placeholder: the transaction derives it
@@ -81,7 +94,7 @@ class ReviewEventWriterImpl @Inject constructor(
             lexemeId = result.lexemeId,
             lastRating = result.finalRating.storageKey,
             lastReviewedAt = occurredAt,
-            dueAt = schedulePolicy.nextDueAt(result.finalRating, occurredAt),
+            dueAt = decision.dueAt,
             reviewCount = 0,
             updatedAt = now(),
         )

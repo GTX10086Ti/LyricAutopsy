@@ -15,6 +15,7 @@ import com.lyricautopsy.app.data.LyricAutopsyDatabase
 import com.lyricautopsy.app.data.ReviewEventDao
 import com.lyricautopsy.app.data.ReviewStateDao
 import com.lyricautopsy.app.data.ReviewStateEntity
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -240,6 +241,9 @@ class ReviewEventRecordingUiTest {
         // AC3: the version names the algorithm that scheduled this row.
         assertEquals(PLACEHOLDER_SCHEDULER_VERSION, event.schedulerVersion)
         assertEquals("simple-fixed-v1", event.schedulerVersion)
+        // The real UI path still uses today's 1-day interval for 忘记.
+        val state = runBlocking { stateDao.stateFor(event.lexemeId)!! }
+        assertEquals(event.occurredAt + TimeUnit.DAYS.toMillis(1), state.dueAt)
 
         // The next card restarts the measurement at the advance instant, so the
         // first card's 2 750 ms cannot leak into the second event.
@@ -276,7 +280,7 @@ class ReviewEventRecordingUiTest {
         // The same table, a different algorithm identity (what T11.9 would do).
         val futureWriter = ReviewEventWriterImpl(
             dao = database.reviewRecordingDao(),
-            schedulePolicy = FixedVersionPolicy("some-future-v2"),
+            schedulePolicy = FixedIntervalVersionPolicy("some-future-v2"),
             now = { NOW },
         )
         runBlocking {
@@ -302,6 +306,11 @@ class ReviewEventRecordingUiTest {
         assertEquals(3_000L, future.responseTimeMs)
         assertFalse(future.detailOpened)
         assertNotEquals(later.schedulerVersion, future.schedulerVersion)
+        // The replacement policy's own interval is persisted too, not just its
+        // label: the UI and Room state stay in step after the swap.
+        assertEquals("some-future-v2", future.schedulerVersion)
+        val futureState = runBlocking { stateDao.stateFor(1L)!! }
+        assertEquals(NOW + 1_000L + 60_000L, futureState.dueAt)
     }
 
     /**
@@ -375,14 +384,15 @@ class ReviewEventRecordingUiTest {
         }
     }
 
-    /** The placeholder intervals under a different algorithm identity (AC4). */
-    private class FixedVersionPolicy(
+    /** A different algorithm: shorter interval and its own version (AC4). */
+    private class FixedIntervalVersionPolicy(
         override val version: String,
     ) : ReviewSchedulePolicy {
-        private val delegate = SimpleReviewSchedulePolicy()
-
-        override fun nextDueAt(rating: ReviewRating, reviewedAt: Long): Long =
-            delegate.nextDueAt(rating, reviewedAt)
+        override fun schedule(request: ReviewScheduleRequest): ReviewScheduleDecision =
+            ReviewScheduleDecision(
+                dueAt = request.reviewedAt + 60_000L,
+                version = version,
+            )
     }
 
     /**
