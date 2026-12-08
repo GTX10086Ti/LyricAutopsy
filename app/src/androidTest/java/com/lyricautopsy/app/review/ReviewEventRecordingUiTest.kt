@@ -1,9 +1,11 @@
 package com.lyricautopsy.app.review
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -27,6 +29,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -345,6 +348,199 @@ class ReviewEventRecordingUiTest {
 
         val event = runBlocking { dao.events() }.single()
         assertEquals(1_250L, event.responseTimeMs)
+    }
+
+    /**
+     * T11.10 AC3 on the real write path: a process-recreation-style restore
+     * between two "下一词" clicks neither rewinds the queue nor writes the
+     * already-submitted judgement a second time. Only the two remaining clicks
+     * append rows, so the finished round has exactly one event per lexeme.
+     */
+    @Test
+    fun submittedEventsAreNotDuplicatedByStateRestoration() {
+        val restorationTester = createRestorableReviewHome()
+
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        answerAndAdvance("第 1 / 3 词条", "apple", ReviewRating.KNOW)
+        composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 2 / 3 词条")
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 1 }
+
+        // Snapshot the committed history *before* the restore: the same rows
+        // must still be there afterwards, with no extra row for the first word.
+        val beforeRestore = runBlocking { dao.events() }
+        assertEquals(1, beforeRestore.size)
+        val firstEvent = beforeRestore.single()
+        assertEquals(3L, firstEvent.lexemeId)
+        assertEquals("KNOW", firstEvent.initialRating)
+        assertEquals("KNOW", firstEvent.finalRating)
+
+        restorationTester.emulateSavedInstanceStateRestore()
+
+        // AC1: the saved queue resumes on the second word, not on apple again.
+        composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 2 / 3 词条")
+        composeRule.onNodeWithTag("review_recall_lexeme").assertTextEquals("linger")
+        assertEquals(1, written.get())
+        assertEquals(beforeRestore, runBlocking { dao.events() })
+
+        answerAndAdvance("第 2 / 3 词条", "linger", ReviewRating.FUZZY)
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 2 }
+        answerAndAdvance("第 3 / 3 词条", "memory", ReviewRating.FORGET)
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 3 }
+        composeRule.onNodeWithTag(COMPLETION_NOTICE_TEST_TAG).assertTextEquals("本轮复习完成")
+
+        val events = runBlocking { dao.events() }
+        // AC3: three confirmations, three rows, no restore-induced duplicate.
+        assertEquals(3, events.size)
+        assertEquals(firstEvent, events.first())
+        assertEquals(listOf(3L, 2L, 1L), events.map { it.lexemeId })
+        assertEquals(events.map { it.lexemeId }.toSet().size, events.size)
+        assertEquals(listOf("KNOW", "FUZZY", "FORGET"), events.map { it.initialRating })
+        assertEquals(listOf("KNOW", "FUZZY", "FORGET"), events.map { it.finalRating })
+        // Each row keeps its own export identity, including the one written
+        // before the restore; a replay would have reused or replaced it.
+        assertEquals(3, events.map { it.externalUuid }.toSet().size)
+        assertEquals(firstEvent.externalUuid, events.first().externalUuid)
+        events.forEach { event ->
+            assertEquals(
+                event.externalUuid,
+                java.util.UUID.fromString(event.externalUuid).toString(),
+            )
+        }
+    }
+
+    /**
+     * T11.10 AC2 with an interruption *inside* the provisional detail: a rating
+     * the learner has not confirmed is still not a review event after the saved
+     * state is restored. "下一词" after the restore writes exactly one row.
+     */
+    @Test
+    fun aProvisionalRatingInterruptedByRestoreWritesNoEventUntilNext() {
+        val restorationTester = createRestorableReviewHome()
+
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag(ratingTestTag(ReviewRating.FUZZY)).performClick()
+        composeRule.onNodeWithTag("review_detail_lexeme").assertTextEquals("apple")
+
+        restorationTester.emulateSavedInstanceStateRestore()
+
+        // The judgement and its binding survive, but they stay provisional.
+        composeRule.onNodeWithTag("review_detail_provisional")
+            .assertTextEquals("暂定判断：模糊")
+        composeRule.onNodeWithTag("review_detail_lexeme").assertTextEquals("apple")
+        assertEquals(0, written.get())
+        assertEquals(0, runBlocking { dao.count() })
+
+        composeRule.onNodeWithTag(NEXT_LEXEME_TEST_TAG).performClick()
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 1 }
+
+        val event = runBlocking { dao.events() }.single()
+        assertEquals(3L, event.lexemeId)
+        assertEquals("FUZZY", event.initialRating)
+        assertEquals("FUZZY", event.finalRating)
+        assertFalse(event.wasRerated)
+    }
+
+    /**
+     * T11.10 AC4 on the UI: a saved session the saver refuses is treated as no
+     * session, so the learner lands back on the review home and can start a new
+     * round. An old eight-slot save is refused the same way.
+     */
+    @Test
+    fun aCorruptSavedSessionReturnsToReviewHome() {
+        val queue = ReviewQueueState.fromEntries(
+            entries = ENTRIES.filter { it.languageTag == "en" },
+            mode = ReviewQueueMode.SINGLE,
+            languageTag = "en",
+        )
+        val slots = save(ReviewSessionState(queue)).toMutableList()
+        slots[4] = "BOGUS_STAGE"
+        assertNull(ReviewSessionStateSaver.restore(slots))
+        assertNull(ReviewSessionStateSaver.restore(save(ReviewSessionState(queue)).take(8)))
+
+        val repository = FakeReviewRepository()
+        composeRule.setContent {
+            MaterialTheme {
+                ReviewHomeScreen(repository = repository)
+            }
+        }
+        // The fake's entries arrive on a Flow: wait until the loading hint is
+        // gone before asserting the start button is usable.
+        composeRule.waitUntil(TIMEOUT_MS) {
+            composeRule.onAllNodesWithTag("review_entries_loading")
+                .fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag("review_home_title").assertExists()
+        composeRule.onNodeWithTag("review_start_en").assertExists()
+        composeRule.onNodeWithTag("review_recall_progress").assertDoesNotExist()
+        composeRule.onNodeWithTag("review_detail").assertDoesNotExist()
+    }
+
+    /**
+     * T11.10 AC2 across a re-rating: changing the provisional judgement before
+     * the restore does not turn it into a final result. "下一词" afterwards
+     * writes one row whose initial rating is still the recall-page choice.
+     */
+    @Test
+    fun aReratedDetailInterruptedByRestoreWritesOneFinalEvent() {
+        val restorationTester = createRestorableReviewHome()
+
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag(ratingTestTag(ReviewRating.FUZZY)).performClick()
+        composeRule.onNodeWithTag(reratingTestTag(ReviewRating.FORGET)).performClick()
+
+        restorationTester.emulateSavedInstanceStateRestore()
+
+        composeRule.onNodeWithTag("review_detail_provisional")
+            .assertTextEquals("暂定判断：忘记")
+        composeRule.onNodeWithTag("review_detail_lexeme").assertTextEquals("apple")
+        assertEquals(0, written.get())
+        assertEquals(0, runBlocking { dao.count() })
+
+        composeRule.onNodeWithTag(NEXT_LEXEME_TEST_TAG).performClick()
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 1 }
+
+        val event = runBlocking { dao.events() }.single()
+        assertEquals("FUZZY", event.initialRating)
+        assertEquals("FORGET", event.finalRating)
+        assertTrue(event.wasRerated)
+        assertEquals(3L, event.lexemeId)
+        assertEquals(1, runBlocking { dao.count() })
+    }
+
+    /** Runs the real `listSaver` with a permissive scope, like `rememberSaveable`. */
+    @Suppress("UNCHECKED_CAST")
+    private fun save(state: ReviewSessionState?): List<Any> {
+        val scope = object : SaverScope {
+            override fun canBeSaved(value: Any): Boolean = true
+        }
+        val saved = ReviewSessionStateSaver.run { scope.run { save(state) } }
+        return saved as? List<Any> ?: emptyList()
+    }
+
+    /** Hoisted repository/composition for `StateRestorationTester` scenarios. */
+    private fun createRestorableReviewHome(): StateRestorationTester {
+        val writer = productionWriter()
+        return createRestorableReviewHomeWith { result ->
+            scope.launchRecord(written) { writer.record(result, detailOpened = true) }
+        }
+    }
+
+    private fun createRestorableReviewHomeWith(
+        onFinalResult: (ReviewFinalResult) -> Unit,
+    ): StateRestorationTester {
+        // A new fake inside the content would restart its flows on every
+        // recomposition, so the restored composition would never settle.
+        val repository = FakeReviewRepository()
+        return StateRestorationTester(composeRule).apply {
+            setContent {
+                MaterialTheme {
+                    ReviewHomeScreen(
+                        repository = repository,
+                        onFinalResult = onFinalResult,
+                    )
+                }
+            }
+        }
     }
 
     private fun setReviewHome(

@@ -398,10 +398,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Current lexeme and queue position can be restored.
-- [ ] Unsubmitted provisional ratings are not recorded as complete.
-- [ ] Submitted events are not duplicated.
-- [ ] Recovery failure returns safely to review home.
+- [x] Current lexeme and queue position can be restored.
+- [x] Unsubmitted provisional ratings are not recorded as complete.
+- [x] Submitted events are not duplicated.
+- [x] Recovery failure returns safely to review home.
 
 ### T11.11 — 复习状态机集成验证
 
