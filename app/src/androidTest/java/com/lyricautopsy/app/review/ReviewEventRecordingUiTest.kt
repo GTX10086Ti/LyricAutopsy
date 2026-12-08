@@ -317,6 +317,121 @@ class ReviewEventRecordingUiTest {
     }
 
     /**
+     * T11.11 on the real write path: a full Japanese round walks the spec's
+     * `recall → detail → detail → recall` cycle (with a re-rating) and then
+     * finishes, leaving exactly one committed event and one state row per
+     * completed lexeme. `FakeReviewRepository` alone cannot prove the write
+     * half, so this test wires [onFinalResult] to [ReviewEventWriterImpl].
+     */
+    @Test
+    fun japaneseRoundRunsTheWholeStateMachineWithOneEventPerLexeme() {
+        val writer = productionWriter()
+        setReviewHome { result ->
+            scope.launchRecord(written) { writer.record(result, detailOpened = true) }
+        }
+
+        composeRule.onNodeWithTag("review_start_ja").performClick()
+        // recall(残る) → detail → detail (FUZZY becomes FORGET) → recall(消える).
+        composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 1 / 2 词条")
+        composeRule.onNodeWithTag("review_recall_lexeme").assertTextEquals("残る")
+        rateInDetailThenRerate(
+            expectedForm = "残る",
+            initial = ReviewRating.FUZZY,
+            rerated = ReviewRating.FORGET,
+            committedBefore = 0,
+        )
+        composeRule.onNodeWithTag(NEXT_LEXEME_TEST_TAG).performClick()
+
+        composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 2 / 2 词条")
+        composeRule.onNodeWithTag("review_recall_lexeme").assertTextEquals("消える")
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 1 }
+        answerAndAdvance("第 2 / 2 词条", "消える", ReviewRating.KNOW)
+        composeRule.onNodeWithTag(COMPLETION_NOTICE_TEST_TAG)
+            .assertTextEquals("本轮复习完成")
+        composeRule.onNodeWithTag("review_home_title").assertExists()
+        composeRule.onNodeWithTag("review_recall_progress").assertDoesNotExist()
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 2 }
+
+        val events = runBlocking { dao.events() }
+        // One event and one state per completed lexeme, even though 残る was
+        // judged twice inside the detail before "下一词" was pressed.
+        assertOneFinalEventAndStatePerLexeme(listOf(4L, 5L))
+        val rerated = events.single { it.lexemeId == 4L }
+        assertEquals("FUZZY", rerated.initialRating)
+        assertEquals("FORGET", rerated.finalRating)
+        assertTrue(rerated.wasRerated)
+        val plain = events.single { it.lexemeId == 5L }
+        assertEquals("KNOW", plain.initialRating)
+        assertEquals("KNOW", plain.finalRating)
+        assertFalse(plain.wasRerated)
+    }
+
+    /**
+     * T11.11 on the explicit mixed queue: five cards across both languages run
+     * through the real writer with re-ratings on one English and one Japanese
+     * card. The result is five distinct final events and five state rows, so a
+     * cross-language session neither loses nor duplicates a judgement.
+     */
+    @Test
+    fun mixedRoundRunsTheWholeStateMachineWithOneEventPerLexeme() {
+        val restorationTester = createRestorableReviewHome()
+
+        composeRule.onNodeWithTag("review_start_mixed").performClick()
+        // Head-form order across languages: apple, linger, memory, 残る, 消える.
+        composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 1 / 5 词条")
+        composeRule.onNodeWithTag("review_recall_lexeme").assertTextEquals("apple")
+        rateInDetailThenRerate(
+            expectedForm = "apple",
+            initial = ReviewRating.FUZZY,
+            rerated = ReviewRating.KNOW,
+            committedBefore = 0,
+        )
+        composeRule.onNodeWithTag(NEXT_LEXEME_TEST_TAG).performClick()
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 1 }
+
+        answerAndAdvance("第 2 / 5 词条", "linger", ReviewRating.FUZZY)
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 2 }
+        // A mixed queue survives an interruption: progress resumes on memory and
+        // the two committed events are not replayed.
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 3 / 5 词条")
+        composeRule.onNodeWithTag("review_recall_lexeme").assertTextEquals("memory")
+        assertEquals(2, written.get())
+        assertEquals(2, runBlocking { dao.count() })
+        answerAndAdvance("第 3 / 5 词条", "memory", ReviewRating.FORGET)
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 3 }
+        answerAndAdvance("第 4 / 5 词条", "残る", ReviewRating.KNOW)
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 4 }
+        // recall(消える) → detail → detail (KNOW becomes FORGET) → review home.
+        composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 5 / 5 词条")
+        composeRule.onNodeWithTag("review_recall_lexeme").assertTextEquals("消える")
+        rateInDetailThenRerate(
+            expectedForm = "消える",
+            initial = ReviewRating.KNOW,
+            rerated = ReviewRating.FORGET,
+            committedBefore = 4,
+        )
+        composeRule.onNodeWithTag(NEXT_LEXEME_TEST_TAG).performClick()
+        composeRule.onNodeWithTag(COMPLETION_NOTICE_TEST_TAG)
+            .assertTextEquals("本轮复习完成")
+        composeRule.onNodeWithTag("review_home_title").assertExists()
+        composeRule.onNodeWithTag("review_recall_progress").assertDoesNotExist()
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 5 }
+
+        val events = runBlocking { dao.events() }
+        assertOneFinalEventAndStatePerLexeme(listOf(3L, 2L, 1L, 4L, 5L))
+        val englishRerated = events.single { it.lexemeId == 3L }
+        assertEquals("FUZZY", englishRerated.initialRating)
+        assertEquals("KNOW", englishRerated.finalRating)
+        assertTrue(englishRerated.wasRerated)
+        val japaneseRerated = events.single { it.lexemeId == 5L }
+        assertEquals("KNOW", japaneseRerated.initialRating)
+        assertEquals("FORGET", japaneseRerated.finalRating)
+        assertTrue(japaneseRerated.wasRerated)
+        assertFalse(events.single { it.lexemeId == 4L }.wasRerated)
+    }
+
+    /**
      * T11.8 across a restore: the first card of a restored recall page is
      * measured from when that page is shown *again*.
      *
@@ -614,6 +729,49 @@ class ReviewEventRecordingUiTest {
         composeRule.onNodeWithTag(ratingTestTag(rating)).performClick()
         composeRule.onNodeWithTag("review_detail_lexeme").assertTextEquals(expectedForm)
         composeRule.onNodeWithTag(NEXT_LEXEME_TEST_TAG).performClick()
+    }
+
+    /** "下一词" 之前，详情里的暂定判断不得落库。 */
+    private fun assertNoEventCommitted(expectedCount: Int) {
+        assertEquals(expectedCount, written.get())
+        assertEquals(expectedCount, runBlocking { dao.count() })
+        assertEquals(expectedCount, runBlocking { stateDao.count() })
+    }
+
+    /** recall → detail(暂定) → detail(改判) → 仍零写入；返回后停在 detail。 */
+    private fun rateInDetailThenRerate(
+        expectedForm: String,
+        initial: ReviewRating,
+        rerated: ReviewRating,
+        committedBefore: Int,
+    ) {
+        composeRule.onNodeWithTag(ratingTestTag(initial)).performClick()
+        composeRule.onNodeWithTag("review_detail_lexeme").assertTextEquals(expectedForm)
+        composeRule.onNodeWithTag("review_detail_provisional")
+            .assertTextEquals(provisionalRatingLabel(initial))
+        assertNoEventCommitted(committedBefore)
+        composeRule.onNodeWithTag(reratingTestTag(rerated)).performClick()
+        composeRule.onNodeWithTag("review_detail_provisional")
+            .assertTextEquals(provisionalRatingLabel(rerated))
+        assertNoEventCommitted(committedBefore)
+    }
+
+    /** 整轮结束：每个 lexeme 恰好一条 final event、一个 state，导出身份互异。 */
+    private fun assertOneFinalEventAndStatePerLexeme(expectedIds: List<Long>) {
+        val events = runBlocking { dao.events() }
+        assertEquals(expectedIds.size, written.get())
+        assertEquals(expectedIds.size, runBlocking { dao.count() })
+        assertEquals(expectedIds, events.map { it.lexemeId })
+        assertEquals(events.size, events.map { it.lexemeId }.toSet().size)
+        assertEquals(events.size, events.map { it.externalUuid }.toSet().size)
+        assertTrue(events.all { it.detailOpened && it.occurredAt > 0L })
+        events.forEach { event ->
+            assertEquals(1, runBlocking { dao.eventsForLexeme(event.lexemeId).size })
+            assertEquals(event.externalUuid, java.util.UUID.fromString(event.externalUuid).toString())
+        }
+        val states = runBlocking { stateDao.states() }
+        assertEquals(expectedIds.size, runBlocking { stateDao.count() })
+        assertEquals(expectedIds.sorted(), states.map { it.lexemeId })
     }
 
     /** Runs one write off the UI thread and counts it when it actually landed. */

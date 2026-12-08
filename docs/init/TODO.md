@@ -411,10 +411,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] `recall → detail → detail → recall` is covered.
-- [ ] Completion and interruption recovery are covered.
-- [ ] Exactly one final event is recorded per completed lexeme.
-- [ ] Cross-song Lexemes retain one Review State.
+- [x] `recall → detail → detail → recall` is covered.
+- [x] Completion and interruption recovery are covered.
+- [x] Exactly one final event is recorded per completed lexeme.
+- [x] Cross-song Lexemes retain one Review State.
 
 ## T12 — 复习详情与跨歌曲语境
 
