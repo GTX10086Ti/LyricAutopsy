@@ -364,7 +364,7 @@ T19 → T20
 - [x] Scheduling failure leaves event and state consistent.
 - [x] Multiple songs do not create multiple states.
 
-### T11.8 — 记录响应时间与算法版本
+### T11.8 — 记录响应时间与算法版本 ✅
 
 **Blocked by:** T11.6
 
@@ -372,10 +372,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Time from recall display to first rating is recorded.
-- [ ] Detail expansion and rerating are recorded.
-- [ ] Scheduler algorithm version is recorded.
-- [ ] Old events remain interpretable after scheduler changes.
+- [x] Time from recall display to first rating is recorded.
+- [x] Detail expansion and rerating are recorded.
+- [x] Scheduler algorithm version is recorded.
+- [x] Old events remain interpretable after scheduler changes.
 
 ### T11.9 — 调度器策略边界
 

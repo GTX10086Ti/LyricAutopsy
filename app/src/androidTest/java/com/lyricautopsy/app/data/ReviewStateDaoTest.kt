@@ -152,6 +152,7 @@ class ReviewStateDaoTest {
                 wasRerated = false,
                 detailOpened = true,
                 occurredAt = occurredAt,
+                schedulerVersion = "test-v9",
             ),
             state = state(lexemeId, rating, dueAt = occurredAt + 1_000L, reviewCount = 0),
         )

@@ -56,8 +56,73 @@ class ReviewEventWriterTest {
         assertTrue(stored.wasRerated)
         // AC3: the current flow always confirms from the detail page.
         assertTrue(stored.detailOpened)
+        // AC3 (T11.8): the scheduler version names the policy that computed the
+        // state's dueAt, and a result without a measurement stores none.
+        assertEquals("test-v9", stored.schedulerVersion)
+        assertNull(stored.responseTimeMs)
         // Export identity is fresh and stable, never the local row number.
         assertEquals(stored.externalUuid, UUID.fromString(stored.externalUuid).toString())
+    }
+
+    @Test
+    fun `the measured response time travels from the result into the row`() = runBlocking {
+        writer.record(
+            ReviewFinalResult(
+                lexemeId = 42L,
+                initialRating = ReviewRating.KNOW,
+                finalRating = ReviewRating.KNOW,
+                responseTimeMs = 2_750L,
+            ),
+            detailOpened = true,
+            occurredAt = 1_000L,
+        )
+
+        // AC1 (T11.8): the writer stores the session's measurement verbatim — it
+        // must not re-derive it from `occurredAt`, which is the confirmation
+        // instant, not the rating instant.
+        assertEquals(2_750L, dao.events.single().responseTimeMs)
+    }
+
+    @Test
+    fun `the scheduler version comes from the injected policy not from a constant`() = runBlocking {
+        writer.record(
+            ReviewFinalResult(1L, ReviewRating.KNOW, ReviewRating.KNOW),
+            detailOpened = true,
+            occurredAt = 10L,
+        )
+        otherVersionWriter.record(
+            ReviewFinalResult(1L, ReviewRating.KNOW, ReviewRating.KNOW),
+            detailOpened = false,
+            occurredAt = 20L,
+        )
+
+        // AC3: two policies, two versions — so the column is the algorithm's
+        // identity, not a literal this class happens to contain.
+        assertEquals("test-v9", dao.events.single().schedulerVersion)
+        assertEquals("test-v10", otherDao.events.single().schedulerVersion)
+        // AC2: a judgement confirmed without opening the detail is still
+        // versioned, and response time is independent of that flag.
+        assertFalse(otherDao.events.single().detailOpened)
+    }
+
+    @Test
+    fun `a rerated judgement keeps the response time of its first rating`() = runBlocking {
+        writer.record(
+            ReviewFinalResult(
+                lexemeId = 5L,
+                initialRating = ReviewRating.FUZZY,
+                finalRating = ReviewRating.FORGET,
+                responseTimeMs = 480L,
+            ),
+            detailOpened = true,
+            occurredAt = 900L,
+        )
+
+        val stored = dao.events.single()
+        assertTrue(stored.wasRerated)
+        // The re-rating changed the judgement, not the measured duration.
+        assertEquals(480L, stored.responseTimeMs)
+        assertEquals("test-v9", stored.schedulerVersion)
     }
 
     @Test
@@ -218,7 +283,9 @@ class ReviewEventWriterTest {
     }
 
     /** One fixed interval per rating, so the writer's mapping is checkable. */
-    private class FixedSchedulePolicy : ReviewSchedulePolicy {
+    private class FixedSchedulePolicy(
+        override val version: String = "test-v9",
+    ) : ReviewSchedulePolicy {
         override fun nextDueAt(rating: ReviewRating, reviewedAt: Long): Long =
             reviewedAt + when (rating) {
                 ReviewRating.KNOW -> 70L
@@ -226,6 +293,14 @@ class ReviewEventWriterTest {
                 ReviewRating.FORGET -> 10L
             }
     }
+
+    /** A second algorithm identity, to prove the version travels from the policy. */
+    private val otherDao = RecordingReviewRecordingDao()
+    private val otherVersionWriter = ReviewEventWriterImpl(
+        otherDao,
+        FixedSchedulePolicy(version = "test-v10"),
+        now = { 999L },
+    )
 
     /**
      * Ordered in-memory stand-in for the Room write gateway: append events, keep

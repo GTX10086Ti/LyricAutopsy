@@ -366,4 +366,39 @@ object LyricAutopsyMigrations {
             )
         }
     }
+
+    /**
+     * T11.8: records how long the recall page was up before the first rating and
+     * which scheduler algorithm produced the row's `dueAt`.
+     *
+     * Both columns are **added to the existing append-only history**, so every
+     * judgement already stored keeps its ratings, flags and `occurredAt`. The
+     * two values an old row cannot have are stated explicitly instead of being
+     * guessed:
+     *
+     * - `schedulerVersion` is backfilled with `'legacy'` (the column default, so
+     *   the `ALTER` fills existing rows in one step). `'legacy'` means "written
+     *   before the algorithm recorded itself" — it is not attributed to today's
+     *   placeholder policy, because a row's real algorithm cannot be recovered
+     *   from a table that never stored it. A reader can therefore tell an
+     *   unexplainable row from one scheduled by a known version, and this
+     *   migration never rewrites that verdict later.
+     * - `responseTimeMs` stays NULL: the display instant was never stored, and
+     *   0 would claim an instantaneous judgement.
+     *
+     * No other table or column is touched. Neither column needs an index: the
+     * history is read per lexeme and ordered by `occurredAt`, never filtered by
+     * response time or scheduler version. The DDL must match what Room generates
+     * for `ReviewEventEntity` (validated on open and by
+     * `ReviewEventMigrationTest`).
+     */
+    val MIGRATION_9_10 = object : Migration(9, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `review_events` ADD COLUMN `responseTimeMs` INTEGER")
+            db.execSQL(
+                "ALTER TABLE `review_events` ADD COLUMN `schedulerVersion` " +
+                    "TEXT NOT NULL DEFAULT 'legacy'",
+            )
+        }
+    }
 }

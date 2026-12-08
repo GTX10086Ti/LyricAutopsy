@@ -49,6 +49,12 @@ fun ReviewHomeScreen(
     // Called when a fresh round starts, so the caller can drop a stale
     // "not recorded" notice from the previous round.
     onRoundStart: () -> Unit = {},
+    // T11.8 clock seam: when a recall page is shown and when a rating/next is
+    // pressed, so the response time in the event is measured from real instants.
+    // A parameter instead of a `System.currentTimeMillis()` call inside, so a
+    // test can step the clock by an exact amount and assert the stored
+    // difference.
+    now: () -> Long = { System.currentTimeMillis() },
 ) {
     // The instant the "due" count is computed at. Held per home visit rather than
     // per process: a `dueAt` can pass while the home stays composed, and a Flow
@@ -77,6 +83,11 @@ fun ReviewHomeScreen(
     // T11.3 holds the stage and the provisional rating here instead of a bare
     // queue, so recall → detail survives process recreation without a nav graph.
     var session by rememberSaveable(stateSaver = ReviewSessionStateSaver) {
+        // A restored queue starts with *no* display instant: the recall page it
+        // leads to is shown by this composition (and only once the entries have
+        // arrived), so the effect below stamps it. Reusing a saved instant
+        // would charge the time spent off the device to the learner's response
+        // time.
         mutableStateOf(initialQueue?.let { ReviewSessionState(it) })
     }
     // Set only when "下一词" left no renderable card (T11.5): the spec returns to
@@ -100,31 +111,48 @@ fun ReviewHomeScreen(
         }
     }
 
+    // A recall page with no display instant — restored from a save, or reached
+    // while the entries were still loading — starts its measurement here, when
+    // the page is actually on screen (T11.8). Otherwise the learner would be
+    // charged for the hours the app spent in the background or for the database
+    // load. Keyed on the condition itself so it stamps exactly once: the write
+    // makes the condition false, and holding the key (instead of running on
+    // every recomposition) keeps the instant from moving per frame.
+    val recallAwaitingShownAt = entries != null && session.let {
+        it != null && it.stage == ReviewStage.RECALL && it.recallShownAt == null
+    }
+    LaunchedEffect(recallAwaitingShownAt) {
+        if (recallAwaitingShownAt) {
+            session = session?.let { current ->
+                if (current.stage == ReviewStage.RECALL && current.recallShownAt == null) {
+                    current.copy(recallShownAt = now())
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
     // Confirms the current judgement and moves on. The only path that produces a
     // final result: Next continues with the next lexeme's recall state,
     // Completed drops the session and shows the completion notice on the home.
     // A detail that is not renderable (or an already-advanced session) yields
     // null, which leaves the state untouched instead of faking an advance.
-    //
-    // Completion is decided by "is there a card to render", not by "is the
-    // queue's id list empty": a queue restored over a rebuilt database keeps ids
-    // the current entries no longer have, so `remaining` can stay non-empty
-    // while nothing is renderable. Trusting `remaining` there would hand the
-    // user an empty recall page instead of the completion notice.
+    // What "next" means for a loader that has not finished (and why completion
+    // is "no renderable card", not "empty queue") is decided in
+    // `nextStepAfterAdvance`.
     fun handleAdvance() {
-        val loaded = entries
-        when (val advanced = session?.advance()) {
+        // The advance instant is both "when this card was confirmed" and when the
+        // next recall page comes up, so the next response time starts here.
+        when (val advanced = session?.advance(advanceAt = now())) {
             is ReviewAdvance.Next -> {
                 onFinalResult(advanced.result)
-                when {
-                    // Entries are still in flight: the recall stage shows its
-                    // loading state, so completion cannot be judged yet.
-                    loaded == null -> session = advanced.session
-                    recallCardOf(advanced.session.queue, loaded) == null -> {
+                when (val step = nextStepAfterAdvance(advanced, entries)) {
+                    is ReviewNextStep.Show -> session = step.session
+                    ReviewNextStep.Complete -> {
                         session = null
                         completionNotice = true
                     }
-                    else -> session = advanced.session
                 }
             }
             is ReviewAdvance.Completed -> {
@@ -169,6 +197,8 @@ fun ReviewHomeScreen(
                             mode = ReviewQueueMode.SINGLE,
                             languageTag = tag,
                         ),
+                        // T11.8: this recall page is shown now.
+                        recallShownAt = now(),
                     )
                 },
                 onStartMixed = mixed@{
@@ -180,6 +210,7 @@ fun ReviewHomeScreen(
                             entries = available,
                             mode = ReviewQueueMode.MIXED,
                         ),
+                        recallShownAt = now(),
                     )
                 },
             )
@@ -222,14 +253,55 @@ fun ReviewHomeScreen(
                     entries = loadedEntries,
                     onExit = { session = null },
                     // Read the session again instead of reusing `current`: the
-                    // composition-time value may already be stale.
+                    // composition-time value may already be stale. The clock is
+                    // read here too, because this click is the instant the
+                    // response time ends (T11.8). Named arguments, because the
+                    // rating id and the clock are both `Long`-adjacent values
+                    // that must not swap places.
                     onSelectRating = { rating, lexemeId ->
-                        session = session?.selectRating(rating, lexemeId)
+                        session = session?.selectRating(
+                            rating = rating,
+                            lexemeId = lexemeId,
+                            ratedAt = now(),
+                        )
                     },
                 )
             }
         }
     }
+}
+
+/**
+ * What the review home should show after "下一词" (T11.5/T11.8).
+ *
+ * A pure function so both non-obvious branches are testable without a database
+ * or a composition:
+ *
+ * - Completion is decided by "is there a card to render", not by "is the queue's
+ *   id list empty": a queue restored over a rebuilt database keeps ids the
+ *   current entries no longer have, so `remaining` can stay non-empty while
+ *   nothing is renderable. Trusting `remaining` there would hand the user an
+ *   empty recall page instead of the completion notice.
+ * - While the entries are still loading ([loaded] is `null`) only the loading
+ *   placeholder is on screen, so completion cannot be judged *and* the next
+ *   card's response time must not start yet: the session is carried over with
+ *   an unknown display instant and the screen stamps it when the card actually
+ *   appears.
+ */
+internal fun nextStepAfterAdvance(
+    advanced: ReviewAdvance.Next,
+    loaded: List<ReviewLexemeEntry>?,
+): ReviewNextStep = when {
+    loaded == null -> ReviewNextStep.Show(advanced.session.copy(recallShownAt = null))
+    recallCardOf(advanced.session.queue, loaded) == null -> ReviewNextStep.Complete
+    else -> ReviewNextStep.Show(advanced.session)
+}
+
+/** Outcome of [nextStepAfterAdvance]: show a recall card, or end the round. */
+internal sealed interface ReviewNextStep {
+    data class Show(val session: ReviewSessionState) : ReviewNextStep
+
+    data object Complete : ReviewNextStep
 }
 
 /** Shown on the review home after the last lexeme of a round was advanced. */
@@ -366,20 +438,33 @@ private fun ReviewHomeCards(
 
 /**
  * Persists the session (queue, stage, initial and provisional rating, bound
- * lexeme) through process recreation without a nav graph.
+ * lexeme, and T11.8's two timing instants) through process recreation without a
+ * nav graph.
  *
  * Anything suspicious restores as `null` (back to the review home) rather than
- * half a session: an older 4/6/7-slot queue, an unknown mode/stage/rating name,
- * a queue whose ids are all already completed, or a detail stage whose initial
- * rating, provisional rating or bound lexeme id went missing. A detail stage
- * missing any of those three is downgraded to recall and all three detail-only
- * values are cleared, so a restored session can
+ * half a session: an older 4/6/7/8-slot save (so a session saved before the
+ * timing slots existed is dropped instead of resurrected with invented
+ * instants), an unknown mode/stage/rating name, a queue whose ids are all
+ * already completed, or a detail stage whose initial rating, provisional
+ * rating or bound lexeme id went missing. A detail stage missing any of those
+ * three is downgraded to recall and all three detail-only values — including
+ * the first-rating instant — are cleared, so a restored session can
  * never show a judgement that belongs to no word — or a word that was never
- * judged. [ReviewSessionState.initialRating] has its own slot because "next"
+ * judged — and a recall page never inherits a finished card's measurement.
+ * [ReviewSessionState.initialRating] has its own slot because "next"
  * reports it alongside the final value; reconstructing it from the provisional
- * value would silently erase every re-rating.
+ * value would silently erase every re-rating. The two timing instants are stored
+ * as strings (empty = unknown) like the other nullable slots, so an unmeasured
+ * response time survives as unknown rather than becoming an epoch instant.
+ *
+ * Only a **detail** restores with `recallShownAt`: there it is a closed
+ * measurement (it already ended at `firstRatingAt`). A restored **recall** page
+ * is shown fresh by the new composition, so it restores with no display instant
+ * at all and the screen stamps `now()` when the card actually appears. Keeping
+ * the saved instant there would charge the entire time the app spent in the
+ * background to the learner's response time.
  */
-private val ReviewSessionStateSaver = listSaver<ReviewSessionState?, Any>(
+internal val ReviewSessionStateSaver = listSaver<ReviewSessionState?, Any>(
     save = { state ->
         if (state == null) {
             emptyList()
@@ -393,12 +478,14 @@ private val ReviewSessionStateSaver = listSaver<ReviewSessionState?, Any>(
                 state.provisionalRating?.name ?: "",
                 state.currentLexemeId?.toString() ?: "",
                 state.initialRating?.name ?: "",
+                state.recallShownAt?.toString() ?: "",
+                state.firstRatingAt?.toString() ?: "",
             )
         }
     },
     restore = { slots ->
         runCatching {
-            if (slots.size < 8) return@runCatching null
+            if (slots.size < 10) return@runCatching null
             val rating = (slots[5] as? String)
                 ?.takeIf { it.isNotBlank() }
                 ?.let { ReviewRating.valueOf(it) }
@@ -408,6 +495,12 @@ private val ReviewSessionStateSaver = listSaver<ReviewSessionState?, Any>(
             val initial = (slots[7] as? String)
                 ?.takeIf { it.isNotBlank() }
                 ?.let { ReviewRating.valueOf(it) }
+            val recallShownAt = (slots[8] as? String)
+                ?.takeIf { it.isNotBlank() }
+                ?.toLongOrNull()
+            val firstRatingAt = (slots[9] as? String)
+                ?.takeIf { it.isNotBlank() }
+                ?.toLongOrNull()
             val stage = ReviewStage.valueOf(
                 slots[4] as? String ?: return@runCatching null,
             )
@@ -442,6 +535,14 @@ private val ReviewSessionStateSaver = listSaver<ReviewSessionState?, Any>(
                 provisionalRating = if (keepsDetail) rating else null,
                 currentLexemeId = if (keepsDetail) lexemeId else null,
                 initialRating = if (keepsDetail) initial else null,
+                // The display instant is only restored for a detail: that
+                // measurement is already closed (it ended at `firstRatingAt`),
+                // so the value is history, not a running clock. A recall page is
+                // about to be shown *now*, so it gets no instant here — the
+                // screen stamps it when the page appears, and the time spent off
+                // the device is not charged to the learner's response time.
+                recallShownAt = if (keepsDetail) recallShownAt else null,
+                firstRatingAt = if (keepsDetail) firstRatingAt else null,
             )
         }.getOrNull()
     },

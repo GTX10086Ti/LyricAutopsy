@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -196,13 +197,160 @@ class ReviewEventRecordingUiTest {
         awaitCount("review_count_ja", "到期 0 · 新词 2")
     }
 
-    private fun setReviewHome(onFinalResult: (ReviewFinalResult) -> Unit) {
+    /**
+     * T11.8 on the real run path: the clock the screen is given is the one the
+     * event is measured with.
+     *
+     * The home gets a manual clock, so "recall shown → first rating" is a value
+     * this test chooses: start the round, advance the clock, rate, spend more
+     * time in detail, re-rate, advance again. The stored event must carry the
+     * *first* rating's distance (not the confirmation time), the re-rating and
+     * detail flags, and the scheduler version of the policy that computed
+     * `dueAt`.
+     */
+    @Test
+    fun theEventRecordsTheResponseTimeTheDetailFlagsAndTheSchedulerVersion() {
+        val clock = ManualClock(1_700_000_000_000L)
+        val writer = productionWriter()
+        setReviewHome(now = clock::now) { result ->
+            scope.launchRecord(written) { writer.record(result, detailOpened = true) }
+        }
+
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        // The recall page is up; the user thinks for 2 750 ms.
+        clock.advanceBy(2_750L)
+        composeRule.onNodeWithTag(ratingTestTag(ReviewRating.KNOW)).performClick()
+        // ...reads the detail for 6 000 ms, then changes the judgement.
+        clock.advanceBy(6_000L)
+        composeRule.onNodeWithTag(reratingTestTag(ReviewRating.FORGET)).performClick()
+        clock.advanceBy(1_000L)
+        composeRule.onNodeWithTag(NEXT_LEXEME_TEST_TAG).performClick()
+
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 1 }
+
+        val event = runBlocking { dao.events() }.single()
+        // AC1: exactly the recall-shown → first-rating distance, unaffected by
+        // the 6 000 ms spent in detail before re-rating.
+        assertEquals(2_750L, event.responseTimeMs)
+        // AC2: the detail was opened and the judgement changed.
+        assertTrue(event.detailOpened)
+        assertTrue(event.wasRerated)
+        assertEquals("KNOW", event.initialRating)
+        assertEquals("FORGET", event.finalRating)
+        // AC3: the version names the algorithm that scheduled this row.
+        assertEquals(PLACEHOLDER_SCHEDULER_VERSION, event.schedulerVersion)
+        assertEquals("simple-fixed-v1", event.schedulerVersion)
+
+        // The next card restarts the measurement at the advance instant, so the
+        // first card's 2 750 ms cannot leak into the second event.
+        clock.advanceBy(500L)
+        composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 2 / 3 词条")
+        composeRule.onNodeWithTag(ratingTestTag(ReviewRating.FUZZY)).performClick()
+        composeRule.onNodeWithTag(NEXT_LEXEME_TEST_TAG).performClick()
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 2 }
+
+        val second = runBlocking { dao.events() }.last()
+        assertEquals(2L, second.lexemeId)
+        assertEquals(500L, second.responseTimeMs)
+    }
+
+    /**
+     * AC4 on the real table: an event written by another algorithm does not
+     * rewrite, or retro-attribute, the rows that came before it.
+     */
+    @Test
+    fun aLaterSchedulerVersionDoesNotRewriteEarlierEvents() {
+        val clock = ManualClock(1_700_000_000_000L)
+        val currentWriter = productionWriter()
+        setReviewHome(now = clock::now) { result ->
+            scope.launchRecord(written) { currentWriter.record(result, detailOpened = true) }
+        }
+
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        clock.advanceBy(800L)
+        composeRule.onNodeWithTag(ratingTestTag(ReviewRating.KNOW)).performClick()
+        composeRule.onNodeWithTag(NEXT_LEXEME_TEST_TAG).performClick()
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 1 }
+        val beforeSwap = runBlocking { dao.events() }.single()
+
+        // The same table, a different algorithm identity (what T11.9 would do).
+        val futureWriter = ReviewEventWriterImpl(
+            dao = database.reviewRecordingDao(),
+            schedulePolicy = FixedVersionPolicy("some-future-v2"),
+            now = { NOW },
+        )
+        runBlocking {
+            futureWriter.record(
+                ReviewFinalResult(1L, ReviewRating.FUZZY, ReviewRating.FUZZY, responseTimeMs = 3_000L),
+                detailOpened = false,
+                occurredAt = NOW + 1_000L,
+            )
+        }
+
+        val afterSwap = runBlocking { dao.events() }
+        assertEquals(2, afterSwap.size)
+        // The history is ordered by `occurredAt`, and the future row carries a
+        // fixed (earlier) instant, so rows are matched by their export identity.
+        val later = afterSwap.single { it.externalUuid == beforeSwap.externalUuid }
+        val future = afterSwap.single { it.externalUuid != beforeSwap.externalUuid }
+        // AC4: the earlier row is untouched, field for field...
+        assertEquals(beforeSwap, later)
+        assertEquals("simple-fixed-v1", beforeSwap.schedulerVersion)
+        assertEquals(800L, later.responseTimeMs)
+        // ...and the new row states its own version, so both remain explainable.
+        assertEquals("some-future-v2", future.schedulerVersion)
+        assertEquals(3_000L, future.responseTimeMs)
+        assertFalse(future.detailOpened)
+        assertNotEquals(later.schedulerVersion, future.schedulerVersion)
+    }
+
+    /**
+     * T11.8 across a restore: the first card of a restored recall page is
+     * measured from when that page is shown *again*.
+     *
+     * A restored session comes back while the entries are still loading, so
+     * neither the instant the state was saved nor the composition instant before
+     * the words land may count. Only the time the learner actually had the card
+     * on screen is measured — hence the exact 1 250 ms below.
+     */
+    @Test
+    fun aRestoredRecallPageIsMeasuredFromWhenItIsShownAgain() {
+        val clock = ManualClock(1_700_000_000_000L)
+        val writer = productionWriter()
+        setReviewHome(
+            now = clock::now,
+            initialQueue = ReviewQueueState.fromEntries(
+                entries = ENTRIES,
+                mode = ReviewQueueMode.SINGLE,
+                languageTag = "en",
+            ),
+        ) { result ->
+            scope.launchRecord(written) { writer.record(result, detailOpened = true) }
+        }
+
+        composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 1 / 3 词条")
+        clock.advanceBy(1_250L)
+        composeRule.onNodeWithTag(ratingTestTag(ReviewRating.KNOW)).performClick()
+        composeRule.onNodeWithTag(NEXT_LEXEME_TEST_TAG).performClick()
+        composeRule.waitUntil(TIMEOUT_MS) { written.get() == 1 }
+
+        val event = runBlocking { dao.events() }.single()
+        assertEquals(1_250L, event.responseTimeMs)
+    }
+
+    private fun setReviewHome(
+        now: () -> Long = { NOW },
+        initialQueue: ReviewQueueState? = null,
+        onFinalResult: (ReviewFinalResult) -> Unit,
+    ) {
         val repository = FakeReviewRepository()
         composeRule.setContent {
             MaterialTheme {
                 ReviewHomeScreen(
                     repository = repository,
+                    initialQueue = initialQueue,
                     onFinalResult = onFinalResult,
+                    now = now,
                 )
             }
         }
@@ -214,6 +362,28 @@ class ReviewEventRecordingUiTest {
         schedulePolicy = SimpleReviewSchedulePolicy(),
         now = { NOW },
     )
+
+    /**
+     * A clock the test steps by hand, so "how long was the recall page up?" is an
+     * assertion instead of a tolerance.
+     */
+    private class ManualClock(private var instant: Long) {
+        fun now(): Long = instant
+
+        fun advanceBy(millis: Long) {
+            instant += millis
+        }
+    }
+
+    /** The placeholder intervals under a different algorithm identity (AC4). */
+    private class FixedVersionPolicy(
+        override val version: String,
+    ) : ReviewSchedulePolicy {
+        private val delegate = SimpleReviewSchedulePolicy()
+
+        override fun nextDueAt(rating: ReviewRating, reviewedAt: Long): Long =
+            delegate.nextDueAt(rating, reviewedAt)
+    }
 
     /**
      * Waits until the node with [tag] shows [expected] (substring), because the

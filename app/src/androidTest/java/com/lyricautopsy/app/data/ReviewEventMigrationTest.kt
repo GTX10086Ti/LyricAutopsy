@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,6 +17,9 @@ import java.util.UUID
  * table. Every existing row — tracks, lyric lines, lexemes, occurrences,
  * language packs and the whole user-content layer — survives untouched, and the
  * new table is immediately writable and cascades with its lexeme.
+ *
+ * 9 -> 10 (T11.8): the same table gains the measured response time and the
+ * scheduler version, with old rows marked `legacy`/NULL rather than guessed.
  */
 @RunWith(AndroidJUnit4::class)
 class ReviewEventMigrationTest {
@@ -39,6 +43,7 @@ class ReviewEventMigrationTest {
             .addMigrations(
                 LyricAutopsyMigrations.MIGRATION_7_8,
                 LyricAutopsyMigrations.MIGRATION_8_9,
+                LyricAutopsyMigrations.MIGRATION_9_10,
             )
             .build()
         try {
@@ -73,6 +78,8 @@ class ReviewEventMigrationTest {
                         wasRerated = true,
                         detailOpened = true,
                         occurredAt = 1_700_000_123_456L,
+                        responseTimeMs = 1_200L,
+                        schedulerVersion = "simple-fixed-v1",
                     ),
                 )
                 val stored = eventDao.eventsForLexeme(lexeme.lexemeId).single()
@@ -82,6 +89,9 @@ class ReviewEventMigrationTest {
                 assertTrue(stored.wasRerated)
                 assertTrue(stored.detailOpened)
                 assertEquals(1_700_000_123_456L, stored.occurredAt)
+                // T11.8 columns are writable on a freshly upgraded database too.
+                assertEquals(1_200L, stored.responseTimeMs)
+                assertEquals("simple-fixed-v1", stored.schedulerVersion)
                 assertEquals(lexeme, migrated.lexemeDao().lexemes().single())
 
                 // Deleting the lexeme takes its events with it (ON DELETE CASCADE).
@@ -97,6 +107,218 @@ class ReviewEventMigrationTest {
                 dbPath.delete()
             }
         }
+    }
+
+    /**
+     * 9 -> 10 (T11.8): the two new event columns arrive without erasing or
+     * rewriting history.
+     *
+     * The historical row keeps every value it had, gains `schedulerVersion =
+     * 'legacy'` (it was scheduled by an algorithm that never recorded itself) and
+     * `responseTimeMs = NULL` (no display instant was ever stored — 0 would claim
+     * an instantaneous judgement). New rows are immediately writable with the
+     * scheduler's version and a measured response time, and writing them does not
+     * touch the old row, so its interpretation stays fixed after an algorithm
+     * swap.
+     */
+    @Test
+    fun migrationFromNineToTenBackfillsLegacyVersionAndKeepsOldEventsReadable() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dbName = "migration_9_to_10_test.db"
+        val dbPath = context.getDatabasePath(dbName)
+        dbPath.parentFile?.mkdirs()
+        if (dbPath.exists()) {
+            assertTrue(dbPath.delete())
+        }
+
+        val legacy = SQLiteDatabase.openOrCreateDatabase(dbPath, null)
+        createVersionNineSchema(legacy)
+        seedVersionNineRows(legacy)
+        legacy.version = 9
+        legacy.close()
+
+        val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
+            .addMigrations(LyricAutopsyMigrations.MIGRATION_9_10)
+            .build()
+        try {
+            runBlocking {
+                val lexeme = migrated.lexemeDao().lexemes().single()
+                val eventDao = migrated.reviewEventDao()
+
+                // AC4: the pre-T11.8 row is still readable, field for field.
+                val old = eventDao.eventsForLexeme(lexeme.lexemeId).single()
+                assertEquals("FUZZY", old.initialRating)
+                assertEquals("FORGET", old.finalRating)
+                assertTrue(old.wasRerated)
+                assertTrue(old.detailOpened)
+                assertEquals(1_700_000_123_456L, old.occurredAt)
+                assertEquals(
+                    "88888888-aaaa-bbbb-cccc-444444444444",
+                    old.externalUuid,
+                )
+                // ...and its unrecorded facts are stated as unknown, not invented.
+                // `LEGACY_SCHEDULER_VERSION` is the frozen `'legacy'` (its literal
+                // is pinned in SimpleReviewSchedulePolicyTest).
+                assertEquals(LEGACY_SCHEDULER_VERSION, old.schedulerVersion)
+                assertNull(old.responseTimeMs)
+
+                // AC3: a new judgement stores the current algorithm's version.
+                migrated.reviewRecordingDao().insertEvent(
+                    ReviewEventEntity(
+                        externalUuid = UUID.randomUUID().toString(),
+                        lexemeId = lexeme.lexemeId,
+                        initialRating = "KNOW",
+                        finalRating = "KNOW",
+                        wasRerated = false,
+                        detailOpened = true,
+                        occurredAt = 1_700_000_200_000L,
+                        responseTimeMs = 2_400L,
+                        schedulerVersion = "simple-fixed-v1",
+                    ),
+                )
+                val fresh = eventDao.eventsForLexeme(lexeme.lexemeId).last()
+                assertEquals("simple-fixed-v1", fresh.schedulerVersion)
+                assertEquals(2_400L, fresh.responseTimeMs)
+
+                // AC4: a later algorithm ("some-future-v2") writes its own rows
+                // without rewriting the legacy one — the old row's verdict stays
+                // "legacy" instead of being retro-attributed to the new policy.
+                migrated.reviewRecordingDao().insertEvent(
+                    ReviewEventEntity(
+                        externalUuid = UUID.randomUUID().toString(),
+                        lexemeId = lexeme.lexemeId,
+                        initialRating = "FUZZY",
+                        finalRating = "FUZZY",
+                        wasRerated = false,
+                        detailOpened = false,
+                        occurredAt = 1_700_000_300_000L,
+                        responseTimeMs = null,
+                        schedulerVersion = "some-future-v2",
+                    ),
+                )
+                val events = eventDao.eventsForLexeme(lexeme.lexemeId)
+                assertEquals(
+                    listOf(LEGACY_SCHEDULER_VERSION, "simple-fixed-v1", "some-future-v2"),
+                    events.map { it.schedulerVersion },
+                )
+                assertEquals(old, events.first())
+                assertEquals("FORGET", migrated.reviewStateDao().stateFor(lexeme.lexemeId)!!.lastRating)
+            }
+        } finally {
+            migrated.close()
+            if (dbPath.exists()) {
+                dbPath.delete()
+            }
+        }
+    }
+
+    /**
+     * 9 -> 10 (T11.8): a row inserted without a `schedulerVersion` reads back as
+     * `'legacy'`, straight from the column default.
+     *
+     * [ReviewEventWriter] always states the version, but the column must not
+     * depend on that writer being the only insert path: an import, a repair
+     * script or a future second writer that omits the column must not fail the
+     * `NOT NULL` constraint or leave an empty string that reads as "the current
+     * algorithm". It gets the same "scheduled by an algorithm that never
+     * recorded itself" verdict as the migrated rows, and `responseTimeMs` stays
+     * NULL because this path measured nothing.
+     */
+    @Test
+    fun aReviewEventInsertedWithoutASchedulerVersionFallsBackToLegacy() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dbName = "migration_9_to_10_default_test.db"
+        val dbPath = context.getDatabasePath(dbName)
+        dbPath.parentFile?.mkdirs()
+        if (dbPath.exists()) {
+            assertTrue(dbPath.delete())
+        }
+
+        val legacy = SQLiteDatabase.openOrCreateDatabase(dbPath, null)
+        createVersionNineSchema(legacy)
+        seedVersionNineRows(legacy)
+        legacy.version = 9
+        legacy.close()
+
+        val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
+            .addMigrations(LyricAutopsyMigrations.MIGRATION_9_10)
+            .build()
+        try {
+            // Raw SQL on purpose: the entity has no Kotlin default for this
+            // column, so only a write path that bypasses the entity can omit it.
+            migrated.openHelper.writableDatabase.execSQL(
+                "INSERT INTO `review_events` (`externalUuid`, `lexemeId`, `initialRating`, " +
+                    "`finalRating`, `wasRerated`, `detailOpened`, `occurredAt`) " +
+                    "VALUES('99999999-aaaa-bbbb-cccc-555555555555', 1, 'KNOW', 'KNOW', " +
+                    "0, 0, 1700000500000)",
+            )
+
+            runBlocking {
+                val inserted = migrated.reviewEventDao().eventsForLexeme(1L)
+                    .single { it.externalUuid == "99999999-aaaa-bbbb-cccc-555555555555" }
+                assertEquals(LEGACY_SCHEDULER_VERSION, inserted.schedulerVersion)
+                assertEquals("KNOW", inserted.finalRating)
+                assertNull(inserted.responseTimeMs)
+            }
+        } finally {
+            migrated.close()
+            if (dbPath.exists()) {
+                dbPath.delete()
+            }
+        }
+    }
+
+    /** v9 = the v7 schema plus the T11.6 event table and the T11.7 state table. */
+    private fun createVersionNineSchema(db: SQLiteDatabase) {
+        createVersionSevenSchema(db)
+        db.execSQL(
+            "CREATE TABLE `review_events` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`externalUuid` TEXT NOT NULL, `lexemeId` INTEGER NOT NULL, " +
+                "`initialRating` TEXT NOT NULL, `finalRating` TEXT NOT NULL, " +
+                "`wasRerated` INTEGER NOT NULL, `detailOpened` INTEGER NOT NULL, " +
+                "`occurredAt` INTEGER NOT NULL, " +
+                "FOREIGN KEY(`lexemeId`) REFERENCES `lexemes`(`id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        db.execSQL(
+            "CREATE UNIQUE INDEX `index_review_events_external_uuid` " +
+                "ON `review_events` (`externalUuid`)",
+        )
+        db.execSQL(
+            "CREATE INDEX `index_review_events_lexemeId` ON `review_events` (`lexemeId`)",
+        )
+        db.execSQL(
+            "CREATE INDEX `index_review_events_occurredAt` ON `review_events` (`occurredAt`)",
+        )
+        db.execSQL(
+            "CREATE TABLE `review_states` (`lexemeId` INTEGER NOT NULL, " +
+                "`lastRating` TEXT NOT NULL, `lastReviewedAt` INTEGER NOT NULL, " +
+                "`dueAt` INTEGER NOT NULL, `reviewCount` INTEGER NOT NULL, " +
+                "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`lexemeId`), " +
+                "FOREIGN KEY(`lexemeId`) REFERENCES `lexemes`(`id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        db.execSQL("CREATE INDEX `index_review_states_dueAt` ON `review_states` (`dueAt`)")
+        db.execSQL("UPDATE `schema_metadata` SET `value` = '9' WHERE `key` = 'contract_version'")
+    }
+
+    /**
+     * A judged history row with no T11.8 columns (the v9 table has none), plus
+     * the scheduling row that same judgement would have written.
+     */
+    private fun seedVersionNineRows(db: SQLiteDatabase) {
+        seedVersionSevenRows(db)
+        db.execSQL(
+            "INSERT INTO `review_events` (`id`, `externalUuid`, `lexemeId`, `initialRating`, " +
+                "`finalRating`, `wasRerated`, `detailOpened`, `occurredAt`) VALUES(1, " +
+                "'88888888-aaaa-bbbb-cccc-444444444444', 1, 'FUZZY', 'FORGET', 1, 1, " +
+                "1700000123456)",
+        )
+        db.execSQL(
+            "INSERT INTO `review_states` (`lexemeId`, `lastRating`, `lastReviewedAt`, " +
+                "`dueAt`, `reviewCount`, `updatedAt`) VALUES(1, 'FORGET', 1700000123456, " +
+                "1700000200000, 1, 1700000123456)",
+        )
     }
 
     /** Exactly the v7 schema, including the T09 user-content layer. */

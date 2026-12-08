@@ -138,6 +138,7 @@ class ReviewEventDaoTest {
         wasRerated = wasRerated,
         detailOpened = true,
         occurredAt = occurredAt,
+        schedulerVersion = "test-v9",
     )
 
     /** A lexeme row behind the foreign key; text and timing are irrelevant here. */

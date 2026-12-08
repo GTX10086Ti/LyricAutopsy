@@ -16,7 +16,8 @@ import com.lyricautopsy.app.search.SearchDao
  * T11.6 adds the append-only **review event history** (`review_events`): one row
  * per confirmed judgement. T11.7 adds the companion **review state**
  * (`review_states`): exactly one current scheduling row per lexeme, written in
- * the same transaction as the event that produced it.
+ * the same transaction as the event that produced it. T11.8 widens the event
+ * with the measured response time and the scheduling algorithm's version.
  */
 @Database(
     entities = [
@@ -35,7 +36,7 @@ import com.lyricautopsy.app.search.SearchDao
         ReviewEventEntity::class,
         ReviewStateEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {

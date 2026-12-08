@@ -24,9 +24,23 @@ import androidx.room.PrimaryKey
  * detail page, so it is true today, but a later path that confirms without
  * opening the detail can store false without touching this table.
  *
- * **[occurredAt] is the only timing column that exists.** Response time and the
- * scheduler algorithm version are deliberately absent; T11.8 adds them as new
- * columns rather than this ticket pre-creating empty ones.
+ * **[occurredAt] is when the judgement was confirmed, not how long it took.**
+ * T11.8 adds [responseTimeMs] (recall shown → first rating) and
+ * [schedulerVersion] (which algorithm produced the Review State's `dueAt`) as
+ * two more columns rather than deriving them: the first is a measurement the
+ * screen takes once and cannot be reconstructed afterwards, the second must
+ * survive an algorithm swap verbatim.
+ *
+ * [schedulerVersion] has no Kotlin default, so every insert site has to state
+ * which algorithm scheduled the row. Only the column's SQL default fills it in
+ * silently: `MIGRATION_9_10` backfills rows that predate the column, and a write
+ * path that bypasses this entity (raw SQL, an import) gets the same
+ * [LEGACY_SCHEDULER_VERSION] verdict instead of an empty string —
+ * `ReviewEventMigrationTest` pins both.
+ * [responseTimeMs] is nullable because a
+ * judgement can be recorded without a measured response time (legacy rows, or a
+ * session restored without a display instant), and "not measured" must not be
+ * confused with "measured 0 ms".
  *
  * [externalUuid] is the stable export identity (local `id` is only a row key).
  *
@@ -76,4 +90,26 @@ data class ReviewEventEntity(
     /** Wall-clock confirmation time in epoch milliseconds. */
     @ColumnInfo(name = "occurredAt")
     val occurredAt: Long,
+    /** T11.8: recall-shown → first-rating, in milliseconds; null if not measured. */
+    @ColumnInfo(name = "responseTimeMs")
+    val responseTimeMs: Long? = null,
+    /**
+     * T11.8: `ReviewSchedulePolicy.version` of the algorithm that scheduled this
+     * judgement. [LEGACY_SCHEDULER_VERSION] marks rows that predate the column.
+     */
+    @ColumnInfo(name = "schedulerVersion", defaultValue = LEGACY_SCHEDULER_VERSION_SQL)
+    val schedulerVersion: String,
 )
+
+/**
+ * `schedulerVersion` stored by events that predate the column (T11.8).
+ *
+ * Frozen history: `MIGRATION_9_10` writes exactly this value into every existing
+ * row and the column default is the same string, so it must never be renamed.
+ * No scheduler may use it as its own `ReviewSchedulePolicy.version`: it means
+ * "scheduled by an algorithm that never recorded itself", not "the current one".
+ */
+const val LEGACY_SCHEDULER_VERSION = "legacy"
+
+/** [LEGACY_SCHEDULER_VERSION] as Room needs it in a column default: quoted. */
+private const val LEGACY_SCHEDULER_VERSION_SQL = "'$LEGACY_SCHEDULER_VERSION'"

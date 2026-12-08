@@ -158,6 +158,8 @@ class ReviewSchedulingTransactionTest {
         val throwingWriter = ReviewEventWriterImpl(
             dao = database.reviewRecordingDao(),
             schedulePolicy = object : ReviewSchedulePolicy {
+                override val version: String = "throwing-test-v1"
+
                 override fun nextDueAt(rating: ReviewRating, reviewedAt: Long): Long =
                     error("policy unavailable")
             },
@@ -194,6 +196,7 @@ class ReviewSchedulingTransactionTest {
                     wasRerated = false,
                     detailOpened = true,
                     occurredAt = NOW,
+                    schedulerVersion = "recording-test-v1",
                 ),
                 state = ReviewStateEntity(
                     lexemeId = second,
@@ -215,6 +218,8 @@ class ReviewSchedulingTransactionTest {
 
     /** Deterministic policy: the tests must not depend on the real intervals. */
     private object RecordingPolicy : ReviewSchedulePolicy {
+        override val version: String = "recording-test-v1"
+
         override fun nextDueAt(rating: ReviewRating, reviewedAt: Long): Long =
             reviewedAt + when (rating) {
                 ReviewRating.KNOW -> 70L
