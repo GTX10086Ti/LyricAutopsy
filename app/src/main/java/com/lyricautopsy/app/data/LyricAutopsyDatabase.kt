@@ -18,6 +18,10 @@ import com.lyricautopsy.app.search.SearchDao
  * (`review_states`): exactly one current scheduling row per lexeme, written in
  * the same transaction as the event that produced it. T11.8 widens the event
  * with the measured response time and the scheduling algorithm's version.
+ *
+ * v11 gives every lyric line a **stable key** (`language|text|ordinal`) with a
+ * unique `(trackId, lineKey)` index, so a line can be referenced without its
+ * auto-increment id.
  */
 @Database(
     entities = [
@@ -36,7 +40,7 @@ import com.lyricautopsy.app.search.SearchDao
         ReviewEventEntity::class,
         ReviewStateEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {

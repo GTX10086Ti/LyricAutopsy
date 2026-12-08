@@ -401,4 +401,51 @@ object LyricAutopsyMigrations {
             )
         }
     }
+
+    /**
+     * Stable line key: every persisted lyric line gets a
+     * `<language>|<normalizedText>|<duplicateOrdinal>` identity that survives a
+     * re-parse, a restart and this migration, and can therefore be referenced by
+     * later features without leaning on the auto-increment `id`.
+     *
+     * Existing rows are **backfilled, not dropped**: the column is added with an
+     * empty default (the only value SQLite can give rows that already exist),
+     * then the correlated `UPDATE` below reproduces exactly what
+     * [com.lyricautopsy.app.library.LineKey.assign] would have produced — the
+     * ordinal counts the rows of the same track with the same `(language, text)`
+     * that appear no later in `(lineOrder, id)` order, so the line itself is
+     * included and the numbering starts at 1. `lineOrder` is the primary sort
+     * because it is the list order the mapper numbers by; `id` only breaks a tie
+     * between rows that share a `lineOrder`.
+     *
+     * No window function is used (`minSdk` 26 predates them), which is why the
+     * count is expressed as a correlated subquery. Only after every row has a
+     * key can the unique index on `(trackId, lineKey)` be created: creating it
+     * first would reject the duplicate `''` values that old rows share.
+     *
+     * The migration touches `lyric_lines` only. Timing, text, language and
+     * validity columns are read but never rewritten.
+     */
+    val MIGRATION_10_11 = object : Migration(10, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `lyric_lines` ADD COLUMN `lineKey` TEXT NOT NULL DEFAULT ''",
+            )
+            db.execSQL(
+                "UPDATE `lyric_lines` SET `lineKey` = " +
+                    "COALESCE(`language`, '') || '|' || `normalizedText` || '|' || " +
+                    "(SELECT COUNT(*) FROM `lyric_lines` b " +
+                    "WHERE b.`trackId` = `lyric_lines`.`trackId` " +
+                    "AND COALESCE(b.`language`, '') = COALESCE(`lyric_lines`.`language`, '') " +
+                    "AND b.`normalizedText` = `lyric_lines`.`normalizedText` " +
+                    "AND (b.`lineOrder` < `lyric_lines`.`lineOrder` " +
+                    "OR (b.`lineOrder` = `lyric_lines`.`lineOrder` " +
+                    "AND b.`id` <= `lyric_lines`.`id`)))",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_lyric_lines_trackId_lineKey` " +
+                    "ON `lyric_lines` (`trackId`, `lineKey`)",
+            )
+        }
+    }
 }

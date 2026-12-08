@@ -44,6 +44,7 @@ class ReviewEventMigrationTest {
                 LyricAutopsyMigrations.MIGRATION_7_8,
                 LyricAutopsyMigrations.MIGRATION_8_9,
                 LyricAutopsyMigrations.MIGRATION_9_10,
+                LyricAutopsyMigrations.MIGRATION_10_11,
             )
             .build()
         try {
@@ -138,7 +139,10 @@ class ReviewEventMigrationTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
-            .addMigrations(LyricAutopsyMigrations.MIGRATION_9_10)
+            .addMigrations(
+                LyricAutopsyMigrations.MIGRATION_9_10,
+                LyricAutopsyMigrations.MIGRATION_10_11,
+            )
             .build()
         try {
             runBlocking {
@@ -241,7 +245,10 @@ class ReviewEventMigrationTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
-            .addMigrations(LyricAutopsyMigrations.MIGRATION_9_10)
+            .addMigrations(
+                LyricAutopsyMigrations.MIGRATION_9_10,
+                LyricAutopsyMigrations.MIGRATION_10_11,
+            )
             .build()
         try {
             // Raw SQL on purpose: the entity has no Kotlin default for this

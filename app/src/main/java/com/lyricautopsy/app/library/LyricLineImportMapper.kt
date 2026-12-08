@@ -39,7 +39,7 @@ object LyricLineImportMapper {
         lineLanguages: List<String?>? = null,
     ): List<LyricLineEntity> {
         val trackDuration = durationMs?.takeIf { it >= 0L }
-        return lines.mapIndexed { index, line ->
+        val entities = lines.mapIndexed { index, line ->
             val inlineTiming = line.inlineTimingMs
             // Only an explicit LRC line end belongs to the raw layer; inline word
             // timing is serialized separately and must never become a raw end.
@@ -112,6 +112,9 @@ object LyricLineImportMapper {
                 },
             )
         }
+        // Every persisted line leaves the mapper with its stable identity, so the
+        // key does not depend on when (or in which batch) the rows are written.
+        return LineKey.assign(entities)
     }
 
     fun serializeInlineTimingMs(values: List<Long>): String? =
