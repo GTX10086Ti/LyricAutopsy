@@ -1,0 +1,176 @@
+package com.lyricautopsy.app.review
+
+import androidx.room.ColumnInfo
+import com.lyricautopsy.app.data.LexemeProvenance
+import com.lyricautopsy.app.data.MediaHealthState
+import com.lyricautopsy.app.data.MediaSourceEntity
+import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.data.UserOverrideField
+import com.lyricautopsy.app.usercontent.LexemeUserContent
+import com.lyricautopsy.app.usercontent.UserContentRepository
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+
+/**
+ * One flat occurrence row for the global review detail, joined with its track.
+ *
+ * Unlike the single-song projection this one is deliberately **cross-song**:
+ * one Lexeme can have occurrences in several tracks, and the review detail must
+ * show every context of the selected language. The stable ordering is decided
+ * by [orderReviewContexts], never by the database's auto-increment id alone.
+ *
+ * The two meaning fields stay separate: [baseMeaning] is the dictionary gloss
+ * of the head form while [contextualMeaning] is only a real per-line sense when
+ * [provenance] is `GENERATED` (T06 copies the base gloss onto occurrences and
+ * labels it `DICTIONARY`).
+ */
+data class ReviewLexemeContext(
+    @ColumnInfo(name = "occurrenceId") val occurrenceId: Long,
+    @ColumnInfo(name = "lexemeId") val lexemeId: Long,
+    @ColumnInfo(name = "lyricLineId") val lyricLineId: Long,
+    @ColumnInfo(name = "lineOrder") val lineOrder: Int,
+    @ColumnInfo(name = "language") val languageTag: String,
+    @ColumnInfo(name = "surface") val surface: String,
+    @ColumnInfo(name = "utf16Start") val utf16Start: Int,
+    @ColumnInfo(name = "utf16End") val utf16End: Int,
+    @ColumnInfo(name = "normalizedForm") val normalizedForm: String,
+    @ColumnInfo(name = "displayForm") val displayForm: String,
+    @ColumnInfo(name = "partOfSpeech") val partOfSpeech: String?,
+    @ColumnInfo(name = "ipa") val ipa: String?,
+    @ColumnInfo(name = "reading") val reading: String?,
+    @ColumnInfo(name = "baseMeaning") val baseMeaning: String?,
+    @ColumnInfo(name = "meaningSource") val meaningSource: String?,
+    @ColumnInfo(name = "contextualMeaning") val contextualMeaning: String?,
+    @ColumnInfo(name = "provenance") val provenance: String?,
+    @ColumnInfo(name = "lineText") val lineText: String = "",
+    @ColumnInfo(name = "lineStartMs") val lineStartMs: Long = 0L,
+    @ColumnInfo(name = "lineEndMs") val lineEndMs: Long = 0L,
+    @ColumnInfo(name = "trackId") val trackId: Long,
+    @ColumnInfo(name = "trackTitle") val trackTitle: String?,
+)
+
+/**
+ * Language partition + stable cross-song order for the detail's context list.
+ *
+ * The SQL query already filters and orders, but keeping the same rule here as a
+ * pure function makes the review contract testable without Room and protects
+ * the UI against a re-emitted list that briefly contains another language.
+ */
+fun orderReviewContexts(
+    rows: List<ReviewLexemeContext>,
+    languageTag: String,
+): List<ReviewLexemeContext> = rows
+    .filter { it.languageTag == languageTag }
+    .sortedWith(
+        compareBy<ReviewLexemeContext> { it.trackId }
+            .thenBy { it.lineOrder }
+            .thenBy { it.utf16Start }
+            .thenBy { it.occurrenceId },
+    )
+
+/** A genuine per-line sense; a `DICTIONARY` occurrence value is the base gloss. */
+fun ReviewLexemeContext.contextualSense(): String? =
+    contextualMeaning
+        ?.takeIf { provenance == LexemeProvenance.GENERATED.storageKey }
+        ?.takeIf { it.isNotBlank() }
+
+/** Dictionary gloss from the head form, or T06's explicitly labelled copy. */
+fun ReviewLexemeContext.dictionaryGloss(): String? =
+    baseMeaning?.takeIf { it.isNotBlank() }
+        ?: contextualMeaning?.takeIf {
+            provenance == LexemeProvenance.DICTIONARY.storageKey && it.isNotBlank()
+        }
+
+/** The answer's explicit "Surface ... → Lexeme ..." line. */
+fun surfaceToLexemeLabel(context: ReviewLexemeContext): String =
+    "Surface：${context.surface} → 词条（Lexeme）：${context.normalizedForm}"
+
+/**
+ * The same mapping line when the selected language has no occurrence left.
+ *
+ * The surface side is unknown, not invented, so it is drawn as an explicit dash
+ * while the lexeme side keeps the word the judgement was made against. This is
+ * what makes the mapping survive an empty context list: the answer loses its
+ * contexts, never its identity.
+ */
+fun surfaceFallbackLabel(headForm: String): String =
+    "Surface：— → 词条（Lexeme）：$headForm"
+
+/** IPA for English, kana reading for Japanese; an explicit dash when neither. */
+fun reviewPronunciationLabel(context: ReviewLexemeContext): String {
+    val reading = context.reading?.takeIf { it.isNotBlank() }
+    if (reading != null) return "读音（假名）：$reading"
+    val ipa = context.ipa?.takeIf { it.isNotBlank() }
+    return if (ipa != null) "IPA：$ipa" else "发音：—"
+}
+
+/** Explicit playback state: a missing URI or a broken source is never silent. */
+sealed interface ReviewTrackAudio {
+    data class Available(val uri: String) : ReviewTrackAudio
+
+    data class Unavailable(val reason: String) : ReviewTrackAudio
+}
+
+/** Mirrors the library card's rule: only a usable locator may start a preview. */
+fun reviewTrackAudio(source: MediaSourceEntity?): ReviewTrackAudio {
+    if (source == null) return ReviewTrackAudio.Unavailable("未关联音频")
+    val uri = source.locator.takeIf { it.isNotBlank() }
+        ?: return ReviewTrackAudio.Unavailable("音频地址缺失")
+    val health = MediaHealthState.entries.firstOrNull { it.storageKey == source.healthState }
+    if (health == MediaHealthState.STALE_PERMISSION || health == MediaHealthState.ERROR) {
+        return ReviewTrackAudio.Unavailable("音频不可用（${health.storageKey}）")
+    }
+    return ReviewTrackAudio.Available(uri)
+}
+
+/**
+ * One Flow of audio states for every track named by the context list.
+ *
+ * The composable only collects this Flow; it never queries Room while
+ * recomposing, and a context list that gains a song re-subscribes automatically.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+fun observeReviewTrackAudio(
+    contexts: Flow<List<ReviewLexemeContext>>,
+    mediaSources: TrackMediaSourceDataSource?,
+): Flow<Map<Long, ReviewTrackAudio>> = contexts.flatMapLatest { rows ->
+    val trackIds = rows.map { it.trackId }.distinct().sorted()
+    when {
+        trackIds.isEmpty() -> flowOf(emptyMap())
+        mediaSources == null -> flowOf(
+            trackIds.associateWith { ReviewTrackAudio.Unavailable("音频数据层不可用") },
+        )
+        else -> combine(trackIds.map(mediaSources::observeMediaSource)) { sources ->
+            trackIds.zip(sources).associate { (trackId, source) ->
+                trackId to reviewTrackAudio(source)
+            }
+        }
+    }
+}
+
+/**
+ * The learner's layer for one detail card, with tags and the meaning override.
+ *
+ * Kept here with the rest of the data assembly so the composable only collects
+ * Flows: a missing repository is an explicit `null` emission, not a crash and
+ * not an empty-looking card the user would have to guess about.
+ */
+fun observeReviewUserContent(
+    repository: UserContentRepository?,
+    lexemeId: Long,
+): Flow<LexemeUserContent?> {
+    if (repository == null) return flowOf(null)
+    return combine(
+        repository.observeContent(lexemeId),
+        repository.observeTags(lexemeId),
+        repository.observeOverride(lexemeId, UserOverrideField.MEANING),
+    ) { content, tags, override ->
+        (content ?: LexemeUserContent(lexemeId)).copy(
+            tags = tags.sorted(),
+            meaningOverride = override,
+        )
+    }
+}

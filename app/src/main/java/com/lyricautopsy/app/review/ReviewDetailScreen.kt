@@ -20,6 +20,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.usercontent.UserContentRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * "暂定判断：模糊" for [rating].
@@ -54,14 +59,12 @@ const val NEXT_LEXEME_TEST_TAG = "review_detail_next"
  * S5 detail stage: the minimal form owned by T11.3, the re-rating row owned by
  * T11.4 and the "下一词" action owned by T11.5.
  *
- * This screen only proves that a judgement moves the session to `detail` with a
- * provisional rating attached to the current lexeme. The answer-side body of
- * the prototype (part of speech, reading, base meaning, lyric contexts,
- * contextual meanings, grammar hints, other song contexts, notes/tags) belongs
- * to T12 and is not implemented here. Re-rating (T11.4) changes the
- * *provisional* value alone, and "下一词" (T11.5) is the single action that
- * confirms it. Nothing on this screen writes a Review Event or Review State
- * row.
+ * A judgement moves the session to `detail` with a provisional rating attached
+ * to the current lexeme; [ReviewDetailAnswer] then renders the answer body
+ * (mapping, pronunciation, meanings, cross-song contexts, grammar state and
+ * user content). Re-rating (T11.4) changes the *provisional* value alone, and
+ * "下一词" (T11.5) is the single action that confirms it. Nothing on this
+ * screen writes a Review Event or Review State row.
  *
  * [lexemeId] is the id the judgement was recorded against, not "the first
  * remaining lexeme": entries can be re-emitted or a lexeme deleted while this
@@ -94,6 +97,16 @@ fun ReviewDetailScreen(
     onRerate: (ReviewRating) -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    // T12 seams. Defaults keep the T11 state-machine tests usable without a
+    // database, a player or a user-content layer; production supplies all of
+    // them through ReviewHomeScreen -> LyricAutopsyApp.
+    contextsFlow: Flow<List<ReviewLexemeContext>> = flowOf(emptyList()),
+    userContentRepository: UserContentRepository? = null,
+    mediaSourceDataSource: TrackMediaSourceDataSource? = null,
+    playback: PlaybackController? = null,
+    mixedReview: Boolean = false,
+    onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
+    onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
 ) {
     val card = remember(queue, entries, lexemeId) {
         recallCardOf(queue = queue, entries = entries, lexemeId = lexemeId)
@@ -188,10 +201,27 @@ fun ReviewDetailScreen(
             Text(NEXT_LEXEME_LABEL)
         }
 
-        // Honest scope statement: this stage is a state transition, not the
-        // answer body, and the result is still not stored.
+        // T12 answer body: only reachable after a judgement put this screen in
+        // the detail stage. The recall stage never renders this composable.
+        ReviewDetailAnswer(
+            lexemeId = lexemeId,
+            languageTag = card.languageTag,
+            // The judged entry's display form: the mapping line and its empty
+            // context fallback need the word even when no occurrence remains.
+            headForm = card.normalizedForm,
+            contextsFlow = contextsFlow,
+            userContentRepository = userContentRepository,
+            mediaSourceDataSource = mediaSourceDataSource,
+            playback = playback,
+            mixedReview = mixedReview,
+            onBackToLyrics = onBackToLyrics,
+            onOpenGrammarPack = onOpenGrammarPack,
+        )
+
+        // Still true after the answer is shown: opening detail or re-rating
+        // records nothing, only "下一词" confirms the provisional judgement.
         Text(
-            text = "详情内容由 T12 提供；点击下一词才确认本次判断，结果尚未写入存储。",
+            text = "点击下一词才确认本次判断；结果尚未写入存储。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("review_detail_pending_note"),

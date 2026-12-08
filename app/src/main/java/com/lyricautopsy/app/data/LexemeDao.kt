@@ -7,6 +7,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import com.lyricautopsy.app.review.LexemeCountByLanguage
+import com.lyricautopsy.app.review.ReviewLexemeContext
 import com.lyricautopsy.app.review.ReviewLexemeDataSource
 import com.lyricautopsy.app.review.ReviewLexemeEntry
 import kotlinx.coroutines.flow.Flow
@@ -101,6 +102,38 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             "WHERE ll.trackId = :trackId ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC",
     )
     override fun observeTrackLexemes(trackId: Long): Flow<List<LineLexeme>>
+
+    /**
+     * T12: every occurrence of one Lexeme across all songs, for one language.
+     *
+     * The occurrence's own language (not the track's primary language) is the
+     * partition key: a mixed-language song can hold lines of both, and the
+     * review detail must not silently mix them. The flat projection joins the
+     * track only for its title and id (playback / return-to-lyrics), and the
+     * order is stable by track, line and text offset.
+     */
+    @Query(
+        "SELECT o.id AS occurrenceId, o.lexemeId AS lexemeId, " +
+            "o.lyricLineId AS lyricLineId, ll.lineOrder AS lineOrder, " +
+            "o.language AS language, o.surface AS surface, " +
+            "o.utf16Start AS utf16Start, o.utf16End AS utf16End, " +
+            "l.normalizedForm AS normalizedForm, l.displayForm AS displayForm, " +
+            "l.partOfSpeech AS partOfSpeech, l.ipa AS ipa, l.reading AS reading, " +
+            "l.baseMeaning AS baseMeaning, l.meaningSource AS meaningSource, " +
+            "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance, " +
+            "ll.normalizedText AS lineText, ll.startTimeMs AS lineStartMs, " +
+            "ll.endTimeMs AS lineEndMs, t.id AS trackId, t.title AS trackTitle " +
+            "FROM occurrences o " +
+            "JOIN lexemes l ON l.id = o.lexemeId " +
+            "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
+            "JOIN tracks t ON t.id = ll.trackId " +
+            "WHERE o.lexemeId = :lexemeId AND o.language = :languageTag " +
+            "ORDER BY t.id ASC, ll.lineOrder ASC, o.utf16Start ASC, o.id ASC",
+    )
+    override fun observeLexemeContexts(
+        lexemeId: Long,
+        languageTag: String,
+    ): Flow<List<ReviewLexemeContext>>
 
     @Query(
         "SELECT * FROM lexemes WHERE language = :language AND normalizedForm = :normalizedForm LIMIT 1",

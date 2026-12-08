@@ -3,6 +3,7 @@ package com.lyricautopsy.app.review
 import com.lyricautopsy.app.model.SupportedLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -20,6 +21,17 @@ interface ReviewLexemeDataSource {
     /** Lexemes that have never been reviewed (no Review State row yet). */
     fun observeNewCounts(languages: List<String>): Flow<List<LexemeCountByLanguage>>
     fun observeLexemeEntries(languages: List<String>): Flow<List<ReviewLexemeEntry>>
+
+    /**
+     * Cross-song occurrence contexts of one Lexeme in one language.
+     *
+     * The default keeps read-only fakes and one-shot tools (which have no
+     * occurrence table) usable; production overrides it in [LexemeDao].
+     */
+    fun observeLexemeContexts(
+        lexemeId: Long,
+        languageTag: String,
+    ): Flow<List<ReviewLexemeContext>> = flowOf(emptyList())
 }
 
 /** Pure-language presentation of the lexeme table, shared by counts and queues. */
@@ -38,6 +50,17 @@ interface ReviewRepository {
     ): Flow<List<ReviewLanguageSummary>>
 
     fun observeLexemeEntries(): Flow<List<ReviewLexemeEntry>>
+
+    /**
+     * T12 detail source: all contexts for [lexemeId] in [languageTag].
+     *
+     * Default empty so existing one-shot callers and UI fakes are unaffected;
+     * callers that can supply occurrences override it.
+     */
+    fun observeLexemeContexts(
+        lexemeId: Long,
+        languageTag: String,
+    ): Flow<List<ReviewLexemeContext>> = flowOf(emptyList())
 }
 
 @Singleton
@@ -74,6 +97,12 @@ class ReviewRepositoryImpl @Inject constructor(
 
     override fun observeLexemeEntries(): Flow<List<ReviewLexemeEntry>> =
         dataSource.observeLexemeEntries(SUPPORTED_TAGS)
+
+    override fun observeLexemeContexts(
+        lexemeId: Long,
+        languageTag: String,
+    ): Flow<List<ReviewLexemeContext>> =
+        dataSource.observeLexemeContexts(lexemeId, languageTag)
 
     private companion object {
         val SUPPORTED_TAGS: List<String> = SupportedLanguage.entries.map { it.tag }

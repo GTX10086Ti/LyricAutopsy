@@ -4,6 +4,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 
 /**
  * The review entries every UI test judges against: three English lexemes in
@@ -46,10 +47,19 @@ class FakeReviewRepository(
 ) : ReviewRepository {
     val summaries = MutableStateFlow(summaries)
     val entries = MutableStateFlow(entries)
+    /** T12 seam: tests can feed cross-song contexts without a Room database. */
+    val contexts = MutableStateFlow<List<ReviewLexemeContext>>(emptyList())
 
     override fun observeLanguageSummaries(now: Long): Flow<List<ReviewLanguageSummary>> =
         summaries
 
     override fun observeLexemeEntries(): Flow<List<ReviewLexemeEntry>> =
         if (entriesNeverEmit) flow { awaitCancellation() } else entries
+
+    override fun observeLexemeContexts(
+        lexemeId: Long,
+        languageTag: String,
+    ): Flow<List<ReviewLexemeContext>> = contexts.map { rows ->
+        rows.filter { it.lexemeId == lexemeId && it.languageTag == languageTag }
+    }
 }

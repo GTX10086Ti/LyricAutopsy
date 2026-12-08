@@ -47,6 +47,7 @@ import com.lyricautopsy.app.review.REVIEW_EVENT_WRITE_ERROR_TEST_TAG
 import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewFinalResult
 import com.lyricautopsy.app.review.ReviewHomeScreen
+import com.lyricautopsy.app.review.ReviewLexemeContext
 import com.lyricautopsy.app.review.ReviewRepository
 import com.lyricautopsy.app.review.recordReviewEventOrNull
 import com.lyricautopsy.app.search.SearchRepository
@@ -116,6 +117,27 @@ fun LyricAutopsyApp(
 
     fun closeDetail() {
         openTrack = TrackDetailIdentity(trackId = 0L)
+    }
+
+    // T12 "回到歌词": open the exact song/line the review context came from.
+    // Without a lyric data source the reason is stated instead of failing
+    // silently. The review session itself is untouched by this navigation.
+    fun openReviewLine(context: ReviewLexemeContext) {
+        if (detailDataSource == null) {
+            unavailableMessage =
+                "无法打开逐句浏览：歌词数据层不可用，请重新导入该歌曲后重试。"
+            return
+        }
+        unavailableMessage = null
+        // Only the line is pinned here. Passing the lexeme as well would flip
+        // the detail into `MODE_LEXEMES` (TrackDetailUi: a lexeme deep link wins
+        // over the line one) and land on a card view instead of the lyric line
+        // "回到歌词" promises.
+        openTrack = TrackDetailIdentity(
+            trackId = context.trackId,
+            title = context.trackTitle,
+            initialLineId = context.lyricLineId,
+        )
     }
 
     // Review Event write (T11.6): the confirmed result is persisted off the
@@ -247,6 +269,15 @@ fun LyricAutopsyApp(
                     reviewRepository = reviewRepository,
                     onFinalResult = onReviewFinalResult,
                     onReviewRoundStart = { reviewEventError = null },
+                    // T12: the review detail reuses the same read-only seams as
+                    // the song screen, and "回到歌词" deep-links to that line.
+                    reviewUserContentRepository = userContentRepository,
+                    reviewMediaSourceDataSource = trackMediaSourceDataSource,
+                    reviewPlayback = playbackController,
+                    onOpenReviewLyricLine = { context -> openReviewLine(context) },
+                    onOpenReviewGrammarPack = {
+                        unavailableMessage = "语法提示尚未生成：请稍后导入 Grammar Pack。"
+                    },
                     onOpenSearch = {
                         if (searchRepository == null) {
                             unavailableMessage = "无法打开搜索：本机搜索数据层不可用。"
@@ -318,6 +349,11 @@ private fun DestinationScreen(
     reviewRepository: ReviewRepository? = null,
     onFinalResult: (ReviewFinalResult) -> Unit = {},
     onReviewRoundStart: () -> Unit = {},
+    reviewUserContentRepository: UserContentRepository? = null,
+    reviewMediaSourceDataSource: TrackMediaSourceDataSource? = null,
+    reviewPlayback: PlaybackController? = null,
+    onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
+    onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
     onOpenSearch: () -> Unit = {},
     onOpenTrack: (LibraryTrack) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -358,6 +394,11 @@ private fun DestinationScreen(
                 repository = reviewRepository,
                 onFinalResult = onFinalResult,
                 onRoundStart = onReviewRoundStart,
+                userContentRepository = reviewUserContentRepository,
+                mediaSourceDataSource = reviewMediaSourceDataSource,
+                playback = reviewPlayback,
+                onOpenReviewLyricLine = onOpenReviewLyricLine,
+                onOpenReviewGrammarPack = onOpenReviewGrammarPack,
             )
         }
     }

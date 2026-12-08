@@ -25,6 +25,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.usercontent.UserContentRepository
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -55,6 +58,14 @@ fun ReviewHomeScreen(
     // test can step the clock by an exact amount and assert the stored
     // difference.
     now: () -> Long = { System.currentTimeMillis() },
+    // T12 seams, all optional so the T11 UI contracts still run with only a
+    // FakeReviewRepository. They are read-only sources plus two navigation
+    // callbacks; none of them can write a Review Event or Review State.
+    userContentRepository: UserContentRepository? = null,
+    mediaSourceDataSource: TrackMediaSourceDataSource? = null,
+    playback: PlaybackController? = null,
+    onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
+    onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
 ) {
     // The instant the "due" count is computed at. Held per home visit rather than
     // per process: a `dueAt` can pass while the home stays composed, and a Flow
@@ -164,6 +175,33 @@ fun ReviewHomeScreen(
         }
     }
 
+    // Detail data is keyed on the *bound* lexeme and its language, not on the
+    // queue's next id: a re-emitted entries list cannot swap the contexts under
+    // a rating that was already given. Kept at the top level so the Flow is not
+    // recreated inside a conditional branch.
+    val current = session
+    val loadedEntries = entries
+    val detailLexemeId = current?.takeIf { it.showsDetail }?.currentLexemeId
+    val detailLanguageTag = detailLexemeId?.let { id ->
+        loadedEntries?.firstOrNull { it.lexemeId == id }?.languageTag
+    } ?: current?.queue?.languageTag.orEmpty()
+    val contextsFlow: Flow<List<ReviewLexemeContext>> = remember(
+        repository,
+        detailLexemeId,
+        detailLanguageTag,
+    ) {
+        // A mixed queue has no tag of its own and its entries may still be
+        // loading, so `detailLanguageTag` can be empty here. Querying with an
+        // empty tag would ask Room for a language that cannot exist; no tag
+        // means "no contexts yet", not "contexts for ''".
+        if (detailLexemeId != null && detailLanguageTag.isNotBlank()) {
+            repository?.observeLexemeContexts(detailLexemeId, detailLanguageTag)
+                ?: flowOf(emptyList())
+        } else {
+            flowOf(emptyList())
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -179,7 +217,6 @@ fun ReviewHomeScreen(
             )
         }
 
-        val current = session
         if (current == null) {
             ReviewHomeCards(
                 summaries = summaries,
@@ -215,7 +252,6 @@ fun ReviewHomeScreen(
                 },
             )
         } else {
-            val loadedEntries = entries
             if (loadedEntries == null) {
                 Text(
                     text = "正在加载词条…",
@@ -243,6 +279,13 @@ fun ReviewHomeScreen(
                     // The only path to a final result (T11.5); "退出" above is
                     // not it and records nothing.
                     onNext = ::handleAdvance,
+                    contextsFlow = contextsFlow,
+                    userContentRepository = userContentRepository,
+                    mediaSourceDataSource = mediaSourceDataSource,
+                    playback = playback,
+                    mixedReview = current.queue.mode == ReviewQueueMode.MIXED,
+                    onBackToLyrics = onOpenReviewLyricLine,
+                    onOpenGrammarPack = onOpenReviewGrammarPack,
                 )
             } else {
                 // A detail stage missing the rating or the bound lexeme is not
