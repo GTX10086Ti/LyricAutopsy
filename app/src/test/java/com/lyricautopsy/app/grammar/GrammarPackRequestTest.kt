@@ -287,6 +287,20 @@ class GrammarPackRequestTest {
     }
 
     @Test
+    fun `the prompt states the pack header the parser requires`() {
+        // T13 exported only `lines`, but T14.1's parser demands the pack header;
+        // a prompt that omits it makes every real answer a rejection.
+        val prompt = promptFor("en")
+
+        listOf("format", "schemaVersion", "manifest", "trackFingerprint", "lyricsFingerprint", "batchIndex")
+            .forEach { field ->
+                assertTrue("prompt should name $field, got:\n$prompt", prompt.contains("\"$field\""))
+            }
+        assertTrue("prompt should state the pack format literal", prompt.contains(GRAMMAR_PACK_FORMAT))
+        assertFalse(prompt.contains(GRAMMAR_PACK_REQUEST_FORMAT))
+    }
+
+    @Test
     fun `a request survives a JSON round trip field by field`() {
         val request = buildRequest(
             trackExternalUuid = TRACK_UUID,
