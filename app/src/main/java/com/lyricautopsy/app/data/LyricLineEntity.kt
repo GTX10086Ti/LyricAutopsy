@@ -31,6 +31,23 @@ enum class LyricLineValidityState(val storageKey: String) {
  * per line. Occurrence language (T06/T07) is a separate layer that will be
  * stored on the occurrence entity itself, not copied from this column.
  * See [com.lyricautopsy.app.language.LanguageLayers] for the explicit contract.
+ *
+ * [lineKey] is the **stable identity of a line inside its track**: it is
+ * `"<language>|<normalizedText>|<duplicateOrdinal>"` (see
+ * [com.lyricautopsy.app.library.LineKey]) and therefore never depends on the
+ * auto-increment `id`. The ordinal counts, from 1, the occurrences of the same
+ * `(language, normalizedText)` pair inside one track, so two identical lyric
+ * lines get `...|1` and `...|2` instead of colliding. Re-parsing the same
+ * source, restarting the app or migrating the database therefore reproduces
+ * the same key.
+ *
+ * An empty string only means "not derived yet": it is the value every
+ * pre-v11 row carried and what a construction site that does not care about
+ * identity leaves behind. The single write seam
+ * [com.lyricautopsy.app.data.TrackDao.insertLyricLines] replaces it before the
+ * insert, so a persisted row is never empty. The unique index on
+ * `(trackId, lineKey)` makes a duplicate key inside one track impossible at
+ * the database level.
  */
 @Entity(
     tableName = "lyric_lines",
@@ -45,6 +62,11 @@ enum class LyricLineValidityState(val storageKey: String) {
     indices = [
         Index(value = ["trackId"], name = "index_lyric_lines_trackId"),
         Index(value = ["lineOrder"], name = "index_lyric_lines_lineOrder"),
+        Index(
+            value = ["trackId", "lineKey"],
+            name = "index_lyric_lines_trackId_lineKey",
+            unique = true,
+        ),
     ],
 )
 data class LyricLineEntity(
@@ -77,6 +99,8 @@ data class LyricLineEntity(
     val inlineTimingMs: String?,
     @ColumnInfo(name = "validityState")
     val validityState: String,
+    @ColumnInfo(name = "lineKey", defaultValue = "")
+    val lineKey: String = "",
 )
 
 /** Flat track-detail projection; no nested relations or recursive object graph. */

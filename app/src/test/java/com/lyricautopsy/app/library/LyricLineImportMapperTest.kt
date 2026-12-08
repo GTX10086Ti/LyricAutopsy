@@ -203,6 +203,78 @@ class LyricLineImportMapperTest {
         assertNull(lines[1].language)
     }
 
+    @Test
+    fun `repeated text inside one track gets incrementing duplicate ordinals`() {
+        val lines = LyricLineImportMapper.map(
+            lines = listOf(
+                parsed(1_000L, "Every memory seems to linger", "[00:01.00]Every memory seems to linger"),
+                parsed(3_000L, "Every memory seems to linger", "[00:03.00]Every memory seems to linger"),
+            ),
+            durationMs = 8_000L,
+            lineLanguages = listOf("en", "en"),
+        )
+
+        assertEquals(
+            listOf(
+                "en|Every memory seems to linger|1",
+                "en|Every memory seems to linger|2",
+            ),
+            lines.map { it.lineKey },
+        )
+    }
+
+    @Test
+    fun `the same text in different languages starts its own ordinal at one`() {
+        val lines = LyricLineImportMapper.map(
+            lines = listOf(
+                parsed(1_000L, "Stay", "[00:01.00]Stay"),
+                parsed(3_000L, "Stay", "[00:03.00]Stay"),
+                parsed(5_000L, "Stay", "[00:05.00]Stay"),
+            ),
+            durationMs = 8_000L,
+            lineLanguages = listOf("en", "ja", "en"),
+        )
+
+        assertEquals(
+            listOf("en|Stay|1", "ja|Stay|1", "en|Stay|2"),
+            lines.map { it.lineKey },
+        )
+    }
+
+    @Test
+    fun `a line with no language still gets a key`() {
+        val lines = LyricLineImportMapper.map(
+            lines = listOf(parsed(1_000L, "Hello", "[00:01.00]Hello")),
+            durationMs = 8_000L,
+        )
+
+        assertEquals("|Hello|1", lines.single().lineKey)
+    }
+
+    @Test
+    fun `line keys are stable across a re parse`() {
+        val first = LyricLineImportMapper.map(
+            lines = listOf(
+                parsed(1_000L, "Hello", "[00:01.00]Hello"),
+                parsed(3_000L, "Hello", "[00:03.00]Hello"),
+                parsed(5_000L, "World", "[00:05.00]World"),
+            ),
+            durationMs = 8_000L,
+            lineLanguages = listOf("en", "en", "en"),
+        )
+        val second = LyricLineImportMapper.map(
+            lines = listOf(
+                parsed(1_000L, "Hello", "[00:01.00]Hello"),
+                parsed(3_000L, "Hello", "[00:03.00]Hello"),
+                parsed(5_000L, "World", "[00:05.00]World"),
+            ),
+            durationMs = 8_000L,
+            lineLanguages = listOf("en", "en", "en"),
+        )
+
+        assertEquals(first.map { it.lineKey }, second.map { it.lineKey })
+    }
+
     private fun parsed(
         startTimeMs: Long,
         text: String,

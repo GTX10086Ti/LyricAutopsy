@@ -8,6 +8,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import com.lyricautopsy.app.library.LineKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -169,8 +170,34 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertMediaSource(mediaSource: MediaSourceEntity)
 
+    /**
+     * Raw insert, reachable only from [insertLyricLines] inside this DAO.
+     *
+     * Calling it directly skips the [LineKey] backfill, so an empty `lineKey`
+     * reaches the unique index on `(trackId, lineKey)` and the insert fails on
+     * a constraint violation.
+     */
     @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertLyricLines(lyricLines: List<LyricLineEntity>)
+    suspend fun insertLyricLinesRaw(lyricLines: List<LyricLineEntity>)
+
+    /**
+     * Single write seam: fills any missing key before insert, so the unique index
+     * on `(trackId, lineKey)` does not see `""`.
+     *
+     * A key the import mapper already derived is kept as-is, so the stable
+     * identity of a line is decided by its content, not by how many rows happen
+     * to be in this batch.
+     *
+     * Every call must carry the complete lyric line set of its track. The
+     * duplicate ordinals are derived per batch and restart at 1, so appending a
+     * second batch to a track re-derives keys the first batch already stored and
+     * the unique index rejects the write; the transaction rolls back, so no
+     * partial rows are left behind.
+     */
+    @Transaction
+    suspend fun insertLyricLines(lyricLines: List<LyricLineEntity>) {
+        insertLyricLinesRaw(LineKey.assign(lyricLines))
+    }
 
     @Query("SELECT * FROM media_sources WHERE trackId = :trackId ORDER BY id")
     override suspend fun mediaSourcesForTrack(trackId: Long): List<MediaSourceEntity>
