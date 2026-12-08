@@ -51,4 +51,19 @@ class SimpleReviewSchedulePolicyTest {
             SimpleReviewSchedulePolicy().nextDueAt(ReviewRating.KNOW, 42L),
         )
     }
+
+    @Test
+    fun `the placeholder publishes its own algorithm version`() {
+        // AC3 (T11.8): the version is the policy's own identity, taken from the
+        // class rather than typed again by the writer, so swapping the algorithm
+        // cannot leave events claiming the old schedule wrote them.
+        assertEquals("simple-fixed-v1", policy.version)
+        assertEquals(PLACEHOLDER_SCHEDULER_VERSION, policy.version)
+        // A new instance is the same algorithm, so the same version.
+        assertEquals(policy.version, SimpleReviewSchedulePolicy().version)
+        // And it must never collide with the backfilled "pre-version" marker,
+        // which means "unknown algorithm", not "this one".
+        assertEquals("legacy", com.lyricautopsy.app.data.LEGACY_SCHEDULER_VERSION)
+        assertTrue(policy.version != com.lyricautopsy.app.data.LEGACY_SCHEDULER_VERSION)
+    }
 }

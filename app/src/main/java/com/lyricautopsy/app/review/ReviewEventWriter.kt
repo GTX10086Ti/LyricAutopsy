@@ -26,6 +26,14 @@ import kotlinx.coroutines.CancellationException
  * today's only path confirms from the detail page and passes `true`, while a
  * future flow that confirms without opening it passes `false` and the column
  * records that independently of the ratings.
+ *
+ * Two values come from outside the result on purpose (T11.8):
+ * [ReviewFinalResult.responseTimeMs] travels *with* the result (the session
+ * measured it once), while `schedulerVersion` is read from the injected
+ * [ReviewSchedulePolicy]. Taking the version from the policy that also computes
+ * `dueAt` is what makes the column describe the arithmetic that actually ran —
+ * a constant in this class, or a UI string, could disagree with the schedule a
+ * swapped-in algorithm produced.
  */
 interface ReviewEventWriter {
     suspend fun record(
@@ -59,6 +67,12 @@ class ReviewEventWriterImpl @Inject constructor(
             wasRerated = result.wasRerated,
             detailOpened = detailOpened,
             occurredAt = occurredAt,
+            // T11.8: the measurement the session made, not re-derived from a
+            // clock that has already moved past the rating.
+            responseTimeMs = result.responseTimeMs,
+            // Taken from the policy that computes `dueAt` below, so the row's
+            // version names the algorithm that actually scheduled it.
+            schedulerVersion = schedulePolicy.version,
         )
         // The final rating, not the provisional one, decides when the lexeme is
         // due again. `reviewCount` is a placeholder: the transaction derives it

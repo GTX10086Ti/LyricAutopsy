@@ -19,7 +19,7 @@ class ReviewSessionTest {
         ReviewRating.entries.forEach { rating ->
             val session = ReviewSessionState(QUEUE)
 
-            val detail = session.selectRating(rating, 3L)
+            val detail = session.selectRating(rating, 3L, RATED_AT)
 
             assertEquals(ReviewStage.DETAIL, detail.stage)
             assertEquals(rating, detail.provisionalRating)
@@ -32,7 +32,7 @@ class ReviewSessionTest {
     fun `selecting a rating never touches the queue`() {
         val session = ReviewSessionState(QUEUE.markCompleted(3L))
 
-        val detail = session.selectRating(ReviewRating.FORGET, 2L)
+        val detail = session.selectRating(ReviewRating.FORGET, 2L, RATED_AT)
 
         assertEquals(session.queue.orderedLexemeIds, detail.queue.orderedLexemeIds)
         assertEquals(session.queue.completedIds, detail.queue.completedIds)
@@ -57,9 +57,9 @@ class ReviewSessionTest {
 
     @Test
     fun `re-rating in detail keeps selectRating a no-op so rerate stays separate`() {
-        val detail = ReviewSessionState(QUEUE).selectRating(ReviewRating.KNOW, 3L)
+        val detail = ReviewSessionState(QUEUE).selectRating(ReviewRating.KNOW, 3L, RATED_AT)
 
-        val reRated = detail.selectRating(ReviewRating.FORGET, 4L)
+        val reRated = detail.selectRating(ReviewRating.FORGET, 4L, RATED_AT)
 
         // selectRating keeps its recall-only contract; T11.4's re-rating is the
         // separate `rerate` seam and must not smuggle a lexeme re-bind either.
@@ -153,7 +153,7 @@ class ReviewSessionTest {
     @Test
     fun `detail requires both a rating and a bound lexeme id`() {
         ReviewRating.entries.forEach { rating ->
-            val detail = ReviewSessionState(QUEUE).selectRating(rating, 3L)
+            val detail = ReviewSessionState(QUEUE).selectRating(rating, 3L, RATED_AT)
 
             assertTrue("${rating.name} should reach a renderable detail", detail.showsDetail)
             assertEquals(3L, detail.currentLexemeId)
@@ -178,7 +178,7 @@ class ReviewSessionTest {
     @Test
     fun `rerating rewrites only the provisional value`() {
         ReviewRating.entries.forEach { initial ->
-            val detail = ReviewSessionState(QUEUE).selectRating(initial, 3L)
+            val detail = ReviewSessionState(QUEUE).selectRating(initial, 3L, RATED_AT)
             ReviewRating.entries.forEach { turned ->
                 val reRated = detail.rerate(turned)
 
@@ -196,7 +196,7 @@ class ReviewSessionTest {
 
     @Test
     fun `rerating neither advances nor completes the queue`() {
-        val detail = ReviewSessionState(QUEUE).selectRating(ReviewRating.KNOW, 3L)
+        val detail = ReviewSessionState(QUEUE).selectRating(ReviewRating.KNOW, 3L, RATED_AT)
 
         val reRated = detail.rerate(ReviewRating.FORGET)
 
@@ -225,7 +225,7 @@ class ReviewSessionTest {
 
     @Test
     fun `two reratings keep only the last judgement`() {
-        val detail = ReviewSessionState(QUEUE).selectRating(ReviewRating.KNOW, 3L)
+        val detail = ReviewSessionState(QUEUE).selectRating(ReviewRating.KNOW, 3L, RATED_AT)
 
         val reRated = detail
             .rerate(ReviewRating.FUZZY)
@@ -243,7 +243,7 @@ class ReviewSessionTest {
     @Test
     fun `selecting a rating freezes it as the initial rating`() {
         ReviewRating.entries.forEach { rating ->
-            val detail = ReviewSessionState(QUEUE).selectRating(rating, 3L)
+            val detail = ReviewSessionState(QUEUE).selectRating(rating, 3L, RATED_AT)
 
             // AC1: the recall-page value is kept as *initial* so "next" can
             // report it next to the final value; before any re-rating the two
@@ -257,29 +257,29 @@ class ReviewSessionTest {
     @Test
     fun `advance is only valid inside a renderable detail`() {
         // AC1: recall has no confirmed judgement, so it cannot produce a result.
-        assertNull(ReviewSessionState(QUEUE).advance())
+        assertNull(ReviewSessionState(QUEUE).advance(NEXT_AT))
         // A stray judgement on the recall stage must not be confirmable either.
         assertNull(
             ReviewSessionState(QUEUE, ReviewStage.RECALL, ReviewRating.KNOW, 3L, ReviewRating.KNOW)
-                .advance(),
+                .advance(NEXT_AT),
         )
         // Half a detail (no lexeme, or no initial rating to report) is not
         // renderable, so it yields nothing instead of a half-filled result.
-        assertNull(ReviewSessionState(QUEUE, ReviewStage.DETAIL, null, null, null).advance())
+        assertNull(ReviewSessionState(QUEUE, ReviewStage.DETAIL, null, null, null).advance(NEXT_AT))
         assertNull(
             ReviewSessionState(QUEUE, ReviewStage.DETAIL, ReviewRating.KNOW, null, ReviewRating.KNOW)
-                .advance(),
+                .advance(NEXT_AT),
         )
         assertNull(
-            ReviewSessionState(QUEUE, ReviewStage.DETAIL, ReviewRating.KNOW, 3L).advance(),
+            ReviewSessionState(QUEUE, ReviewStage.DETAIL, ReviewRating.KNOW, 3L).advance(NEXT_AT),
         )
     }
 
     @Test
     fun `advancing confirms the judgement and returns to recall with the next lexeme`() {
-        val detail = ReviewSessionState(QUEUE).selectRating(ReviewRating.KNOW, 3L)
+        val detail = ReviewSessionState(QUEUE).selectRating(ReviewRating.KNOW, 3L, RATED_AT)
 
-        val advance = detail.advance()
+        val advance = detail.advance(NEXT_AT)
 
         // AC2: the returned state is a bare recall state — same queue, no stage
         // leftovers — and it carries the result of the lexeme just judged.
@@ -319,8 +319,8 @@ class ReviewSessionTest {
         )
 
         val advance = ReviewSessionState(single)
-            .selectRating(ReviewRating.FUZZY, 3L)
-            .advance()
+            .selectRating(ReviewRating.FUZZY, 3L, RATED_AT)
+            .advance(NEXT_AT)
 
         // AC3: nothing is left, so there is no next session to show — the caller
         // returns to the review home and still gets the final result.
@@ -334,9 +334,9 @@ class ReviewSessionTest {
     @Test
     fun `a rerating before next makes the rerated value the final one`() {
         val advance = ReviewSessionState(QUEUE)
-            .selectRating(ReviewRating.KNOW, 3L)
+            .selectRating(ReviewRating.KNOW, 3L, RATED_AT)
             .rerate(ReviewRating.FORGET)
-            .advance() as ReviewAdvance.Next
+            .advance(NEXT_AT) as ReviewAdvance.Next
 
         // AC1: the provisional value becomes the final one only on "next"; the
         // recall-page value is still reported as the initial one, and the change
@@ -350,27 +350,31 @@ class ReviewSessionTest {
     @Test
     fun `advancing after a rerating still yields exactly one result`() {
         val next = ReviewSessionState(QUEUE)
-            .selectRating(ReviewRating.KNOW, 3L)
+            .selectRating(ReviewRating.KNOW, 3L, RATED_AT)
             .rerate(ReviewRating.FUZZY)
             .rerate(ReviewRating.FORGET)
-            .advance() as ReviewAdvance.Next
+            .advance(NEXT_AT) as ReviewAdvance.Next
 
         // The re-ratings collapsed into the single confirmed value, and the
         // next lexeme has not been judged yet, so it cannot produce a second
         // result either.
         assertEquals(ReviewRating.FORGET, next.result.finalRating)
-        assertNull(next.session.advance())
+        assertNull(next.session.advance(NEXT_AT))
     }
 
     @Test
     fun `walking the whole queue yields one result per lexeme then completion`() {
         var session = ReviewSessionState(QUEUE)
         val results = mutableListOf<ReviewFinalResult>()
+        // A clock that moves forward across cards, so no card is measured from a
+        // later instant than the one it was rated at.
+        var instant = RATED_AT
 
         while (true) {
+            instant += 1_000L
             val lexemeId = requireNotNull(session.queue.next)
-            session = session.selectRating(ReviewRating.KNOW, lexemeId)
-            val advance = requireNotNull(session.advance())
+            session = session.selectRating(ReviewRating.KNOW, lexemeId, instant)
+            val advance = requireNotNull(session.advance(instant + 100L))
             when (advance) {
                 is ReviewAdvance.Next -> {
                     results += advance.result
@@ -394,7 +398,7 @@ class ReviewSessionTest {
 
     @Test
     fun `exiting a detail advances nothing`() {
-        val detail = ReviewSessionState(QUEUE).selectRating(ReviewRating.FORGET, 3L)
+        val detail = ReviewSessionState(QUEUE).selectRating(ReviewRating.FORGET, 3L, RATED_AT)
 
         // AC4: "退出" is not "下一词". The session is simply dropped by the
         // caller, so the queue it held still has the same head — and the only
@@ -414,10 +418,12 @@ class ReviewSessionTest {
 
         // T11.6 owns the Review Event row; this payload must stay a plain value
         // so nothing here can be mistaken for (or become) a table. Only the
-        // three values an event needs are stored: `wasRerated` is derived from
-        // the two ratings, so it cannot be supplied disagreeing with them.
+        // values an event needs are stored: `wasRerated` is derived from the two
+        // ratings, so it cannot be supplied disagreeing with them, and T11.8's
+        // response time travels with the result because the writer must not
+        // re-derive it from a clock that has already moved past the rating.
         assertEquals(
-            setOf("lexemeId", "initialRating", "finalRating"),
+            setOf("lexemeId", "initialRating", "finalRating", "responseTimeMs"),
             fields.map { it.name }.toSet(),
         )
         assertTrue(
@@ -480,6 +486,13 @@ class ReviewSessionTest {
     }
 
     private companion object {
+        /**
+         * The clock the signature-carrying tests use. The instants are only
+         * "a plausible order of events" here; the exact response-time arithmetic
+         * is asserted in `ResponseTimeTest`.
+         */
+        const val RATED_AT = 1_000_400L
+        const val NEXT_AT = 1_001_000L
         val ENTRIES = listOf(
             ReviewLexemeEntry(1L, "en", "memory"),
             ReviewLexemeEntry(2L, "en", "linger"),

@@ -119,6 +119,13 @@ enum class ReviewStage {
  * stage is open — entries re-emitted or a lexeme deleted — so the detail must
  * never be re-derived from the queue alone. [advance] records exactly this id,
  * per the spec's "recorded only on next".
+ *
+ * [recallShownAt] and [firstRatingAt] are the two instants T11.8's response time
+ * is measured between (recall shown → first rating). Both are nullable on
+ * purpose: a session restored from an older save, or built without a clock, has
+ * no display instant, and recording `0` there would fabricate a response time of
+ * "1970 until the rating" instead of saying "unknown". When either is missing the
+ * event simply carries no response time, exactly like a pre-T11.8 row.
  */
 data class ReviewSessionState(
     val queue: ReviewQueueState,
@@ -126,6 +133,8 @@ data class ReviewSessionState(
     val provisionalRating: ReviewRating? = null,
     val currentLexemeId: Long? = null,
     val initialRating: ReviewRating? = null,
+    val recallShownAt: Long? = null,
+    val firstRatingAt: Long? = null,
 ) {
     /**
      * A detail stage is only renderable when it knows the *initial* judgement,
@@ -151,14 +160,25 @@ data class ReviewSessionState(
      * Called from detail (a re-rating) this is a no-op: re-rating is a separate
      * seam ([rerate]) that must not also re-bind the lexeme or reset the
      * initial judgement.
+     *
+     * [ratedAt] is the instant the user pressed the rating (T11.8) and becomes
+     * [firstRatingAt], the end of the response time. It is written at most once
+     * ([firstRatingAt] is kept when already set) so a restored session cannot
+     * restart the measurement, and [recallShownAt] is never touched here — the
+     * measurement starts when the card was shown, not when it was answered.
      */
-    fun selectRating(rating: ReviewRating, lexemeId: Long): ReviewSessionState =
+    fun selectRating(
+        rating: ReviewRating,
+        lexemeId: Long,
+        ratedAt: Long,
+    ): ReviewSessionState =
         if (stage == ReviewStage.RECALL) {
             copy(
                 stage = ReviewStage.DETAIL,
                 initialRating = rating,
                 provisionalRating = rating,
                 currentLexemeId = lexemeId,
+                firstRatingAt = firstRatingAt ?: ratedAt,
             )
         } else {
             this
@@ -177,6 +197,10 @@ data class ReviewSessionState(
      * Outside a renderable detail this is a no-op: recall has no judgement to
      * change, and a half-restored detail (missing initial rating, current
      * rating or lexeme) must not gain one through this seam either.
+     *
+     * The timing fields are deliberately left alone: response time measures
+     * "recall shown → *first* rating" (T11.8), so re-rating the same card must
+     * not restart it and must not move [firstRatingAt].
      */
     fun rerate(rating: ReviewRating): ReviewSessionState =
         if (showsDetail) {
@@ -193,11 +217,18 @@ data class ReviewSessionState(
      * detail, re-rating or exiting never yields a result, so a lexeme is judged
      * exactly once — with the last provisional value the user saw. The result
      * carries [ReviewFinalResult.initialRating] (what the recall page recorded),
-     * [ReviewFinalResult.finalRating] (what "next" confirms) and
-     * [ReviewFinalResult.wasRerated] — the input [ReviewEventWriter] appends as
-     * one event. Response time and the scheduler version are later tickets'
-     * additions; "detail opened" is supplied by the writer rather than by this
-     * payload, and nothing here is persisted.
+     * [ReviewFinalResult.finalRating] (what "next" confirms),
+     * [ReviewFinalResult.wasRerated] and [ReviewFinalResult.responseTimeMs] (the
+     * recall-shown → first-rating distance, T11.8) — the input
+     * [ReviewEventWriter] appends as one event. The scheduler version is not
+     * chosen here: the writer stamps it from the policy that computed `dueAt`.
+     * "detail opened" is supplied by the writer too. Nothing here is persisted.
+     *
+     * [advanceAt] is the instant "next" was pressed. It is not part of this
+     * card's response time (that was fixed by the first rating), but it is when
+     * the next lexeme's recall page comes up, so the returned
+     * [ReviewAdvance.Next] measures from there instead of inheriting the
+     * finished card's instant.
      *
      * The current lexeme is marked completed on the queue, so it can never
      * reappear in this session. When something is left, the returned session is
@@ -211,7 +242,7 @@ data class ReviewSessionState(
      * lexeme's Review State; this state machine stays pure so the ordering and
      * the judgement can be tested without a database.
      */
-    fun advance(): ReviewAdvance? {
+    fun advance(advanceAt: Long): ReviewAdvance? {
         if (!showsDetail) return null
         val initial = initialRating ?: return null
         val final = provisionalRating ?: return null
@@ -221,20 +252,41 @@ data class ReviewSessionState(
             lexemeId = lexemeId,
             initialRating = initial,
             finalRating = final,
+            responseTimeMs = responseTimeMs,
         )
         val newQueue = queue.markCompleted(lexemeId)
         return if (newQueue.remaining.isEmpty()) {
             ReviewAdvance.Completed(result)
         } else {
-            // A fresh recall state: the stage resets, so both judgement values
-            // and the bound lexeme id must reset with it, otherwise a stale
-            // rating could be re-confirmed on the next lexeme.
+            // A fresh recall state: the stage resets, so both judgement values,
+            // the bound lexeme id and the finished card's timing reset with it,
+            // otherwise a stale rating could be re-confirmed on the next lexeme
+            // or its response time would be measured from the previous card.
+            // The next card's measurement starts at `advanceAt`.
             ReviewAdvance.Next(
-                session = ReviewSessionState(queue = newQueue),
+                session = ReviewSessionState(queue = newQueue, recallShownAt = advanceAt),
                 result = result,
             )
         }
     }
+
+    /**
+     * Elapsed time from the recall page being shown to the *first* rating, or
+     * `null` when either instant is unknown (T11.8).
+     *
+     * A first rating *earlier* than the display instant means one of the two
+     * readings is wrong (a clock that stepped backwards between them), so the
+     * measurement is unknown rather than clamped: `0` would claim an
+     * instantaneous judgement, which is exactly the fabricated value this
+     * column exists to avoid. Derived, not stored, so it cannot disagree with
+     * [recallShownAt]/[firstRatingAt]; a re-rating never changes it.
+     */
+    val responseTimeMs: Long?
+        get() {
+            val rated = firstRatingAt
+            val shown = recallShownAt
+            return if (rated == null || shown == null || rated < shown) null else rated - shown
+        }
 }
 
 /**
@@ -246,6 +298,11 @@ data class ReviewSessionState(
  * enums. [lexemeId] is the lexeme the judgement was made on, not "the queue's
  * next id".
  *
+ * [responseTimeMs] is the recall-shown → first-rating duration (T11.8), or null
+ * when the session had no display instant to measure from. It travels with the
+ * result because the writer must persist it without re-deriving it from a clock
+ * that has already moved on.
+ *
  * Produced in memory by [ReviewSessionState.advance]; [ReviewEventWriter] appends
  * it to the review-event history and updates the lexeme's Review State.
  */
@@ -253,13 +310,13 @@ data class ReviewFinalResult(
     val lexemeId: Long,
     val initialRating: ReviewRating,
     val finalRating: ReviewRating,
+    val responseTimeMs: Long? = null,
 ) {
     /**
      * Whether the judgement changed after the detail was read.
      *
      * Derived, not stored: the two ratings are the only truth, so this value
-     * cannot contradict them or be passed in wrong, and the payload keeps
-     * exactly the three values an event needs to carry.
+     * cannot contradict them or be passed in wrong.
      */
     val wasRerated: Boolean
         get() = initialRating != finalRating

@@ -39,7 +39,10 @@ class ReviewStateMigrationTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
-            .addMigrations(LyricAutopsyMigrations.MIGRATION_8_9)
+            .addMigrations(
+                LyricAutopsyMigrations.MIGRATION_8_9,
+                LyricAutopsyMigrations.MIGRATION_9_10,
+            )
             .build()
         try {
             runBlocking {

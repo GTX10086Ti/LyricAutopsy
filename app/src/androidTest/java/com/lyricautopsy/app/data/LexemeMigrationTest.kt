@@ -118,6 +118,7 @@ class LexemeMigrationTest {
                 LyricAutopsyMigrations.MIGRATION_6_7,
                 LyricAutopsyMigrations.MIGRATION_7_8,
                 LyricAutopsyMigrations.MIGRATION_8_9,
+                LyricAutopsyMigrations.MIGRATION_9_10,
             )
             .build()
         try {
