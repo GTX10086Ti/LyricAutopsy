@@ -494,10 +494,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Quotes locate in the original line.
-- [ ] Types are allowed for the language.
-- [ ] Length, order and duplicates are checked.
-- [ ] HTML, scripts and excessive content are rejected.
+- [x] Quotes locate in the original line.
+- [x] Types are allowed for the language.
+- [x] Length, order and duplicates are checked.
+- [x] HTML, scripts and excessive content are rejected.
 
 ### T14.5 — 包级与行级错误策略
 
