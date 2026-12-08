@@ -271,7 +271,7 @@ T19 → T20
 - [x] Notes and tags are searchable.
 - [x] Search works without network access.
 
-## T11 — 全局复习状态机与 SRS 事件
+## T11 — 全局复习状态机与 SRS 事件 ✅
 
 ### T11.1 — 按语言生成复习队列 ✅
 
@@ -377,7 +377,7 @@ T19 → T20
 - [x] Scheduler algorithm version is recorded.
 - [x] Old events remain interpretable after scheduler changes.
 
-### T11.9 — 调度器策略边界
+### T11.9 — 调度器策略边界 ✅
 
 **Blocked by:** T11.7
 
@@ -390,7 +390,7 @@ T19 → T20
 - [x] The current algorithm can be replaced.
 - [x] FSRS-specific parameters are not hard-coded into screens.
 
-### T11.10 — 复习中断与恢复
+### T11.10 — 复习中断与恢复 ✅
 
 **Blocked by:** T11.5, T11.6
 
@@ -403,7 +403,7 @@ T19 → T20
 - [x] Submitted events are not duplicated.
 - [x] Recovery failure returns safely to review home.
 
-### T11.11 — 复习状态机集成验证
+### T11.11 — 复习状态机集成验证 ✅
 
 **Blocked by:** T11.4, T11.5, T11.6, T11.7, T11.8, T11.9, T11.10
 
