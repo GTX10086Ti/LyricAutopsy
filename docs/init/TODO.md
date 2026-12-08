@@ -424,12 +424,12 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Surface → Lexeme mapping is visible.
-- [ ] All relevant contexts for the selected language are shown.
-- [ ] Each context supports playback, return-to-lyrics and Grammar Pack access.
-- [ ] Notes and tags are reachable.
-- [ ] Mixed-language review remains explicit.
-- [ ] No answer content appears before the initial judgment.
+- [x] Surface → Lexeme mapping is visible.
+- [x] All relevant contexts for the selected language are shown.
+- [x] Each context supports playback, return-to-lyrics and Grammar Pack access.
+- [x] Notes and tags are reachable.
+- [x] Mixed-language review remains explicit.
+- [x] No answer content appears before the initial judgment.
 
 ## T13 — Grammar Pack 请求导出与 Prompt
 

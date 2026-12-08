@@ -136,7 +136,13 @@ class ReviewSessionTest {
             .toSet()
 
         assertEquals(
-            setOf("observeLanguageSummaries", "observeLexemeEntries"),
+            setOf(
+                "observeLanguageSummaries",
+                "observeLexemeEntries",
+                // T12 adds a read-only context projection; no write seam was
+                // introduced by the detail screen.
+                "observeLexemeContexts",
+            ),
             repositoryMethods,
         )
         assertEquals(
@@ -145,6 +151,7 @@ class ReviewSessionTest {
                 "observeDueCounts",
                 "observeNewCounts",
                 "observeLexemeEntries",
+                "observeLexemeContexts",
             ),
             dataSourceMethods,
         )

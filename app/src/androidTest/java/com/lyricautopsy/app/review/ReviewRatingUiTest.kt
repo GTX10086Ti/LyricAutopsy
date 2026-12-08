@@ -71,47 +71,41 @@ class ReviewRatingUiTest {
     }
 
     @Test
-    fun detailShowsTheLexemeAndProvisionalRatingButNoAnswerBody() {
+    fun detailShowsAnswerOnlyAfterTheInitialJudgement() {
         setHome()
 
         composeRule.onNodeWithTag("review_start_en").performClick()
-        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
 
-        // T12 owns the answer body; T11.3 must not leak any of it early.
-        val forbidden = listOf(
-            "基础释义", "释义", "读音", "发音", "词性", "歌词", "语境", "语法",
-            "标签", "笔记", "试听", "例句",
+        // AC6: before the judgement the recall page carries no answer content,
+        // even though the detail's data sources are already wired behind it.
+        val answerTokens = listOf(
+            "基础释义", "读音", "发音", "词性", "语境", "语法", "标签", "笔记", "试听",
         )
-        forbidden.forEach { token ->
+        answerTokens.forEach { token ->
             composeRule.onAllNodes(hasText(token, substring = true), useUnmergedTree = true)
                 .assertCountEquals(0)
         }
+        composeRule.onNodeWithTag("review_detail_answer").assertDoesNotExist()
+        // Structured stage check, not only a text blacklist: the recall page is
+        // on screen while every region the answer owns is absent. Listed by tag
+        // so it cannot be satisfied by wording that happens to avoid a token.
+        composeRule.onNodeWithTag("review_recall_lexeme").assertIsDisplayed()
+        listOf(
+            "review_detail_answer",
+            "review_surface_lexeme",
+            "review_detail_contexts_empty",
+            "review_detail_pending_note",
+        ).forEach { tag ->
+            composeRule.onNodeWithTag(tag).assertDoesNotExist()
+        }
 
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+
+        // The answer area exists only from this stage on (its rich content is
+        // asserted in ReviewDetailContextsUiTest with seeded contexts).
+        composeRule.onNodeWithTag("review_detail_answer").assertIsDisplayed()
         composeRule.onNodeWithTag("review_detail_pending_note")
-            .assertTextEquals(
-                "详情内容由 T12 提供；点击下一词才确认本次判断，结果尚未写入存储。",
-            )
-
-        // Exact whole-tree assertion: locale badge, provisional rating, exit,
-        // the lexeme, the T11.4 re-rating row (title plus three options), the
-        // T11.5 "下一词" primary action and the honest scope note — nothing
-        // else. The current option is not repeated as a separate "当前判断：X"
-        // line; it is drawn as a filled button (see ReviewReratingUiTest).
-        assertEqualsIgnoringOrder(
-            expected = listOf(
-                "英语 EN",
-                "暂定判断：模糊",
-                "退出",
-                "apple",
-                "改判",
-                "认识",
-                "模糊",
-                "忘记",
-                "下一词",
-                "详情内容由 T12 提供；点击下一词才确认本次判断，结果尚未写入存储。",
-            ),
-            actual = visibleTexts(),
-        )
+            .assertTextEquals("点击下一词才确认本次判断；结果尚未写入存储。")
     }
 
     @Test
