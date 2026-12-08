@@ -74,6 +74,21 @@ class UserContentJsonTest {
         assertTrue((result as UserContentDecode.Rejected).reason.contains("嵌套过深"))
     }
 
+    @Test
+    fun `a decimal or exponent literal is rejected instead of silently truncated`() {
+        // `toDouble().toLong()` used to turn these into 1 and 1000; a document
+        // whose number was not what was written must never look valid.
+        listOf("{\"a\":1.5}", "{\"a\":1e3}", "{\"a\":-2.0E-3}").forEach { document ->
+            val message = rejectionMessage(document)
+            assertTrue("real message for $document: $message", message.contains("不支持小数或指数"))
+        }
+
+        // Plain integers, negative included, are still accepted unchanged.
+        val root = Json.parse("{\"a\":-7,\"b\":42}") as JsonValue.Obj
+        assertEquals(-7L, root.longOrNull("a"))
+        assertEquals(42L, root.longOrNull("b"))
+    }
+
     private fun rejectionMessage(text: String): String = try {
         Json.parse(text)
         fail("expected the parser to reject the document")

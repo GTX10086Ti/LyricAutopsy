@@ -455,10 +455,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Format and schema version are recognized.
-- [ ] Manifest, Line and Point structures parse.
-- [ ] Unsupported versions and invalid JSON are rejected.
-- [ ] Parse failure does not modify the database.
+- [x] Format and schema version are recognized.
+- [x] Manifest, Line and Point structures parse.
+- [x] Unsupported versions and invalid JSON are rejected.
+- [x] Parse failure does not modify the database.
 
 ### T14.2 — Manifest 与指纹校验
 
