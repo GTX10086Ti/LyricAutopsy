@@ -254,12 +254,28 @@ Hard rules:
 5. `quote` must be an exact contiguous substring of that line's text. Do not return character offsets.
 6. `explanation` must be plain text in ${explanationLanguageName(explanationLanguage)}. Never emit HTML, scripts, links or any markup.
 7. Never change, translate or shorten the requested lines.
+8. The answer must carry the pack header: `format` (the literal "$GRAMMAR_PACK_FORMAT"), `schemaVersion` (`$GRAMMAR_PACK_SCHEMA_VERSION`) and `manifest`.
+9. `manifest` must copy `trackExternalUuid`, `trackFingerprint`, `lyricsFingerprint`, `primaryLanguage`, `promptVersion` and `explanationLanguage` verbatim from the request. Do not rewrite a fingerprint.
+10. Answer exactly one batch: copy that batch's index and total into `batchIndex` and `batchTotal`, and put your model name in `model`.
 """.trimIndent()
 
 private val OUTPUT_TITLE = "Output structure:"
 
 private val OUTPUT_SHAPE = """
 {
+  "format": "lyricautopsy-grammar-pack",
+  "schemaVersion": 1,
+  "manifest": {
+    "trackExternalUuid": "<copy verbatim from the request>",
+    "trackFingerprint": "<copy verbatim from the request>",
+    "lyricsFingerprint": "<copy verbatim from the request>",
+    "primaryLanguage": "<copy from the request, or null>",
+    "promptVersion": "<copy verbatim from the request>",
+    "explanationLanguage": "<copy verbatim from the request>",
+    "model": "<name of the model answering>",
+    "batchIndex": 1,
+    "batchTotal": 1
+  },
   "lines": [
     {
       "lineKey": "<the lineKey copied from the request, unchanged>",
