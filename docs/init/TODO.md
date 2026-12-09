@@ -598,10 +598,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Current pack is not replaced before confirmation.
-- [ ] Differences are visible.
-- [ ] Cancel is available.
-- [ ] Provenance updates after replacement.
+- [x] Current pack is not replaced before confirmation.
+- [x] Differences are visible.
+- [x] Cancel is available.
+- [x] Provenance updates after replacement.
 
 ### T14.13 — Grammar Pack 契约测试
 
