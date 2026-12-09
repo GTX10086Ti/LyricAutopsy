@@ -47,6 +47,25 @@ enum class GrammarPackLineErrorReason {
 }
 
 /**
+ * The learner-facing sentence for a line that was refused as a whole.
+ *
+ * It lives next to the enum so [GrammarPackLineError.detail] and a preview's
+ * line-error rows share exactly one wording per reason; a caller may append a
+ * concrete value (the offending key, both sides of a mismatch) for logs.
+ *
+ * The four line-level refusals plus [GrammarPackLineErrorReason.POINT_INVALID]
+ * cover "this matched line had no importable point" as well; the per-point detail
+ * lives in [GrammarPointIssue.message].
+ */
+fun GrammarPackLineErrorReason.message(): String = when (this) {
+    GrammarPackLineErrorReason.LINE_KEY_INVALID -> "行键不在本机歌词中，整行跳过。"
+    GrammarPackLineErrorReason.TEXT_MISMATCH -> "文本与本机歌词不一致，整行跳过。"
+    GrammarPackLineErrorReason.LANGUAGE_MISMATCH -> "语言与本机歌词不一致，整行跳过。"
+    GrammarPackLineErrorReason.DUPLICATE_LINE_KEY -> "行键重复，仅保留首次出现的行，整行跳过。"
+    GrammarPackLineErrorReason.POINT_INVALID -> "该行没有可导入的语法点。"
+}
+
+/**
  * One skipped unit with enough context to point at it.
  *
  * [lineOrder] is the current persisted row's order, so the preview can say "line
@@ -290,7 +309,7 @@ private fun planLines(
                 lineKey = validation.lineKey,
                 lineOrder = lineOrderByKey[validation.lineKey],
                 reason = GrammarPackLineErrorReason.POINT_INVALID,
-                detail = "该行没有可导入的语法点。",
+                detail = GrammarPackLineErrorReason.POINT_INVALID.message(),
             )
         }
     }
@@ -330,14 +349,13 @@ private fun lineError(
         GrammarLineMatchStatus.LANGUAGE_MISMATCH -> GrammarPackLineErrorReason.LANGUAGE_MISMATCH
         GrammarLineMatchStatus.DUPLICATE_LINE_KEY -> GrammarPackLineErrorReason.DUPLICATE_LINE_KEY
     }
-    val detail = when (reason) {
-        GrammarPackLineErrorReason.LINE_KEY_INVALID ->
-            if (key.isBlank()) "pack 行没有行键，整行跳过。" else "行键不在本机歌词中，整行跳过。"
-        GrammarPackLineErrorReason.TEXT_MISMATCH -> "文本与本机歌词不一致，整行跳过。"
-        GrammarPackLineErrorReason.LANGUAGE_MISMATCH -> "语言与本机歌词不一致，整行跳过。"
-        GrammarPackLineErrorReason.DUPLICATE_LINE_KEY -> "行键重复，仅保留首次出现的行，整行跳过。"
-        // POINT_INVALID is built in [planLines], never here.
-        GrammarPackLineErrorReason.POINT_INVALID -> error("a line error is never a point error")
+    // One wording per reason, taken from the enum itself; only the blank key
+    // adds a value note, because "行键不在本机歌词中" would be misleading for a
+    // pack row that carries no key at all.
+    val detail = if (key.isBlank()) {
+        "pack 行没有行键（${reason.message()}）"
+    } else {
+        reason.message()
     }
     return GrammarPackLineError(
         lineKey = key,

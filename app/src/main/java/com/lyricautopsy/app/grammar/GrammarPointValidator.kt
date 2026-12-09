@@ -83,6 +83,31 @@ enum class GrammarPointIssue {
 }
 
 /**
+ * The learner-facing sentence for one point issue.
+ *
+ * It lives next to the enum, the single place that decides *which* rule broke, so
+ * the wording and the rule cannot drift apart or be duplicated at a call site.
+ * Pure formatting: translating or rewording it can never change what an import
+ * accepts.
+ *
+ * Every value gets its own sentence, and no two are equal: a preview lists them
+ * side by side, so "引用不是该行歌词的原文片段。" must never be shown for a point
+ * that was actually refused for its type.
+ */
+fun GrammarPointIssue.message(): String = when (this) {
+    GrammarPointIssue.EMPTY_FIELD -> "类型、引用或解释为空。"
+    GrammarPointIssue.QUOTE_NOT_IN_LINE -> "引用不是该行歌词的原文片段。"
+    GrammarPointIssue.UNSUPPORTED_TYPE -> "语法点类型不在该语言的允许列表内。"
+    GrammarPointIssue.INVALID_ORDER -> "顺序小于 1，或与同行的另一个语法点重复。"
+    GrammarPointIssue.DUPLICATE_POINT -> "同一行里已有类型和引用都相同的语法点。"
+    GrammarPointIssue.EXPLANATION_TOO_LONG ->
+        "解释过长（超过 $GRAMMAR_EXPLANATION_MAX_LENGTH 个字符）。"
+    GrammarPointIssue.UNSAFE_CONTENT -> "内容含有标记、脚本或链接，不能安全显示。"
+    GrammarPointIssue.TOO_MANY_POINTS ->
+        "该行语法点超过 $GRAMMAR_PACK_MAX_POINTS_PER_LINE 个，多出的点不导入。"
+}
+
+/**
  * Maximum accepted explanation length, in UTF-16 code units (what
  * `String.length` counts). A hint explains one construction in one sentence or
  * two; anything longer is a wall of text, not a hint, and is rejected rather
