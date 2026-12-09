@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
 import com.lyricautopsy.app.baseline.BaselineContentProvider
+import com.lyricautopsy.app.data.GrammarPackDao
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LyricLineDataSource
@@ -77,6 +78,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var applicationScope: CoroutineScope
 
+    @Inject
+    lateinit var grammarPackDao: GrammarPackDao
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -99,6 +103,7 @@ class MainActivity : ComponentActivity() {
                     libraryLexemeBackfill,
                     reviewEventWriter,
                     applicationScope,
+                    grammarPackDao,
                 )
             }
         }

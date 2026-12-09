@@ -161,6 +161,7 @@ class UserContentMigrationTest {
                 LyricAutopsyMigrations.MIGRATION_8_9,
                 LyricAutopsyMigrations.MIGRATION_9_10,
                 LyricAutopsyMigrations.MIGRATION_10_11,
+                LyricAutopsyMigrations.MIGRATION_11_12,
             )
             .build()
         try {

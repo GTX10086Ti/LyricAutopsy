@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.Familiarity
+import com.lyricautopsy.app.data.GrammarPackEntity
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LineLexeme
 import com.lyricautopsy.app.data.LyricLineContext
@@ -77,12 +78,16 @@ import com.lyricautopsy.app.usercontent.USER_CONTENT_EXPORT_MIME_TYPE
 import com.lyricautopsy.app.usercontent.effectiveMeaning
 import com.lyricautopsy.app.usercontent.readUserContentText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * The two browsing modes of the detail screen. Lyrics is the default, so every
@@ -178,6 +183,11 @@ fun TrackDetailScreen(
     grammarPackSink: ((String) -> Unit)? = null,
     /** Injectable clock for `generatedAt`; production uses the wall clock. */
     now: () -> Long = { System.currentTimeMillis() },
+    /**
+     * T14.8 provenance seam: the app-level DAO flow is passed in production;
+     * previews/tests keep the default empty flow and the neutral no-pack text.
+     */
+    grammarPackFlow: Flow<GrammarPackEntity?> = flowOf<GrammarPackEntity?>(null),
     modifier: Modifier = Modifier,
 ) {
     val contextFlow = remember(track.trackId, lyricLineDataSource) {
@@ -185,6 +195,9 @@ fun TrackDetailScreen(
     }
     // null = not emitted yet, so an empty library is never reported before load.
     val contexts by contextFlow.collectAsState(initial = null)
+    // Source-layer pack provenance for the detail card. It is collected at the
+    // screen boundary so the card itself stays a pure, tagged text renderer.
+    val grammarPack by grammarPackFlow.collectAsState(initial = null)
     // A second search result can target a different line/card of the same song,
     // so deep-link state is keyed by the whole identity, not just the track id.
     val deepLinkKey =
@@ -428,6 +441,7 @@ fun TrackDetailScreen(
                     userContent = userContent,
                     cardActions = cardActions,
                     userContentRepository = userContentRepository,
+                    grammarPack = grammarPack,
                     expandedLexemeId = expandedLexemeId,
                     listState = lexemeListState,
                     // One card at a time: tapping the open card closes it, tapping
@@ -635,6 +649,7 @@ private fun LexemeBrowserSection(
     userContent: Map<Long, LexemeUserContent> = emptyMap(),
     cardActions: LexemeCardActions? = null,
     userContentRepository: UserContentRepository? = null,
+    grammarPack: GrammarPackEntity? = null,
 ) {
     val expandedIndex = lexemes.indexOfFirst { it.lexemeId == expandedLexemeId }
     Column(
@@ -715,6 +730,7 @@ private fun LexemeBrowserSection(
                     previewingLineId = previewingLineId,
                     userContent = userContent[lexeme.lexemeId],
                     actions = cardActions,
+                    grammarPack = grammarPack,
                     onToggle = { onToggleExpanded(lexeme.lexemeId) },
                     onPlayLine = onPlayLine,
                     onBackToLyrics = onBackToLyrics,
@@ -982,6 +998,7 @@ private fun LexemeContextCard(
     previewingLineId: Long?,
     userContent: LexemeUserContent?,
     actions: LexemeCardActions?,
+    grammarPack: GrammarPackEntity? = null,
     onToggle: () -> Unit,
     onPlayLine: (LineLexeme) -> Unit,
     onBackToLyrics: (LineLexeme) -> Unit,
@@ -1049,6 +1066,7 @@ private fun LexemeContextCard(
                     previewingLineId = previewingLineId,
                     userContent = userContent,
                     actions = actions,
+                    grammarPack = grammarPack,
                     onPlayLine = onPlayLine,
                     onBackToLyrics = onBackToLyrics,
                 )
@@ -1064,6 +1082,7 @@ private fun LexemeContextExpansion(
     previewingLineId: Long?,
     userContent: LexemeUserContent?,
     actions: LexemeCardActions?,
+    grammarPack: GrammarPackEntity? = null,
     onPlayLine: (LineLexeme) -> Unit,
     onBackToLyrics: (LineLexeme) -> Unit,
 ) {
@@ -1160,14 +1179,34 @@ private fun LexemeContextExpansion(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("lexeme_meaning_source"),
         )
-        // No Grammar Pack is installed, and that absence is a normal state: the
-        // card says so in neutral (not error) text instead of flagging a failure.
-        Text(
-            text = GrammarHintState.NOT_GENERATED.label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("grammar_state_none"),
-        )
+        // With no pack the absence is a normal, neutral state. With a pack, the
+        // card shows only where it came from — the full hint/validity state is
+        // T14.10 and must not be guessed from provenance here.
+        if (grammarPack != null) {
+            val importedText = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                .format(Date(grammarPack.importedAt))
+            val modelText = grammarPack.model
+                ?.takeIf { it.isNotBlank() }
+                ?.let { " · model=$it" }
+                .orEmpty()
+            val promptText = grammarPack.promptVersion
+                ?.takeIf { it.isNotBlank() }
+                ?: "未记录"
+            Text(
+                text = "语法提示来源：${grammarPack.source}$modelText" +
+                    " · prompt 版本=$promptText · 导入时间=$importedText",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("grammar_provenance"),
+            )
+        } else {
+            Text(
+                text = GrammarHintState.NOT_GENERATED.label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("grammar_state_none"),
+            )
+        }
         if (actions != null) {
             LexemeUserContentEditor(
                 lexemeId = lexeme.lexemeId,

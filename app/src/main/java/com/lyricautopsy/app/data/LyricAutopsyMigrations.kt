@@ -448,4 +448,66 @@ object LyricAutopsyMigrations {
             )
         }
     }
+
+    /**
+     * v12 stores the optional song-level Grammar Pack source layer. This is a
+     * pure table addition: no v11 row can contain a pack, so nothing is backfilled
+     * and no existing table is altered. The three tables cascade from pack to
+     * line to point, so replacing a pack cannot leave orphaned hints behind; the
+     * learner's `hidden_grammar_points` table is untouched.
+     */
+    val MIGRATION_11_12 = object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `grammar_packs` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`trackExternalUuid` TEXT NOT NULL, `schemaVersion` INTEGER NOT NULL, " +
+                    "`source` TEXT NOT NULL, `model` TEXT, `promptVersion` TEXT, " +
+                    "`explanationLanguage` TEXT, `lyricsFingerprint` TEXT NOT NULL, " +
+                    "`trackFingerprint` TEXT NOT NULL, `primaryLanguage` TEXT, " +
+                    "`batchIndex` INTEGER, `batchTotal` INTEGER, " +
+                    "`packGeneratedAt` INTEGER, `importedAt` INTEGER NOT NULL)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_grammar_packs_trackExternalUuid` " +
+                    "ON `grammar_packs` (`trackExternalUuid`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `grammar_pack_lines` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`packId` INTEGER NOT NULL, `lineKey` TEXT NOT NULL, " +
+                    "`lineOrder` INTEGER NOT NULL, `text` TEXT, `textHash` TEXT, " +
+                    "`language` TEXT, " +
+                    "FOREIGN KEY(`packId`) REFERENCES `grammar_packs`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_grammar_pack_lines_packId` " +
+                    "ON `grammar_pack_lines` (`packId`)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS " +
+                    "`index_grammar_pack_lines_packId_lineKey` " +
+                    "ON `grammar_pack_lines` (`packId`, `lineKey`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `grammar_pack_points` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`lineId` INTEGER NOT NULL, `type` TEXT NOT NULL, `quote` TEXT NOT NULL, " +
+                    "`explanation` TEXT NOT NULL, `order` INTEGER NOT NULL, " +
+                    "`pointKey` TEXT NOT NULL, " +
+                    "FOREIGN KEY(`lineId`) REFERENCES `grammar_pack_lines`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_grammar_pack_points_lineId` " +
+                    "ON `grammar_pack_points` (`lineId`)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS " +
+                    "`index_grammar_pack_points_lineId_pointKey` " +
+                    "ON `grammar_pack_points` (`lineId`, `pointKey`)",
+            )
+        }
+    }
 }
