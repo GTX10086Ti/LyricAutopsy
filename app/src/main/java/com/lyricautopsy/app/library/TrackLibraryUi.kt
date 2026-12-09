@@ -20,6 +20,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.MediaHealthState
+import com.lyricautopsy.app.grammar.GrammarPackState
+import com.lyricautopsy.app.grammar.GrammarPackStateSource
 import com.lyricautopsy.app.language.LanguageGate
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.trackbundle.TrackBundle
@@ -87,6 +89,12 @@ fun TrackImportPersistenceSection(
     onRelinkTrack: (Long) -> Unit = {},
     // Opens the per-line detail browser for a saved track.
     onOpenTrack: (LibraryTrack) -> Unit = {},
+    /**
+     * T14.10: optional per-track grammar state source. Null (previews, tests that
+     * predate the state) renders no badge, so the existing library layout and
+     * assertions are unchanged.
+     */
+    grammarStateSource: GrammarPackStateSource? = null,
     onCancelImport: () -> Unit = {},
     onRetryRelink: () -> Unit = {},
     onPersistJob: (Job) -> Unit = {},
@@ -222,6 +230,7 @@ fun TrackImportPersistenceSection(
             items = library,
             onRelinkTrack = onRelinkTrack,
             onOpenTrack = onOpenTrack,
+            grammarStateSource = grammarStateSource,
         )
     }
 }
@@ -231,6 +240,8 @@ fun TrackLibrarySection(
     items: List<LibraryTrack>,
     onRelinkTrack: (Long) -> Unit = {},
     onOpenTrack: (LibraryTrack) -> Unit = {},
+    /** T14.10 per-track state badge; null keeps the pre-state list unchanged. */
+    grammarStateSource: GrammarPackStateSource? = null,
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -294,6 +305,15 @@ fun TrackLibrarySection(
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.testTag("library_media_health_${item.trackId}"),
                             )
+                            if (grammarStateSource != null) {
+                                // Per-track state, derived by the source (never a
+                                // query inside this composable). One badge per
+                                // song so the whole library is scannable.
+                                GrammarPackStateBadge(
+                                    source = grammarStateSource,
+                                    trackId = item.trackId,
+                                )
+                            }
                             if (!item.mediaHealthState.isHealthy()) {
                                 Button(
                                     onClick = { onRelinkTrack(item.trackId) },
@@ -318,6 +338,28 @@ fun TrackLibrarySection(
             }
         }
     }
+}
+
+/**
+ * One short T14.10 grammar state line on a library card (Song screen entry).
+ *
+ * It collects the state flow [GrammarPackStateSource] already assembled from
+ * storage — this composable never queries Room itself — and reuses the shared
+ * [GrammarPackState.label] wording, so the badge and the detail card agree.
+ */
+@Composable
+private fun GrammarPackStateBadge(
+    source: GrammarPackStateSource,
+    trackId: Long,
+) {
+    val stateFlow = remember(trackId, source) { source.observeState(trackId) }
+    val state by stateFlow.collectAsState(initial = GrammarPackState.NONE)
+    Text(
+        text = state.label,
+        style = MaterialTheme.typography.labelSmall,
+        color = grammarPackStateColor(state),
+        modifier = Modifier.testTag("grammar_state_badge_$trackId"),
+    )
 }
 
 private fun String?.languageLabel(): String {

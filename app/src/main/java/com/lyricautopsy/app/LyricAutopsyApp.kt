@@ -31,6 +31,8 @@ import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
 import com.lyricautopsy.app.audioimport.SongLearningScreen
 import com.lyricautopsy.app.baseline.BaselineContentProvider
 import com.lyricautopsy.app.data.GrammarPackDao
+import com.lyricautopsy.app.grammar.GrammarPackState
+import com.lyricautopsy.app.grammar.GrammarPackStateSource
 import com.lyricautopsy.app.data.GrammarPackEntity
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
@@ -91,6 +93,9 @@ fun LyricAutopsyApp(
     // T14.8: the production DAO is injected by MainActivity; tests/previews
     // leave it null and the detail screen keeps its neutral no-pack display.
     grammarPackDao: GrammarPackDao? = null,
+    // T14.10: the state source is built from the same DAO plus the lyric data
+    // source (MainActivity wires it), so both screens read one derivation.
+    grammarPackStateSource: GrammarPackStateSource? = null,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -115,6 +120,14 @@ fun LyricAutopsyApp(
         } else {
             flowOf<GrammarPackEntity?>(null)
         }
+    }
+
+    // T14.10: the detail screen consumes the derived state, not the pack row.
+    // Keyed by the open track so a new song gets a new flow; a missing source
+    // leaves the screen on its default NONE.
+    val grammarStateFlow: Flow<GrammarPackState> = remember(openTrack.trackId, grammarPackStateSource) {
+        grammarPackStateSource?.observeState(openTrack.trackId)
+            ?: flowOf(GrammarPackState.NONE)
     }
 
     // T11.1 prerequisite: one idempotent whole-library pass per app start.
@@ -271,6 +284,7 @@ fun LyricAutopsyApp(
                     lexemeExtraction = lexemeExtractionService,
                     userContentRepository = userContentRepository,
                     grammarPackFlow = grammarPackFlow,
+                    grammarStateFlow = grammarStateFlow,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()
@@ -327,6 +341,7 @@ fun LyricAutopsyApp(
                             )
                         }
                     },
+                    grammarPackStateSource = grammarPackStateSource,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()
@@ -389,6 +404,8 @@ private fun DestinationScreen(
     onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
     onOpenSearch: () -> Unit = {},
     onOpenTrack: (LibraryTrack) -> Unit = {},
+    /** T14.10: per-song grammar state badge source for the Song screen library. */
+    grammarPackStateSource: GrammarPackStateSource? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -421,6 +438,7 @@ private fun DestinationScreen(
                 trackImportRepository = trackImportRepository,
                 languagePackRepository = languagePackRepository,
                 onOpenTrack = onOpenTrack,
+                grammarPackStateSource = grammarPackStateSource,
             )
         } else {
             ReviewHomeScreen(

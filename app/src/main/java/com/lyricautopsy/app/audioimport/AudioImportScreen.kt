@@ -29,6 +29,7 @@ import com.lyricautopsy.app.PrimaryDestination
 import com.lyricautopsy.app.baseline.BaselineContentProvider
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.grammar.GrammarPackStateSource
 import com.lyricautopsy.app.language.LanguageConfirmationSection
 import com.lyricautopsy.app.language.LanguageDetector
 import com.lyricautopsy.app.language.LanguageGate
@@ -76,6 +77,8 @@ fun SongLearningScreen(
     trackImportRepository: TrackImportRepository,
     languagePackRepository: LanguagePackRepository? = null,
     onOpenTrack: (LibraryTrack) -> Unit = {},
+    /** T14.10: optional source for the per-song grammar state badge in the library. */
+    grammarPackStateSource: GrammarPackStateSource? = null,
     modifier: Modifier = Modifier,
 ) {
     var savedUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -398,6 +401,7 @@ fun SongLearningScreen(
                 relinkPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
             },
             onOpenTrack = onOpenTrack,
+            grammarStateSource = grammarPackStateSource,
         )
         LanguagePackSection(packs = languagePacks)
     }
