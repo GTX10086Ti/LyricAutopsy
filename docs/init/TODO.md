@@ -572,10 +572,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] State matches valid line coverage.
-- [ ] Partial import shows PARTIAL.
-- [ ] Rejected import creates no data.
-- [ ] Song and detail screens can consume the state.
+- [x] State matches valid line coverage.
+- [x] Partial import shows PARTIAL.
+- [x] Rejected import creates no data.
+- [x] Song and detail screens can consume the state.
 
 ### T14.11 — 多批次合并
 

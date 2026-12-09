@@ -38,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -61,6 +62,7 @@ import com.lyricautopsy.app.grammar.GRAMMAR_PACK_BATCH_SIZE
 import com.lyricautopsy.app.grammar.GRAMMAR_PACK_EXPLANATION_LANGUAGE
 import com.lyricautopsy.app.grammar.GRAMMAR_PACK_REQUEST_FILE_NAME
 import com.lyricautopsy.app.grammar.GRAMMAR_PACK_REQUEST_MIME_TYPE
+import com.lyricautopsy.app.grammar.GrammarPackState
 import com.lyricautopsy.app.grammar.buildRequest
 import com.lyricautopsy.app.grammar.encode
 import com.lyricautopsy.app.lexicon.LexemeExtractionResult
@@ -188,6 +190,12 @@ fun TrackDetailScreen(
      * previews/tests keep the default empty flow and the neutral no-pack text.
      */
     grammarPackFlow: Flow<GrammarPackEntity?> = flowOf<GrammarPackEntity?>(null),
+    /**
+     * T14.10 state seam: the app injects the state flow derived from storage.
+     * The default keeps previews/tests on the neutral no-pack display, so the
+     * screen is still renderable without a data layer.
+     */
+    grammarStateFlow: Flow<GrammarPackState> = flowOf(GrammarPackState.NONE),
     modifier: Modifier = Modifier,
 ) {
     val contextFlow = remember(track.trackId, lyricLineDataSource) {
@@ -198,6 +206,8 @@ fun TrackDetailScreen(
     // Source-layer pack provenance for the detail card. It is collected at the
     // screen boundary so the card itself stays a pure, tagged text renderer.
     val grammarPack by grammarPackFlow.collectAsState(initial = null)
+    // T14.10: the state itself is derived off-screen; the card only renders it.
+    val grammarState by grammarStateFlow.collectAsState(initial = GrammarPackState.NONE)
     // A second search result can target a different line/card of the same song,
     // so deep-link state is keyed by the whole identity, not just the track id.
     val deepLinkKey =
@@ -442,6 +452,7 @@ fun TrackDetailScreen(
                     cardActions = cardActions,
                     userContentRepository = userContentRepository,
                     grammarPack = grammarPack,
+                    grammarState = grammarState,
                     expandedLexemeId = expandedLexemeId,
                     listState = lexemeListState,
                     // One card at a time: tapping the open card closes it, tapping
@@ -650,6 +661,7 @@ private fun LexemeBrowserSection(
     cardActions: LexemeCardActions? = null,
     userContentRepository: UserContentRepository? = null,
     grammarPack: GrammarPackEntity? = null,
+    grammarState: GrammarPackState = GrammarPackState.NONE,
 ) {
     val expandedIndex = lexemes.indexOfFirst { it.lexemeId == expandedLexemeId }
     Column(
@@ -731,6 +743,7 @@ private fun LexemeBrowserSection(
                     userContent = userContent[lexeme.lexemeId],
                     actions = cardActions,
                     grammarPack = grammarPack,
+                    grammarState = grammarState,
                     onToggle = { onToggleExpanded(lexeme.lexemeId) },
                     onPlayLine = onPlayLine,
                     onBackToLyrics = onBackToLyrics,
@@ -999,6 +1012,7 @@ private fun LexemeContextCard(
     userContent: LexemeUserContent?,
     actions: LexemeCardActions?,
     grammarPack: GrammarPackEntity? = null,
+    grammarState: GrammarPackState = GrammarPackState.NONE,
     onToggle: () -> Unit,
     onPlayLine: (LineLexeme) -> Unit,
     onBackToLyrics: (LineLexeme) -> Unit,
@@ -1067,6 +1081,7 @@ private fun LexemeContextCard(
                     userContent = userContent,
                     actions = actions,
                     grammarPack = grammarPack,
+                    grammarState = grammarState,
                     onPlayLine = onPlayLine,
                     onBackToLyrics = onBackToLyrics,
                 )
@@ -1083,6 +1098,7 @@ private fun LexemeContextExpansion(
     userContent: LexemeUserContent?,
     actions: LexemeCardActions?,
     grammarPack: GrammarPackEntity? = null,
+    grammarState: GrammarPackState = GrammarPackState.NONE,
     onPlayLine: (LineLexeme) -> Unit,
     onBackToLyrics: (LineLexeme) -> Unit,
 ) {
@@ -1180,8 +1196,9 @@ private fun LexemeContextExpansion(
             modifier = Modifier.testTag("lexeme_meaning_source"),
         )
         // With no pack the absence is a normal, neutral state. With a pack, the
-        // card shows only where it came from — the full hint/validity state is
-        // T14.10 and must not be guessed from provenance here.
+        // card shows where it came from plus the T14.10 derived state. The state
+        // is not guessed from provenance: a pack can be here and still be stale
+        // or only partly cover the current lyrics.
         if (grammarPack != null) {
             val importedText = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
                 .format(Date(grammarPack.importedAt))
@@ -1199,13 +1216,24 @@ private fun LexemeContextExpansion(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("grammar_provenance"),
             )
-        } else {
-            Text(
+        }
+        when {
+            // Any informative state wins: it is the one line the learner acts on,
+            // and a stale/rejected pack must stay visible next to its provenance.
+            grammarState != GrammarPackState.NONE ->
+                GrammarPackStateText(state = grammarState, tag = "grammar_state")
+            // Only with no pack at all is "not generated" the whole truth; with a
+            // pack, NONE would contradict the provenance line right above it.
+            grammarPack == null -> Text(
                 text = GrammarHintState.NOT_GENERATED.label,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("grammar_state_none"),
             )
+            // A pack exists but yields no usable hint for the current lines. Stay
+            // silent and the provenance above would have no explanation, so say
+            // plainly that the imported pack shows nothing yet.
+            else -> GrammarPackStateText(state = GrammarPackState.NONE, tag = "grammar_state")
         }
         if (actions != null) {
             LexemeUserContentEditor(
@@ -1243,6 +1271,46 @@ private fun LexemeContextExpansion(
             )
         }
     }
+}
+
+/**
+ * The one colour every T14.10 grammar state is rendered in, shared by the detail
+ * card and the library badge so the two screens cannot disagree.
+ *
+ * A stale pack uses the tertiary (warning) colour rather than the error colour:
+ * its hints are still readable, they are only known to be out of date. A
+ * rejected import is an error; everything else (including [GrammarPackState.NONE])
+ * stays in the neutral on-surface colour.
+ */
+@Composable
+internal fun grammarPackStateColor(state: GrammarPackState): Color = when (state) {
+    GrammarPackState.STALE -> MaterialTheme.colorScheme.tertiary
+    GrammarPackState.REJECTED -> MaterialTheme.colorScheme.error
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+/**
+ * One line of T14.10 grammar state text.
+ *
+ * The wording comes from [GrammarPackState.label] alone, so the detail card and
+ * the library badge can never describe the same state two different ways, and
+ * the colour comes from [grammarPackStateColor] for the same reason.
+ *
+ * [GrammarPackState.NONE] is only rendered here when a pack actually exists but
+ * has no usable hint; with no pack at all the screen shows its own neutral
+ * "not generated" line instead.
+ */
+@Composable
+private fun GrammarPackStateText(
+    state: GrammarPackState,
+    tag: String,
+) {
+    Text(
+        text = state.label,
+        style = MaterialTheme.typography.bodySmall,
+        color = grammarPackStateColor(state),
+        modifier = Modifier.testTag(tag),
+    )
 }
 
 /**

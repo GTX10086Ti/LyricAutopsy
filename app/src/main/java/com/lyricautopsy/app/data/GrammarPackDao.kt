@@ -55,6 +55,21 @@ interface GrammarPackDao {
     fun observePoints(lineId: Long): Flow<List<GrammarPackPointEntity>>
 
     /**
+     * The line keys of this pack that hold at least one point (T14.10).
+     *
+     * One JOIN instead of a per-line point query, so deriving the pack state for
+     * a long song is a single observable query rather than N+1. A line whose
+     * points were all refused by validation has no row here and therefore does
+     * not count as covered.
+     */
+    @Query(
+        "SELECT DISTINCT gpl.lineKey AS lineKey FROM grammar_pack_lines gpl " +
+            "JOIN grammar_pack_points gpp ON gpp.lineId = gpl.id " +
+            "WHERE gpl.packId = :packId",
+    )
+    fun observeCoveredLineKeys(packId: Long): Flow<List<String>>
+
+    /**
      * Reads the stable identity of a local track. The sink checks it against the
      * pack manifest before writing, so a mismatched/foreign pack never lands on
      * a different song.

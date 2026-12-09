@@ -11,6 +11,7 @@ import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.grammar.RoomGrammarPackStateSource
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.TrackImportRepository
@@ -81,6 +82,14 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var grammarPackDao: GrammarPackDao
 
+    /**
+     * T14.10: built from the two read seams the app already injects, so the
+     * grammar state needs no new Hilt binding and no screen-level query.
+     */
+    private val grammarPackStateSource: RoomGrammarPackStateSource by lazy {
+        RoomGrammarPackStateSource(grammarPackDao, lyricLineDataSource)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -104,6 +113,7 @@ class MainActivity : ComponentActivity() {
                     reviewEventWriter,
                     applicationScope,
                     grammarPackDao,
+                    grammarPackStateSource,
                 )
             }
         }
