@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
 import com.lyricautopsy.app.audioimport.SongLearningScreen
 import com.lyricautopsy.app.baseline.BaselineContentProvider
+import com.lyricautopsy.app.data.GrammarPackDao
+import com.lyricautopsy.app.data.GrammarPackEntity
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LibraryTrack
@@ -58,6 +60,8 @@ import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -84,6 +88,9 @@ fun LyricAutopsyApp(
     // Application-level scope for the event write. Null falls back to the
     // composition scope so tests and previews still run without Hilt.
     applicationScope: CoroutineScope? = null,
+    // T14.8: the production DAO is injected by MainActivity; tests/previews
+    // leave it null and the detail screen keeps its neutral no-pack display.
+    grammarPackDao: GrammarPackDao? = null,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -98,6 +105,17 @@ fun LyricAutopsyApp(
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     val detailOpen = openTrack.trackId != 0L
     val detailDataSource = lyricLineDataSource
+    // The library path observes the current pack by stable external identity.
+    // A track without a UUID (search-only entry) gets the empty flow instead of
+    // a query that could never match a pack.
+    val grammarPackFlow: Flow<GrammarPackEntity?> = remember(openTrack.externalUuid, grammarPackDao) {
+        val uuid = openTrack.externalUuid
+        if (grammarPackDao != null && uuid != null) {
+            grammarPackDao.observePack(uuid)
+        } else {
+            flowOf<GrammarPackEntity?>(null)
+        }
+    }
 
     // T11.1 prerequisite: one idempotent whole-library pass per app start.
     // `remember` guards against a second trigger from recomposition; a trigger
@@ -252,6 +270,7 @@ fun LyricAutopsyApp(
                     lexemeDataSource = lexemeDataSource,
                     lexemeExtraction = lexemeExtractionService,
                     userContentRepository = userContentRepository,
+                    grammarPackFlow = grammarPackFlow,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()

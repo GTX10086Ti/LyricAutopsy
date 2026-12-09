@@ -22,6 +22,11 @@ import com.lyricautopsy.app.search.SearchDao
  * v11 gives every lyric line a **stable key** (`language|text|ordinal`) with a
  * unique `(trackId, lineKey)` index, so a line can be referenced without its
  * auto-increment id.
+ *
+ * v12 adds the song-level **Grammar Pack source layer** (`grammar_packs`,
+ * `grammar_pack_lines`, `grammar_pack_points`): provenance and imported hints
+ * live separately from the learner's `hidden_grammar_points` overrides, and
+ * replacing a pack cascades to its own lines/points only.
  */
 @Database(
     entities = [
@@ -39,8 +44,11 @@ import com.lyricautopsy.app.search.SearchDao
         HiddenGrammarPointEntity::class,
         ReviewEventEntity::class,
         ReviewStateEntity::class,
+        GrammarPackEntity::class,
+        GrammarPackLineEntity::class,
+        GrammarPackPointEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {
@@ -59,4 +67,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** T10 read-only search over the existing tables; not a schema change. */
     abstract fun searchDao(): SearchDao
+
+    /** T14.8 source-layer storage for the current Grammar Pack of a song. */
+    abstract fun grammarPackDao(): GrammarPackDao
 }

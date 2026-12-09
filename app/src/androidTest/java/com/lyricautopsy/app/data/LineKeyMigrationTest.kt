@@ -42,7 +42,10 @@ class LineKeyMigrationTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
-            .addMigrations(LyricAutopsyMigrations.MIGRATION_10_11)
+            .addMigrations(
+                LyricAutopsyMigrations.MIGRATION_10_11,
+                LyricAutopsyMigrations.MIGRATION_11_12,
+            )
             .build()
         try {
             runBlocking {
@@ -130,7 +133,10 @@ class LineKeyMigrationTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
-            .addMigrations(LyricAutopsyMigrations.MIGRATION_10_11)
+            .addMigrations(
+                LyricAutopsyMigrations.MIGRATION_10_11,
+                LyricAutopsyMigrations.MIGRATION_11_12,
+            )
             .build()
         try {
             runBlocking {

@@ -546,10 +546,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Song, line and point relations are stored.
-- [ ] Source and version metadata are stored.
-- [ ] Import is transactional.
-- [ ] Detail can show provenance.
+- [x] Song, line and point relations are stored.
+- [x] Source and version metadata are stored.
+- [x] Import is transactional.
+- [x] Detail can show provenance.
 
 ### T14.9 — 导入失败原子性
 
