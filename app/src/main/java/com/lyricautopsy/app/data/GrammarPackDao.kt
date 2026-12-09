@@ -21,6 +21,29 @@ data class StoredGrammarPointRow(
 )
 
 /**
+ * One hint of one lyric line of a song, in the shape the hint list renders (T15).
+ *
+ * [pointKey] is the stored `grammar_pack_points.pointKey`, i.e. the stable
+ * `<lineKey>#<type>#<quote>#<order>` identity the learner's
+ * `hidden_grammar_points` markers are keyed by. It is read from the row, never
+ * recomputed here: a re-derivation could drift from what an import actually
+ * stored, and then a hidden hint would silently reappear.
+ *
+ * [lineOrder] is the pack's own line order — the number the hint list shows next
+ * to the quoted lyric line — and is not the point's `order` (that one only sorts
+ * the hints inside a line).
+ */
+data class GrammarHintRow(
+    val lineKey: String,
+    val lineOrder: Int,
+    val type: String,
+    val quote: String,
+    val explanation: String,
+    val pointOrder: Int,
+    val pointKey: String,
+)
+
+/**
  * Source-layer storage for Grammar Packs.
  *
  * Every write here touches only `grammar_packs`, `grammar_pack_lines` and
@@ -88,6 +111,31 @@ interface GrammarPackDao {
             "ORDER BY gpl.lineOrder ASC, gpl.lineKey ASC, gpp.`order` ASC, gpp.id ASC",
     )
     suspend fun pointsForTrack(trackId: Long): List<StoredGrammarPointRow>
+
+    /**
+     * Every hint of this song in reading order (T15), read-only.
+     *
+     * One JOIN ordered by lyric line then point, so the hint list needs no
+     * per-line query (the same N+1 avoidance [observeCoveredLineKeys] follows).
+     * The track is resolved through its external UUID — the identity a pack is
+     * stored under — so a re-parsed song with new local ids still finds its own
+     * hints.
+     *
+     * Age is not part of this query: a pack whose lyrics changed is still
+     * readable, and the screen decides what to warn about (T15 AC3). Filtering
+     * here would hide exactly the hints the learner is told are stale.
+     */
+    @Query(
+        "SELECT gpl.lineKey AS lineKey, gpl.lineOrder AS lineOrder, gpp.type AS type, " +
+            "gpp.quote AS quote, gpp.explanation AS explanation, gpp.`order` AS pointOrder, " +
+            "gpp.pointKey AS pointKey FROM grammar_packs gp " +
+            "JOIN grammar_pack_lines gpl ON gpl.packId = gp.id " +
+            "JOIN grammar_pack_points gpp ON gpp.lineId = gpl.id " +
+            "WHERE gp.trackExternalUuid = " +
+            "(SELECT externalUuid FROM tracks WHERE id = :trackId LIMIT 1) " +
+            "ORDER BY gpl.lineOrder ASC, gpp.`order` ASC, gpp.id ASC",
+    )
+    fun observeHintsForTrack(trackId: Long): Flow<List<GrammarHintRow>>
 
     @Query("SELECT id FROM grammar_packs WHERE trackExternalUuid = :trackExternalUuid LIMIT 1")
     suspend fun packIdFor(trackExternalUuid: String): Long?

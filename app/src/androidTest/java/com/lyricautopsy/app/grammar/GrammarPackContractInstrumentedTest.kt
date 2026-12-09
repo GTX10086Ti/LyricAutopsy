@@ -191,6 +191,36 @@ class GrammarPackContractInstrumentedTest {
         assertEquals(GrammarPackState.STALE, currentState())
     }
 
+    /**
+     * T15 AC1, the third shape of a lyric change: moving a line.
+     *
+     * Text and language stay exactly as imported — only the order of two lines is
+     * swapped — so this isolates the spec's "order" condition the same way the
+     * language test isolates its own. A pack that stayed READY here would show
+     * hints against the wrong lines.
+     */
+    @Test
+    fun reorderingLyricLinesMarksTheStoredPackStale() = runBlocking {
+        seedPackCoveringEveryLine()
+        val before = currentLines()
+        assertEquals(GrammarPackState.READY, currentState())
+
+        reorderLines(first = 1, second = 2)
+
+        // Same keys and same text, new positions: the row that used to be read
+        // second is now read first. (The query sorts by `lineOrder`, so the
+        // numbers themselves still read 1, 2, 3 — they are attached to different
+        // lines, which is exactly what the fingerprint must notice.)
+        val after = currentLines()
+        assertEquals(lines.map { it.normalizedText }, before.map { it.normalizedText })
+        assertEquals(before.map { it.lineKey }.sorted(), after.map { it.lineKey }.sorted())
+        assertEquals(
+            listOf("Sing it again", "Hello world", "Fade to black"),
+            after.map { it.normalizedText },
+        )
+        assertEquals(GrammarPackState.STALE, currentState())
+    }
+
     // ---------------------------------------------------------------------
     // 4. Re-import preview: nothing written until confirm, then a real replace
     // ---------------------------------------------------------------------
@@ -463,8 +493,7 @@ class GrammarPackContractInstrumentedTest {
 
     /**
      * Re-tags a lyric line's language.
-     *
-     * `lineKey` is `<language>|<text>|<ordinal>`, so a real language edit rewrites
+     *     * `lineKey` is `<language>|<text>|<ordinal>`, so a real language edit rewrites
      * the key too — that is the same edit, not a second one. Text, line order and
      * timings are left untouched.
      */
@@ -473,6 +502,19 @@ class GrammarPackContractInstrumentedTest {
         database.openHelper.writableDatabase.execSQL(
             "UPDATE lyric_lines SET language = ?, lineKey = ? WHERE trackId = ? AND lineOrder = ?",
             arrayOf(language, com.lyricautopsy.app.library.LineKey.of(language, text, 1), trackId, order),
+        )
+    }
+
+    /**
+     * Swaps two lines' positions without touching their text, language or
+     * timings — the order-only edit T15 AC1 names. `lineOrder` has no unique
+     * index, so a single statement is enough.
+     */
+    private fun reorderLines(first: Int, second: Int) {
+        database.openHelper.writableDatabase.execSQL(
+            "UPDATE lyric_lines SET lineOrder = CASE lineOrder " +
+                "WHEN ? THEN ? WHEN ? THEN ? ELSE lineOrder END WHERE trackId = ?",
+            arrayOf(first, second, second, first, trackId),
         )
     }
 

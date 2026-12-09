@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -196,6 +197,21 @@ fun TrackDetailScreen(
      * screen is still renderable without a data layer.
      */
     grammarStateFlow: Flow<GrammarPackState> = flowOf(GrammarPackState.NONE),
+    /**
+     * T15 hint list: the app composes it from the pack JOIN plus the learner's
+     * hidden markers, so the screen never queries. The default empty flow keeps
+     * previews and the existing UI tests on the section's "nothing to say" path
+     * (empty + NONE renders no section at all).
+     */
+    grammarHintsFlow: Flow<List<GrammarHintView>> = flowOf(emptyList()),
+    /**
+     * T15 hide/restore. The screen only reports the tapped hint; the override
+     * write belongs to the app-level controller, which is the only writer of the
+     * hidden-marker table.
+     */
+    onToggleGrammarHintHidden: (GrammarHintView) -> Unit = {},
+    /** T15: explicit removal of the song's whole pack (hints disappear). */
+    onDeleteGrammarPack: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val contextFlow = remember(track.trackId, lyricLineDataSource) {
@@ -208,6 +224,9 @@ fun TrackDetailScreen(
     val grammarPack by grammarPackFlow.collectAsState(initial = null)
     // T14.10: the state itself is derived off-screen; the card only renders it.
     val grammarState by grammarStateFlow.collectAsState(initial = GrammarPackState.NONE)
+    // T15: the hint list is collected at the boundary for the same reason — the
+    // section is a pure renderer of rows it is handed.
+    val grammarHints by grammarHintsFlow.collectAsState(initial = emptyList())
     // A second search result can target a different line/card of the same song,
     // so deep-link state is keyed by the whole identity, not just the track id.
     val deepLinkKey =
@@ -425,7 +444,27 @@ fun TrackDetailScreen(
                 lyricLines = lines?.map { it.current },
                 now = now,
                 sink = grammarPackSink,
+                // T15: re-export and deletion only make sense once a pack exists;
+                // both stay available in the STALE state (re-export is exactly
+                // what a learner does when the lyrics changed).
+                hasPack = grammarPack != null,
+                onDeletePack = onDeleteGrammarPack,
             )
+            // Mounted only when there is a row to show: with no hint the card's
+            // own state line already says "暂无语法提示", and an empty section
+            // would take height from the lexeme browser to repeat it.
+            if (grammarHints.isNotEmpty()) {
+                GrammarHintSection(
+                    hints = grammarHints,
+                    state = grammarState,
+                    onToggleHidden = onToggleGrammarHintHidden,
+                    // A fixed ceiling instead of a share of the leftover height:
+                    // the section keeps its own space on a small screen (the
+                    // browser below stays usable) and a long list scrolls inside
+                    // the section, whose `verticalScroll` owns the overflow.
+                    modifier = Modifier.heightIn(max = 220.dp),
+                )
+            }
             when {
                 rows == null -> Text(
                     text = "正在加载词条…",
@@ -877,6 +916,15 @@ private fun UserContentTransferControls(repository: UserContentRepository) {
  * The export needs a library identity: a search/review entry point opens the
  * song by row id alone, and a request built from that could never be matched
  * again, so the button is disabled there with the reason spelled out.
+ *
+ * T15 adds the two controls that only exist once a pack is imported: "重新导出"
+ * and "删除语法提示". Re-export reuses this exact builder and hand-off — a pack
+ * whose lyrics changed is stale, and the cure is a fresh request over the
+ * current lyrics, not a second export implementation. Both remain enabled in the
+ * STALE state; deletion goes through the app-level controller, which removes the
+ * pack row (and, by cascade, its lines and points) plus that song's hidden
+ * markers. Because that is irreversible and sits next to "重新导出", the delete
+ * takes two taps on the same button: the first arms it and spells out what goes.
  */
 @Composable
 private fun GrammarPackExportControls(
@@ -884,10 +932,17 @@ private fun GrammarPackExportControls(
     lyricLines: List<LyricLineEntity>?,
     now: () -> Long,
     sink: ((String) -> Unit)? = null,
+    /** T15: a pack is stored for this song, so re-export/delete are offered. */
+    hasPack: Boolean = false,
+    onDeletePack: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<String?>(null) }
+    // T15: deletion is irreversible, so it takes two taps on the same button.
+    // Local to this control, and deliberately not reset by unrelated taps: the
+    // only ways out are the confirming tap or leaving the song.
+    var deleteArmed by remember { mutableStateOf(false) }
     val unavailableReason = when {
         track.externalUuid == null || track.sourceFingerprint == null ->
             "无法导出语法请求：该歌曲缺少外部标识或来源指纹" +
@@ -930,6 +985,26 @@ private fun GrammarPackExportControls(
             }.getOrElse { "导出失败：${it.message ?: "无法写入文件"}" }
         }
     }
+    // One action for both buttons below: "导出" and "重新导出" differ only in
+    // when they are offered, never in what they hand over.
+    fun beginExport() {
+        val target = sink
+        if (target != null) {
+            // Same hand-off as the SAF branch: building the request hashes
+            // every line, so it must not run on the main thread just because the
+            // destination is a test sink.
+            scope.launch {
+                status = runCatching {
+                    val (json, summary) =
+                        withContext(Dispatchers.Default) { requestPayload() }
+                    target(json)
+                    summary
+                }.getOrElse { "导出失败：${it.message ?: "无法生成文件"}" }
+            }
+        } else {
+            createDocument.launch(GRAMMAR_PACK_REQUEST_FILE_NAME)
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             text = "语法请求（Grammar Pack）",
@@ -946,29 +1021,49 @@ private fun GrammarPackExportControls(
         )
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(
-                onClick = {
-                    val target = sink
-                    if (target != null) {
-                        // Same hand-off as the SAF branch: building the request
-                        // hashes every line, so it must not run on the main
-                        // thread just because the destination is a test sink.
-                        scope.launch {
-                            status = runCatching {
-                                val (json, summary) =
-                                    withContext(Dispatchers.Default) { requestPayload() }
-                                target(json)
-                                summary
-                            }.getOrElse { "导出失败：${it.message ?: "无法生成文件"}" }
-                        }
-                    } else {
-                        createDocument.launch(GRAMMAR_PACK_REQUEST_FILE_NAME)
-                    }
-                },
+                onClick = { beginExport() },
                 enabled = unavailableReason == null,
                 modifier = Modifier.testTag("grammar_pack_export"),
             ) {
                 Text("导出语法请求")
             }
+            if (hasPack) {
+                // T15 AC5: the same request, offered again — the normal answer to
+                // a stale pack, and never disabled by the state, only by a
+                // missing library identity like the first export.
+                TextButton(
+                    onClick = { beginExport() },
+                    enabled = unavailableReason == null,
+                    modifier = Modifier.testTag("grammar_reexport"),
+                ) {
+                    Text("重新导出语法请求")
+                }
+                // Two-step delete: the pack is gone for good and the button sits
+                // right next to re-export, so one stray tap must not remove it.
+                // The first tap only arms the button (same tag, new label); the
+                // second tap on the same tag performs the delete.
+                TextButton(
+                    onClick = {
+                        if (deleteArmed) {
+                            deleteArmed = false
+                            onDeletePack()
+                        } else {
+                            deleteArmed = true
+                        }
+                    },
+                    modifier = Modifier.testTag("grammar_delete_pack"),
+                ) {
+                    Text(if (deleteArmed) "确认删除语法提示？" else "删除语法提示")
+                }
+            }
+        }
+        if (hasPack && deleteArmed) {
+            Text(
+                text = "删除后该歌曲的语法提示与隐藏标记都会被清除",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("grammar_delete_pack_hint"),
+            )
         }
         unavailableReason?.let { reason ->
             Text(

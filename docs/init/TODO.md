@@ -624,11 +624,11 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Text, order or language changes mark hints STALE.
-- [ ] Timestamp-only changes do not mark hints stale.
-- [ ] Stale hints remain viewable with a warning.
-- [ ] User overrides do not mutate source packs.
-- [ ] Re-export is available.
+- [x] Text, order or language changes mark hints STALE.
+- [x] Timestamp-only changes do not mark hints stale.
+- [x] Stale hints remain viewable with a warning.
+- [x] User overrides do not mutate source packs.
+- [x] Re-export is available.
 
 ## T16 — 本地迁移包导出
 

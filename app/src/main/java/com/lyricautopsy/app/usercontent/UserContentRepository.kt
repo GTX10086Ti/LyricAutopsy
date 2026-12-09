@@ -99,6 +99,16 @@ interface UserContentRepository {
         hidden: Boolean,
     )
 
+    /**
+     * Clears every hidden grammar point of one song (T15).
+     *
+     * Deleting the song's whole Grammar Pack clears the markers in the same
+     * user action, because the markers are a separate override table with no
+     * foreign key to the pack: left behind, they would be orphans and a
+     * re-import of the same song would silently inherit the old hidden set.
+     */
+    suspend fun clearHiddenGrammarPoints(trackExternalUuid: String)
+
     suspend fun hiddenGrammarPoints(): List<ExportedHiddenGrammarPoint>
 
     /** Versioned JSON of the whole user layer, addressed by external UUID. */
@@ -226,6 +236,10 @@ class UserContentRepositoryImpl @Inject constructor(
         } else {
             userContentDao.deleteHiddenGrammarPoint(trackExternalUuid, lineKey, pointKey)
         }
+    }
+
+    override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String) {
+        userContentDao.deleteHiddenGrammarPointsForTrack(trackExternalUuid)
     }
 
     override suspend fun hiddenGrammarPoints(): List<ExportedHiddenGrammarPoint> =

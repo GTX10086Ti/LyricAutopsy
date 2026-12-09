@@ -184,6 +184,18 @@ interface UserContentDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertHiddenGrammarPoint(point: HiddenGrammarPointEntity): Long
 
+    /**
+     * The `pointKey`s of this song's hidden hints (T15), read-only.
+     *
+     * Narrow on purpose: the hint list only needs to know *which* hints are
+     * hidden, not the whole marker row. It is keyed by the track's external UUID
+     * (resolved by the caller), the same identity the pack uses, so a hidden
+     * point keeps applying across a pack re-import — the import never writes this
+     * table, and this read never touches the pack tables.
+     */
+    @Query("SELECT pointKey FROM hidden_grammar_points WHERE trackExternalUuid = :trackExternalUuid")
+    fun observeHiddenGrammarPointKeys(trackExternalUuid: String): Flow<List<String>>
+
     @Query(
         "DELETE FROM hidden_grammar_points WHERE trackExternalUuid = :trackExternalUuid " +
             "AND lineKey = :lineKey AND pointKey = :pointKey",
@@ -193,6 +205,17 @@ interface UserContentDao {
         lineKey: String,
         pointKey: String,
     )
+
+    /**
+     * Drops every hidden marker of one song (T15).
+     *
+     * Used when the learner deletes the song's whole Grammar Pack: the markers
+     * are a separate override table with no foreign key to the pack, so they
+     * would otherwise survive as orphans and a re-import of the same song would
+     * silently inherit the old hidden set.
+     */
+    @Query("DELETE FROM hidden_grammar_points WHERE trackExternalUuid = :trackExternalUuid")
+    suspend fun deleteHiddenGrammarPointsForTrack(trackExternalUuid: String)
 
     @Query(
         "SELECT * FROM hidden_grammar_points ORDER BY trackExternalUuid ASC, " +

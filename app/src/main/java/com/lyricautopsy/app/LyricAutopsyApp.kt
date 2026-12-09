@@ -33,15 +33,18 @@ import com.lyricautopsy.app.baseline.BaselineContentProvider
 import com.lyricautopsy.app.data.GrammarPackDao
 import com.lyricautopsy.app.grammar.GrammarPackState
 import com.lyricautopsy.app.grammar.GrammarPackStateSource
+import com.lyricautopsy.app.grammar.RoomGrammarHintControlActions
 import com.lyricautopsy.app.data.GrammarPackEntity
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.data.UserContentDao
 import com.lyricautopsy.app.lexicon.BackfillResult
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
+import com.lyricautopsy.app.library.GrammarHintView
 import com.lyricautopsy.app.library.TrackDetailIdentity
 import com.lyricautopsy.app.library.TrackDetailScreen
 import com.lyricautopsy.app.library.TrackImportRepository
@@ -63,6 +66,7 @@ import com.lyricautopsy.app.usercontent.UserContentRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -96,6 +100,10 @@ fun LyricAutopsyApp(
     // T14.10: the state source is built from the same DAO plus the lyric data
     // source (MainActivity wires it), so both screens read one derivation.
     grammarPackStateSource: GrammarPackStateSource? = null,
+    // T15: the learner's override reader/writer. MainActivity injects the same
+    // DAO the user-content repository already uses; tests/previews leave it null
+    // and the hint list stays empty and read-only.
+    userContentDao: UserContentDao? = null,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -128,6 +136,88 @@ fun LyricAutopsyApp(
     val grammarStateFlow: Flow<GrammarPackState> = remember(openTrack.trackId, grammarPackStateSource) {
         grammarPackStateSource?.observeState(openTrack.trackId)
             ?: flowOf(GrammarPackState.NONE)
+    }
+
+    // T15: the hint list is the pack's own rows marked with the learner's hidden
+    // points — two read-only observables, no join across layers in SQL and no
+    // query inside the screen. A hidden point is keyed by the track external
+    // UUID, the same identity a pack is stored under, so hiding survives a
+    // re-import; a song opened without that identity (search row id only) has
+    // no pack to show either, so it gets the empty list.
+    val grammarHintsFlow: Flow<List<GrammarHintView>> = remember(
+        openTrack.trackId,
+        openTrack.externalUuid,
+        grammarPackDao,
+        userContentDao,
+    ) {
+        val packDao = grammarPackDao
+        val contentDao = userContentDao
+        val externalUuid = openTrack.externalUuid
+        if (packDao == null || contentDao == null || externalUuid == null) {
+            flowOf(emptyList())
+        } else {
+            combine(
+                packDao.observeHintsForTrack(openTrack.trackId),
+                contentDao.observeHiddenGrammarPointKeys(externalUuid),
+            ) { rows, hiddenPointKeys ->
+                val hidden = hiddenPointKeys.toSet()
+                rows.map { row ->
+                    GrammarHintView(
+                        lineKey = row.lineKey,
+                        lineOrder = row.lineOrder,
+                        type = row.type,
+                        quote = row.quote,
+                        explanation = row.explanation,
+                        pointKey = row.pointKey,
+                        hidden = row.pointKey in hidden,
+                    )
+                }
+            }
+        }
+    }
+    // One controller for the song on screen; it writes only the override layer
+    // (a hidden marker, through the repository's single writer) or, on an
+    // explicit delete, the pack row itself plus that song's markers.
+    val grammarHintActions = remember(grammarPackDao, userContentRepository) {
+        if (grammarPackDao != null && userContentRepository != null) {
+            RoomGrammarHintControlActions(grammarPackDao, userContentRepository)
+        } else {
+            null
+        }
+    }
+    val grammarHintScope = rememberCoroutineScope()
+    // A failure is stated instead of swallowed: a hint that looks hidden but is
+    // not (or the reverse) would be worse than a visible one-line notice.
+    val onToggleGrammarHintHidden: (GrammarHintView) -> Unit = { hint ->
+        val actions = grammarHintActions
+        if (actions != null) {
+            grammarHintScope.launch {
+                runCatching {
+                    actions.setHidden(
+                        trackId = openTrack.trackId,
+                        lineKey = hint.lineKey,
+                        pointKey = hint.pointKey,
+                        hidden = !hint.hidden,
+                    )
+                }.onFailure {
+                    unavailableMessage =
+                        "无法保存语法提示状态：${it.message ?: "本机数据不可用"}"
+                }
+            }
+        }
+    }
+    val onDeleteGrammarPack: () -> Unit = {
+        val actions = grammarHintActions
+        if (actions != null) {
+            grammarHintScope.launch {
+                runCatching {
+                    actions.deletePack(openTrack.trackId)
+                }.onFailure {
+                    unavailableMessage =
+                        "无法删除语法提示：${it.message ?: "本机数据不可用"}"
+                }
+            }
+        }
     }
 
     // T11.1 prerequisite: one idempotent whole-library pass per app start.
@@ -285,6 +375,9 @@ fun LyricAutopsyApp(
                     userContentRepository = userContentRepository,
                     grammarPackFlow = grammarPackFlow,
                     grammarStateFlow = grammarStateFlow,
+                    grammarHintsFlow = grammarHintsFlow,
+                    onToggleGrammarHintHidden = onToggleGrammarHintHidden,
+                    onDeleteGrammarPack = onDeleteGrammarPack,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()

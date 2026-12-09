@@ -11,6 +11,7 @@ import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.data.UserContentDao
 import com.lyricautopsy.app.grammar.RoomGrammarPackStateSource
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
@@ -83,6 +84,14 @@ class MainActivity : ComponentActivity() {
     lateinit var grammarPackDao: GrammarPackDao
 
     /**
+     * T15: the override layer's DAO. The hint list marks hidden points by reading
+     * this table, and hide/restore writes only here, so a pack's own rows stay
+     * the import's byte-for-byte.
+     */
+    @Inject
+    lateinit var userContentDao: UserContentDao
+
+    /**
      * T14.10: built from the two read seams the app already injects, so the
      * grammar state needs no new Hilt binding and no screen-level query.
      */
@@ -114,6 +123,7 @@ class MainActivity : ComponentActivity() {
                     applicationScope,
                     grammarPackDao,
                     grammarPackStateSource,
+                    userContentDao,
                 )
             }
         }
