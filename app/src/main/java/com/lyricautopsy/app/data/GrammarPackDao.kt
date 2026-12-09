@@ -33,8 +33,9 @@ data class StoredGrammarPointRow(
  *
  * The two compound transactions are the atomic unit available in T14.8:
  * [upsertPackMetadata] keeps one provenance row, and
- * [replaceLinePointsInPack] swaps one line. Full parse→validate→write rollback
- * is deliberately left to T14.9.
+ * [replaceLinePointsInPack] swaps one line. T14.9 adds [applyImport], which wraps
+ * both in one transaction so a whole import can roll back without undoing the
+ * previous pack's untouched lines.
  */
 @Dao
 interface GrammarPackDao {
@@ -174,6 +175,32 @@ interface GrammarPackDao {
                 importedAt = importedAt,
             ),
         )
+    }
+
+    /**
+     * Atomic boundary for one complete Grammar Pack import (T14.9).
+     *
+     * Provenance is refreshed first, then each accepted line is replaced in
+     * turn. Lines the pack did not touch keep their old points: this is a
+     * replacement of the named lines, not a delete-and-recreate of the pack.
+     * Because the whole method is one Room transaction, a failure in any line
+     * (or in the provenance update) rolls back the metadata and every line
+     * already written, leaving the previously valid pack byte-for-byte intact.
+     * Re-importing the same lines replaces points wholesale via their stable
+     * keys, so no duplicate is accumulated.
+     */
+    @Transaction
+    suspend fun applyImport(
+        trackExternalUuid: String,
+        metadata: GrammarPackMetadata,
+        importedAt: Long,
+        lines: List<GrammarLinePersistence>,
+    ): Long {
+        val packId = upsertPackMetadata(trackExternalUuid, metadata, importedAt)
+        for (line in lines) {
+            replaceLinePointsInPack(packId, line, line.points)
+        }
+        return packId
     }
 
     /**
