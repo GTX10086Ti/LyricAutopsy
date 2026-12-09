@@ -20,8 +20,8 @@ import com.lyricautopsy.app.data.GrammarPointPersistence
  *
  * The track's local id is resolved to its external UUID and checked against the
  * manifest, so a pack exported for one song cannot be attached to another.
- * Lines/points are written with the DAO's per-line transaction; whole-import
- * rollback remains T14.9's scope.
+ * [replaceLinePoints] keeps T14.7's per-line write contract; [commitAll] is the
+ * T14.9 whole-import path used by the coordinator.
  */
 class GrammarPackRoomSink(
     private val dao: GrammarPackDao,
@@ -30,9 +30,10 @@ class GrammarPackRoomSink(
     private val importedAt: Long = System.currentTimeMillis(),
 ) : GrammarPackSink {
     // The pack's document order is the line order; GrammarLine itself carries
-    // no ordinal because the array position already is that ordinal.
-    private val linesByKey: Map<String, Pair<Int, GrammarLine>> =
-        pack.lines.withIndex().associate { (index, line) -> line.lineKey to (index + 1 to line) }
+    // no ordinal because the array position already is that ordinal. Shared with
+    // the coordinator's projection so both agree that the first occurrence of a
+    // duplicated lineKey owns it.
+    private val linesByKey: Map<String, Pair<Int, GrammarLine>> = grammarPackLineOrder(pack)
     private val metadata: GrammarPackMetadata = GrammarPackMetadata(
         schemaVersion = pack.schemaVersion,
         source = source,
@@ -65,17 +66,26 @@ class GrammarPackRoomSink(
                 }
             }
 
+    /**
+     * Writes a whole accepted batch through [GrammarPackDao.applyImport].
+     *
+     * This is deliberately an extra method rather than a change to
+     * [GrammarPackSink]: T14.7's session keeps its per-line contract and tests.
+     * The DAO transaction covers provenance and every line together, so a
+     * failure here leaves the old pack untouched; the cached id is only updated
+     * after the transaction succeeds.
+     */
+    suspend fun commitAll(trackId: Long, lines: List<GrammarLinePersistence>): Long {
+        val uuid = requireTrackUuid(trackId)
+        return dao.applyImport(uuid, metadata, importedAt, lines).also { packId = it }
+    }
+
     override suspend fun replaceLinePoints(
         trackId: Long,
         lineKey: String,
         points: List<StoredGrammarPoint>,
     ) {
-        val externalUuid = dao.externalUuidForTrack(trackId)
-        require(externalUuid == pack.manifest.trackExternalUuid) {
-            "Grammar Pack manifest does not match track $trackId"
-        }
-
-        val uuid = requireNotNull(externalUuid)
+        val uuid = requireTrackUuid(trackId)
         // Refresh provenance on the first write of this session, but never
         // delete children: accepted lines are overwritten below, skipped lines
         // keep the hints a previous import left there. A repeated confirm
@@ -112,5 +122,23 @@ class GrammarPackRoomSink(
             },
         )
         dao.replaceLinePointsInPack(id, persistence, persistence.points)
+    }
+
+    /**
+     * Resolves the track's external UUID and refuses a mismatch.
+     *
+     * Both write paths guard the same invariant, so a pack exported for one song
+     * cannot be attached to another. A missing track and a wrong UUID share one
+     * message on purpose: the caller only learns that this pack is not for this
+     * track.
+     */
+    private suspend fun requireTrackUuid(trackId: Long): String {
+        val externalUuid = requireNotNull(dao.externalUuidForTrack(trackId)) {
+            "Grammar Pack manifest does not match track $trackId"
+        }
+        require(externalUuid == pack.manifest.trackExternalUuid) {
+            "Grammar Pack manifest does not match track $trackId"
+        }
+        return externalUuid
     }
 }

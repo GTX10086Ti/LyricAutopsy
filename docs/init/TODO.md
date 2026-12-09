@@ -559,10 +559,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Parse, validation and write failures roll back.
-- [ ] Reimport does not duplicate points.
-- [ ] Previous valid pack remains usable.
-- [ ] Errors can be retried safely.
+- [x] Parse, validation and write failures roll back.
+- [x] Reimport does not duplicate points.
+- [x] Previous valid pack remains usable.
+- [x] Errors can be retried safely.
 
 ### T14.10 — Grammar Pack 状态
 
