@@ -520,10 +520,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Valid and invalid point counts are visible.
-- [ ] Invalid quotes and reasons are visible.
-- [ ] Total lyric line count is visible.
-- [ ] Preview does not write data.
+- [x] Valid and invalid point counts are visible.
+- [x] Invalid quotes and reasons are visible.
+- [x] Total lyric line count is visible.
+- [x] Preview does not write data.
 
 ### T14.7 — 仅导入有效行
 

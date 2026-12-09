@@ -57,6 +57,37 @@ enum class GrammarPackMetadataMismatch {
 }
 
 /**
+ * The learner-facing sentence for one acceptable metadata difference, without the
+ * two sides' values.
+ *
+ * It lives next to the enum, the single place that decides the reason, so a
+ * warning's [GrammarPackManifestMatch.Warning.detail] can be built from it
+ * instead of repeating the wording. Values that only matter for logs are
+ * appended by the caller.
+ */
+fun GrammarPackMetadataMismatch.message(): String = when (this) {
+    GrammarPackMetadataMismatch.TRACK_FINGERPRINT_DIFFERS ->
+        "音源或原始歌词文件可能已变化（不影响歌词内容匹配）。"
+    GrammarPackMetadataMismatch.PRIMARY_LANGUAGE_DIFFERS ->
+        "包声明的主语言与本机不一致，仍按本机主语言导入。"
+    GrammarPackMetadataMismatch.PRIMARY_LANGUAGE_UNDECLARED ->
+        "包未声明主语言，将按本机主语言处理。"
+}
+
+/**
+ * The learner-facing sentence for one package-level refusal.
+ *
+ * Same reason as the metadata message: it sits next to the enum so
+ * [GrammarPackManifestMatch.message] and the `detail` of
+ * [GrammarPackManifestMatch.Rejected] share exactly one wording per cause.
+ */
+fun GrammarPackRejection.message(): String = when (this) {
+    GrammarPackRejection.TRACK_UUID_MISMATCH -> "该 Grammar Pack 属于另一首歌，整包拒绝。"
+    GrammarPackRejection.LYRICS_FINGERPRINT_MISMATCH -> "歌词已变化，整包拒绝（请重新导出请求）。"
+    GrammarPackRejection.MALFORMED_FINGERPRINT -> "指纹格式无效（应为 64 位小写十六进制），整包拒绝。"
+}
+
+/**
  * Result of matching a pack's manifest to the current song.
  *
  * [Match] means every compared field agrees. [Warning] means the pack belongs
@@ -95,11 +126,7 @@ sealed interface GrammarPackManifestMatch {
 fun GrammarPackManifestMatch.message(): String = when (this) {
     GrammarPackManifestMatch.Match -> "Grammar Pack 与本机歌曲和歌词一致。"
     is GrammarPackManifestMatch.Warning -> detail
-    is GrammarPackManifestMatch.Rejected -> when (cause) {
-        GrammarPackRejection.TRACK_UUID_MISMATCH -> "该 Grammar Pack 属于另一首歌，整包拒绝。"
-        GrammarPackRejection.LYRICS_FINGERPRINT_MISMATCH -> "歌词已变化，整包拒绝（请重新导出请求）。"
-        GrammarPackRejection.MALFORMED_FINGERPRINT -> "指纹格式无效（应为 64 位小写十六进制），整包拒绝。"
-    }
+    is GrammarPackManifestMatch.Rejected -> cause.message()
 }
 
 /** The shape both sides' `lyricsFingerprint` must have to be comparable at all. */
@@ -152,15 +179,16 @@ fun matchManifest(
     if (malformed.isNotEmpty()) {
         return GrammarPackManifestMatch.Rejected(
             cause = GrammarPackRejection.MALFORMED_FINGERPRINT,
-            detail = "歌词指纹不是 64 位小写十六进制（${malformed.joinToString("，")}）",
+            detail = "${GrammarPackRejection.MALFORMED_FINGERPRINT.message()}" +
+                "（${malformed.joinToString("，")}）",
         )
     }
 
     if (manifest.trackExternalUuid != expected.trackExternalUuid) {
         return GrammarPackManifestMatch.Rejected(
             cause = GrammarPackRejection.TRACK_UUID_MISMATCH,
-            detail = "歌曲标识不一致（包=${manifest.trackExternalUuid}，" +
-                "本机=${expected.trackExternalUuid}）",
+            detail = "${GrammarPackRejection.TRACK_UUID_MISMATCH.message()}" +
+                "（包=${manifest.trackExternalUuid}，本机=${expected.trackExternalUuid}）",
         )
     }
 
@@ -168,8 +196,8 @@ fun matchManifest(
         // Package-level rejection: no line is matched, nothing is written.
         return GrammarPackManifestMatch.Rejected(
             cause = GrammarPackRejection.LYRICS_FINGERPRINT_MISMATCH,
-            detail = "歌词指纹不一致（包=${manifest.lyricsFingerprint}，" +
-                "本机=${expected.lyricsFingerprint}）",
+            detail = "${GrammarPackRejection.LYRICS_FINGERPRINT_MISMATCH.message()}" +
+                "（包=${manifest.lyricsFingerprint}，本机=${expected.lyricsFingerprint}）",
         )
     }
 
@@ -179,28 +207,19 @@ fun matchManifest(
     } else {
         GrammarPackManifestMatch.Warning(
             reasons = reasons,
-            detail = reasons.joinToString("\n") { reason -> describe(reason, manifest, expected) },
+            detail = reasons.joinToString("\n") { reason ->
+                // One wording per reason; the two language values are appended
+                // only where they exist, because the learner-facing sentence
+                // above must stay value-free for a preview row.
+                if (reason == GrammarPackMetadataMismatch.PRIMARY_LANGUAGE_DIFFERS) {
+                    "${reason.message()}（包=${manifest.primaryLanguage}，" +
+                        "本机=${expected.primaryLanguage}）"
+                } else {
+                    reason.message()
+                }
+            },
         )
     }
-}
-
-/**
- * Learner-facing line for one metadata difference. Language needs both values,
- * which is why the rendered text is built where the inputs still are.
- */
-private fun describe(
-    reason: GrammarPackMetadataMismatch,
-    manifest: GrammarPackManifest,
-    expected: GrammarPackExpectation,
-): String = when (reason) {
-    // The pack was accepted for these lyrics, so the source diff did not touch
-    // the text — say exactly that instead of implying the lyrics changed.
-    GrammarPackMetadataMismatch.TRACK_FINGERPRINT_DIFFERS ->
-        "音源或原始歌词文件可能已变化（不影响歌词内容匹配）。"
-    GrammarPackMetadataMismatch.PRIMARY_LANGUAGE_DIFFERS ->
-        "主语言不一致（包=${manifest.primaryLanguage}，本机=${expected.primaryLanguage}）。"
-    GrammarPackMetadataMismatch.PRIMARY_LANGUAGE_UNDECLARED ->
-        "包未声明主语言，将按本机主语言处理。"
 }
 
 /**
