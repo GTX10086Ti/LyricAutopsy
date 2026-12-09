@@ -585,10 +585,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Duplicate batches do not duplicate points.
-- [ ] Different batches merge into one song.
-- [ ] Missing batches show uncovered lines.
-- [ ] Merge failure preserves the existing valid pack.
+- [x] Duplicate batches do not duplicate points.
+- [x] Different batches merge into one song.
+- [x] Missing batches show uncovered lines.
+- [x] Merge failure preserves the existing valid pack.
 
 ### T14.12 — 重新导入与替换预览
 
