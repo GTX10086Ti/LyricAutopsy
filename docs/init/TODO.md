@@ -416,7 +416,7 @@ T19 → T20
 - [x] Exactly one final event is recorded per completed lexeme.
 - [x] Cross-song Lexemes retain one Review State.
 
-## T12 — 复习详情与跨歌曲语境
+## T12 — 复习详情与跨歌曲语境 ✅
 
 **Blocked by:** T05, T08, T11.11
 
@@ -431,7 +431,7 @@ T19 → T20
 - [x] Mixed-language review remains explicit.
 - [x] No answer content appears before the initial judgment.
 
-## T13 — Grammar Pack 请求导出与 Prompt
+## T13 — Grammar Pack 请求导出与 Prompt ✅
 
 **Blocked by:** T03, T04
 
@@ -445,7 +445,7 @@ T19 → T20
 - [x] Export warns that lyrics may be sent to an external model.
 - [x] The app does not upload or call an LLM.
 
-## T14 — Grammar Pack 校验、预览与导入
+## T14 — Grammar Pack 校验、预览与导入 ✅
 
 ### T14.1 — Grammar Pack Schema 与解析
 
@@ -611,10 +611,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] All error classes are covered.
-- [ ] Partial import and cancel are covered.
-- [ ] Reimport and batch merge are covered.
-- [ ] Failed import preserves old data.
+- [x] All error classes are covered.
+- [x] Partial import and cancel are covered.
+- [x] Reimport and batch merge are covered.
+- [x] Failed import preserves old data.
 
 ## T15 — Grammar Pack 过期、覆盖与用户控制
 
