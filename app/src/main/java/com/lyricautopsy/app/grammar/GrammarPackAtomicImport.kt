@@ -127,7 +127,7 @@ class GrammarPackImportCoordinator(
         return try {
             // Built from the plan, never from the preview: T14.6's projection
             // is only shown to the learner, it does not decide what is written.
-            val lines = persistenceLines(pack, plan)
+            val lines = grammarPackPersistenceLines(pack, plan)
             val packId = writer.write(trackId, pack, lines)
             GrammarPackAtomicImportResult.Imported(
                 packId = packId,
@@ -150,39 +150,44 @@ class GrammarPackImportCoordinator(
             )
         }
     }
+}
 
-    /**
-     * Maps accepted lines to the DAO shape. The document's array position is the
-     * line order, resolved through [grammarPackLineOrder] so this projection and
-     * [GrammarPackRoomSink] can never disagree about a duplicated lineKey. Refused
-     * points are filtered again here so a hand-built plan cannot smuggle one into
-     * storage.
-     */
-    private fun persistenceLines(
-        pack: GrammarPack,
-        plan: GrammarPackImportPlan,
-    ): List<GrammarLinePersistence> {
-        val packLines = grammarPackLineOrder(pack)
-        return plan.accepted.mapNotNull { accepted ->
-            val points = accepted.points.filter { it.issue == null }.map { validation ->
-                GrammarPointPersistence(
-                    type = validation.point.type,
-                    quote = validation.point.quote,
-                    explanation = validation.point.explanation,
-                    order = validation.point.order,
-                )
-            }
-            if (points.isEmpty()) return@mapNotNull null
-            val (lineOrder, line) = packLines.getValue(accepted.lineKey)
-            GrammarLinePersistence(
-                lineKey = accepted.lineKey,
-                lineOrder = lineOrder,
-                text = line.text,
-                textHash = line.textHash,
-                language = line.language,
-                points = points,
+/**
+ * Maps accepted lines to the DAO shape. The document's array position is the
+ * line order, resolved through [grammarPackLineOrder] so this projection and
+ * [GrammarPackRoomSink] can never disagree about a duplicated lineKey. Refused
+ * points are filtered again here so a hand-built plan cannot smuggle one into
+ * storage.
+ *
+ * A top-level function rather than a member of [GrammarPackImportCoordinator]
+ * because T14.12's replacement session writes through the very same projection:
+ * "what a first import writes" and "what a re-import replaces" must never be two
+ * slightly different rules.
+ */
+internal fun grammarPackPersistenceLines(
+    pack: GrammarPack,
+    plan: GrammarPackImportPlan,
+): List<GrammarLinePersistence> {
+    val packLines = grammarPackLineOrder(pack)
+    return plan.accepted.mapNotNull { accepted ->
+        val points = accepted.points.filter { it.issue == null }.map { validation ->
+            GrammarPointPersistence(
+                type = validation.point.type,
+                quote = validation.point.quote,
+                explanation = validation.point.explanation,
+                order = validation.point.order,
             )
         }
+        if (points.isEmpty()) return@mapNotNull null
+        val (lineOrder, line) = packLines.getValue(accepted.lineKey)
+        GrammarLinePersistence(
+            lineKey = accepted.lineKey,
+            lineOrder = lineOrder,
+            text = line.text,
+            textHash = line.textHash,
+            language = line.language,
+            points = points,
+        )
     }
 }
 
