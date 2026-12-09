@@ -56,7 +56,7 @@ T19 → T20
 - [x] Test fixtures and fake data can be injected without production services.
 - [x] No cloud, account or remote service dependency is introduced.
 
-## T02 — 本地歌曲与 LRC 导入
+## T02 — 本地歌曲与 LRC 导入 ✅
 
 ### T02.1 — 选择本地音频并建立导入草稿 ✅
 
@@ -616,7 +616,7 @@ T19 → T20
 - [x] Reimport and batch merge are covered.
 - [x] Failed import preserves old data.
 
-## T15 — Grammar Pack 过期、覆盖与用户控制
+## T15 — Grammar Pack 过期、覆盖与用户控制 ✅
 
 **Blocked by:** T09, T14.13
 
