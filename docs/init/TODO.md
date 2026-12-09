@@ -533,10 +533,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Invalid lines do not overwrite existing hints.
-- [ ] Valid lines can be imported.
-- [ ] Result matches the preview.
-- [ ] Cancel leaves existing data unchanged.
+- [x] Invalid lines do not overwrite existing hints.
+- [x] Valid lines can be imported.
+- [x] Result matches the preview.
+- [x] Cancel leaves existing data unchanged.
 
 ### T14.8 — Grammar Pack 持久化与来源信息
 
