@@ -308,6 +308,7 @@ private class FakeReviewUserContentRepository : UserContentRepository {
         pointKey: String,
         hidden: Boolean,
     ) = Unit
+    override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String) = Unit
     override suspend fun hiddenGrammarPoints() = emptyList<com.lyricautopsy.app.usercontent.ExportedHiddenGrammarPoint>()
     override suspend fun exportJson(exportedAt: Long): String = ""
     override suspend fun restoreJson(text: String): UserContentRestoreResult =

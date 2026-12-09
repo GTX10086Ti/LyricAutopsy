@@ -311,6 +311,8 @@ class UserContentCardUiTest {
             hidden: Boolean,
         ) = Unit
 
+        override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String) = Unit
+
         override suspend fun hiddenGrammarPoints(): List<ExportedHiddenGrammarPoint> = emptyList()
 
         override suspend fun exportJson(exportedAt: Long): String = ""
