@@ -632,7 +632,7 @@ T19 → T20
 
 ## T16 — 本地迁移包导出
 
-### T16.1 — 迁移 Manifest 与包骨架
+### T16.1 — 迁移 Manifest 与包骨架 ✅
 
 **Blocked by:** T02.8
 
@@ -640,10 +640,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Format, schema version, export time and app version are included.
-- [ ] Package checksums are included.
-- [ ] Data summary and media policy are included.
-- [ ] Empty packages can be identified and rejected.
+- [x] Format, schema version, export time and app version are included.
+- [x] Package checksums are included.
+- [x] Data summary and media policy are included.
+- [x] Empty packages can be identified and rejected.
 
 ### T16.2 — 导出歌曲、媒体源与歌词
 
