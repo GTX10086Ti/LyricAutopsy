@@ -82,4 +82,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** T16.4 read-only snapshot of the user-content/override layer (no new tables). */
     abstract fun migrationUserContentExportDao(): MigrationUserContentExportDao
+
+    /** T16.5 read-only snapshot of review states and the event history (no new tables). */
+    abstract fun migrationReviewExportDao(): MigrationReviewExportDao
 }

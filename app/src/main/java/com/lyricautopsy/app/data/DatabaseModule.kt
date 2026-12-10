@@ -11,9 +11,11 @@ import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
 import com.lyricautopsy.app.migration.MigrationLexemeExportSource
+import com.lyricautopsy.app.migration.MigrationReviewExportSource
 import com.lyricautopsy.app.migration.MigrationTrackExportSource
 import com.lyricautopsy.app.migration.MigrationUserContentExportSource
 import com.lyricautopsy.app.migration.RoomMigrationLexemeExportSource
+import com.lyricautopsy.app.migration.RoomMigrationReviewExportSource
 import com.lyricautopsy.app.migration.RoomMigrationTrackExportSource
 import com.lyricautopsy.app.migration.RoomMigrationUserContentExportSource
 import com.lyricautopsy.app.review.ReviewEventWriter
@@ -134,6 +136,13 @@ abstract class DatabaseModule {
         implementation: RoomMigrationUserContentExportSource,
     ): MigrationUserContentExportSource
 
+    /** T16.5: read-only review state/history snapshot; bound exactly like T16.2–T16.4. */
+    @Binds
+    @Singleton
+    abstract fun bindMigrationReviewExportSource(
+        implementation: RoomMigrationReviewExportSource,
+    ): MigrationReviewExportSource
+
     @Binds
     @Singleton
     abstract fun bindSearchRepository(
@@ -240,5 +249,11 @@ abstract class DatabaseModule {
         fun provideMigrationUserContentExportDao(
             database: LyricAutopsyDatabase,
         ): MigrationUserContentExportDao = database.migrationUserContentExportDao()
+
+        @Provides
+        @Singleton
+        fun provideMigrationReviewExportDao(
+            database: LyricAutopsyDatabase,
+        ): MigrationReviewExportDao = database.migrationReviewExportDao()
     }
 }

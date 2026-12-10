@@ -684,7 +684,7 @@ T19 → T20
 - [x] Hidden and familiar states survive export.
 - [x] User corrections can be restored.
 
-### T16.5 — 导出 Review State 与 Review Event
+### T16.5 — 导出 Review State 与 Review Event ✅
 
 **Blocked by:** T16.1, T11.11
 
@@ -692,10 +692,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Each Lexeme Review State is preserved.
-- [ ] Event order, ratings and algorithm versions are preserved.
-- [ ] Response time and rerating data are preserved.
-- [ ] Imported data can continue scheduling.
+- [x] Each Lexeme Review State is preserved.
+- [x] Event order, ratings and algorithm versions are preserved.
+- [x] Response time and rerating data are preserved.
+- [x] Imported data can continue scheduling.
 
 ### T16.6 — 导出 Grammar Pack
 
