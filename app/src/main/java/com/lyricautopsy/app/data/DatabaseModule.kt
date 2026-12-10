@@ -12,8 +12,10 @@ import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
 import com.lyricautopsy.app.migration.MigrationLexemeExportSource
 import com.lyricautopsy.app.migration.MigrationTrackExportSource
+import com.lyricautopsy.app.migration.MigrationUserContentExportSource
 import com.lyricautopsy.app.migration.RoomMigrationLexemeExportSource
 import com.lyricautopsy.app.migration.RoomMigrationTrackExportSource
+import com.lyricautopsy.app.migration.RoomMigrationUserContentExportSource
 import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewEventWriterImpl
 import com.lyricautopsy.app.review.ReviewLexemeDataSource
@@ -125,6 +127,13 @@ abstract class DatabaseModule {
         implementation: RoomMigrationLexemeExportSource,
     ): MigrationLexemeExportSource
 
+    /** T16.4: read-only user-content/override snapshot; bound exactly like T16.2/T16.3. */
+    @Binds
+    @Singleton
+    abstract fun bindMigrationUserContentExportSource(
+        implementation: RoomMigrationUserContentExportSource,
+    ): MigrationUserContentExportSource
+
     @Binds
     @Singleton
     abstract fun bindSearchRepository(
@@ -225,5 +234,11 @@ abstract class DatabaseModule {
         fun provideMigrationLexemeExportDao(
             database: LyricAutopsyDatabase,
         ): MigrationLexemeExportDao = database.migrationLexemeExportDao()
+
+        @Provides
+        @Singleton
+        fun provideMigrationUserContentExportDao(
+            database: LyricAutopsyDatabase,
+        ): MigrationUserContentExportDao = database.migrationUserContentExportDao()
     }
 }

@@ -671,7 +671,7 @@ T19 → T20
 - [x] Language-pack version and license information are preserved.
 - [x] English and Japanese data remain distinguishable.
 
-### T16.4 — 导出用户内容与覆盖层
+### T16.4 — 导出用户内容与覆盖层 ✅
 
 **Blocked by:** T16.1, T09
 
@@ -679,10 +679,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] User content remains separate from source data.
-- [ ] Overrides retain their source association.
-- [ ] Hidden and familiar states survive export.
-- [ ] User corrections can be restored.
+- [x] User content remains separate from source data.
+- [x] Overrides retain their source association.
+- [x] Hidden and familiar states survive export.
+- [x] User corrections can be restored.
 
 ### T16.5 — 导出 Review State 与 Review Event
 
