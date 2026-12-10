@@ -10,6 +10,8 @@ import com.lyricautopsy.app.lexicon.LexemeExtractionService
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
+import com.lyricautopsy.app.migration.MigrationTrackExportSource
+import com.lyricautopsy.app.migration.RoomMigrationTrackExportSource
 import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewEventWriterImpl
 import com.lyricautopsy.app.review.ReviewLexemeDataSource
@@ -107,6 +109,13 @@ abstract class DatabaseModule {
         implementation: RoomAnkiCsvExportSource,
     ): AnkiCsvExportSource
 
+    /** T16.2: read-only migration snapshot; the interface is what callers see. */
+    @Binds
+    @Singleton
+    abstract fun bindMigrationTrackExportSource(
+        implementation: RoomMigrationTrackExportSource,
+    ): MigrationTrackExportSource
+
     @Binds
     @Singleton
     abstract fun bindSearchRepository(
@@ -195,5 +204,11 @@ abstract class DatabaseModule {
         @Singleton
         fun provideInteropExportDao(database: LyricAutopsyDatabase): InteropExportDao =
             database.interopExportDao()
+
+        @Provides
+        @Singleton
+        fun provideMigrationTrackExportDao(
+            database: LyricAutopsyDatabase,
+        ): MigrationTrackExportDao = database.migrationTrackExportDao()
     }
 }
