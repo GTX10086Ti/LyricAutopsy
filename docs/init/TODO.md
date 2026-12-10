@@ -658,7 +658,7 @@ T19 → T20
 - [x] Timing source and correction layers are preserved.
 - [x] Local URIs are not treated as portable paths.
 
-### T16.3 — 导出词条、出现位置与语言包信息
+### T16.3 — 导出词条、出现位置与语言包信息 ✅
 
 **Blocked by:** T16.1, T06, T07
 
@@ -666,10 +666,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Lexeme UUID, language and normalized form are preserved.
-- [ ] Surface, offsets and contextual meanings are preserved.
-- [ ] Language-pack version and license information are preserved.
-- [ ] English and Japanese data remain distinguishable.
+- [x] Lexeme UUID, language and normalized form are preserved.
+- [x] Surface, offsets and contextual meanings are preserved.
+- [x] Language-pack version and license information are preserved.
+- [x] English and Japanese data remain distinguishable.
 
 ### T16.4 — 导出用户内容与覆盖层
 

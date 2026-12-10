@@ -76,4 +76,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** T16.2 read-only whole-library snapshot for the migration data sections. */
     abstract fun migrationTrackExportDao(): MigrationTrackExportDao
+
+    /** T16.3 read-only snapshot of lexemes, occurrences and language-pack descriptors. */
+    abstract fun migrationLexemeExportDao(): MigrationLexemeExportDao
 }

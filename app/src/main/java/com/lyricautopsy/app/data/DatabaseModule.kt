@@ -10,7 +10,9 @@ import com.lyricautopsy.app.lexicon.LexemeExtractionService
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
+import com.lyricautopsy.app.migration.MigrationLexemeExportSource
 import com.lyricautopsy.app.migration.MigrationTrackExportSource
+import com.lyricautopsy.app.migration.RoomMigrationLexemeExportSource
 import com.lyricautopsy.app.migration.RoomMigrationTrackExportSource
 import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewEventWriterImpl
@@ -116,6 +118,13 @@ abstract class DatabaseModule {
         implementation: RoomMigrationTrackExportSource,
     ): MigrationTrackExportSource
 
+    /** T16.3: read-only lexeme/occurrence/pack snapshot, bound the same way. */
+    @Binds
+    @Singleton
+    abstract fun bindMigrationLexemeExportSource(
+        implementation: RoomMigrationLexemeExportSource,
+    ): MigrationLexemeExportSource
+
     @Binds
     @Singleton
     abstract fun bindSearchRepository(
@@ -210,5 +219,11 @@ abstract class DatabaseModule {
         fun provideMigrationTrackExportDao(
             database: LyricAutopsyDatabase,
         ): MigrationTrackExportDao = database.migrationTrackExportDao()
+
+        @Provides
+        @Singleton
+        fun provideMigrationLexemeExportDao(
+            database: LyricAutopsyDatabase,
+        ): MigrationLexemeExportDao = database.migrationLexemeExportDao()
     }
 }
