@@ -13,6 +13,7 @@ import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserContentDao
 import com.lyricautopsy.app.grammar.RoomGrammarPackStateSource
+import com.lyricautopsy.app.interop.AnkiCsvExportSource
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.TrackImportRepository
@@ -83,6 +84,10 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var grammarPackDao: GrammarPackDao
 
+    /** T18: read-only interop export source over the same Room database. */
+    @Inject
+    lateinit var interopExportSource: AnkiCsvExportSource
+
     /**
      * T15: the override layer's DAO. The hint list marks hidden points by reading
      * this table, and hide/restore writes only here, so a pack's own rows stay
@@ -124,6 +129,7 @@ class MainActivity : ComponentActivity() {
                     grammarPackDao,
                     grammarPackStateSource,
                     userContentDao,
+                    interopExportSource,
                 )
             }
         }

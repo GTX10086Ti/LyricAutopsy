@@ -777,7 +777,7 @@ T19 → T20
 - [ ] Merge and replace behavior is explicit.
 - [ ] Failed import can be retried safely.
 
-## T18 — Anki/CSV 互操作导出
+## T18 — Anki/CSV 互操作导出 ✅
 
 **Blocked by:** T11.11, T12
 
@@ -785,10 +785,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Stable ID, Lemma, Surface, lyric line and contextual meaning are preserved.
-- [ ] Review State and required review information are included.
-- [ ] Format and field mapping are documented.
-- [ ] Anki/CSV is clearly distinguished from a complete backup.
+- [x] Stable ID, Lemma, Surface, lyric line and contextual meaning are preserved.
+- [x] Review State and required review information are included.
+- [x] Format and field mapping are documented.
+- [x] Anki/CSV is clearly distinguished from a complete backup.
 
 ## T19 — 可访问性、错误恢复与性能护栏
 

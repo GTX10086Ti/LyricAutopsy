@@ -34,6 +34,7 @@ import com.lyricautopsy.app.data.GrammarPackDao
 import com.lyricautopsy.app.grammar.GrammarPackState
 import com.lyricautopsy.app.grammar.GrammarPackStateSource
 import com.lyricautopsy.app.grammar.RoomGrammarHintControlActions
+import com.lyricautopsy.app.interop.AnkiCsvExportSource
 import com.lyricautopsy.app.data.GrammarPackEntity
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
@@ -104,6 +105,9 @@ fun LyricAutopsyApp(
     // DAO the user-content repository already uses; tests/previews leave it null
     // and the hint list stays empty and read-only.
     userContentDao: UserContentDao? = null,
+    // T18: read-only whole-library interop export; null keeps tests/previews
+    // on the explicit "unavailable" path instead of writing an empty file.
+    interopExportSource: AnkiCsvExportSource? = null,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -378,6 +382,7 @@ fun LyricAutopsyApp(
                     grammarHintsFlow = grammarHintsFlow,
                     onToggleGrammarHintHidden = onToggleGrammarHintHidden,
                     onDeleteGrammarPack = onDeleteGrammarPack,
+                    interopExportSource = interopExportSource,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()

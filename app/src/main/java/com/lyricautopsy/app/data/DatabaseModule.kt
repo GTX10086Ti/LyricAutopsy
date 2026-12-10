@@ -2,6 +2,8 @@ package com.lyricautopsy.app.data
 
 import android.content.Context
 import androidx.room.Room
+import com.lyricautopsy.app.interop.AnkiCsvExportSource
+import com.lyricautopsy.app.interop.RoomAnkiCsvExportSource
 import com.lyricautopsy.app.lexicon.DefaultLibraryLexemeBackfill
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LexemeExtractionService
@@ -98,6 +100,13 @@ abstract class DatabaseModule {
         implementation: ReviewEventWriterImpl,
     ): ReviewEventWriter
 
+    /** T18: read-only interop export; no new navigation or write path. */
+    @Binds
+    @Singleton
+    abstract fun bindAnkiCsvExportSource(
+        implementation: RoomAnkiCsvExportSource,
+    ): AnkiCsvExportSource
+
     @Binds
     @Singleton
     abstract fun bindSearchRepository(
@@ -181,5 +190,10 @@ abstract class DatabaseModule {
         @Singleton
         fun provideGrammarPackDao(database: LyricAutopsyDatabase): GrammarPackDao =
             database.grammarPackDao()
+
+        @Provides
+        @Singleton
+        fun provideInteropExportDao(database: LyricAutopsyDatabase): InteropExportDao =
+            database.interopExportDao()
     }
 }
