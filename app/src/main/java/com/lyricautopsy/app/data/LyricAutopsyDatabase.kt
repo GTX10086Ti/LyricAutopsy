@@ -73,4 +73,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** T18 read-only whole-library snapshot for Anki/CSV interop export. */
     abstract fun interopExportDao(): InteropExportDao
+
+    /** T16.2 read-only whole-library snapshot for the migration data sections. */
+    abstract fun migrationTrackExportDao(): MigrationTrackExportDao
 }

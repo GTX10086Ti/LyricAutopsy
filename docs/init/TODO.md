@@ -645,7 +645,7 @@ T19 → T20
 - [x] Data summary and media policy are included.
 - [x] Empty packages can be identified and rejected.
 
-### T16.2 — 导出歌曲、媒体源与歌词
+### T16.2 — 导出歌曲、媒体源与歌词 ✅
 
 **Blocked by:** T16.1, T02.5
 
@@ -653,10 +653,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] UUIDs, metadata and media sources are preserved.
-- [ ] Raw and normalized lyrics are preserved.
-- [ ] Timing source and correction layers are preserved.
-- [ ] Local URIs are not treated as portable paths.
+- [x] UUIDs, metadata and media sources are preserved.
+- [x] Raw and normalized lyrics are preserved.
+- [x] Timing source and correction layers are preserved.
+- [x] Local URIs are not treated as portable paths.
 
 ### T16.3 — 导出词条、出现位置与语言包信息
 
