@@ -70,4 +70,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** T14.8 source-layer storage for the current Grammar Pack of a song. */
     abstract fun grammarPackDao(): GrammarPackDao
+
+    /** T18 read-only whole-library snapshot for Anki/CSV interop export. */
+    abstract fun interopExportDao(): InteropExportDao
 }

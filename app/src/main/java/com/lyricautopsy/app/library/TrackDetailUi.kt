@@ -66,6 +66,8 @@ import com.lyricautopsy.app.grammar.GRAMMAR_PACK_REQUEST_MIME_TYPE
 import com.lyricautopsy.app.grammar.GrammarPackState
 import com.lyricautopsy.app.grammar.buildRequest
 import com.lyricautopsy.app.grammar.encode
+import com.lyricautopsy.app.interop.AnkiCsvExportControls
+import com.lyricautopsy.app.interop.AnkiCsvExportSource
 import com.lyricautopsy.app.lexicon.LexemeExtractionResult
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.playback.PlaybackController
@@ -184,6 +186,15 @@ fun TrackDetailScreen(
      * the same code path either way, so the seam does not change the format.
      */
     grammarPackSink: ((String) -> Unit)? = null,
+    /**
+     * T18 test/production seam: the whole-library read-only export source. A
+     * null source hides the entire interop export entry (button, notice and
+     * mapping), so previews/tests without a data layer never show a button
+     * that cannot write a file; production always injects a real source.
+     */
+    interopExportSource: AnkiCsvExportSource? = null,
+    /** T18: captures the exact CSV the SAF picker would write. */
+    ankiCsvSink: ((String) -> Unit)? = null,
     /** Injectable clock for `generatedAt`; production uses the wall clock. */
     now: () -> Long = { System.currentTimeMillis() },
     /**
@@ -450,6 +461,16 @@ fun TrackDetailScreen(
                 hasPack = grammarPack != null,
                 onDeletePack = onDeleteGrammarPack,
             )
+            // T18: the interop snapshot is a whole-lexicon export, so it stays
+            // in the same fixed area and is reachable even with no lexemes.
+            // Without a data layer (previews/tests) the entry is omitted rather
+            // than shown as a disabled affordance that could never write a file.
+            interopExportSource?.let { exportSource ->
+                AnkiCsvExportControls(
+                    source = exportSource,
+                    sink = ankiCsvSink,
+                )
+            }
             // Mounted only when there is a row to show: with no hint the card's
             // own state line already says "暂无语法提示", and an empty section
             // would take height from the lexeme browser to repeat it.
