@@ -70,3 +70,15 @@ internal fun JsonValue.Obj.nullableLong(key: String): Long? = when (val value = 
     is JsonValue.Num -> value.value
     else -> throw JsonException("字段 '$key' 必须是整数或 null")
 }
+
+/**
+ * Writers shared by every migration section codec.
+ *
+ * An optional field is written as an **explicit** `null` instead of being
+ * omitted, so a reader never has to guess whether a key was dropped by a bug or
+ * empty by design. Both helpers are `internal` to the migration package and
+ * live here so no section codec carries its own copy of the same one-liner.
+ */
+internal fun String?.asJson(): JsonValue = this?.let { JsonValue.Str(it) } ?: JsonValue.Null
+
+internal fun Long?.asJson(): JsonValue = this?.let { JsonValue.Num(it) } ?: JsonValue.Null

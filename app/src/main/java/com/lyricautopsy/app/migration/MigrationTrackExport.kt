@@ -136,10 +136,10 @@ object MigrationTrackExport {
             JsonValue.Obj(
                 linkedMapOf(
                     "externalUuid" to JsonValue.Str(track.externalUuid),
-                    "title" to track.title.toJson(),
-                    "artist" to track.artist.toJson(),
-                    "durationMs" to track.durationMs.toJson(),
-                    "primaryLanguage" to track.primaryLanguage.toJson(),
+                    "title" to track.title.asJson(),
+                    "artist" to track.artist.asJson(),
+                    "durationMs" to track.durationMs.asJson(),
+                    "primaryLanguage" to track.primaryLanguage.asJson(),
                     "isMixedLanguage" to JsonValue.Bool(track.isMixedLanguage),
                     "sourceFingerprint" to JsonValue.Str(track.sourceFingerprint),
                     "createdAt" to JsonValue.Num(track.createdAt),
@@ -158,7 +158,7 @@ object MigrationTrackExport {
                                 ),
                                 "healthState" to JsonValue.Str(source.healthState),
                                 "permissionState" to JsonValue.Str(source.permissionState),
-                                "permissionDetail" to source.permissionDetail.toJson(),
+                                "permissionDetail" to source.permissionDetail.asJson(),
                                 "createdAt" to JsonValue.Num(source.createdAt),
                             ),
                         )
@@ -236,18 +236,18 @@ object MigrationTrackExport {
                 linkedMapOf(
                     "trackUuid" to JsonValue.Str(line.trackUuid),
                     "lineKey" to JsonValue.Str(line.lineKey),
-                    "language" to line.language.toJson(),
+                    "language" to line.language.asJson(),
                     "lineOrder" to JsonValue.Num(line.lineOrder.toLong()),
                     "rawText" to JsonValue.Str(line.rawText),
                     "rawStartTimeMs" to JsonValue.Num(line.rawStartTimeMs),
-                    "rawEndTimeMs" to line.rawEndTimeMs.toJson(),
+                    "rawEndTimeMs" to line.rawEndTimeMs.asJson(),
                     "rawLineNumber" to JsonValue.Num(line.rawLineNumber.toLong()),
                     "normalizedText" to JsonValue.Str(line.normalizedText),
                     "startTimeMs" to JsonValue.Num(line.startTimeMs),
                     "endTimeMs" to JsonValue.Num(line.endTimeMs),
                     "timingSource" to JsonValue.Str(line.timingSource),
                     "validityState" to JsonValue.Str(line.validityState),
-                    "inlineTimingMs" to line.inlineTimingMs.toJson(),
+                    "inlineTimingMs" to line.inlineTimingMs.asJson(),
                 ),
             )
         }),
@@ -274,7 +274,3 @@ object MigrationTrackExport {
             )
         }
 }
-
-private fun String?.toJson(): JsonValue = this?.let { JsonValue.Str(it) } ?: JsonValue.Null
-private fun Long?.toJson(): JsonValue = this?.let { JsonValue.Num(it) } ?: JsonValue.Null
-
