@@ -10,10 +10,12 @@ import com.lyricautopsy.app.lexicon.LexemeExtractionService
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
+import com.lyricautopsy.app.migration.MigrationGrammarExportSource
 import com.lyricautopsy.app.migration.MigrationLexemeExportSource
 import com.lyricautopsy.app.migration.MigrationReviewExportSource
 import com.lyricautopsy.app.migration.MigrationTrackExportSource
 import com.lyricautopsy.app.migration.MigrationUserContentExportSource
+import com.lyricautopsy.app.migration.RoomMigrationGrammarExportSource
 import com.lyricautopsy.app.migration.RoomMigrationLexemeExportSource
 import com.lyricautopsy.app.migration.RoomMigrationReviewExportSource
 import com.lyricautopsy.app.migration.RoomMigrationTrackExportSource
@@ -143,6 +145,13 @@ abstract class DatabaseModule {
         implementation: RoomMigrationReviewExportSource,
     ): MigrationReviewExportSource
 
+    /** T16.6: read-only Grammar Pack snapshot; bound exactly like T16.2–T16.5. */
+    @Binds
+    @Singleton
+    abstract fun bindMigrationGrammarExportSource(
+        implementation: RoomMigrationGrammarExportSource,
+    ): MigrationGrammarExportSource
+
     @Binds
     @Singleton
     abstract fun bindSearchRepository(
@@ -255,5 +264,11 @@ abstract class DatabaseModule {
         fun provideMigrationReviewExportDao(
             database: LyricAutopsyDatabase,
         ): MigrationReviewExportDao = database.migrationReviewExportDao()
+
+        @Provides
+        @Singleton
+        fun provideMigrationGrammarExportDao(
+            database: LyricAutopsyDatabase,
+        ): MigrationGrammarExportDao = database.migrationGrammarExportDao()
     }
 }

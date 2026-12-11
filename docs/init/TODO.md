@@ -697,7 +697,7 @@ T19 → T20
 - [x] Response time and rerating data are preserved.
 - [x] Imported data can continue scheduling.
 
-### T16.6 — 导出 Grammar Pack
+### T16.6 — 导出 Grammar Pack ✅
 
 **Blocked by:** T16.1, T14.13, T15
 
@@ -705,10 +705,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Ready, partial and stale states are preserved.
-- [ ] Source, prompt version and import time are preserved.
-- [ ] Hidden and corrected points are preserved.
-- [ ] Exported packs can be revalidated.
+- [x] Ready, partial and stale states are preserved.
+- [x] Source, prompt version and import time are preserved.
+- [x] Hidden and corrected points are preserved.
+- [x] Exported packs can be revalidated.
 
 ### T16.7 — 可选音频打包与重关联信息
 
