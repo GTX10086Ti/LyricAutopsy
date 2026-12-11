@@ -42,7 +42,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -1760,7 +1763,9 @@ private fun TrackPlaybackBar(
                 Text(
                     text = mainStateLabel(state),
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("main_play_state"),
+                    modifier = Modifier
+                        .testTag("main_play_state")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
             Text(
@@ -1782,7 +1787,9 @@ private fun TrackPlaybackBar(
                         "请重试或重新关联音频；歌词与学习进度未被修改。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("playback_error"),
+                    modifier = Modifier
+                        .testTag("playback_error")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
             if (state is PlaybackState.Error && state.stage == PlaybackStage.MAIN) {
@@ -1796,10 +1803,23 @@ private fun TrackPlaybackBar(
                     Text("重试整曲")
                 }
             }
+            if (state is PlaybackState.Error && state.stage == PlaybackStage.PREVIEW) {
+                // The failing player is the preview one, so the retry replays the
+                // last clip instead of restarting the whole song.
+                TextButton(
+                    onClick = { playback?.retryPreview() },
+                    enabled = playback != null && audioUri != null && !blocked,
+                    modifier = Modifier.testTag("preview_retry"),
+                ) {
+                    Text("重试本句")
+                }
+            }
             Text(
                 text = previewStatusLabel(state),
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("preview_status"),
+                modifier = Modifier
+                    .testTag("preview_status")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
     }

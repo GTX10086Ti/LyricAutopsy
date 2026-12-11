@@ -223,6 +223,22 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("current_lyric_text").assertTextContains("First line")
     }
 
+    @Test
+    fun aPreviewFailureOffersAnExplicitRetryWithoutRetryingTheMainPlayer() {
+        controller.state.value = PlaybackState.Error(PlaybackStage.PREVIEW, "解码失败")
+        setDetailContent()
+
+        // The failure names its own stage, so the learner knows which player broke.
+        composeRule.onNodeWithTag("playback_error", useUnmergedTree = true)
+            .assertTextContains("原句切片", substring = true)
+        composeRule.onNodeWithTag("preview_retry").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, controller.retryPreviewCalls)
+        // A preview failure must not restart the whole song.
+        composeRule.onNodeWithTag("main_retry").assertDoesNotExist()
+    }
+
     private fun setDetailContent(
         lines: List<LyricLineEntity> = threeLines(),
         identity: TrackDetailIdentity = identity(),
@@ -334,12 +350,15 @@ class TrackDetailPlaybackUiTest {
         var lastPlayedUri: String? = null
         var retryMainCalls = 0
         var lastRetryUri: String? = null
+        var retryPreviewCalls = 0
+            private set
 
         fun resetCalls() {
             stopPreviewCalls = 0
             releaseCalls = 0
             playTrackCalls = 0
             retryMainCalls = 0
+            retryPreviewCalls = 0
             previewCalls.clear()
         }
 
@@ -353,6 +372,10 @@ class TrackDetailPlaybackUiTest {
             retryMainCalls += 1
             lastRetryUri = uri
             state.value = PlaybackState.PlayingMain(7L, 0L)
+        }
+
+        override fun retryPreview() {
+            retryPreviewCalls += 1
         }
 
         override fun pauseMain() {

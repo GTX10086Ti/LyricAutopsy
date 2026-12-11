@@ -2,6 +2,7 @@ package com.lyricautopsy.app.review
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -22,6 +23,7 @@ import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserOverrideField
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
 import com.lyricautopsy.app.usercontent.LexemeUserContent
@@ -210,6 +212,24 @@ class ReviewDetailContextsUiTest {
         assertTrue(playback.requests.isEmpty())
     }
 
+    @Test
+    fun aPreviewFailureInTheAnswerShowsARetryAction() {
+        setHome()
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+
+        playback.state.value = PlaybackState.Error(PlaybackStage.PREVIEW, "音频解码失败")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("review_playback_error", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(hasText("音频解码失败", substring = true))
+        composeRule.onNodeWithTag("review_playback_retry").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, playback.retryPreviewCalls)
+    }
+
     private fun setHome() {
         composeRule.setContent {
             MaterialTheme {
@@ -325,6 +345,8 @@ private class FakeMediaSourceDataSource(
 private class FakeReviewPlayback : PlaybackController {
     override val state = MutableStateFlow<PlaybackState>(PlaybackState.Idle)
     val requests = mutableListOf<PreviewRequest>()
+    var retryPreviewCalls = 0
+        private set
 
     override fun previewLine(
         trackId: Long,
@@ -340,6 +362,9 @@ private class FakeReviewPlayback : PlaybackController {
     override fun playTrack(trackId: Long, uri: String) = Unit
     override fun pauseMain() = Unit
     override fun retryMain(uri: String) = Unit
+    override fun retryPreview() {
+        retryPreviewCalls += 1
+    }
     override fun stopPreview() {
         state.value = PlaybackState.Idle
     }

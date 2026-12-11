@@ -23,6 +23,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import java.io.InputStream
 
@@ -166,7 +169,9 @@ fun MigrationImportControls(
                     text = "包内冲突无法自动合并；请取消导入并重新整理备份。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("migration_import_blocked"),
+                    modifier = Modifier
+                        .testTag("migration_import_blocked")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
         }
@@ -176,7 +181,9 @@ fun MigrationImportControls(
                 text = "导入失败：${state.failure}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("migration_import_failure"),
+                modifier = Modifier
+                    .testTag("migration_import_failure")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
         if (state.canRetry) {
@@ -189,7 +196,9 @@ fun MigrationImportControls(
             Text(
                 text = "已取消导入，本机数据未发生变化。",
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("migration_import_cancelled"),
+                modifier = Modifier
+                    .testTag("migration_import_cancelled")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
         state.result?.let { result ->
@@ -197,7 +206,9 @@ fun MigrationImportControls(
                 text = "${result.mode.label}完成：新增歌曲 ${result.insertedTracks} 首，" +
                     "保留 ${result.keptTracks} 首；需要重新关联 ${result.relinkTracks} 首。",
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("migration_import_success"),
+                modifier = Modifier
+                    .testTag("migration_import_success")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
     }

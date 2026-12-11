@@ -790,7 +790,7 @@ T19 → T20
 - [x] Format and field mapping are documented.
 - [x] Anki/CSV is clearly distinguished from a complete backup.
 
-## T19 — 可访问性、错误恢复与性能护栏
+## T19 — 可访问性、错误恢复与性能护栏 ✅
 
 **Blocked by:** T08, T09, T10, T12, T15, T17, T18
 
@@ -798,11 +798,11 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Rating, playback and Grammar states do not rely only on color.
-- [ ] Key actions have semantic labels and keyboard/screen-reader support.
-- [ ] Import, playback, search and migration failures have recovery states.
-- [ ] Large libraries do not repeatedly query during recomposition.
-- [ ] Missing audio, language packs and Grammar Packs have explicit states.
+- [x] Rating, playback and Grammar states do not rely only on color.
+- [x] Key actions have semantic labels and keyboard/screen-reader support.
+- [x] Import, playback, search and migration failures have recovery states.
+- [x] Large libraries do not repeatedly query during recomposition.
+- [x] Missing audio, language packs and Grammar Packs have explicit states.
 
 ## T20 — 端到端验收与发布候选
 

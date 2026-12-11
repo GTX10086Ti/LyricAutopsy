@@ -48,6 +48,9 @@ interface PlaybackController {
      */
     fun retryMain(uri: String)
 
+    /** Replays the most recent line preview after a PREVIEW-stage failure. */
+    fun retryPreview()
+
     /** Stops and releases the preview player; the main player stays parked. */
     fun stopPreview()
 

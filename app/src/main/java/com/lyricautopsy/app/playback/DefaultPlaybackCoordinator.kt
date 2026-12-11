@@ -108,6 +108,12 @@ class DefaultPlaybackCoordinator(
         applyCommands(policy.onMainPlayed(trackId, resumePosition))
     }
 
+    override fun retryPreview() {
+        if (policy.state !is PlaybackState.Error) return
+        val request = lastPreviewRequest ?: return
+        previewLine(request)
+    }
+
     override fun previewLine(
         trackId: Long,
         uri: String,
@@ -117,6 +123,9 @@ class DefaultPlaybackCoordinator(
         loop: Boolean,
     ) {
         if (endMs <= startMs) {
+            // An invalid range is not a playable request, so it must never be
+            // retried as if it were the previous line.
+            lastPreviewRequest = null
             applyCommands(
                 policy.onError(
                     PlaybackStage.PREVIEW,

@@ -22,6 +22,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 private const val MIGRATION_EXPORT_MIME = "application/octet-stream"
 
@@ -190,7 +193,9 @@ fun MigrationExportControls(
             Text(
                 text = progress.label,
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("migration_export_progress"),
+                modifier = Modifier
+                    .testTag("migration_export_progress")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
             LinearProgressIndicator(
                 modifier = Modifier
@@ -204,21 +209,27 @@ fun MigrationExportControls(
                 text = "导出失败：$failure",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("migration_export_failure"),
+                modifier = Modifier
+                    .testTag("migration_export_failure")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
         if (state.phase == MigrationExportPhase.CANCELLED) {
             Text(
                 text = "导出已取消，未留下不完整的备份文件。",
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("migration_export_cancelled"),
+                modifier = Modifier
+                    .testTag("migration_export_cancelled")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
         if (state.phase == MigrationExportPhase.SUCCEEDED) {
             Text(
                 text = "已导出完整迁移包；请先校验文件再用于换机导入。",
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("migration_export_success"),
+                modifier = Modifier
+                    .testTag("migration_export_success")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
     }

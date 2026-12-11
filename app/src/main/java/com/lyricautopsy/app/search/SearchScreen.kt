@@ -16,8 +16,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,6 +26,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -33,7 +36,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.util.Locale
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.catch
+
+/**
+ * What the search field is showing right now.
+ *
+ * Each emission carries the query it belongs to, so the rendering can tell a
+ * stale result from a fresh one. A failed search is its own state rather than an
+ * empty hit list: "the library could not be read" and "nothing matched" are
+ * different facts, and only the first one is worth retrying (T19).
+ */
+private sealed interface SearchScreenState {
+    data object Loading : SearchScreenState
+    data class Results(val query: String, val results: List<SearchResult>) : SearchScreenState
+    data class Failure(val query: String, val message: String) : SearchScreenState
+}
 
 /**
  * Local search over the machine's own Room library.
@@ -41,6 +58,10 @@ import kotlinx.coroutines.flow.map
  * The subtitle lists only types that exist today: songs, lyric lines, lexemes,
  * notes and tags. Grammar hints are deferred to T13/T14, when a Grammar Pack
  * table will exist; showing them here would invent results the app cannot open.
+ *
+ * A persistence failure is a visible, retryable [SearchScreenState.Failure]
+ * (T19) with its own retry action, so a broken query never looks like "no
+ * matches" and never leaves the learner with a dead search field.
  */
 @Composable
 fun SearchScreen(
@@ -49,13 +70,27 @@ fun SearchScreen(
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    // Pair each emission with its query: while a newer query is still loading,
-    // a stale emission must not be shown as that query's empty result.
-    val resultsFlow = remember(repository, query) {
-        repository.search(query).map { query to it }
+    var retryToken by remember { mutableIntStateOf(0) }
+    var state by remember { mutableStateOf<SearchScreenState>(SearchScreenState.Loading) }
+    // One search run per (repository, query, retry) triple: typing and
+    // recomposition never re-open the library query. Each emission carries its
+    // query, so a stale emission for an older query renders as Loading instead
+    // of as the new query's result.
+    LaunchedEffect(repository, query, retryToken) {
+        if (query.isBlank()) {
+            state = SearchScreenState.Results(query, emptyList())
+            return@LaunchedEffect
+        }
+        state = SearchScreenState.Loading
+        repository.search(query)
+            .catch { failure ->
+                state = SearchScreenState.Failure(
+                    query = query,
+                    message = failure.message?.takeIf(String::isNotBlank) ?: "本机搜索暂时不可用",
+                )
+            }
+            .collect { results -> state = SearchScreenState.Results(query, results) }
     }
-    val collected by resultsFlow.collectAsState(initial = null)
-    val currentResults = collected?.takeIf { it.first == query }?.second
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
@@ -89,6 +124,15 @@ fun SearchScreen(
                 .testTag("search_query"),
         )
 
+        // A stored state from an older query is not this query's answer yet.
+        val stored = state
+        val current = when (stored) {
+            is SearchScreenState.Results ->
+                stored.takeIf { it.query == query } ?: SearchScreenState.Loading
+            is SearchScreenState.Failure ->
+                stored.takeIf { it.query == query } ?: SearchScreenState.Loading
+            SearchScreenState.Loading -> SearchScreenState.Loading
+        }
         when {
             query.isBlank() -> Text(
                 text = "输入关键词开始搜索。搜索范围包含用户笔记和标签。",
@@ -96,30 +140,58 @@ fun SearchScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("search_hint"),
             )
-            currentResults == null -> Text(
+            current is SearchScreenState.Loading -> Text(
                 text = "正在搜索…",
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("search_loading"),
-            )
-            currentResults.isEmpty() -> Text(
-                text = "没有匹配结果。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("search_empty"),
-            )
-            else -> LazyColumn(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .testTag("search_results"),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .testTag("search_loading")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            current is SearchScreenState.Failure -> Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                items(items = currentResults, key = { it.kind.name to it.uniqueId }) { result ->
-                    SearchResultCard(
-                        result = result,
-                        query = query,
-                        onOpen = { onOpenResult(result) },
+                Text(
+                    text = "搜索失败：${current.message}。本机数据未被修改。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .testTag("search_failure")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                TextButton(
+                    onClick = { retryToken++ },
+                    modifier = Modifier.testTag("search_retry"),
+                ) {
+                    Text("重试搜索")
+                }
+            }
+            else -> {
+                val results = (current as SearchScreenState.Results).results
+                if (results.isEmpty()) {
+                    Text(
+                        text = "没有匹配结果。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .testTag("search_empty")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                     )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("search_results"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(items = results, key = { it.kind.name to it.uniqueId }) { result ->
+                            SearchResultCard(
+                                result = result,
+                                query = query,
+                                onOpen = { onOpenResult(result) },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -140,7 +212,7 @@ private fun SearchResultCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpen)
+            .clickable(onClickLabel = "打开搜索结果", onClick = onOpen)
             .testTag("search_result_${kindTag}_${result.uniqueId}"),
     ) {
         Column(

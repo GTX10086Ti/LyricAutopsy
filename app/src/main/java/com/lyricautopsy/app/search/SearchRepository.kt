@@ -6,7 +6,6 @@ import com.lyricautopsy.app.search.SearchResultKind.NOTE
 import com.lyricautopsy.app.search.SearchResultKind.TAG
 import com.lyricautopsy.app.search.SearchResultKind.TRACK
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import javax.inject.Inject
@@ -47,8 +46,9 @@ fun rankResults(hits: List<SearchHit>): List<SearchResult> = hits
 /**
  * Combines the DAO's four read-only projections into ranked results.
  *
- * A blank query never queries Room. A persistence failure degrades to an empty
- * result instead of crashing the search field; no partial hit list is shown.
+ * A blank query never queries Room. A persistence failure propagates to the
+ * caller, whose screen renders a visible, retryable failure state (T19) instead
+ * of pretending there were no matches; no partial hit list is shown.
  */
 class SearchRepositoryImpl @Inject constructor(
     private val searchDao: SearchDao,
@@ -146,7 +146,7 @@ class SearchRepositoryImpl @Inject constructor(
                     }
                 },
             )
-        }.catch { emit(emptyList()) }
+        }
     }
 }
 

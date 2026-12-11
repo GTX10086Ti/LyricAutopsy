@@ -17,6 +17,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.MediaHealthState
@@ -64,14 +67,18 @@ fun ImportStatusSection(
             Text(
                 text = "当前状态：${importState.stateLabel()}",
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("import_current_state"),
+                modifier = Modifier
+                    .testTag("import_current_state")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
             if (nextAction != null) {
                 Text(
                     text = nextAction,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("import_failure_next_action"),
+                    modifier = Modifier
+                        .testTag("import_failure_next_action")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
         }
@@ -358,7 +365,9 @@ private fun GrammarPackStateBadge(
         text = state.label,
         style = MaterialTheme.typography.labelSmall,
         color = grammarPackStateColor(state),
-        modifier = Modifier.testTag("grammar_state_badge_$trackId"),
+        modifier = Modifier
+            .testTag("grammar_state_badge_$trackId")
+            .semantics { liveRegion = LiveRegionMode.Polite },
     )
 }
 
