@@ -804,7 +804,7 @@ T19 → T20
 - [x] Large libraries do not repeatedly query during recomposition.
 - [x] Missing audio, language packs and Grammar Packs have explicit states.
 
-## T20 — 端到端验收与发布候选
+## T20 — 端到端验收与发布候选 ✅
 
 **Blocked by:** T19
 
@@ -812,13 +812,13 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Local import, lyrics, playback, lexemes, review and search work end to end.
-- [ ] English and Japanese both complete the core loop.
-- [ ] The three-rating review flow and Review Event behavior are correct.
-- [ ] Valid, invalid, partial and stale Grammar Pack cases pass.
-- [ ] Local migration and Anki/CSV export pass.
-- [ ] Core tests, instrumentation tests and lint pass.
-- [ ] No cloud sync, remote media or managed LLM dependency is introduced.
+- [x] Local import, lyrics, playback, lexemes, review and search work end to end.
+- [x] English and Japanese both complete the core loop.
+- [x] The three-rating review flow and Review Event behavior are correct.
+- [x] Valid, invalid, partial and stale Grammar Pack cases pass.
+- [x] Local migration and Anki/CSV export pass.
+- [x] Core tests, instrumentation tests and lint pass.
+- [x] No cloud sync, remote media or managed LLM dependency is introduced.
 
 ## Review checkpoints
 
