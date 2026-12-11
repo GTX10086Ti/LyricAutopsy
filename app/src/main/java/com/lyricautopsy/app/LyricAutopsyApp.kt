@@ -52,6 +52,8 @@ import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.migration.MigrationExportControls
 import com.lyricautopsy.app.migration.MigrationExportUiController
+import com.lyricautopsy.app.migration.MigrationImportControls
+import com.lyricautopsy.app.migration.MigrationImportUiController
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.review.REVIEW_EVENT_WRITE_ERROR_TEST_TAG
 import com.lyricautopsy.app.review.ReviewEventWriter
@@ -113,6 +115,9 @@ fun LyricAutopsyApp(
     // T16.9: whole-library backup controls; null keeps previews/tests free of
     // any file staging or export side effects.
     migrationExportController: MigrationExportUiController? = null,
+    // T17: migration import; null leaves the import controls on the explicit
+    // "unavailable" path for previews/tests, with no document or database work.
+    migrationImportController: MigrationImportUiController? = null,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -368,6 +373,10 @@ fun LyricAutopsyApp(
             // to a composable.
             MigrationExportControls(
                 controller = migrationExportController,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            )
+            MigrationImportControls(
+                controller = migrationImportController,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
             )
             if (searchOpen && searchRepository != null) {

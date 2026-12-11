@@ -91,4 +91,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** T16.7 read-only list of media sources and their locators for audio packing. */
     abstract fun migrationAudioExportDao(): MigrationAudioExportDao
+
+    /** T17 read/write gateway: identity reads for preview, one transaction for confirm. */
+    abstract fun migrationImportDao(): MigrationImportDao
 }

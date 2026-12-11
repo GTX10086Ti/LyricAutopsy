@@ -1,0 +1,160 @@
+package com.lyricautopsy.app.migration
+
+/**
+ * T17's import-side contract.
+ *
+ * The three decisions a learner may make after a preview are deliberately
+ * modelled as three values: [MigrationImportMode.MERGE],
+ * [MigrationImportMode.REPLACE] and an explicit cancel (no confirm call at all).
+ * Nothing here touches Room: the preview is built from a package that has
+ * already passed [MigrationPackageVerifier], plus a plain snapshot of the local
+ * identities. That keeps "preview never writes" provable in a unit test.
+ */
+
+/** How an incoming row is applied when the same stable identity exists locally. */
+enum class MigrationImportMode(val label: String) {
+    /** Keep the local row byte-for-byte; add only identities that are absent. */
+    MERGE("合并：保留本机已有数据，只补充新内容"),
+    /** The package is authoritative for conflicting rows; local ids stay put. */
+    REPLACE("替换：本机已有内容以备份包为准"),
+    ;
+
+    companion object {
+        fun fromStorageKey(key: String?): MigrationImportMode? =
+            entries.firstOrNull { it.name == key }
+    }
+}
+
+/** Why an incoming row cannot be applied without a learner's decision. */
+enum class MigrationImportConflictKind {
+    /** Two rows *inside the package* claim the same stable identity. */
+    DUPLICATE_ID_IN_PACKAGE,
+    /** The same track UUID is already in the library. */
+    TRACK_UUID_EXISTS,
+    /** Another local track already owns this source fingerprint. */
+    TRACK_FINGERPRINT_COLLISION,
+    /** The same lexeme UUID is already in the library. */
+    LEXEME_UUID_EXISTS,
+    /** Another local lexeme already owns (language, normalizedForm). */
+    LEXEME_HEAD_FORM_COLLISION,
+    /** A review state for this lexeme already exists locally. */
+    REVIEW_STATE_EXISTS,
+    /** This review event UUID was already recorded locally. */
+    REVIEW_EVENT_EXISTS,
+    /** A Grammar Pack for this track already exists locally. */
+    GRAMMAR_PACK_EXISTS,
+    /** Learner content for this lexeme already exists locally. */
+    USER_CONTENT_EXISTS,
+}
+
+/**
+ * One conflict shown in the preview.
+ *
+ * [blocking] means neither MERGE nor REPLACE may proceed: the two package rows
+ * (or a UUID/fingerprint pair) cannot be reconciled without silently dropping
+ * data. Non-blocking conflicts are the ones the chosen mode resolves.
+ */
+data class MigrationImportConflict(
+    val kind: MigrationImportConflictKind,
+    val identity: String,
+    val detail: String,
+    val blocking: Boolean = false,
+)
+
+/** Whether this track's audio is really in the archive or needs a relink. */
+enum class MigrationAudioImportState {
+    /** An INCLUDED record whose bytes were matched to its SHA-256 by the verifier. */
+    PACKED,
+    /** Metadata-only export, MISSING or UNCOPYABLE: an explicit state, not an error. */
+    RELINK_REQUIRED,
+}
+
+data class MigrationAudioImportItem(
+    val trackUuid: String,
+    val state: MigrationAudioImportState,
+    /** Learner-facing explanation of why a relink is needed, or null when packed. */
+    val reason: String?,
+    /** Verified archive entry name, populated only for [MigrationAudioImportState.PACKED]. */
+    val entryName: String?,
+)
+
+/** The decoded, already-verified package in one value. No local ids are invented. */
+data class MigrationImportSnapshot(
+    val packageValue: MigrationPackage,
+    val tracks: List<ExportedTrack>,
+    val lyricLines: List<ExportedLyricLine>,
+    val lexemes: List<ExportedLexeme>,
+    val occurrences: List<ExportedOccurrence>,
+    val languagePacks: List<ExportedLanguagePack>,
+    val reviewStates: List<ExportedReviewState>,
+    val reviewEvents: List<ExportedReviewEvent>,
+    val grammarPacks: List<ExportedGrammarPack>,
+    val userContent: List<ExportedUserContent>,
+    val audioFiles: List<ExportedAudioFile>,
+)
+
+/** A flat, read-only view of local identities, assembled by the data layer. */
+data class MigrationImportLibrarySnapshot(
+    val trackUuids: Set<String> = emptySet(),
+    val trackFingerprints: Map<String, String> = emptyMap(),
+    val lexemeUuids: Set<String> = emptySet(),
+    val lexemeHeadForms: Set<Pair<String, String>> = emptySet(),
+    val reviewStateLexemeUuids: Set<String> = emptySet(),
+    val reviewEventUuids: Set<String> = emptySet(),
+    val grammarPackTrackUuids: Set<String> = emptySet(),
+    val userContentLexemeUuids: Set<String> = emptySet(),
+)
+
+/**
+ * Everything the import screen shows before a write is allowed.
+ *
+ * [verifiedSections] and [verifiedAudioEntries] are carried from
+ * [MigrationPackageVerification.Verified] so the screen can state exactly what
+ * was checked; a preview built from an unverified package is impossible because
+ * [MigrationImportReader] only accepts the Verified value.
+ */
+data class MigrationImportPreview(
+    val exportedAt: Long,
+    val appVersionName: String,
+    val appVersionCode: Long,
+    val schemaVersion: Int,
+    val mediaPolicy: MigrationMediaPolicy,
+    val summary: MigrationDataSummary,
+    val conflicts: List<MigrationImportConflict>,
+    val audio: List<MigrationAudioImportItem>,
+    val verifiedSections: List<VerifiedSection>,
+    val verifiedAudioEntries: List<VerifiedAudioEntry>,
+) {
+    val hasConflicts: Boolean get() = conflicts.isNotEmpty()
+    val isBlocked: Boolean get() = conflicts.any { it.blocking }
+    val relinkCount: Int get() = audio.count { it.state == MigrationAudioImportState.RELINK_REQUIRED }
+    val packedAudioCount: Int get() = audio.count { it.state == MigrationAudioImportState.PACKED }
+
+    fun countsLabel(): String =
+        "歌曲 ${summary.tracks} 首 · 词条 ${summary.lexemes} 个 · " +
+            "复习事件 ${summary.reviewEvents} 条 · 音频 ${summary.audioFiles} 个"
+}
+
+/** Result of reading a package; a rejection never reaches the write path. */
+sealed interface MigrationImportRead {
+    data class Ready(
+        val preview: MigrationImportPreview,
+        val snapshot: MigrationImportSnapshot,
+    ) : MigrationImportRead
+
+    data class Rejected(val reason: String) : MigrationImportRead
+}
+
+/** What one confirmed apply actually did, for the result banner and tests. */
+data class MigrationImportResult(
+    val mode: MigrationImportMode,
+    val insertedTracks: Int,
+    val keptTracks: Int,
+    val insertedLexemes: Int,
+    val keptLexemes: Int,
+    val insertedOccurrences: Int,
+    val insertedEvents: Int,
+    val relinkTracks: Int,
+) {
+    val totalTracks: Int get() = insertedTracks + keptTracks
+}
