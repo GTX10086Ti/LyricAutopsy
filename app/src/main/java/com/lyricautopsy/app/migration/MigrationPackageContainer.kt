@@ -73,6 +73,16 @@ object MigrationPackageContainer {
     }
 
     /**
+     * Whether [input] is a ZIP container.
+     *
+     * The signature is peeked at and rewound, so the caller can keep reading the
+     * same stream. T16.8's verifier uses this to decide whether declared audio
+     * entries must be present as archive entries: a metadata-only package is
+     * plain JSON, while any package with copied files is a ZIP.
+     */
+    fun isZipPackage(input: InputStream): Boolean = isZip(buffered(input))
+
+    /**
      * Returns the manifest text of a package, whether it is a ZIP or plain JSON.
      *
      * A non-ZIP stream is read **verbatim** as UTF-8, which is what keeps the
