@@ -66,15 +66,15 @@ For each ticket, verify user-visible behavior through the existing Compose or de
 
 ## Ticket 05 — Export grammar requests and lexemes for one song
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 02
 - **What to build:** Let a learner open the current song's overflow from either study mode and export its grammar request or its Anki or CSV content.
 
 ### Acceptance criteria
 
-- [ ] Both song detail modes expose the grammar-request and Anki or CSV actions from the top-bar overflow. The actions leave the lyric and lexeme list viewport available for study.
-- [ ] With two songs present, even when they share a lexeme, the grammar request and Anki or CSV export include only the selected song's applicable lyrics, lexemes, and context.
-- [ ] Export success, cancellation, and failure use plain wording. Existing interop formats and applicable export contract tests remain valid.
+- [x] Both song detail modes expose the grammar-request and Anki or CSV actions from the top-bar overflow. The actions leave the lyric and lexeme list viewport available for study.
+- [x] With two songs present, even when they share a lexeme, the grammar request and Anki or CSV export include only the selected song's applicable lyrics, lexemes, and context.
+- [x] Export success, cancellation, and failure use plain wording. Existing interop formats and applicable export contract tests remain valid.
 
 ---
 

@@ -19,6 +19,26 @@ interface AnkiCsvExportSource {
     suspend fun snapshot(): InteropExportSnapshot
 }
 
+/** UI adapter that preserves the whole-library source contract while limiting
+ * a song-detail export to lexemes occurring in the selected song. */
+class TrackScopedAnkiCsvExportSource(
+    private val source: AnkiCsvExportSource,
+    private val trackId: Long,
+) : AnkiCsvExportSource {
+    override suspend fun snapshot(): InteropExportSnapshot {
+        val snapshot = source.snapshot()
+        val contexts = snapshot.contexts.filter { it.trackId == trackId }
+        val lexemeIds = contexts.mapTo(mutableSetOf()) { it.lexemeId }
+        return InteropExportSnapshot(
+            lexemes = snapshot.lexemes.filter { it.lexemeId in lexemeIds },
+            contexts = contexts,
+            states = snapshot.states.filter { it.lexemeId in lexemeIds },
+            events = snapshot.events.filter { it.lexemeId in lexemeIds },
+        )
+    }
+}
+
+
 /** Room adapter over the dedicated read-only export DAO. */
 class RoomAnkiCsvExportSource @Inject constructor(
     private val dao: InteropExportDao,

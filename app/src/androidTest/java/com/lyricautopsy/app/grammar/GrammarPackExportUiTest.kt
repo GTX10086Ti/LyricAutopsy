@@ -128,6 +128,34 @@ class GrammarPackExportUiTest {
     }
 
     @Test
+    fun grammarRequestContainsOnlyTheSelectedSongsLyrics() {
+        var captured: String? = null
+        val firstSongLine = lyricLine(order = 1, text = "Selected song lyric", start = 1_000L)
+        val otherSongLine = lyricLine(order = 1, text = "Other song lyric", start = 1_000L)
+            .copy(trackId = 8L, lineKey = "en|Other song lyric|1")
+        composeRule.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = fullIdentity(),
+                    lyricLineDataSource = FakeLyricLineDataSource(listOf(firstSongLine, otherSongLine)),
+                    onBack = {},
+                    grammarPackSink = { captured = it },
+                    now = { 1234L },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_export_grammar").performClick()
+        composeRule.onNodeWithTag("grammar_pack_export").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { captured != null }
+
+        val json = captured.orEmpty()
+        assertTrue(json.contains("Selected song lyric"))
+        assertFalse(json.contains("Other song lyric"))
+        assertTrue(json.contains("\"trackExternalUuid\":\"$TRACK_UUID\""))
+    }
+
+    @Test
     fun exportIsDisabledWithAnExplicitReasonWhenTheTrackHasNoLibraryIdentity() {
         // Search/review entry points open a song by row id only.
         setDetailContent(identity = TrackDetailIdentity(trackId = 7L, title = "Midnight Static"))
@@ -137,7 +165,7 @@ class GrammarPackExportUiTest {
         scrollTo("grammar_pack_export_unavailable")
         composeRule.onNodeWithTag("grammar_pack_export_unavailable")
             .assertIsDisplayed()
-            .assertTextContains("缺少外部标识", substring = true)
+            .assertTextContains("返回曲库重新打开歌曲", substring = true)
         // The warning stays visible even when the button is disabled: the
         // learner still learns that a request would contain the lyrics.
         scrollTo("grammar_pack_export_warning")
@@ -164,6 +192,8 @@ class GrammarPackExportUiTest {
         // which the song screen shows in lexeme mode.
         composeRule.onNodeWithTag("mode_lexemes").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_export_grammar").performClick()
     }
 
     private fun fullIdentity() = TrackDetailIdentity(
@@ -176,8 +206,7 @@ class GrammarPackExportUiTest {
     )
 
     private fun scrollTo(tag: String) {
-        composeRule.onNodeWithTag("lexeme_browser")
-            .performScrollToNode(hasTestTag(tag))
+        composeRule.onNodeWithTag(tag).assertIsDisplayed()
     }
 
     private fun threeLines(): List<LyricLineEntity> = listOf(
@@ -209,10 +238,12 @@ class GrammarPackExportUiTest {
     ) : LyricLineDataSource {
         private val lines = MutableStateFlow(initialLines)
 
-        override fun observeLyricLines(trackId: Long): Flow<List<LyricLineEntity>> = lines
+        override fun observeLyricLines(trackId: Long): Flow<List<LyricLineEntity>> =
+            lines.map { current -> current.filter { it.trackId == trackId } }
 
         override fun observeLyricLineContexts(trackId: Long): Flow<List<LyricLineContext>> =
-            lines.map { current ->
+            lines.map { allLines ->
+                val current = allLines.filter { it.trackId == trackId }
                 current.mapIndexed { index, line ->
                     LyricLineContext(
                         current = line,

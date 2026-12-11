@@ -92,6 +92,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -139,6 +140,8 @@ fun LyricAutopsyApp(
     // "unavailable" path for previews/tests, with no document or database work.
     migrationImportController: MigrationImportUiController? = null,
     trackLibraryDataSource: TrackLibraryDataSource? = null,
+    /** Test seam for the same local Grammar Pack request handed to SAF. */
+    grammarPackSink: ((String) -> Unit)? = null,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -162,9 +165,36 @@ fun LyricAutopsyApp(
     val detailOpen = openTrack.trackId != 0L
     val focusedDestination = searchOpen || reviewSessionFocused
     val detailDataSource = lyricLineDataSource
+    // Search and review results intentionally carry only a local track ID.
+    // Resolve the persisted song identity before enabling its Grammar Pack
+    // export. The effect is keyed by the complete deep link and canceled when
+    // another song or lyric anchor is opened.
+    LaunchedEffect(openTrack, trackLibraryDataSource) {
+        val selected = openTrack
+        val source = trackLibraryDataSource
+        if (selected.trackId == 0L ||
+            (selected.externalUuid != null && selected.sourceFingerprint != null) ||
+            source == null
+        ) {
+            return@LaunchedEffect
+        }
+        val libraryTrack = source.observeLibrary().first().firstOrNull {
+            it.trackId == selected.trackId
+        } ?: return@LaunchedEffect
+        if (openTrack == selected) {
+            openTrack = selected.copy(
+                title = libraryTrack.title ?: selected.title,
+                artist = libraryTrack.artist ?: selected.artist,
+                trackDurationMs = libraryTrack.durationMs ?: selected.trackDurationMs,
+                externalUuid = libraryTrack.externalUuid,
+                sourceFingerprint = libraryTrack.sourceFingerprint,
+                primaryLanguage = libraryTrack.primaryLanguage ?: selected.primaryLanguage,
+            )
+        }
+    }
     // The library path observes the current pack by stable external identity.
-    // A track without a UUID (search-only entry) gets the empty flow instead of
-    // a query that could never match a pack.
+    // An unresolved track gets the empty flow instead of a query that could
+    // never match a pack.
     val grammarPackFlow: Flow<GrammarPackEntity?> = remember(openTrack.externalUuid, grammarPackDao) {
         val uuid = openTrack.externalUuid
         if (grammarPackDao != null && uuid != null) {
@@ -186,8 +216,7 @@ fun LyricAutopsyApp(
     // points — two read-only observables, no join across layers in SQL and no
     // query inside the screen. A hidden point is keyed by the track external
     // UUID, the same identity a pack is stored under, so hiding survives a
-    // re-import; a song opened without that identity (search row id only) has
-    // no pack to show either, so it gets the empty list.
+    // re-import; a song opened without that identity has no pack to show yet.
     val grammarHintsFlow: Flow<List<GrammarHintView>> = remember(
         openTrack.trackId,
         openTrack.externalUuid,
@@ -487,6 +516,7 @@ fun LyricAutopsyApp(
                     onToggleGrammarHintHidden = onToggleGrammarHintHidden,
                     onDeleteGrammarPack = onDeleteGrammarPack,
                     interopExportSource = interopExportSource,
+                    grammarPackSink = grammarPackSink,
                     statusContent = {
                         StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
                         unavailableMessage?.let { message ->
