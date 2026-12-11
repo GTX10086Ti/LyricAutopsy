@@ -10,11 +10,13 @@ import com.lyricautopsy.app.lexicon.LexemeExtractionService
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
+import com.lyricautopsy.app.migration.MigrationAudioExportSource
 import com.lyricautopsy.app.migration.MigrationGrammarExportSource
 import com.lyricautopsy.app.migration.MigrationLexemeExportSource
 import com.lyricautopsy.app.migration.MigrationReviewExportSource
 import com.lyricautopsy.app.migration.MigrationTrackExportSource
 import com.lyricautopsy.app.migration.MigrationUserContentExportSource
+import com.lyricautopsy.app.migration.RoomMigrationAudioExportSource
 import com.lyricautopsy.app.migration.RoomMigrationGrammarExportSource
 import com.lyricautopsy.app.migration.RoomMigrationLexemeExportSource
 import com.lyricautopsy.app.migration.RoomMigrationReviewExportSource
@@ -152,6 +154,13 @@ abstract class DatabaseModule {
         implementation: RoomMigrationGrammarExportSource,
     ): MigrationGrammarExportSource
 
+    /** T16.7: read-only media-source list; the packager only sees this interface. */
+    @Binds
+    @Singleton
+    abstract fun bindMigrationAudioExportSource(
+        implementation: RoomMigrationAudioExportSource,
+    ): MigrationAudioExportSource
+
     @Binds
     @Singleton
     abstract fun bindSearchRepository(
@@ -270,5 +279,11 @@ abstract class DatabaseModule {
         fun provideMigrationGrammarExportDao(
             database: LyricAutopsyDatabase,
         ): MigrationGrammarExportDao = database.migrationGrammarExportDao()
+
+        @Provides
+        @Singleton
+        fun provideMigrationAudioExportDao(
+            database: LyricAutopsyDatabase,
+        ): MigrationAudioExportDao = database.migrationAudioExportDao()
     }
 }
