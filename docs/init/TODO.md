@@ -710,7 +710,7 @@ T19 → T20
 - [x] Hidden and corrected points are preserved.
 - [x] Exported packs can be revalidated.
 
-### T16.7 — 可选音频打包与重关联信息
+### T16.7 — 可选音频打包与重关联信息 ✅
 
 **Blocked by:** T16.2
 
@@ -718,10 +718,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Metadata-only mode does not copy audio.
-- [ ] Audio mode stores files, source and relinking information.
-- [ ] Estimated size is visible.
-- [ ] Missing or uncopyable audio is recorded.
+- [x] Metadata-only mode does not copy audio.
+- [x] Audio mode stores files, source and relinking information.
+- [x] Estimated size is visible.
+- [x] Missing or uncopyable audio is recorded.
 
 ### T16.8 — 校验和、版本与来源
 
