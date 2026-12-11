@@ -22,15 +22,15 @@ For each ticket, verify user-visible behavior through the existing Compose or de
 
 ## Ticket 02 — Browse a song's lexemes
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 01
 - **What to build:** Let a learner switch the song detail to the lexeme list, open a lexeme, and read the lyric line where it occurs.
 
 ### Acceptance criteria
 
-- [ ] The lexeme list is the first content below the song detail mode switch. Playback and lyric context panels leave the lexeme list's initial viewport available to the list.
-- [ ] A lexeme row displays the canonical lexeme. Its expanded context uses plain language and preserves the original lyric line and the exact occurrence as sung.
-- [ ] The last lexeme and its expanded context are reachable in the app shell at both font scales. Existing song actions stay accessible during the move to the overflow in Tickets 05 and 06.
+- [x] The lexeme list is the first content below the song detail mode switch. Playback and lyric context panels leave the lexeme list's initial viewport available to the list.
+- [x] A lexeme row displays the canonical lexeme. Its expanded context uses plain language and preserves the original lyric line and the exact occurrence as sung.
+- [x] The last lexeme and its expanded context are reachable in the app shell at both font scales. Existing song actions stay accessible during the move to the overflow in Tickets 05 and 06.
 
 ---
 

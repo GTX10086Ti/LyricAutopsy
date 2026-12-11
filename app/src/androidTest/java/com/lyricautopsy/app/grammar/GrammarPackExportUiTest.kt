@@ -5,9 +5,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.data.LyricLineContext
 import com.lyricautopsy.app.data.LyricLineDataSource
@@ -49,10 +51,12 @@ class GrammarPackExportUiTest {
             sink = { captured = it },
         )
 
+        scrollTo("grammar_pack_export_warning")
         composeRule.onNodeWithTag("grammar_pack_export_warning")
             .assertIsDisplayed()
             .assertTextContains("应用不会上传或调用任何 LLM", substring = true)
             .assertTextContains("可能被发送给外部模型", substring = true)
+        scrollTo("grammar_pack_export")
         composeRule.onNodeWithTag("grammar_pack_export")
             .assertIsEnabled()
             .assertTextContains("导出语法请求")
@@ -93,6 +97,7 @@ class GrammarPackExportUiTest {
         // The app itself never uploads: nothing in the file points anywhere.
         assertFalse(json.contains("http://"))
         assertFalse(json.contains("https://"))
+        scrollTo("grammar_pack_export_status")
         composeRule.onNodeWithTag("grammar_pack_export_status").assertIsDisplayed()
     }
 
@@ -107,6 +112,7 @@ class GrammarPackExportUiTest {
             sink = { captured = it },
         )
 
+        scrollTo("grammar_pack_export")
         composeRule.onNodeWithTag("grammar_pack_export").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) { captured != null }
         composeRule.waitForIdle()
@@ -116,6 +122,7 @@ class GrammarPackExportUiTest {
         assertTrue(json.contains("\"index\":2"))
         assertTrue(json.contains("\"total\":2"))
         // The status line states what was written, so the learner can tell.
+        scrollTo("grammar_pack_export_status")
         composeRule.onNodeWithTag("grammar_pack_export_status")
             .assertTextContains("2 批 / 25 行歌词", substring = true)
     }
@@ -125,12 +132,15 @@ class GrammarPackExportUiTest {
         // Search/review entry points open a song by row id only.
         setDetailContent(identity = TrackDetailIdentity(trackId = 7L, title = "Midnight Static"))
 
+        scrollTo("grammar_pack_export")
         composeRule.onNodeWithTag("grammar_pack_export").assertIsNotEnabled()
+        scrollTo("grammar_pack_export_unavailable")
         composeRule.onNodeWithTag("grammar_pack_export_unavailable")
             .assertIsDisplayed()
             .assertTextContains("缺少外部标识", substring = true)
         // The warning stays visible even when the button is disabled: the
         // learner still learns that a request would contain the lyrics.
+        scrollTo("grammar_pack_export_warning")
         composeRule.onNodeWithTag("grammar_pack_export_warning").assertIsDisplayed()
     }
 
@@ -164,6 +174,11 @@ class GrammarPackExportUiTest {
         sourceFingerprint = "source-fingerprint-a",
         primaryLanguage = "en",
     )
+
+    private fun scrollTo(tag: String) {
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag(tag))
+    }
 
     private fun threeLines(): List<LyricLineEntity> = listOf(
         lyricLine(order = 1, text = "First line", start = 1_000L),

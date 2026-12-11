@@ -4,9 +4,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.data.LexemeEntity
 import com.lyricautopsy.app.data.LexemeProvenance
@@ -46,21 +48,29 @@ class AnkiCsvExportUiTest {
         var captured: String? = null
         setDetailContent(source = FakeExportSource(), sink = { captured = it })
 
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("anki_csv_toggle_info"))
         composeRule.onNodeWithTag("anki_csv_toggle_info").performClick()
         composeRule.onNodeWithTag("anki_csv_not_backup_notice")
             .assertIsDisplayed()
             .assertTextContains("不是完整备份", substring = true)
             .assertTextContains("不含音频", substring = true)
             .assertTextContains("完整迁移包", substring = true)
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("anki_csv_toggle_mapping"))
         composeRule.onNodeWithTag("anki_csv_toggle_mapping").performClick()
         composeRule.onNodeWithTag("anki_csv_field_mapping")
             .assertIsDisplayed()
             .assertTextContains("stableId", substring = true)
             .assertTextContains("reviewEvents", substring = true)
 
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("export_anki_csv"))
         composeRule.onNodeWithTag("export_anki_csv").assertIsEnabled().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) { captured != null }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("anki_csv_export_status"))
         composeRule.onNodeWithTag("anki_csv_export_status").assertIsDisplayed()
 
         assertNotNull("导出未生成 CSV", captured)
@@ -98,6 +108,8 @@ class AnkiCsvExportUiTest {
         }
         composeRule.onNodeWithTag("mode_lexemes").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("track_playback_bar"))
     }
 
     private class FakeLyricLineDataSource : LyricLineDataSource {

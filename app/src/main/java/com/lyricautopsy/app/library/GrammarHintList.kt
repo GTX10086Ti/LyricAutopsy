@@ -60,8 +60,8 @@ data class GrammarHintView(
  * it has rows, because the card's state line already covers the empty case
  * there; the empty branch stays for any caller that mounts it unconditionally.
  *
- * The section scrolls on its own because the song screen also holds the lexeme
- * browser above it; a long song's hints must never push that browser off screen.
+ * Standalone callers can scroll the section on its own. The song-detail screen
+ * mounts it without a nested scroll container inside the single lexeme list.
  */
 @Composable
 fun GrammarHintSection(
@@ -69,12 +69,13 @@ fun GrammarHintSection(
     state: GrammarPackState,
     onToggleHidden: (GrammarHintView) -> Unit,
     modifier: Modifier = Modifier,
+    scrollable: Boolean = true,
 ) {
     if (hints.isEmpty() && state == GrammarPackState.NONE) return
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
+            .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .testTag("grammar_hints"),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {

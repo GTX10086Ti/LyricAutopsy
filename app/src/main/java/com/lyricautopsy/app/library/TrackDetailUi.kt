@@ -419,15 +419,7 @@ fun TrackDetailScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                TrackPlaybackBar(
-                    track = track,
-                    health = health,
-                    audioUri = audioUri,
-                    playback = playback,
-                    state = playbackState,
-                )
                 TrackDetailModeSwitch(
                     lexemeMode = true,
                     onSelectMode = { requested ->
@@ -438,78 +430,9 @@ fun TrackDetailScreen(
                         }
                     },
                 )
-                if (packMissing != null) {
-                    Text(
-                        text = "${packMissing.language.displayName}歌词暂不提取词条：" +
-                            "${packMissing.language.displayName}语言包未安装。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag("lexeme_pack_missing"),
-                    )
-                }
                 val rows = trackLexemes
-                // Fixed position above the browsing list. Export/restore must stay
-                // reachable when this song has no lexemes at all (nothing extracted
-                // yet, or every card hidden) — that is exactly when a learner needs
-                // to bring content back, so it cannot live inside the list.
-                userContentRepository?.let { UserContentTransferControls(it) }
-                // Same fixed area as the user-content transfer: a file export must
-                // stay reachable whatever the lexeme list looks like, and the
-                // request is the one place where lyrics leave the app, so its
-                // warning sits right next to its button.
-                GrammarPackExportControls(
-                    track = track,
-                    lyricLines = lines?.map { it.current },
-                    now = now,
-                    sink = grammarPackSink,
-                    // T15: re-export and deletion only make sense once a pack exists;
-                    // both stay available in the STALE state (re-export is exactly
-                    // what a learner does when the lyrics changed).
-                    hasPack = grammarPack != null,
-                    onDeletePack = onDeleteGrammarPack,
-                )
-                // T18: the interop snapshot is a whole-lexicon export, so it stays
-                // in the same fixed area and is reachable even with no lexemes.
-                // Without a data layer (previews/tests) the entry is omitted rather
-                // than shown as a disabled affordance that could never write a file.
-                interopExportSource?.let { exportSource ->
-                    AnkiCsvExportControls(
-                        source = exportSource,
-                        sink = ankiCsvSink,
-                    )
-                }
-                // Mounted only when there is a row to show: with no hint the card's
-                // own state line already says "暂无语法提示", and an empty section
-                // would take height from the lexeme browser to repeat it.
-                if (grammarHints.isNotEmpty()) {
-                    GrammarHintSection(
-                        hints = grammarHints,
-                        state = grammarState,
-                        onToggleHidden = onToggleGrammarHintHidden,
-                        // A fixed ceiling instead of a share of the leftover height:
-                        // the section keeps its own space on a small screen (the
-                        // browser below stays usable) and a long list scrolls inside
-                        // the section, whose `verticalScroll` owns the overflow.
-                        modifier = Modifier.heightIn(max = 220.dp),
-                    )
-                }
-                when {
-                    rows == null -> Text(
-                        text = "正在加载词条…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.testTag("lexemes_loading"),
-                    )
-                    rows.isEmpty() -> Text(
-                        text = "本曲暂无可浏览的词条：需要带 LRC 的歌词与对应语言包。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.testTag("lexemes_empty"),
-                    )
-                    else -> LexemeBrowserSection(
-                        // The browsing list takes the remaining height, so the transfer
-                        // controls above keep their own (content-sized) space.
+                LexemeBrowserSection(
                         modifier = Modifier.weight(1f),
-                        // Hidden lexemes are filtered out unless the learner asks to
-                        // see them again; the count below keeps that reversible.
                         lexemes = visibleLexemes,
                         totalLexemeCount = orderedLexemes.orEmpty().size,
                         hiddenLexemeCount = hiddenLexemeCount,
@@ -522,10 +445,17 @@ fun TrackDetailScreen(
                         grammarState = grammarState,
                         expandedLexemeId = expandedLexemeId,
                         listState = lexemeListState,
-                        // One card at a time: tapping the open card closes it, tapping
-                        // another card moves the expansion instead of stacking cards.
-                        // Either way the previous card's clip stops (spec Playback:
-                        // a collapsed/switched card no longer previews).
+                        emptyMessage = when {
+                            rows == null -> "正在加载词条…"
+                            rows.isEmpty() ->
+                                "本曲暂无可浏览的词条：需要带 LRC 的歌词与对应语言包。"
+                            else -> null
+                        },
+                        emptyTag = when {
+                            rows == null -> "lexemes_loading"
+                            rows.isEmpty() -> "lexemes_empty"
+                            else -> "lexemes_all_hidden"
+                        },
                         onToggleExpanded = { lexemeId ->
                             playback?.stopPreview()
                             expandedLexemeId = if (expandedLexemeId == lexemeId) {
@@ -551,9 +481,6 @@ fun TrackDetailScreen(
                                             uri = audioUri,
                                             startMs = occurrence.lineStartMs,
                                             endMs = occurrence.lineEndMs,
-                                            // AC3 only requires the clip to play this
-                                            // one line; looping is a lyric-per-line
-                                            // control, never a silent card default.
                                             loop = false,
                                         ),
                                     )
@@ -561,22 +488,61 @@ fun TrackDetailScreen(
                             }
                         },
                         onBackToLyrics = { occurrence ->
-                            // Locate by line id: lineOrder is not guaranteed to be a
-                            // 0-based index, and a shrinking list must not crash.
-                            val list = contexts
-                            val located = list?.indexOfFirst {
+                            val located = contexts?.indexOfFirst {
                                 it.current.lyricLineId == occurrence.lyricLineId
                             } ?: -1
                             val fallback = (occurrence.lineOrder - 1).coerceAtLeast(0)
-                            val lastIndex = (list?.lastIndex ?: 0).coerceAtLeast(0)
+                            val lastIndex = (contexts?.lastIndex ?: 0).coerceAtLeast(0)
                             selectedIndex =
                                 (if (located >= 0) located else fallback).coerceIn(0, lastIndex)
-                        revealSelectedContextOnLyricsOpen = true
+                            revealSelectedContextOnLyricsOpen = true
                             expandedLexemeId = NO_EXPANDED_LEXEME
                             lexemeMode = MODE_LYRICS
                         },
+                        footerContent = {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                TrackPlaybackBar(
+                                    track = track,
+                                    health = health,
+                                    audioUri = audioUri,
+                                    playback = playback,
+                                    state = playbackState,
+                                )
+                                if (packMissing != null) {
+                                    Text(
+                                        text = "${packMissing.language.displayName}歌词暂不提取词条：" +
+                                            "${packMissing.language.displayName}语言包未安装。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.testTag("lexeme_pack_missing"),
+                                    )
+                                }
+                                userContentRepository?.let { UserContentTransferControls(it) }
+                                GrammarPackExportControls(
+                                    track = track,
+                                    lyricLines = lines?.map { it.current },
+                                    now = now,
+                                    sink = grammarPackSink,
+                                    hasPack = grammarPack != null,
+                                    onDeletePack = onDeleteGrammarPack,
+                                )
+                                interopExportSource?.let { exportSource ->
+                                    AnkiCsvExportControls(
+                                        source = exportSource,
+                                        sink = ankiCsvSink,
+                                    )
+                                }
+                                if (grammarHints.isNotEmpty()) {
+                                    GrammarHintSection(
+                                        hints = grammarHints,
+                                        state = grammarState,
+                                        onToggleHidden = onToggleGrammarHintHidden,
+                                        scrollable = false,
+                                    )
+                                }
+                            }
+                        },
                     )
-                }
             }
         } else {
             val lineContexts = lines.orEmpty()
@@ -757,6 +723,9 @@ private fun LexemeBrowserSection(
     userContentRepository: UserContentRepository? = null,
     grammarPack: GrammarPackEntity? = null,
     grammarState: GrammarPackState = GrammarPackState.NONE,
+    emptyMessage: String? = null,
+    emptyTag: String = "lexemes_all_hidden",
+    footerContent: @Composable () -> Unit = {},
 ) {
     val expandedIndex = lexemes.indexOfFirst { it.lexemeId == expandedLexemeId }
     Column(
@@ -812,15 +781,6 @@ private fun LexemeBrowserSection(
                 )
             }
         }
-        if (lexemes.isEmpty()) {
-            // Only reachable when every lexeme of the song is hidden; the switch
-            // above is the way back, so the empty list is stated, not silent.
-            Text(
-                text = "全部词条已隐藏；打开上方“显示已隐藏”可恢复。",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("lexemes_all_hidden"),
-            )
-        }
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -829,6 +789,16 @@ private fun LexemeBrowserSection(
                 .testTag("lexeme_browser"),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (lexemes.isEmpty()) {
+                item(key = "lexemes-empty") {
+                    Text(
+                        text = emptyMessage
+                            ?: "全部词条已隐藏；打开上方“显示已隐藏”可恢复。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag(emptyTag),
+                    )
+                }
+            }
             items(items = lexemes, key = { it.lexemeId }) { lexeme ->
                 LexemeContextCard(
                     lexeme = lexeme,
@@ -843,6 +813,9 @@ private fun LexemeBrowserSection(
                     onPlayLine = onPlayLine,
                     onBackToLyrics = onBackToLyrics,
                 )
+            }
+            item(key = "lexeme-browser-footer") {
+                footerContent()
             }
         }
     }
@@ -1142,9 +1115,9 @@ private fun GrammarPackExportControls(
 /**
  * The shared lyric-context card, one lexeme per card.
  *
- * Collapsed it shows only the learning unit (head form, pronunciation, part of
+ * Collapsed it shows only the canonical learning unit (head form, pronunciation, part of
  * speech, occurrence count). Expanded in place it adds the original line with
- * that Surface highlighted, the Surface itself, the meaning with its source and
+ * the exact sung occurrence highlighted, the meaning with its source and
  * the grammar state — the same card shape the global review screen will reuse.
  *
  * Only the header is the expand/collapse target: the expanded card contains its
@@ -1190,7 +1163,7 @@ private fun LexemeContextCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = lexeme.displayForm,
+                        text = lexeme.normalizedForm,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -1204,12 +1177,12 @@ private fun LexemeContextCard(
                     )
                 }
                 Text(
-                    text = "${lexeme.partOfSpeech ?: "词性未标注"} · 出现 " +
+                    text = "${lexeme.partOfSpeech ?: "词性未标注"} · 在这首歌出现 " +
                         "${lexeme.occurrenceCount} 次",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    text = if (expanded) "▴ 收起语境" else "▾ 展开语境",
+                    text = if (expanded) "▴ 收起歌词原句" else "▾ 查看歌词原句",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1289,20 +1262,16 @@ private fun LexemeContextExpansion(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            text = "原句 · 第 ${occurrence.lineOrder} 句",
+            text = "歌词原句 · 第 ${occurrence.lineOrder} 句",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("lexeme_context_label"),
         )
         Text(
             text = highlightedLine,
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.testTag("lexeme_context_line"),
-        )
-        Text(
-            text = "Surface：${lexeme.surface}",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.testTag("lexeme_surface"),
         )
         // The base gloss and a genuine per-line sense are separate lines: the
         // dictionary meaning is what T06 wrote, while "此处（语境义）" only appears
