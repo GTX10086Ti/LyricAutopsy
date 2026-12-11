@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
@@ -73,7 +74,7 @@ class LexemeBrowsingUiTest {
         composeRule.onNodeWithTag("lexeme_browser")
             .performScrollToNode(hasTestTag("lexeme_card_100"))
         composeRule.onNodeWithTag("lexeme_card_100")
-            .assert(hasText("出现 2 次", substring = true))
+            .assert(hasText("在这首歌出现 2 次", substring = true))
     }
 
     /**
@@ -97,6 +98,38 @@ class LexemeBrowsingUiTest {
         assertEquals(firstOrder, renderedCardTags())
     }
 
+    @Test
+    fun lexemeListStartsBelowTheModeSwitchAndPlaybackToolsRemainReachableAfterIt() {
+        val rows = longListFixture()
+        setDetailContent(lexemeRows = rows)
+        composeRule.onNodeWithTag("mode_lexemes").performClick()
+
+        composeRule.onNodeWithTag("lexeme_browser_summary").assertIsDisplayed()
+        val firstCardTag = renderedCardTags().first()
+        composeRule.onNodeWithTag(firstCardTag).assertIsDisplayed()
+        composeRule.onNodeWithTag("track_playback_bar").assertIsNotDisplayed()
+
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("track_playback_bar"))
+        composeRule.onNodeWithTag("track_playback_bar").assertIsDisplayed()
+    }
+
+    @Test
+    fun lexemeDeepLinkScrollsToAndExpandsTheRequestedCardInAFullList() {
+        val rows = longListFixture()
+        val lastLexemeId = stableShuffle(groupTrackLexemes(rows), seed = 1L).last().lexemeId
+        setDetailContent(
+            seed = 1L,
+            initialLexemeId = lastLexemeId,
+            lexemeRows = rows,
+        )
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("lexeme_card_$lastLexemeId").assertIsDisplayed()
+        composeRule.onNodeWithTag("lexeme_context_line")
+            .assertTextContains(rows.first { it.lexemeId == lastLexemeId }.lineText, substring = true)
+    }
+
     /**
      * AC2: expansion shows the original line (with the Surface highlighted), the
      * Surface itself and the dictionary base meaning with its source.
@@ -107,14 +140,38 @@ class LexemeBrowsingUiTest {
         expandCard(100L)
 
         composeRule.onNodeWithTag("lexeme_context_line")
-            .assert(hasText("Every memory seems to linger in the dark.", substring = true))
-        composeRule.onNodeWithTag("lexeme_surface").assertTextContains("Surface：linger")
+            .assertTextContains("Every memory seems to linger in the dark.", substring = true)
+        composeRule.onNodeWithTag("lexeme_context_label")
+            .assertTextContains("歌词原句", substring = true)
+        composeRule.onAllNodesWithTag("lexeme_surface").assertCountEquals(0)
         composeRule.onNodeWithTag("lexeme_base_meaning")
             .assertTextContains("基础释义：逗留；萦绕不去", substring = true)
         composeRule.onNodeWithTag("lexeme_meaning_source")
             .assertTextContains("释义来源：词典基义")
         // T06 data is dictionary-only: nothing here may claim a contextual sense.
         composeRule.onNodeWithTag("lexeme_context_meaning").assertDoesNotExist()
+    }
+
+    @Test
+    fun japaneseCardUsesCanonicalLexemeAndLearnerLanguageForTheSungOccurrence() {
+        setDetailContent(
+            lines = listOf(line(order = 1, text = "声だけが砂に残っている。", language = "ja")),
+            lexemeRows = listOf(
+                row(lexemeId = 100L, line = 1, form = "残る", surface = "残って", start = 8)
+                    .copy(reading = "のこる", lineText = "声だけが砂に残っている。"),
+            ),
+        )
+        composeRule.onNodeWithTag("mode_lexemes").performClick()
+
+        composeRule.onNodeWithTag("lexeme_card_100").assert(hasText("残る"))
+        composeRule.onNodeWithTag("lexeme_card_100").performClick()
+        composeRule.onNodeWithTag("lexeme_context_line")
+            .assert(hasText("声だけが砂に残っている。"))
+        composeRule.onNodeWithTag("lexeme_context_label")
+            .assertTextContains("歌词原句", substring = true)
+        composeRule.onNodeWithTag("lexeme_context_line")
+            .assertTextContains("残って", substring = true)
+        composeRule.onAllNodesWithTag("lexeme_surface").assertCountEquals(0)
     }
 
     /** AC4: no Grammar Pack is a stated, normal state, independent of any meaning. */
@@ -211,7 +268,8 @@ class LexemeBrowsingUiTest {
             .performScrollToNode(hasTestTag("lexeme_card_101"))
         composeRule.onNodeWithTag("lexeme_card_101").performClick()
         composeRule.onAllNodesWithTag("lexeme_expanded").assertCountEquals(1)
-        composeRule.onNodeWithTag("lexeme_surface").assertTextContains("Surface：memory")
+        composeRule.onNodeWithTag("lexeme_context_line")
+            .assertTextContains("Every memory seems to linger", substring = true)
 
         // Re-tapping the open card closes it.
         composeRule.onNodeWithTag("lexeme_card_101").performClick()
@@ -340,7 +398,9 @@ class LexemeBrowsingUiTest {
     private fun setDetailContent(
         withPlayback: Boolean = true,
         seed: Long = 1L,
+        initialLexemeId: Long? = null,
         lexemeRows: List<LineLexeme> = LEXEMES,
+        lines: List<LyricLineEntity> = LINES,
         width: Dp? = null,
     ) {
         val screen: @Composable () -> Unit = {
@@ -349,8 +409,9 @@ class LexemeBrowsingUiTest {
                     trackId = 7L,
                     title = "Midnight Static",
                     artist = "Paper Satellites",
+                    initialLexemeId = initialLexemeId,
                 ),
-                lyricLineDataSource = FakeLyricLineDataSource(LINES),
+                lyricLineDataSource = FakeLyricLineDataSource(lines),
                 onBack = {},
                 mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
                 playback = if (withPlayback) controller else null,
@@ -366,6 +427,23 @@ class LexemeBrowsingUiTest {
                     Box(Modifier.width(width)) { screen() }
                 }
             }
+        }
+    }
+
+    private fun longListFixture(): List<LineLexeme> {
+        val surfaces = (1..32).map { "word$it" }
+        val lineText = surfaces.joinToString(" ")
+        var start = 0
+        return surfaces.mapIndexed { index, surface ->
+            val row = row(
+                lexemeId = 1_000L + index,
+                line = 1,
+                form = surface,
+                surface = surface,
+                start = start,
+            ).copy(lineText = lineText)
+            start += surface.length + 1
+            row
         }
     }
 
@@ -484,7 +562,7 @@ class LexemeBrowsingUiTest {
             createdAt = 0L,
         )
 
-        fun line(order: Int, text: String) = LyricLineEntity(
+        fun line(order: Int, text: String, language: String = "en") = LyricLineEntity(
             lyricLineId = order.toLong(),
             trackId = 7L,
             lineOrder = order,
@@ -496,7 +574,7 @@ class LexemeBrowsingUiTest {
             endTimeMs = startOf(order) + 2_000L,
             timingSource = LyricTimingSource.DERIVED.storageKey,
             normalizedText = text,
-            language = "en",
+            language = language,
             inlineTimingMs = null,
             validityState = LyricLineValidityState.VALID.storageKey,
         )

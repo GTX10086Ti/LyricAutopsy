@@ -4,17 +4,24 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.MainActivity
 import com.lyricautopsy.app.data.LyricAutopsyDatabase
+import com.lyricautopsy.app.data.LexemeDao
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
@@ -28,6 +35,7 @@ import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.UninstallModules
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +59,9 @@ class TrackDetailReachabilityShellTest {
     @Inject
     lateinit var database: LyricAutopsyDatabase
 
+    @Inject
+    lateinit var lexemeDao: LexemeDao
+
     @Test
     fun lastLineAndNavigationControlsAreReachableAtOneAndOnePointThreeScale() {
         hiltRule.inject()
@@ -60,6 +71,7 @@ class TrackDetailReachabilityShellTest {
             .find(previousWindow)
             ?.groupValues
             ?.get(1)
+        val lexemeIdsBefore = runBlocking { lexemeDao.lexemes().map { it.lexemeId }.toSet() }
         val testTrackId = seedTrack()
 
         try {
@@ -88,16 +100,59 @@ class TrackDetailReachabilityShellTest {
                     .performScrollToNode(hasTestTag("lyric_line_40"))
                 composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
                 composeRule.onNodeWithTag("lyric_line_40").assertIsDisplayed().performClick()
-                composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Shell line 40")
-                composeRule.onNodeWithTag("line_previous").assertIsDisplayed().assertIsEnabled()
+                val finalLineText =
+                    "Silver lanterns gather while distant rivers remember the quiet moon"
+                composeRule.onNodeWithTag("current_lyric_text").assertTextEquals(finalLineText)
+                composeRule.onNodeWithTag("line_previous")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .assertIsEnabled()
                 composeRule.onNodeWithTag("line_next").assertIsDisplayed().assertIsNotEnabled()
 
                 composeRule.onNodeWithTag("line_previous").performClick()
-                composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Shell line 39")
-                composeRule.onNodeWithTag("line_previous").assertIsDisplayed().assertIsEnabled()
-                composeRule.onNodeWithTag("line_next").assertIsDisplayed().assertIsEnabled()
+                composeRule.onNodeWithTag("current_lyric_text")
+                    .assertTextEquals("A memory remembers the quiet ocean")
+                composeRule.onNodeWithTag("line_previous")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .assertIsEnabled()
+                composeRule.onNodeWithTag("line_next")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                    .assertIsEnabled()
                 composeRule.onNodeWithTag("line_next").performClick()
-                composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Shell line 40")
+                composeRule.onNodeWithTag("current_lyric_text").assertTextEquals(finalLineText)
+                composeRule.onNodeWithTag("lyric_study_body").performScrollToIndex(0)
+                composeRule.onNodeWithTag("mode_lexemes").assertIsDisplayed().performClick()
+                composeRule.onNodeWithTag("mode_lexemes").assertIsSelected()
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    runBlocking {
+                        lexemeDao.observeTrackLexemes(testTrackId).first().isNotEmpty()
+                    }
+                }
+                val trackLexemes = runBlocking {
+                    lexemeDao.observeTrackLexemes(testTrackId).first()
+                }
+                val lexemeCount = trackLexemes.map { it.lexemeId }.distinct().size
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    composeRule.onAllNodesWithTag("lexeme_browser")
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("lexeme_browser")
+                    .performScrollToIndex(lexemeCount - 1)
+                val lastCardTag = visibleLexemeCardTags().first()
+                val lastCardId = lastCardTag.removePrefix("lexeme_card_").toLong()
+                val contextLine = trackLexemes.first { it.lexemeId == lastCardId }.lineText
+                composeRule.onNodeWithTag(lastCardTag)
+                    .assertIsDisplayed()
+                    .performClick()
+                composeRule.onNodeWithTag("lexeme_browser")
+                    .performScrollToNode(hasTestTag("lexeme_context_line"))
+                composeRule.onNodeWithTag("lexeme_context_label").assertIsDisplayed()
+                composeRule.onNodeWithTag("lexeme_context_line")
+                    .assertIsDisplayed()
+                    .assertTextEquals(contextLine)
+                composeRule.onNodeWithTag("mode_lyrics").performClick()
                 composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
                 composeRule.onNodeWithTag("track_detail_back").performClick()
             }
@@ -110,10 +165,24 @@ class TrackDetailReachabilityShellTest {
             }
             previousWindowOverride?.let { shell("wm size $it") } ?: shell("wm size reset")
             composeRule.waitForIdle()
+            val testSongLexemeIds = runBlocking {
+                lexemeDao.observeTrackLexemes(testTrackId)
+                    .first()
+                    .map { it.lexemeId }
+                    .distinct()
+                    .filter { it !in lexemeIdsBefore }
+            }
             database.openHelper.writableDatabase.execSQL(
                 "DELETE FROM tracks WHERE id = ?",
                 arrayOf(testTrackId),
             )
+            testSongLexemeIds.forEach { lexemeId ->
+                database.openHelper.writableDatabase.execSQL(
+                    "DELETE FROM lexemes WHERE id = ? AND NOT EXISTS " +
+                        "(SELECT 1 FROM occurrences WHERE lexemeId = ?)",
+                    arrayOf(lexemeId, lexemeId),
+                )
+            }
             composeRule.waitForIdle()
         }
     }
@@ -127,7 +196,7 @@ class TrackDetailReachabilityShellTest {
                 title = "Reachability shell fixture",
                 artist = "Test fixture",
                 durationMs = 40_000L,
-                primaryLanguage = null,
+                primaryLanguage = "en",
                 sourceFingerprint = "shell-$id",
                 createdAt = now,
             ),
@@ -152,14 +221,29 @@ class TrackDetailReachabilityShellTest {
                     startTimeMs = start,
                     endTimeMs = start + 1_000L,
                     timingSource = LyricTimingSource.RAW.storageKey,
-                    normalizedText = "Shell line $order",
-                    language = null,
+                    normalizedText = if (order == 40) {
+                        "Silver lanterns gather while distant rivers remember the quiet moon"
+                    } else {
+                        "A memory remembers the quiet ocean"
+                    },
+                    language = "en",
                     inlineTimingMs = null,
                     validityState = LyricLineValidityState.VALID.storageKey,
                 )
             },
         )
     }
+
+    private fun visibleLexemeCardTags(): List<String> = composeRule
+        .onAllNodes(
+            SemanticsMatcher("visible lexeme cards") { node ->
+                node.config.getOrNull(SemanticsProperties.TestTag)
+                    ?.startsWith("lexeme_card_") == true
+            },
+        )
+        .fetchSemanticsNodes()
+        .sortedBy { it.boundsInRoot.top }
+        .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
 
     private fun shell(command: String): String {
         val descriptor = InstrumentationRegistry.getInstrumentation()

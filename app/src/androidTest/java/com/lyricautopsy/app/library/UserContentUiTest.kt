@@ -139,6 +139,8 @@ class UserContentCardUiTest {
     fun exportAndRestoreEntriesAreAvailableWithAUserContentLayer() {
         setDetailContent(FakeUserContentRepository())
         composeRule.onNodeWithTag("mode_lexemes").performClick()
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("export_user_content"))
 
         composeRule.onNodeWithTag("export_user_content").assertExists()
         composeRule.onNodeWithTag("restore_user_content").assertExists()
@@ -146,9 +148,8 @@ class UserContentCardUiTest {
     }
 
     /**
-     * A song with no lexemes at all is exactly when a learner wants their content
-     * back, so export/restore must be offered there too — it is not part of the
-     * (empty) browsing list.
+     * A song with no lexemes still keeps transfer actions reachable at the end
+     * of the single vocabulary scroll.
      */
     @Test
     fun exportAndRestoreStayReachableWithoutAnyLexeme() {
@@ -156,6 +157,8 @@ class UserContentCardUiTest {
         composeRule.onNodeWithTag("mode_lexemes").performClick()
 
         composeRule.onNodeWithTag("lexemes_empty").assertIsDisplayed()
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("export_user_content"))
         composeRule.onNodeWithTag("export_user_content").assertIsDisplayed()
         composeRule.onNodeWithTag("restore_user_content").assertIsDisplayed()
         // The spec warning travels with the control, not with the song.

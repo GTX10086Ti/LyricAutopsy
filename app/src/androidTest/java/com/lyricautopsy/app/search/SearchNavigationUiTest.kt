@@ -5,8 +5,8 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToNode
@@ -70,7 +70,9 @@ class SearchNavigationUiTest {
         composeRule.onNodeWithTag("mode_lexemes").assertIsSelected()
         composeRule.onNodeWithTag("lexeme_card_107").assertIsDisplayed()
         composeRule.onNodeWithTag("lexeme_expanded").assertIsDisplayed()
-        composeRule.onNodeWithTag("lexeme_surface").assert(hasText("Surface：word107"))
+        composeRule.onNodeWithTag("lexeme_card_107").assertTextContains("word107", substring = true)
+        composeRule.onNodeWithTag("lexeme_context_line")
+            .assertTextContains("word107 in first verse", substring = true)
     }
 
     private fun lines() = (1..3).map { order ->
@@ -86,7 +88,7 @@ class SearchNavigationUiTest {
             endTimeMs = (order + 1) * 1_000L,
             timingSource = LyricTimingSource.DERIVED.storageKey,
             normalizedText = when (order) {
-                1 -> "First line"
+                1 -> "word107 in first verse"
                 2 -> "Second line"
                 else -> "Third line"
             },
@@ -116,7 +118,7 @@ class SearchNavigationUiTest {
             meaningSource = "DICTIONARY",
             contextualMeaning = null,
             provenance = null,
-            lineText = "First line",
+            lineText = "word107 in first verse",
             lineStartMs = 1_000L,
             lineEndMs = 2_000L,
         )
