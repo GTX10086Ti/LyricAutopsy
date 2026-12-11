@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LyricAutopsy · UI 改版分镜</title>
+  <style>
+    :root{color-scheme:light;--paper:#f3f1e9;--ink:#21251e;--soft:#50584b;--rule:#cfcec1;--green:#334b1f}
+    *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,"Microsoft YaHei",sans-serif}button,input{font:inherit}button{cursor:pointer}a{color:inherit}button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #779635;outline-offset:3px}.wrap{width:min(1160px,calc(100% - 40px));margin:auto}.hero{padding:52px 0 28px;border-bottom:1px solid var(--rule);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:22px}.brand{font:700 15px/1.3 ui-monospace,monospace;color:var(--green);letter-spacing:.04em}h1{font-size:clamp(2.2rem,6vw,4.4rem);line-height:1.12;margin:.2em 0}p{margin:.35em 0}.subtitle,.caption,footer{color:var(--soft)}.controls{display:flex;flex-wrap:wrap;gap:8px}.controls button{background:transparent;border:1px solid #969b8b;border-radius:999px;padding:7px 13px;color:var(--ink);min-height:44px}.controls button[aria-pressed=true]{background:var(--ink);color:white}.index{display:flex;flex-wrap:wrap;gap:10px 24px;padding:16px 0;border-bottom:1px solid var(--rule)}.index a{text-underline-offset:4px}.chapter{padding:30px 0;border-bottom:1px solid var(--rule);scroll-margin-top:12px}.chapter h2{font-size:clamp(1.65rem,4vw,2.5rem);margin:0}.chapter>p{color:var(--soft);margin-bottom:18px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:23px}.scene{margin:0;display:flex;flex-direction:column;gap:10px}.scene h3{font-size:1.12rem;margin:0}.caption{font-size:.9rem}.device{--bg:#181b18;--panel:#252a24;--fg:#f6f3e8;--muted:#c1c7b7;--line:#5a6456;--accent:#d4fb63;--on:#182008;--warn:#ffd6a9;--base:14px;color-scheme:dark;color:var(--fg);background:var(--bg);border:1px solid #6a7165;border-radius:25px;overflow:hidden;display:flex;flex-direction:column;block-size:510px;min-width:0;position:relative;font-size:var(--base);line-height:1.45}.light .device{--bg:#fcfbf3;--panel:#eeefe3;--fg:#21271e;--muted:#50594a;--line:#7a8474;--accent:#426317;--on:white;--warn:#813d06;color-scheme:light}.scaled .device{--base:18.2px}.bar{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);min-height:55px;padding:3px 12px;flex:none}.bar h4{font-size:1.08em;margin:0;flex:1;min-width:0;overflow-wrap:anywhere}.screen{overflow:auto;overscroll-behavior:contain;flex:1;min-height:0;padding:12px;scrollbar-color:var(--line) var(--bg)}.device button,.fake{padding:7px 11px;min-height:48px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--fg);text-align:center;font-weight:600}.device .icon{min-width:48px;padding:0;font-size:1.25em}.device button[aria-pressed=true],.device button[aria-selected=true],.device .primary{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:750}.device button:disabled{color:var(--muted);border-style:dashed;cursor:default}.device .plain{border-color:transparent}.rows{display:grid;gap:7px;margin:8px 0}.card{padding:10px;border:1px solid var(--line);background:var(--panel);border-radius:12px;margin:8px 0;overflow-wrap:anywhere}.card strong{display:block}.muted,.meta{color:var(--muted)}.meta{font-size:.88em}.warn{color:var(--warn)}.actions,.tabs{display:flex;gap:7px;flex-wrap:wrap;align-items:center}.actions>*{max-width:100%}.tabs>*{flex:1}.scale{width:100%;min-height:48px;accent-color:var(--accent);margin:0}.row{display:flex!important;justify-content:space-between!important;width:100%;text-align:left!important}.row.selected{border:2px solid var(--accent);font-weight:750}.stack{display:grid;gap:7px}.bottom{display:flex;border-top:1px solid var(--line);padding:5px 8px;background:var(--bg);flex:none}.bottom span{flex:1;min-height:48px;display:grid;place-items:center;align-content:center;line-height:1.1;gap:4px}.bottom [aria-current]{font-weight:750;text-decoration:underline;text-underline-offset:3px}.bottom [aria-current] b{background:var(--accent);color:var(--on);border-radius:20px;padding:2px 15px}.timer{display:flex;justify-content:space-between;gap:6px}.lyric{font-size:1.24em;font-weight:650}.device mark{background:transparent;color:var(--accent);font-weight:800}.device label{display:block}.field{width:100%;border:1px solid var(--line);border-radius:10px;min-height:48px;padding:8px;background:var(--bg);color:var(--fg)}.overlay{position:absolute;inset:0;background:#0008;display:flex;align-items:end;z-index:1}.overlay[hidden],[hidden]{display:none!important}.sheet{background:var(--panel);border:1px solid var(--line);border-radius:18px 18px 0 0;width:100%;padding:10px 12px 13px;max-height:90%;overflow:auto}.sheet h5{font-size:1.12em;margin:5px 0}.sheet summary{min-height:48px;display:list-item;padding:12px 0;cursor:pointer}.meter{width:100%;accent-color:var(--accent)}footer{padding:20px 0 30px;font-size:.9rem}.rating:nth-child(2){border-style:solid;border-width:2px}.rating:nth-child(3){border-style:dashed}.pill{display:inline-block;border:1px solid var(--line);border-radius:30px;padding:2px 8px}.flow a{text-decoration-thickness:1px;text-underline-offset:2px}@media print{.controls,.index{display:none}.scene{break-inside:avoid}.device{print-color-adjust:exact}.chapter{padding:12px 0}}
+  </style>
+</head>
+<body>
+  <header class="hero wrap">
+    <div><div class="brand">LyricAutopsy</div><h1>UI 改版分镜</h1><p class="subtitle">从本地导入一首歌，到逐句学习与跨歌曲背词。</p></div>
+    <div class="controls" aria-label="预览设置">
+      <button type="button" id="theme" aria-pressed="false">浅色预览</button>
+      <button type="button" id="font" aria-pressed="false">1.3 倍字体</button>
+    </div>
+  </header>
+  <nav class="index wrap" aria-label="分镜目录"><a href="#import">导入与歌曲库</a><a href="#study">逐句与词条</a><a href="#review">背词</a><a href="#tools">搜索与数据工具</a></nav>
+  <main class="wrap">
+    <section class="chapter" id="import">
+      <h2>导入与歌曲库</h2><p>选择音频与歌词 → 确认语言 → 保存 → 打开歌曲。</p>
+      <div class="grid">
+        <article class="scene"><h3>歌曲库</h3><div class="device" id="library-phone"></div><p class="caption">卡片依序呈现歌名、歌手、时长及语言。只有音频无法读取时才显示重新关联。</p></article>
+        <article class="scene"><h3>导入：选择文件</h3><div class="device" id="import-phone"></div><p class="caption">音频与歌词选择器各自请求对应的 MIME 类型。可试选无法解析的文件，再改选有效歌词。</p></article>
+        <article class="scene"><h3>保存成功</h3><div class="device" id="saved-phone"></div><p class="caption">保存后可打开歌曲或开始下一次导入。旧资料缺少可用名称时统一显示「未命名歌曲」或「未知歌手」。</p></article>
+      </div>
+    </section>
+    <section class="chapter" id="study">
+      <h2>逐句与词条</h2><p>逐句页在同一区域内滚动。词条页的清单紧邻模式切换。</p>
+      <div class="grid">
+        <article class="scene"><h3>逐句：播放与手动阅读</h3><div class="device" id="study-phone"></div><p class="caption">试点「上一句」或任意歌词。阅读位置会变化，播放位置保持原处。重新开启跟随后会回到音频对应的句子。</p></article>
+        <article class="scene"><h3>词条：查看歌词语境</h3><div class="device" id="words-phone"></div><p class="caption">词条「残る」展开后可看到原文「残って」。更多菜单中的移转与导出仅作用于当前歌曲。</p></article>
+      </div>
+    </section>
+    <section class="chapter" id="review">
+      <h2>背词</h2><p>选评级 → 查看原句和释义 → 按「下一词」提交评定。</p>
+      <div class="grid">
+        <article class="scene"><h3>待复习与空轮</h3><div class="device" id="review-home"></div><p class="caption">有待复习词条时可以开始。空轮说明当前没有到期词条，并提供次要的返回动作。</p></article>
+        <article class="scene"><h3>作答：先判断，再看答案</h3><div class="device" id="recall-phone"></div><p class="caption">试选评定、改判或按返回。答案显示原句并高亮词形。有释义时来源显示一次，缺释义时给出明确提示。</p></article>
+      </div>
+    </section>
+    <section class="chapter" id="tools">
+      <h2>搜索与数据工具</h2><p>搜索使用整页；全库备份和迁移从顶栏打开。</p>
+      <div class="grid">
+        <article class="scene"><h3>搜索：结果与无结果</h3><div class="device" id="search-phone"></div><p class="caption">输入「潮」或「残」试搜。可以清空输入，或按键盘搜索键提交。</p></article>
+        <article class="scene"><h3>数据与备份：从更多打开</h3><div class="device" id="data-phone"></div><p class="caption">可展开诊断信息查看文件权限与内部标识。底部面板覆盖在原页面上，关闭时保留原页面。</p></article>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">示例歌曲与歌词为本分镜虚构。控件演示界面状态，音频、文件和备份操作使用模拟数据。 <a href="SPEC.md">查看规格</a></footer>
+  <script>
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+    const button = (text, id, classes = '', attributes = '') => `<button type="button" id="${id}" class="${classes}" ${attributes}>${text}</button>`;
+    const icon = (glyph, id, label, attributes = '') => button(`<span aria-hidden="true">${glyph}</span>`, id, 'icon plain', `aria-label="${label}" ${attributes}`);
+    const tabs = (content) => `<div class="tabs" role="group" aria-label="歌曲学习模式">${content}</div>`;
+    const bar = (title, leading = '', trailing = '') => `<div class="bar">${leading}<h4>${title}</h4>${trailing}</div>`;
+    const nav = (review = false) => `<div class="bottom" aria-label="主导航预览"><span ${review ? '' : 'aria-current="page"'}><b aria-hidden="true">♫</b>学歌</span><span ${review ? 'aria-current="page"' : ''}><b aria-hidden="true">▤</b>背词</span></div>`;
+    const card = (content) => `<div class="card">${content}</div>`;
+    const actions = (content) => `<div class="actions">${content}</div>`;
+    const meta = (content) => `<p class="meta">${content}</p>`;
+    const frame = (id, title, content, {leading = '', trailing = '', bottom = '', overlay = ''} = {}) => {
+      $(id).innerHTML = `${bar(title, leading, trailing)}<div class="screen">${content}</div>${bottom}${overlay}`;
+    };
+    const panel = (id, title, content) => `<div class="overlay" id="${id}" hidden><section class="sheet" role="dialog" aria-modal="true" aria-labelledby="${id}-title"><div class="timer"><h5 id="${id}-title">${title}</h5>${icon('×', `${id}-close`, '关闭')}</div>${content}</section></div>`;
+    const on = (id, handler, type = 'click') => $(id).addEventListener(type, handler);
+    const go = (id) => { $(id).scrollIntoView({block:'center'}); $(id).tabIndex = -1; $(id).focus({preventScroll:true}); };
+    function dialog(id, trigger) {
+      const root = $(id);
+      const close = () => { root.hidden = true; $(trigger).setAttribute('aria-expanded', 'false'); $(trigger).focus(); };
+      on(trigger, () => { root.hidden = false; $(trigger).setAttribute('aria-expanded', 'true'); $(`${id}-close`).focus(); });
+      on(`${id}-close`, close);
+      root.addEventListener('click', (event) => { if (event.target === root) close(); });
+      root.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') close();
+        if (event.key !== 'Tab') return;
+        const items = [...root.querySelectorAll('button, summary')].filter((item) => item.getClientRects().length);
+        const next = event.shiftKey ? items.at(-1) : items[0];
+        const edge = event.shiftKey ? items[0] : items.at(-1);
+        if (document.activeElement === edge) { event.preventDefault(); next.focus(); }
+      });
+      return close;
+    }
+    on('theme', () => $('theme').setAttribute('aria-pressed', document.body.classList.toggle('light')));
+    on('font', () => $('font').setAttribute('aria-pressed', document.body.classList.toggle('scaled')));
+
+    const songs = card(`<strong>潮のあと</strong>${meta('夜岸 · 3:18 · 日语')}`) + card(`<strong>未命名歌曲</strong>${meta('未知歌手 · 2:41 · 英语')}<p class="warn">音频无法读取</p><span class="fake">重新关联音频</span>`);
+    frame('library-phone', '学歌', `${button('＋ 导入歌曲', 'new-song', 'primary')}${songs}`, {trailing:icon('⌕', 'library-search', '搜索'), bottom:nav()});
+    on('new-song', () => go('import-phone'));
+    on('library-search', () => go('search-phone'));
+    let audio = false;
+    let lyrics = 'none';
+    let language = false;
+    let writing = false;
+    const importContent = `<p class="pill" id="import-step" role="status">等待选择文件</p>
+      ${card(`<strong>音频</strong>${meta('<span id="audio-label">选择本地音频文件</span>')}${button('选择音频', 'audio-choice')}`)}
+      ${card(`<strong>歌词</strong>${meta('<span id="lyric-label">选择带时间戳的 LRC 文件</span>')}${actions(button('选择有效歌词', 'lyrics-good') + button('试选坏文件', 'lyrics-bad'))}<p class="warn" id="lyric-error" role="alert" hidden>无法解析歌词。请选择带时间戳的 LRC 文件。</p>`)}
+      ${card(`<strong>歌曲语言</strong>${meta('<span id="lang-note">解析歌词后可以确认语言。</span>')}${button('确认日语', 'confirm-lang', '', 'disabled')}<label><input type="checkbox" id="mixed-language"> 歌词包含多种语言</label>`)}
+      ${button('保存歌曲', 'save-song', 'primary', 'disabled')}`;
+    frame('import-phone', '导入歌曲', importContent, {leading:icon('‹', 'import-back', '返回歌曲库')});
+    function updateImport() {
+      $('audio-label').textContent = audio ? '潮のあと.m4a · 可读取' : '选择本地音频文件';
+      $('audio-choice').textContent = audio ? '重新选择' : '选择音频';
+      $('lyric-label').textContent = lyrics === 'good' ? '潮のあと.lrc · 歌词已解析' : '选择带时间戳的 LRC 文件';
+      $('lyric-error').hidden = lyrics !== 'bad';
+      $('confirm-lang').disabled = lyrics !== 'good' || writing;
+      $('lang-note').textContent = language ? '已确认日语。' : lyrics === 'good' ? '保存前请确认歌词语言。' : '解析歌词后可以确认语言。';
+      $('save-song').disabled = !audio || lyrics !== 'good' || !language || writing;
+      $('import-step').textContent = writing ? '正在保存歌曲' : lyrics === 'bad' ? '歌词解析失败' : language ? '语言已确认' : lyrics === 'good' ? '歌词已解析' : audio ? '已选择音频' : '等待选择文件';
+      for (const id of ['audio-choice', 'lyrics-good', 'lyrics-bad', 'mixed-language']) $(id).disabled = writing;
+    }
+    on('import-back', () => go('library-phone'));
+    on('audio-choice', () => { audio = true; updateImport(); });
+    on('lyrics-good', () => { lyrics = 'good'; language = false; updateImport(); });
+    on('lyrics-bad', () => { lyrics = 'bad'; language = false; updateImport(); });
+    on('confirm-lang', () => { language = true; updateImport(); });
+    on('save-song', () => {
+      writing = true; updateImport();
+      setTimeout(() => { $('import-step').textContent = '已保存'; go('saved-phone'); }, 400);
+    });
+    frame('saved-phone', '导入歌曲', card(`<p class="pill" role="status">✓ 歌曲已保存</p><strong>潮のあと</strong>${meta('夜岸 · 日语')}`) + actions(button('打开歌曲', 'open-saved', 'primary') + button('导入另一首', 'import-again')));
+    on('open-saved', () => go('study-phone'));
+    on('import-again', () => { audio = false; lyrics = 'none'; language = false; writing = false; $('mixed-language').checked = false; updateImport(); go('import-phone'); });
+
+    const lines = [
+      [0,'00:00','夜の波が静かにほどける'], [28,'00:28','足あとを風がさらっていく'],
+      [61,'01:01','声だけが砂に残っている'], [96,'01:36','月の光を手ですくう'],
+      [128,'02:08','遠くの灯りはまだ眠らない'], [160,'02:40','海の向こうで朝が待っている'],
+    ];
+    let position = 61, line = 2, follow = true, playing = false;
+    const time = (seconds) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+    const findLine = () => lines.findLastIndex(([start]) => start <= position);
+    const toolRows = (tools) => tools.map(([title,description]) => `<details><summary>${title}</summary>${meta(description)}</details>`).join('');
+    const songTools = [['移转本曲用户内容','适用于将这首歌的笔记、标签和释义修正移至对应歌曲。'],['导出语法请求','导出当前歌曲的歌词与语法分析请求。'],['导出 Anki／CSV','导出当前歌曲的词条与歌词语境。']];
+    const studyTabs = tabs(button('逐句','study-mode','','aria-pressed="true"') + button('词条','open-words','','aria-pressed="false"'));
+    frame('study-phone', '潮のあと', studyTabs + card(`${actions(icon('▶', 'play', '播放') + button('跟随播放', 'follow', '', 'aria-pressed="true"'))}<label for="seek" class="meta">播放进度</label><input id="seek" class="scale" type="range" min="0" max="198" value="61"><div class="timer meta"><span id="elapsed">01:01</span><span>03:18</span></div><p class="meta" id="play-status" role="status">已暂停</p>`) + card(`<p class="meta" id="current-time"></p><p class="lyric" id="current-line"></p>${actions(button('‹ 上一句','prev-line') + button('下一句 ›','next-line'))}`) + `<div class="rows" aria-label="歌词清单">${lines.map(([,t,lyric],i) => button(`<span>${lyric}</span><span class="meta">${t}</span>`, `line-${i}`, 'row', 'aria-pressed="false"')).join('')}</div>`, {leading:icon('‹','study-back','返回歌曲库'),trailing:icon('⋯','study-more','本曲更多操作','aria-expanded="false"'),overlay:panel('study-menu','本曲操作',toolRows(songTools))});
+    dialog('study-menu','study-more');
+    function updatePlayback() {
+      $('seek').value = position;
+      $('seek').setAttribute('aria-valuetext', time(position));
+      $('elapsed').textContent = time(position);
+      const status = playing ? '播放中' : '已暂停';
+      if ($('play-status').textContent !== status) $('play-status').textContent = status;
+      $('play').firstElementChild.textContent = playing ? 'Ⅱ' : '▶';
+      $('play').setAttribute('aria-label', playing ? '暂停' : '播放');
+      $('follow').setAttribute('aria-pressed', follow);
+      $('current-time').textContent = lines[line][1];
+      $('current-line').textContent = lines[line][2];
+      $('prev-line').disabled = line === 0;
+      $('next-line').disabled = line === lines.length - 1;
+      lines.forEach((entry,i) => { $(`line-${i}`).setAttribute('aria-pressed', i === line); });
+    }
+    function selectLine(index) { line = index; follow = false; updatePlayback(); }
+    on('study-back', () => go('library-phone'));
+    on('open-words', () => go('words-phone'));
+    on('play', () => { playing = !playing; if (playing && position === 198) { position = 0; if (follow) line = 0; } updatePlayback(); });
+    on('follow', () => { follow = !follow; if (follow) line = findLine(); updatePlayback(); });
+    on('seek', () => { position = Number($('seek').value); if (follow) line = findLine(); updatePlayback(); }, 'input');
+    on('prev-line', () => selectLine(line - 1));
+    on('next-line', () => selectLine(line + 1));
+    lines.forEach((entry,i) => on(`line-${i}`, () => selectLine(i)));
+    updatePlayback();
+    setInterval(() => {
+      if (!playing) return;
+      position = Math.min(198, position + 1);
+      if (follow) line = findLine();
+      if (position === 198) playing = false;
+      updatePlayback();
+    }, 1000);
+    const wordList = [['残る','のこる','声だけが砂に<mark>残って</mark>いる'],['波','なみ','夜の<mark>波</mark>が静かにほどける'],['灯り','あかり','遠くの<mark>灯り</mark>はまだ眠らない']];
+    const wordRows = wordList.map(([word,reading,context],i) => `<div>${button(`<span>${word}　<small>${reading}</small></span><span aria-hidden="true">⌄</span>`,`word-${i}`,'row',`aria-expanded="${i === 0}" aria-controls="word-detail-${i}"`)}<div class="card" id="word-detail-${i}" ${i === 0 ? '' : 'hidden'}>${meta('歌词原句')}<p class="lyric">${context}</p></div></div>`).join('');
+    frame('words-phone', '潮のあと', tabs(button('逐句','open-study','','aria-pressed="false"') + button('词条','words-mode','','aria-pressed="true"')) + `<div class="rows">${wordRows}</div>`, {leading:icon('‹','words-back','返回歌曲库'),trailing:icon('⋯','song-more','本曲更多操作','aria-expanded="false"'),overlay:panel('song-menu','本曲操作',toolRows(songTools))});
+    on('open-study', () => go('study-phone'));
+    on('words-back', () => go('library-phone'));
+    wordList.forEach((entry,i) => on(`word-${i}`, () => { const detail = $(`word-detail-${i}`); detail.hidden = !detail.hidden; $(`word-${i}`).setAttribute('aria-expanded', !detail.hidden); }));
+    dialog('song-menu','song-more');
+
+    frame('review-home','背词', card(`<strong>日语</strong>${meta('今日有 2 个到期词条')}${button('开始复习','start-review','primary')}`) + card(`<strong>英语</strong>${meta('今日没有到期词条')}${button('查看空轮','empty-review')}`),{bottom:nav(true)});
+    on('start-review', () => { resetRecall(); go('recall-phone'); });
+    on('empty-review', () => { renderEmpty(); go('recall-phone'); });
+    const recallItems = [{word:'残る', context:'声だけが砂に<mark>残って</mark>いる', meaning:'留下，残留'},{word:'灯り',context:'遠くの<mark>灯り</mark>はまだ眠らない',meaning:''}];
+    let itemIndex = 0, rating = '';
+    function resetRecall() { itemIndex = 0; rating = ''; renderRecall(); }
+    function renderEmpty(completed = false) {
+      frame('recall-phone', completed ? '复习完成' : '复习', card(`<strong>${completed ? '已完成 2 个词条' : '当前没有到期词条'}</strong>${meta(completed ? '本轮评定已记录。' : '词条到期后会出现在背词首页。')}`) + button('返回复习首页','back-empty'));
+      on('back-empty', () => go('review-home'));
+    }
+    function renderRecall() {
+      const item = recallItems[itemIndex];
+      const ratings = ['认识','模糊','忘记'];
+      const rateButtons = ratings.map((label,i) => button(label,`rating-${i}`,'rating',`aria-pressed="${rating === label}"`)).join('');
+      const answer = item.meaning ? `<strong>${item.meaning}</strong>${meta('释义来源：学习者笔记')}` : '<strong>暂无释义</strong>';
+      const content = `<label class="meta" for="review-progress">第 ${itemIndex + 1} / ${recallItems.length} 词</label><progress id="review-progress" class="meter" value="${itemIndex}" max="${recallItems.length}"></progress>${card(`<p class="lyric">${item.word}</p><p>你认识这个词条吗？</p>${actions(rateButtons)}`)}${rating ? card(`${answer}${meta('歌词原句')}<p class="lyric">${item.context}</p>`) + meta('点「下一词」后记录你的评定。') + button('下一词','next-word','primary') : ''}`;
+      frame('recall-phone','复习',content,{leading:icon('‹','recall-back','返回复习首页','aria-expanded="false"'),overlay:panel('exit-review','退出本轮复习？',`<p>当前评定尚未记录。已提交的评定会保留。</p>${actions(button('继续复习','keep-review','primary') + button('放弃这次评定','discard-review'))}`)});
+      if (rating) {
+        const close = dialog('exit-review','recall-back');
+        on('keep-review', close);
+        on('discard-review', () => { resetRecall(); go('review-home'); });
+        on('next-word', () => { itemIndex += 1; rating = ''; if (itemIndex === recallItems.length) renderEmpty(true); else renderRecall(); });
+      } else {
+        on('recall-back', () => go('review-home'));
+      }
+      ratings.forEach((label,i) => on(`rating-${i}`, () => { rating = label; renderRecall(); $(`rating-${i}`).focus(); }));
+    }
+    resetRecall();
+
+    frame('search-phone','搜索',`<form id="search-form"><label class="meta" for="query">歌曲、歌词或词条</label><div class="actions" style="flex-wrap:nowrap"><input id="query" type="search" class="field" enterkeyhint="search" value="潮" placeholder="输入关键词">${icon('×','clear-search','清空搜索')}</div></form><div id="results" role="status"></div>`,{leading:icon('‹','search-back','返回歌曲库')});
+    function search() {
+      const q = $('query').value.trim();
+      const rows = [];
+      if (q && '潮のあと 夜岸'.includes(q)) rows.push(card(`<strong>潮のあと</strong>${meta('歌曲 · 夜岸')}`));
+      if (q && '残る 声だけが砂に残っている'.includes(q)) rows.push(card(`<strong>残る</strong>${meta('词条 · 潮のあと')}`));
+      $('results').innerHTML = rows.join('') || (q ? card('<strong>没有找到结果</strong><p>试试更短的关键词，或搜索歌词中的原词。</p>') : meta('输入关键词即可搜索。'));
+    }
+    on('query',search,'input');
+    on('search-form',(event) => { event.preventDefault(); search(); },'submit');
+    on('clear-search',() => { $('query').value = ''; search(); $('query').focus(); });
+    on('search-back',() => go('library-phone'));
+    search();
+    const dataTools = [['导出完整备份','将本地歌曲数据和学习记录导出为备份包。'],['导入迁移包','选择迁移包，先查看内容与影响，再确认导入。'],['诊断信息','示例：音频权限可读取。内部标识与指纹在此展开查看。']];
+    frame('data-phone','学歌',songs,{bottom:nav(),trailing:icon('⋯','data-more','更多：数据与备份','aria-expanded="false"'),overlay:panel('data-sheet','数据与备份',toolRows(dataTools))});
+    dialog('data-sheet','data-more');
+  </script>
+</body>
+</html>
