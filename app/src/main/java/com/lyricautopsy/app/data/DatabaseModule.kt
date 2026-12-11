@@ -285,5 +285,12 @@ abstract class DatabaseModule {
         fun provideMigrationAudioExportDao(
             database: LyricAutopsyDatabase,
         ): MigrationAudioExportDao = database.migrationAudioExportDao()
+
+        /** T17: import gateway; writes only after an explicit confirmation. */
+        @Provides
+        @Singleton
+        fun provideMigrationImportDao(
+            database: LyricAutopsyDatabase,
+        ): MigrationImportDao = database.migrationImportDao()
     }
 }

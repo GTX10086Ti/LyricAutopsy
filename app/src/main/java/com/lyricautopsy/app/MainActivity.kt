@@ -19,6 +19,7 @@ import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.migration.MigrationExportUiController
+import com.lyricautopsy.app.migration.MigrationImportUiController
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewRepository
@@ -93,6 +94,10 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var migrationExportController: MigrationExportUiController
 
+    /** T17: migration import with a verified preview and explicit merge/replace. */
+    @Inject
+    lateinit var migrationImportController: MigrationImportUiController
+
     /**
      * T15: the override layer's DAO. The hint list marks hidden points by reading
      * this table, and hide/restore writes only here, so a pack's own rows stay
@@ -136,6 +141,7 @@ class MainActivity : ComponentActivity() {
                     userContentDao,
                     interopExportSource,
                     migrationExportController,
+                    migrationImportController,
                 )
             }
         }

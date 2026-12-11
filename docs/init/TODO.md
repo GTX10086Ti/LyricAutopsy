@@ -763,7 +763,7 @@ T19 → T20
 - [x] Cancel and failure recovery are verified.
 - [x] T17 can recognize the exported package.
 
-## T17 — 本地迁移导入、冲突预览与重新关联
+## T17 — 本地迁移导入、冲突预览与重新关联 ✅
 
 **Blocked by:** T16.10
 
@@ -771,11 +771,11 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Import does not modify the database before confirmation.
-- [ ] UUIDs and fingerprints are preserved.
-- [ ] Missing audio shows relinking state.
-- [ ] Merge and replace behavior is explicit.
-- [ ] Failed import can be retried safely.
+- [x] Import does not modify the database before confirmation.
+- [x] UUIDs and fingerprints are preserved.
+- [x] Missing audio shows relinking state.
+- [x] Merge and replace behavior is explicit.
+- [x] Failed import can be retried safely.
 
 ## T18 — Anki/CSV 互操作导出 ✅
 
