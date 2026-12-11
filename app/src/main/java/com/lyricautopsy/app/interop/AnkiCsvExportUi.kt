@@ -50,7 +50,10 @@ fun AnkiCsvExportControls(
     val createDocument = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(ANKI_CSV_MIME_TYPE),
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null) {
+            status = "已取消导出"
+            return@rememberLauncherForActivityResult
+        }
         val currentSource = source ?: return@rememberLauncherForActivityResult
         scope.launch {
             status = runCatching {
@@ -60,8 +63,8 @@ fun AnkiCsvExportControls(
                         ?: error("无法写入所选文件")
                     stream.use { it.write(csv.toByteArray(Charsets.UTF_8)) }
                 }
-                "已导出 Anki/CSV 互操作快照（不是完整备份）"
-            }.getOrElse { "导出失败：${it.message ?: "无法生成文件"}" }
+                "已导出 Anki/CSV 文件。"
+            }.getOrElse { "导出失败，请重试。" }
         }
     }
 
@@ -73,8 +76,8 @@ fun AnkiCsvExportControls(
                 status = runCatching {
                     val csv = buildAnkiCsv(currentSource)
                     sink(csv)
-                    "已导出 Anki/CSV 互操作快照（不是完整备份）"
-                }.getOrElse { "导出失败：${it.message ?: "无法生成文件"}" }
+                    "已导出 Anki/CSV 文件。"
+                }.getOrElse { "导出失败，请重试。" }
             }
         } else {
             createDocument.launch(ANKI_CSV_FILE_NAME)
@@ -88,7 +91,7 @@ fun AnkiCsvExportControls(
                 enabled = source != null,
                 modifier = Modifier.testTag("export_anki_csv"),
             ) {
-                Text(if (source != null) "导出 Anki/CSV（非完整备份）" else "互操作导出不可用")
+                Text(if (source != null) "导出 Anki/CSV" else "暂时无法导出")
             }
             TextButton(
                 onClick = { showInfo = !showInfo },

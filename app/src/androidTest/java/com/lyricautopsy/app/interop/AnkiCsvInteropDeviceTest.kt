@@ -87,6 +87,75 @@ class AnkiCsvInteropDeviceTest {
         assertEquals(eventCountBefore, database.reviewEventDao().events().size)
     }
 
+    @Test
+    fun songScopedExportKeepsSharedLexemeOnlyInSelectedSongsContext() = runBlocking {
+        val sharedLexemeId = seedLexeme()
+        val firstLineId = seedTrackAndLine()
+        seedOccurrences(sharedLexemeId, firstLineId)
+        // Resolve the selected song through the existing database fixture.
+        val selectedTrackId = database.trackDao()
+            .findByExternalUuid("track-stable-uuid-Song A")!!.trackId
+
+        val otherLineId = seedTrackAndLine(title = "Song B", lyricText = "Only in Song B")
+        database.lexemeDao().insertOccurrences(
+            listOf(
+                OccurrenceEntity(
+                    lexemeId = sharedLexemeId,
+                    lyricLineId = otherLineId,
+                    language = "en",
+                    surface = "linger",
+                    utf16Start = 0,
+                    utf16End = 6,
+                    contextualMeaning = "只属于另一首歌的语境",
+                    provenance = LexemeProvenance.GENERATED.storageKey,
+                    createdAt = NOW,
+                ),
+            ),
+        )
+        database.lexemeDao().insertLexeme(
+            LexemeEntity(
+                externalUuid = "unique-to-song-b",
+                language = "en",
+                normalizedForm = "depart",
+                displayForm = "depart",
+                partOfSpeech = "verb",
+                ipa = null,
+                baseMeaning = null,
+                meaningSource = null,
+                createdAt = NOW,
+            ),
+        )
+        val otherOnlyLexemeId = database.lexemeDao().lexemes().single { it.normalizedForm == "depart" }.lexemeId
+        database.lexemeDao().insertOccurrences(
+            listOf(
+                OccurrenceEntity(
+                    lexemeId = otherOnlyLexemeId,
+                    lyricLineId = otherLineId,
+                    language = "en",
+                    surface = "depart",
+                    utf16Start = 0,
+                    utf16End = 6,
+                    contextualMeaning = null,
+                    provenance = null,
+                    createdAt = NOW,
+                ),
+            ),
+        )
+
+        val source = TrackScopedAnkiCsvExportSource(
+            RoomAnkiCsvExportSource(database.interopExportDao()),
+            selectedTrackId,
+        )
+        val rows = parseCsv(exportAnkiCsv(source))
+
+        assertEquals(2, rows.size)
+        assertTrue(rows.all { it["trackTitle"] == "Song A" })
+        assertTrue(rows.all { it["lyricLine"] != "Only in Song B" })
+        assertTrue(rows.all { it["contextualMeaning"] != "只属于另一首歌的语境" })
+        assertTrue(rows.none { it["lemma"] == "depart" })
+        assertTrue(rows.all { it["stableId"] == STABLE_UUID })
+    }
+
     private suspend fun seedLexeme(): Long {
         database.lexemeDao().insertLexeme(
             LexemeEntity(
@@ -105,19 +174,22 @@ class AnkiCsvInteropDeviceTest {
         return database.lexemeDao().lexemes().single().lexemeId
     }
 
-    private suspend fun seedTrackAndLine(): Long {
+    private suspend fun seedTrackAndLine(
+        title: String = "Song A",
+        lyricText: String = "她说 \"stay\", 然后离开\r\n又回来",
+    ): Long {
         val trackId = database.trackDao().insertTrack(
             TrackEntity(
-                externalUuid = "track-stable-uuid",
-                title = "Song A",
+                externalUuid = "track-stable-uuid-$title",
+                title = title,
                 artist = null,
                 durationMs = null,
                 primaryLanguage = "en",
-                sourceFingerprint = "fingerprint-a",
+                sourceFingerprint = "fingerprint-$title",
                 createdAt = NOW,
             ),
         )
-        val lineText = "她说 \"stay\", 然后离开\r\n又回来"
+        val lineText = lyricText
         database.trackDao().insertLyricLines(
             listOf(
                 LyricLineEntity(

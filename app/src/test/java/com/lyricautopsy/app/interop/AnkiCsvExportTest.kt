@@ -66,6 +66,46 @@ class AnkiCsvExportTest {
     }
 
     @Test
+    fun `song scope keeps shared lexeme context only from selected song`() = kotlinx.coroutines.runBlocking {
+        val otherLexeme = lexeme.copy(
+            lexemeId = 202L,
+            externalUuid = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee",
+            normalizedForm = "depart",
+        )
+        val current = context(occurrenceId = 1L, lineText = "Our memory lingers")
+        val otherSong = current.copy(
+            occurrenceId = 2L,
+            lyricLineId = 102L,
+            lineText = "Other song context",
+            trackId = 2L,
+            trackTitle = "Song B",
+        )
+        val exclusive = context(occurrenceId = 3L).copy(
+            lexemeId = otherLexeme.lexemeId,
+            normalizedForm = otherLexeme.normalizedForm,
+            trackId = 2L,
+            trackTitle = "Song B",
+        )
+        val scoped = TrackScopedAnkiCsvExportSource(
+            source = object : AnkiCsvExportSource {
+                override suspend fun snapshot() = InteropExportSnapshot(
+                    lexemes = listOf(lexeme, otherLexeme),
+                    contexts = listOf(current, otherSong, exclusive),
+                )
+            },
+            trackId = 1L,
+        ).snapshot()
+
+        assertEquals(listOf(lexeme.lexemeId), scoped.lexemes.map { it.lexemeId })
+        assertEquals(listOf("Our memory lingers"), scoped.contexts.map { it.lineText })
+        val csv = encodeAnkiCsv(buildAnkiCsvRows(scoped))
+        assertTrue(csv.contains("Our memory lingers"))
+        assertFalse(csv.contains("Other song context"))
+        assertFalse(csv.contains("Song B"))
+        assertFalse(csv.contains("depart"))
+    }
+
+    @Test
     fun `stable id lemma surface lyric line and generated sense survive`() {
         val snapshot = InteropExportSnapshot(
             lexemes = listOf(lexeme),

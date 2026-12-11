@@ -19,8 +19,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
@@ -127,9 +131,8 @@ data class TrackDetailIdentity(
     /**
      * Library identity of the track, needed by the Grammar Pack request (it is
      * matched across installations, so the file names the track by its external
-     * UUID, never by [trackId]). Search/review entry points only carry a row id
-     * and leave these null, which disables the request export there instead of
-     * exporting a file that could never be matched back.
+     * UUID, never by [trackId]). Search/review entry points resolve these fields
+     * from the local song before enabling request export.
      */
     val externalUuid: String? = null,
     /** Import-time fingerprint of the source audio, see [LibraryTrack]. */
@@ -281,6 +284,9 @@ fun TrackDetailScreen(
     var expandedLexemeId by rememberSaveable(deepLinkKey) {
         mutableStateOf(track.initialLexemeId ?: NO_EXPANDED_LEXEME)
     }
+    var exportMenuExpanded by remember(track.trackId) { mutableStateOf(false) }
+    var showGrammarExport by remember(track.trackId) { mutableStateOf(false) }
+    var showAnkiExport by remember(track.trackId) { mutableStateOf(false) }
 
     val mediaSourceFlow = remember(track.trackId, mediaSourceDataSource) {
         mediaSourceDataSource?.observeMediaSource(track.trackId) ?: flowOf(null)
@@ -409,6 +415,11 @@ fun TrackDetailScreen(
     Column(modifier = modifier.fillMaxSize()) {
         TrackDetailHeader(
             identity = track,
+            exportMenuExpanded = exportMenuExpanded,
+            onExportMenuExpandedChange = { exportMenuExpanded = it },
+            onExportGrammar = { showGrammarExport = true },
+            onExportAnkiCsv = { showAnkiExport = true },
+            hasAnkiCsvExport = interopExportSource != null,
             onBack = {
                 playback?.stopPreview()
                 playback?.release()
@@ -416,6 +427,59 @@ fun TrackDetailScreen(
             },
         )
         statusContent()
+        if (showGrammarExport) {
+            Dialog(onDismissRequest = { showGrammarExport = false }) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 520.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextButton(
+                            onClick = { showGrammarExport = false },
+                            modifier = Modifier.testTag("grammar_export_close"),
+                        ) { Text("关闭") }
+                        GrammarPackExportControls(
+                            track = track,
+                            lyricLines = contexts?.map { it.current },
+                            now = now,
+                            sink = grammarPackSink,
+                            hasPack = grammarPack != null,
+                            onDeletePack = onDeleteGrammarPack,
+                        )
+                    }
+                }
+            }
+        }
+        if (showAnkiExport && interopExportSource != null) {
+            Dialog(onDismissRequest = { showAnkiExport = false }) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 520.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextButton(
+                            onClick = { showAnkiExport = false },
+                            modifier = Modifier.testTag("anki_csv_export_close"),
+                        ) { Text("关闭") }
+                        AnkiCsvExportControls(
+                            source = remember(interopExportSource, track.trackId) {
+                                com.lyricautopsy.app.interop.TrackScopedAnkiCsvExportSource(
+                                    source = interopExportSource,
+                                    trackId = track.trackId,
+                                )
+                            },
+                            sink = ankiCsvSink,
+                        )
+                    }
+                }
+            }
+        }
         val packMissing = extractionResult as? LexemeExtractionResult.LanguagePackNotInstalled
         val lines = contexts
         if (lexemeMode) {
@@ -522,20 +586,6 @@ fun TrackDetailScreen(
                                     )
                                 }
                                 userContentRepository?.let { UserContentTransferControls(it) }
-                                GrammarPackExportControls(
-                                    track = track,
-                                    lyricLines = lines?.map { it.current },
-                                    now = now,
-                                    sink = grammarPackSink,
-                                    hasPack = grammarPack != null,
-                                    onDeletePack = onDeleteGrammarPack,
-                                )
-                                interopExportSource?.let { exportSource ->
-                                    AnkiCsvExportControls(
-                                        source = exportSource,
-                                        sink = ankiCsvSink,
-                                    )
-                                }
                                 if (grammarHints.isNotEmpty()) {
                                     GrammarHintSection(
                                         hints = grammarHints,
@@ -978,8 +1028,7 @@ private fun GrammarPackExportControls(
     var deleteArmed by remember { mutableStateOf(false) }
     val unavailableReason = when {
         track.externalUuid == null || track.sourceFingerprint == null ->
-            "无法导出语法请求：该歌曲缺少外部标识或来源指纹" +
-                "（从搜索或复习进入时不可用），请回到曲库打开此歌曲。"
+            "暂时无法为这首歌创建语法请求，请返回曲库重新打开歌曲后重试。"
         lyricLines == null -> "无法导出语法请求：歌词仍在加载。"
         lyricLines.isEmpty() -> "无法导出语法请求：该歌曲没有歌词行。"
         else -> null
@@ -1003,7 +1052,10 @@ private fun GrammarPackExportControls(
     val createDocument = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(GRAMMAR_PACK_REQUEST_MIME_TYPE),
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null) {
+            status = "已取消导出"
+            return@rememberLauncherForActivityResult
+        }
         scope.launch {
             status = runCatching {
                 // Hashing and the file write are both blocking: keep them off
@@ -1015,7 +1067,7 @@ private fun GrammarPackExportControls(
                     stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
                 }
                 summary
-            }.getOrElse { "导出失败：${it.message ?: "无法写入文件"}" }
+            }.getOrElse { "导出失败，请重试。" }
         }
     }
     // One action for both buttons below: "导出" and "重新导出" differ only in
@@ -1032,19 +1084,13 @@ private fun GrammarPackExportControls(
                         withContext(Dispatchers.Default) { requestPayload() }
                     target(json)
                     summary
-                }.getOrElse { "导出失败：${it.message ?: "无法生成文件"}" }
+                }.getOrElse { "导出失败，请重试。" }
             }
         } else {
             createDocument.launch(GRAMMAR_PACK_REQUEST_FILE_NAME)
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = "语法请求（Grammar Pack）",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("grammar_pack_export_title"),
-        )
         Text(
             text = "语法提示需由外部模型生成：导出文件包含完整歌词，可能被发送给外部模型；" +
                 "应用不会上传或调用任何 LLM。",
@@ -1659,6 +1705,11 @@ private fun lexemePronunciation(lexeme: BrowsedLexeme): String {
 @Composable
 private fun TrackDetailHeader(
     identity: TrackDetailIdentity,
+    exportMenuExpanded: Boolean,
+    onExportMenuExpandedChange: (Boolean) -> Unit,
+    onExportGrammar: () -> Unit,
+    onExportAnkiCsv: () -> Unit,
+    hasAnkiCsvExport: Boolean,
     onBack: () -> Unit,
 ) {
     Column(
@@ -1691,6 +1742,37 @@ private fun TrackDetailHeader(
                     .testTag("track_detail_song_title")
                     .semantics { heading() },
             )
+            androidx.compose.material3.IconButton(
+                onClick = { onExportMenuExpandedChange(true) },
+                modifier = Modifier
+                    .testTag("track_detail_overflow")
+                    .semantics { contentDescription = "本曲更多操作" },
+            ) {
+                Text("⋮", style = MaterialTheme.typography.titleLarge)
+            }
+            DropdownMenu(
+                expanded = exportMenuExpanded,
+                onDismissRequest = { onExportMenuExpandedChange(false) },
+            ) {
+                DropdownMenuItem(
+                    text = { Text("导出语法请求") },
+                    onClick = {
+                        onExportMenuExpandedChange(false)
+                        onExportGrammar()
+                    },
+                    modifier = Modifier.testTag("menu_export_grammar"),
+                )
+                if (hasAnkiCsvExport) {
+                    DropdownMenuItem(
+                        text = { Text("导出 Anki/CSV") },
+                        onClick = {
+                            onExportMenuExpandedChange(false)
+                            onExportAnkiCsv()
+                        },
+                        modifier = Modifier.testTag("menu_export_anki_csv"),
+                    )
+                }
+            }
         }
         Text(
             text = "歌手：${identity.displayArtist}",

@@ -165,17 +165,15 @@ class GrammarHintSectionTest {
         // The grammar controls live beside the lexeme browser, as in T13.
         composeRule.onNodeWithTag("mode_lexemes").performClick()
         composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("lexeme_browser")
-            .performScrollToNode(hasTestTag("grammar_reexport"))
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_export_grammar").performClick()
         composeRule.onNodeWithTag("grammar_reexport")
             .assertIsDisplayed()
             .assertTextContains("重新导出语法请求", substring = true)
         composeRule.onNodeWithTag("grammar_reexport").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) { captured != null }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("lexeme_browser")
-            .performScrollToNode(hasTestTag("grammar_pack_export_status"))
+        composeRule.onNodeWithTag("grammar_pack_export_status").assertIsDisplayed()
 
         assertNotNull("重新导出未生成请求", captured)
         val json = captured.orEmpty()
@@ -204,9 +202,8 @@ class GrammarHintSectionTest {
         }
         composeRule.onNodeWithTag("mode_lexemes").performClick()
         composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("lexeme_browser")
-            .performScrollToNode(hasTestTag("grammar_delete_pack"))
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_export_grammar").performClick()
         // Nothing is armed until the first tap: no consequence line yet.
         composeRule.onNodeWithTag("grammar_delete_pack_hint").assertDoesNotExist()
         composeRule.onNodeWithTag("grammar_delete_pack")
@@ -218,13 +215,9 @@ class GrammarHintSectionTest {
         // The first tap only arms the delete: no callback, but the irreversible
         // consequence (hints *and* hidden markers) is now spelled out.
         assertEquals("删除语法提示", 0, deletes)
-        composeRule.onNodeWithTag("lexeme_browser")
-            .performScrollToNode(hasTestTag("grammar_delete_pack_hint"))
         composeRule.onNodeWithTag("grammar_delete_pack_hint")
             .assertIsDisplayed()
             .assertTextContains("语法提示与隐藏标记都会被清除", substring = true)
-        composeRule.onNodeWithTag("lexeme_browser")
-            .performScrollToNode(hasTestTag("grammar_delete_pack"))
         composeRule.onNodeWithTag("grammar_delete_pack")
             .assertTextContains("确认删除语法提示", substring = true)
 
