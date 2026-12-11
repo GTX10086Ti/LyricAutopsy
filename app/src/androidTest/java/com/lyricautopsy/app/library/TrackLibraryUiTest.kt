@@ -1,8 +1,16 @@
 package com.lyricautopsy.app.library
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -161,6 +169,45 @@ class TrackLibraryUiTest {
         composeRule.onNodeWithTag("save_track_to_library").assertIsNotEnabled()
     }
 
+    @Test
+    fun recompositionDoesNotRefreshMediaHealthAgain() {
+        val repository = FakeTrackImportRepository()
+        composeRule.setContent {
+            var tick by remember { mutableIntStateOf(0) }
+            val bundle = remember { sampleBundle() }
+            val importState = remember { mutableStateOf<ImportState>(ImportState.Waiting) }
+            MaterialTheme {
+                Column {
+                    // Any state change re-runs this content lambda; the health
+                    // refresh must not ride along with it.
+                    Button(
+                        onClick = { tick += 1 },
+                        modifier = Modifier.testTag("force_recompose"),
+                    ) {
+                        Text("recompose")
+                    }
+                    // Reading the tick here is what recomposes the section below.
+                    Text("tick $tick", modifier = Modifier.testTag("recompose_marker"))
+                    TrackImportPersistenceSection(
+                        bundle = bundle,
+                        repository = repository,
+                        importState = importState.value,
+                        onImportStateChange = { importState.value = it },
+                        onReselectFiles = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) { repository.refreshCalls == 1 }
+
+        repeat(2) {
+            composeRule.onNodeWithTag("force_recompose").performClick()
+            composeRule.waitForIdle()
+        }
+
+        assertEquals(1, repository.refreshCalls)
+    }
+
     private fun setPersistenceContent(
         repository: FakeTrackImportRepository,
         onReselectFiles: () -> Unit = {},
@@ -228,6 +275,8 @@ class TrackLibraryUiTest {
         var failNext: RuntimeException? = null
         var relinkCount = 0
             private set
+        var refreshCalls = 0
+            private set
         var lastPrimaryLanguage: String? = null
             private set
         var lastIsMixedLanguage: Boolean = false
@@ -239,7 +288,10 @@ class TrackLibraryUiTest {
 
         override suspend fun refreshMediaHealth(trackId: Long): MediaHealthSnapshot? = null
 
-        override suspend fun refreshLibraryMediaHealth(): List<MediaHealthSnapshot> = emptyList()
+        override suspend fun refreshLibraryMediaHealth(): List<MediaHealthSnapshot> {
+            refreshCalls += 1
+            return emptyList()
+        }
 
         override suspend fun relinkMedia(
             trackId: Long,

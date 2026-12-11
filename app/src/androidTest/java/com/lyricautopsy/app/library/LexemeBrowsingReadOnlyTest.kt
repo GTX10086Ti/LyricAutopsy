@@ -326,6 +326,8 @@ class LexemeBrowsingReadOnlyTest {
 
         override fun retryMain(uri: String) = Unit
 
+        override fun retryPreview() = Unit
+
         override fun stopPreview() {
             state.value = PlaybackState.Idle
         }

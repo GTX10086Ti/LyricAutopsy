@@ -98,10 +98,12 @@ class SearchRepositoryTest {
     }
 
     @Test
-    fun daoFailureDegradesToAnEmptyResultInsteadOfThrowing() = runBlocking {
+    fun daoFailureIsSurfacedToTheCallerInsteadOfLookingLikeNoResults() = runBlocking {
         val repository = SearchRepositoryImpl(FakeSearchDao(fail = true))
 
-        assertTrue(repository.search("linger").first().isEmpty())
+        val failure = runCatching { repository.search("linger").first() }.exceptionOrNull()
+
+        assertEquals("local database unavailable", failure?.message)
     }
 
     private fun hit(

@@ -16,6 +16,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -30,6 +33,7 @@ import com.lyricautopsy.app.library.LexemeMeaningSource
 import com.lyricautopsy.app.library.LexemeUserContentEditor
 import com.lyricautopsy.app.library.buildHighlightedLine
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
 import com.lyricautopsy.app.usercontent.MeaningOrigin
@@ -78,6 +82,11 @@ internal fun ReviewDetailAnswer(
     }
     val playbackState by playbackStates.collectAsState()
     val previewingLineId = (playbackState as? PlaybackState.Previewing)?.lineId
+    // A failed line preview is the answer's own recoverable state: the verdict
+    // already recorded, the lyrics and the review schedule are untouched, so it
+    // only needs a retry here (T19).
+    val previewError = (playbackState as? PlaybackState.Error)
+        ?.takeIf { it.stage == PlaybackStage.PREVIEW }
     val scope = rememberCoroutineScope()
 
     val head = contexts.firstOrNull()
@@ -109,6 +118,23 @@ internal fun ReviewDetailAnswer(
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.testTag("review_answer_title"),
         )
+        if (previewError != null) {
+            Text(
+                text = "试听失败：${previewError.message}。歌词与复习进度未被修改。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .testTag("review_playback_error")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            TextButton(
+                onClick = { playback?.retryPreview() },
+                enabled = playback != null,
+                modifier = Modifier.testTag("review_playback_retry"),
+            ) {
+                Text("重试试听")
+            }
+        }
         if (mixedReview) {
             // Mixed review is an explicit mode: the language badge above plus
             // this line say exactly which partition the contexts came from.

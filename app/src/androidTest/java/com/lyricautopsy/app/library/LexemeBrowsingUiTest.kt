@@ -393,6 +393,8 @@ class LexemeBrowsingUiTest {
 
         override fun retryMain(uri: String) = Unit
 
+        override fun retryPreview() = Unit
+
         override fun stopPreview() {
             stopPreviewCalls += 1
             state.value = PlaybackState.Idle

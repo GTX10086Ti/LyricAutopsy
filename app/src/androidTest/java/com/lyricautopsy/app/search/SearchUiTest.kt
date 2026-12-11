@@ -1,6 +1,9 @@
 package com.lyricautopsy.app.search
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -121,6 +124,36 @@ class SearchUiTest {
         composeRule.onNodeWithTag("search_empty").assertDoesNotExist()
     }
 
+    @Test
+    fun searchFailureShowsARetryActionAndRetryRecovers() {
+        val repository = FakeSearchRepository(results(), FakeSearchRepository.Mode.FAIL_ONCE)
+        setContent(repository)
+
+        composeRule.onNodeWithTag("search_query").performTextInput("linger")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("search_failure").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("search_failure", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.LiveRegion,
+                    LiveRegionMode.Polite,
+                ),
+            )
+        // A failure must never be reported as "no matches".
+        composeRule.onNodeWithTag("search_empty").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("search_retry").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("search_results").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("search_results").assertIsDisplayed()
+        assertEquals("linger", repository.lastQuery)
+    }
+
     private fun setContent(
         repository: SearchRepository,
         onOpen: (SearchResult) -> Unit = {},
@@ -144,16 +177,20 @@ class SearchUiTest {
         private val results: List<SearchResult> = emptyList(),
         private val mode: Mode = Mode.RESULTS,
     ) : SearchRepository {
-        enum class Mode { RESULTS, NEVER_EMITS }
+        enum class Mode { RESULTS, NEVER_EMITS, FAIL_ONCE }
 
         var lastQuery: String? = null
             private set
+        // One-shot failure per query: the retry must succeed on the same query.
+        private val failedQueries = mutableSetOf<String>()
 
         override fun search(query: String): Flow<List<SearchResult>> {
             lastQuery = query
             return when {
                 query.isBlank() -> flowOf(emptyList())
                 mode == Mode.NEVER_EMITS -> flow { kotlinx.coroutines.awaitCancellation() }
+                mode == Mode.FAIL_ONCE && query == "linger" && failedQueries.add(query) ->
+                    flow { throw IllegalStateException("本机搜索不可用") }
                 else -> flowOf(results)
             }
         }
