@@ -85,4 +85,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** T16.5 read-only snapshot of review states and the event history (no new tables). */
     abstract fun migrationReviewExportDao(): MigrationReviewExportDao
+
+    /** T16.6 read-only snapshot of Grammar Packs, their hints and hidden markers. */
+    abstract fun migrationGrammarExportDao(): MigrationGrammarExportDao
 }
