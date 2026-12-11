@@ -36,16 +36,16 @@ For each ticket, verify user-visible behavior through the existing Compose or de
 
 ## Ticket 03 — Orient learners in the main navigation
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Give learners an identifiable current destination, a meaningful screen heading, and a focused shell for nested screens.
 
 ### Acceptance criteria
 
-- [ ] Every primary destination shows an icon and label. Exactly one bottom navigation item has a visible selection indicator and selected semantics.
-- [ ] Each screen exposes its title as a heading. The review home shows its title once, back icons have accessible names, and notices appear below the top bar.
-- [ ] The shell can hide primary navigation and data-tool chrome for a focused destination while keeping existing back behavior. Later search and review tickets use this shell configuration.
-- [ ] App-shell tests verify both the selected main navigation and a focused destination with the bottom bar hidden.
+- [x] Every primary destination shows an icon and label. Exactly one bottom navigation item has a visible selection indicator and selected semantics.
+- [x] Each screen exposes its title as a heading. The review home shows its title once, back icons have accessible names, and notices appear below the top bar.
+- [x] The shell can hide primary navigation and data-tool chrome for a focused destination while keeping existing back behavior. Later search and review tickets use this shell configuration.
+- [x] App-shell tests verify both the selected main navigation and a focused destination with the bottom bar hidden.
 
 ---
 

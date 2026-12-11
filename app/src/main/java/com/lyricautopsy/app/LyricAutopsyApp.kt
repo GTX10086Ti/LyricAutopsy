@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,7 +27,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
 import com.lyricautopsy.app.audioimport.SongLearningScreen
@@ -60,6 +66,7 @@ import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewFinalResult
 import com.lyricautopsy.app.review.ReviewHomeScreen
 import com.lyricautopsy.app.review.ReviewLexemeContext
+import com.lyricautopsy.app.review.ReviewNotice
 import com.lyricautopsy.app.review.ReviewRepository
 import com.lyricautopsy.app.review.recordReviewEventOrNull
 import com.lyricautopsy.app.search.SearchRepository
@@ -76,6 +83,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun LyricAutopsyApp(
     contentProvider: BaselineContentProvider,
@@ -130,7 +138,9 @@ fun LyricAutopsyApp(
     // Search is a local overlay over both destinations; it hides any open detail
     // while it is on screen and closes first on system back.
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var reviewSessionFocused by rememberSaveable { mutableStateOf(false) }
     val detailOpen = openTrack.trackId != 0L
+    val focusedDestination = searchOpen || reviewSessionFocused
     val detailDataSource = lyricLineDataSource
     // The library path observes the current pack by stable external identity.
     // A track without a UUID (search-only entry) gets the empty flow instead of
@@ -294,6 +304,21 @@ fun LyricAutopsyApp(
         }
     }
 
+    val reviewNotices = buildList {
+        reviewEventError?.let {
+            add(ReviewNotice(it, REVIEW_EVENT_WRITE_ERROR_TEST_TAG))
+        }
+        unavailableMessage?.let {
+            add(
+                ReviewNotice(
+                    message = it,
+                    testTag = "track_detail_unavailable",
+                    onDismiss = { unavailableMessage = null },
+                ),
+            )
+        }
+    }
+
     fun openSearchResult(result: SearchResult) {
         searchOpen = false
         if (detailDataSource == null) {
@@ -316,23 +341,72 @@ fun LyricAutopsyApp(
     BackHandler(enabled = detailOpen && !searchOpen) { closeDetail() }
 
     Scaffold(
-        bottomBar = {
-            NavigationBar {
-                PrimaryDestination.entries.forEach { destination ->
-                    TextButton(
-                        onClick = {
-                            // Switching a bottom tab leaves both overlay and detail.
-                            closeDetail()
-                            searchOpen = false
-                            selectedDestination = destination
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("destination_${destination.name}"),
-                    ) {
+        topBar = {
+            if (!reviewSessionFocused && (!detailOpen || searchOpen)) {
+                TopAppBar(
+                    title = {
                         Text(
-                            text = destination.label,
-                            textAlign = TextAlign.Center,
+                            text = if (searchOpen) "搜索" else selectedDestination.label,
+                            modifier = Modifier
+                                .testTag(
+                                    when {
+                                        searchOpen -> "search_title"
+                                        selectedDestination == PrimaryDestination.GlobalReview -> "review_home_title"
+                                        else -> "main_screen_title"
+                                    },
+                                )
+                                .semantics { heading() },
+                        )
+                    },
+                    actions = {
+                        if (searchOpen) {
+                            TextButton(
+                                onClick = { searchOpen = false },
+                                modifier = Modifier.testTag("search_back"),
+                            ) { Text("返回") }
+                        } else {
+                            TextButton(
+                                onClick = {
+                                    if (searchRepository == null) {
+                                        unavailableMessage = "无法打开搜索：本机搜索数据层不可用。"
+                                    } else {
+                                        closeDetail()
+                                        unavailableMessage = null
+                                        searchOpen = true
+                                    }
+                                },
+                                modifier = Modifier.testTag("open_search"),
+                            ) {
+                                Text("搜索")
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("main_top_bar"),
+                )
+            }
+        },
+        bottomBar = {
+            if (!focusedDestination) {
+                NavigationBar(modifier = Modifier.testTag("primary_navigation")) {
+                    PrimaryDestination.entries.forEach { destination ->
+                        NavigationBarItem(
+                            selected = selectedDestination == destination,
+                            onClick = {
+                                // Switching a bottom tab leaves both overlay and detail.
+                                closeDetail()
+                                searchOpen = false
+                                selectedDestination = destination
+                            },
+                            icon = {
+                                Text(
+                                    text = if (destination == PrimaryDestination.SongLearning) "♫" else "▤",
+                                    modifier = Modifier
+                                        .clearAndSetSemantics {}
+                                        .testTag("destination_icon_${destination.name}"),
+                                )
+                            },
+                            label = { Text(destination.label) },
+                            modifier = Modifier.testTag("destination_${destination.name}"),
                         )
                     }
                 }
@@ -345,44 +419,35 @@ fun LyricAutopsyApp(
                 .fillMaxSize(),
         ) {
             val message = unavailableMessage
-            if (message != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("track_detail_unavailable"),
-                    )
-                    TextButton(onClick = { unavailableMessage = null }) {
-                        Text("知道了")
-                    }
-                }
+            if (!searchOpen && !reviewSessionFocused && !detailOpen && message != null) {
+                StatusNotice(
+                    message = message,
+                    testTag = "track_detail_unavailable",
+                    onDismiss = { unavailableMessage = null },
+                )
             }
-            StatusNotice(backfillMessage, "lexeme_backfill_status")
-            StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
-            // T16.9: the whole-library backup is always reachable from either
-            // primary destination without adding navigation or a database read
-            // to a composable.
-            MigrationExportControls(
-                controller = migrationExportController,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-            )
-            MigrationImportControls(
-                controller = migrationImportController,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-            )
+            if (!searchOpen && !reviewSessionFocused && !detailOpen) {
+                StatusNotice(backfillMessage, "lexeme_backfill_status")
+                StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
+            }
+            if (!focusedDestination) {
+                // T16.9: the whole-library backup is reachable from either
+                // primary destination without adding a navigation graph.
+                MigrationExportControls(
+                    controller = migrationExportController,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                )
+                MigrationImportControls(
+                    controller = migrationImportController,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                )
+            }
             if (searchOpen && searchRepository != null) {
                 SearchScreen(
                     repository = searchRepository,
                     onOpenResult = { result -> openSearchResult(result) },
+                    onBack = { searchOpen = false },
+                    showHeader = false,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()
@@ -404,6 +469,16 @@ fun LyricAutopsyApp(
                     onToggleGrammarHintHidden = onToggleGrammarHintHidden,
                     onDeleteGrammarPack = onDeleteGrammarPack,
                     interopExportSource = interopExportSource,
+                    statusContent = {
+                        StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
+                        unavailableMessage?.let { message ->
+                            StatusNotice(
+                                message = message,
+                                testTag = "track_detail_unavailable",
+                                onDismiss = { unavailableMessage = null },
+                            )
+                        }
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()
@@ -419,6 +494,7 @@ fun LyricAutopsyApp(
                     trackImportRepository = trackImportRepository,
                     languagePackRepository = languagePackRepository,
                     reviewRepository = reviewRepository,
+                    reviewNotices = reviewNotices,
                     onFinalResult = onReviewFinalResult,
                     onReviewRoundStart = { reviewEventError = null },
                     // T12: the review detail reuses the same read-only seams as
@@ -430,15 +506,7 @@ fun LyricAutopsyApp(
                     onOpenReviewGrammarPack = {
                         unavailableMessage = "语法提示尚未生成：请稍后导入 Grammar Pack。"
                     },
-                    onOpenSearch = {
-                        if (searchRepository == null) {
-                            unavailableMessage = "无法打开搜索：本机搜索数据层不可用。"
-                        } else {
-                            closeDetail()
-                            unavailableMessage = null
-                            searchOpen = true
-                        }
-                    },
+                    onReviewSessionFocused = { reviewSessionFocused = it },
                     onOpenTrack = { track ->
                         if (detailDataSource == null) {
                             // Never fail silently: say why the detail screen cannot open.
@@ -514,6 +582,7 @@ private fun DestinationScreen(
     trackImportRepository: TrackImportRepository,
     languagePackRepository: LanguagePackRepository? = null,
     reviewRepository: ReviewRepository? = null,
+    reviewNotices: List<ReviewNotice> = emptyList(),
     onFinalResult: (ReviewFinalResult) -> Unit = {},
     onReviewRoundStart: () -> Unit = {},
     reviewUserContentRepository: UserContentRepository? = null,
@@ -521,7 +590,7 @@ private fun DestinationScreen(
     reviewPlayback: PlaybackController? = null,
     onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
     onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
-    onOpenSearch: () -> Unit = {},
+    onReviewSessionFocused: (Boolean) -> Unit = {},
     onOpenTrack: (LibraryTrack) -> Unit = {},
     /** T14.10: per-song grammar state badge source for the Song screen library. */
     grammarPackStateSource: GrammarPackStateSource? = null,
@@ -531,23 +600,6 @@ private fun DestinationScreen(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = destination.label,
-                style = MaterialTheme.typography.headlineLarge,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(
-                onClick = onOpenSearch,
-                modifier = Modifier.testTag("open_search"),
-            ) {
-                Text("搜索")
-            }
-        }
         if (destination == PrimaryDestination.SongLearning) {
             SongLearningScreen(
                 contentProvider = contentProvider,
@@ -569,6 +621,9 @@ private fun DestinationScreen(
                 playback = reviewPlayback,
                 onOpenReviewLyricLine = onOpenReviewLyricLine,
                 onOpenReviewGrammarPack = onOpenReviewGrammarPack,
+                onFocusedDestinationChanged = onReviewSessionFocused,
+                showTitle = false,
+                notices = reviewNotices,
             )
         }
     }
@@ -606,13 +661,17 @@ fun StatusNotice(
     message: String?,
     testTag: String,
     modifier: Modifier = Modifier,
+    onDismiss: (() -> Unit)? = null,
+    horizontalInset: androidx.compose.ui.unit.Dp = 24.dp,
+    verticalInset: androidx.compose.ui.unit.Dp = 8.dp,
 ) {
     if (message != null) {
         Row(
             modifier = modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 8.dp)
-                .testTag(testTag),
+                .padding(horizontal = horizontalInset, vertical = verticalInset)
+                .testTag(testTag)
+                .semantics { liveRegion = LiveRegionMode.Polite },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -620,7 +679,11 @@ fun StatusNotice(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.weight(1f),
             )
+            onDismiss?.let { dismiss ->
+                TextButton(onClick = dismiss) { Text("知道了") }
+            }
         }
     }
 }

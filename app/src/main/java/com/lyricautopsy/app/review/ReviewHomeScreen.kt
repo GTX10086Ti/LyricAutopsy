@@ -24,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.playback.PlaybackController
@@ -66,6 +68,9 @@ fun ReviewHomeScreen(
     playback: PlaybackController? = null,
     onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
     onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
+    onFocusedDestinationChanged: (Boolean) -> Unit = {},
+    showTitle: Boolean = true,
+    notices: List<ReviewNotice> = emptyList(),
 ) {
     // The instant the "due" count is computed at. Held per home visit rather than
     // per process: a `dueAt` can pass while the home stays composed, and a Flow
@@ -180,6 +185,9 @@ fun ReviewHomeScreen(
     // a rating that was already given. Kept at the top level so the Flow is not
     // recreated inside a conditional branch.
     val current = session
+    LaunchedEffect(current != null) {
+        onFocusedDestinationChanged(current != null)
+    }
     val loadedEntries = entries
     val detailLexemeId = current?.takeIf { it.showsDetail }?.currentLexemeId
     val detailLanguageTag = detailLexemeId?.let { id ->
@@ -222,6 +230,7 @@ fun ReviewHomeScreen(
                 summaries = summaries,
                 entriesReady = entries != null,
                 completionNotice = completionNotice,
+                showTitle = showTitle,
                 onStart = start@{ tag ->
                     // The buttons are disabled until entries arrive; the guard
                     // keeps a queue from being frozen over a half-loaded list.
@@ -261,6 +270,7 @@ fun ReviewHomeScreen(
                         .padding(16.dp)
                         .testTag("review_recall_loading"),
                 )
+                ReviewStageNotices(notices)
             } else if (current.showsDetail) {
                 // showsDetail pins both the judgement and the lexeme it was made
                 // on; the detail then resolves that exact id instead of asking
@@ -286,6 +296,7 @@ fun ReviewHomeScreen(
                     mixedReview = current.queue.mode == ReviewQueueMode.MIXED,
                     onBackToLyrics = onOpenReviewLyricLine,
                     onOpenGrammarPack = onOpenReviewGrammarPack,
+                    notices = notices,
                 )
             } else {
                 // A detail stage missing the rating or the bound lexeme is not
@@ -308,6 +319,7 @@ fun ReviewHomeScreen(
                             ratedAt = now(),
                         )
                     },
+                    notices = notices,
                 )
             }
         }
@@ -358,14 +370,19 @@ private fun ReviewHomeCards(
     summaries: List<ReviewLanguageSummary>,
     entriesReady: Boolean,
     completionNotice: Boolean,
+    showTitle: Boolean,
     onStart: (String) -> Unit,
     onStartMixed: () -> Unit,
 ) {
-    Text(
-        text = "背词",
-        style = MaterialTheme.typography.headlineMedium,
-        modifier = Modifier.testTag("review_home_title"),
-    )
+    if (showTitle) {
+        Text(
+            text = "背词",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier
+                .testTag("review_home_title")
+                .semantics { heading() },
+        )
+    }
     // Completion (T11.5): the queue ran out on "下一词", so the user is back on
     // the home with an explicit statement that this round is done. It is a
     // notice, not a separate screen, and starting a round clears it.

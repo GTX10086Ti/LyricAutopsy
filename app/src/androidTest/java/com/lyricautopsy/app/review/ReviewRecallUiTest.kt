@@ -8,12 +8,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -195,11 +197,37 @@ class ReviewRecallUiTest {
             onExit = { exits++ },
         )
 
-        composeRule.onNodeWithTag("review_recall_empty").assertTextEquals("本轮没有待复习词条")
+        composeRule.onNodeWithTag("review_recall_empty")
+            .assertTextEquals("本轮没有待复习词条")
+            .assert(isHeading())
         composeRule.onNodeWithTag("review_recall_lexeme").assertDoesNotExist()
+        composeRule.onNodeWithTag("review_recall_empty_exit")
+            .assert(hasText("返回复习首页"))
         composeRule.onNodeWithTag("review_recall_empty_exit").performClick()
 
         assertEquals(1, exits)
+    }
+
+    @Test
+    fun liveFeedbackAppearsBelowTheRecallHeading() {
+        setRecall(
+            queue = singleLanguageQueue("en"),
+            notices = listOf(ReviewNotice("评定未能保存，请重试。", "review_event_write_error")),
+        )
+
+        composeRule.onNodeWithTag("review_recall_lexeme").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_event_write_error")
+            .assertIsDisplayed()
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.LiveRegion,
+                    LiveRegionMode.Polite,
+                ),
+            )
+        assertTrue(
+            composeRule.onNodeWithTag("review_recall_lexeme").fetchSemanticsNode().boundsInRoot.bottom <=
+                composeRule.onNodeWithTag("review_event_write_error").fetchSemanticsNode().boundsInRoot.top,
+        )
     }
 
     private fun setRecall(
@@ -207,6 +235,7 @@ class ReviewRecallUiTest {
         entries: List<ReviewLexemeEntry> = ENTRIES,
         onExit: () -> Unit = {},
         onSelectRating: (ReviewRating, Long) -> Unit = { _, _ -> },
+        notices: List<ReviewNotice> = emptyList(),
     ) {
         composeRule.setContent {
             MaterialTheme {
@@ -215,6 +244,7 @@ class ReviewRecallUiTest {
                     entries = entries,
                     onExit = onExit,
                     onSelectRating = onSelectRating,
+                    notices = notices,
                 )
             }
         }
