@@ -137,7 +137,7 @@ class LexemeBrowsingReadOnlyTest {
             }
         }
 
-        composeRule.onNodeWithTag("mode_lexemes").performClick()
+        openLexemeMode()
         waitForCard(lingerLexemeId)
         expand(lingerLexemeId)
         assertEquals(lexemesBefore, lexemeDao.lexemes())
@@ -151,9 +151,11 @@ class LexemeBrowsingReadOnlyTest {
         composeRule.waitForIdle()
         assertTrue(controller.previewCalls >= 1)
 
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme_back_to_lyrics"))
         composeRule.onNodeWithTag("lexeme_back_to_lyrics").performClick()
         composeRule.onNodeWithTag("current_lyric_text").assertIsDisplayed()
-        composeRule.onNodeWithTag("mode_lexemes").performClick()
+        openLexemeMode()
         waitForCard(lingerLexemeId)
 
         // Whole tables, not just counts: content and order are untouched.
@@ -209,9 +211,11 @@ class LexemeBrowsingReadOnlyTest {
         assertEquals(lexemesBefore, lexemeDao.lexemes())
         assertEquals(occurrencesBefore, lexemeDao.occurrences())
 
-        composeRule.onNodeWithTag("mode_lexemes").performClick()
+        openLexemeMode()
         waitForCard(lingerLexemeId)
         expand(lingerLexemeId)
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme_back_to_lyrics"))
         composeRule.onNodeWithTag("lexeme_back_to_lyrics").performClick()
         composeRule.onNodeWithTag("current_lyric_text").assertIsDisplayed()
 
@@ -237,6 +241,12 @@ class LexemeBrowsingReadOnlyTest {
             .performScrollToNode(hasTestTag("lexeme_card_$lexemeId"))
         composeRule.onNodeWithTag("lexeme_card_$lexemeId").performClick()
         composeRule.waitForIdle()
+    }
+
+    private fun openLexemeMode() {
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("mode_lexemes"))
+        composeRule.onNodeWithTag("mode_lexemes").performClick()
     }
 
     private fun waitForCard(lexemeId: Long) {

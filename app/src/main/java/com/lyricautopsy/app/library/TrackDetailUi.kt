@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -247,6 +248,9 @@ fun TrackDetailScreen(
         "${track.trackId}|${track.initialLineId}|${track.initialLexemeId}"
     // Selection, timing-layer choice and the loop target survive process recreation.
     var selectedIndex by rememberSaveable(deepLinkKey) { mutableStateOf(0) }
+    var revealSelectedContextOnLyricsOpen by rememberSaveable(deepLinkKey) {
+        mutableStateOf(false)
+    }
     var showRawTiming by rememberSaveable(track.trackId) { mutableStateOf(false) }
     var loopLineOrder by rememberSaveable(track.trackId) { mutableStateOf(0) }
     // A search result pointing at a line wins only on the first emission, so a
@@ -399,197 +403,225 @@ fun TrackDetailScreen(
         }
     }
 
-    Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Column(modifier = modifier.fillMaxSize()) {
         TrackDetailHeader(
             identity = track,
-            lexemeMode = lexemeMode,
-            onSelectMode = { requested ->
-                // A mode change never writes: it only swaps which projection of
-                // the same song is on screen. Any in-flight preview belongs to
-                // the mode being left, so it stops rather than playing on
-                // unseen (spec Playback: leaving the card/mode stops the clip).
-                if (requested != lexemeMode) {
-                    playback?.stopPreview()
-                    expandedLexemeId = NO_EXPANDED_LEXEME
-                    lexemeMode = requested
-                }
-            },
             onBack = {
                 playback?.stopPreview()
                 playback?.release()
                 onBack()
             },
         )
-        TrackPlaybackBar(
-            track = track,
-            health = health,
-            audioUri = audioUri,
-            playback = playback,
-            state = playbackState,
-        )
         val packMissing = extractionResult as? LexemeExtractionResult.LanguagePackNotInstalled
-        if (packMissing != null) {
-            // A missing pack is stated, not hidden behind "0 词条".
-            Text(
-                text = "${packMissing.language.displayName}歌词暂不提取词条：" +
-                    "${packMissing.language.displayName}语言包未安装。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("lexeme_pack_missing"),
-            )
-        }
         val lines = contexts
         if (lexemeMode) {
-            val rows = trackLexemes
-            // Fixed position above the browsing list. Export/restore must stay
-            // reachable when this song has no lexemes at all (nothing extracted
-            // yet, or every card hidden) — that is exactly when a learner needs
-            // to bring content back, so it cannot live inside the list.
-            userContentRepository?.let { UserContentTransferControls(it) }
-            // Same fixed area as the user-content transfer: a file export must
-            // stay reachable whatever the lexeme list looks like, and the
-            // request is the one place where lyrics leave the app, so its
-            // warning sits right next to its button.
-            GrammarPackExportControls(
-                track = track,
-                lyricLines = lines?.map { it.current },
-                now = now,
-                sink = grammarPackSink,
-                // T15: re-export and deletion only make sense once a pack exists;
-                // both stay available in the STALE state (re-export is exactly
-                // what a learner does when the lyrics changed).
-                hasPack = grammarPack != null,
-                onDeletePack = onDeleteGrammarPack,
-            )
-            // T18: the interop snapshot is a whole-lexicon export, so it stays
-            // in the same fixed area and is reachable even with no lexemes.
-            // Without a data layer (previews/tests) the entry is omitted rather
-            // than shown as a disabled affordance that could never write a file.
-            interopExportSource?.let { exportSource ->
-                AnkiCsvExportControls(
-                    source = exportSource,
-                    sink = ankiCsvSink,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                TrackPlaybackBar(
+                    track = track,
+                    health = health,
+                    audioUri = audioUri,
+                    playback = playback,
+                    state = playbackState,
                 )
-            }
-            // Mounted only when there is a row to show: with no hint the card's
-            // own state line already says "暂无语法提示", and an empty section
-            // would take height from the lexeme browser to repeat it.
-            if (grammarHints.isNotEmpty()) {
-                GrammarHintSection(
-                    hints = grammarHints,
-                    state = grammarState,
-                    onToggleHidden = onToggleGrammarHintHidden,
-                    // A fixed ceiling instead of a share of the leftover height:
-                    // the section keeps its own space on a small screen (the
-                    // browser below stays usable) and a long list scrolls inside
-                    // the section, whose `verticalScroll` owns the overflow.
-                    modifier = Modifier.heightIn(max = 220.dp),
-                )
-            }
-            when {
-                rows == null -> Text(
-                    text = "正在加载词条…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.testTag("lexemes_loading"),
-                )
-                rows.isEmpty() -> Text(
-                    text = "本曲暂无可浏览的词条：需要带 LRC 的歌词与对应语言包。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.testTag("lexemes_empty"),
-                )
-                else -> LexemeBrowserSection(
-                    // The browsing list takes the remaining height, so the transfer
-                    // controls above keep their own (content-sized) space.
-                    modifier = Modifier.weight(1f),
-                    // Hidden lexemes are filtered out unless the learner asks to
-                    // see them again; the count below keeps that reversible.
-                    lexemes = visibleLexemes,
-                    totalLexemeCount = orderedLexemes.orEmpty().size,
-                    hiddenLexemeCount = hiddenLexemeCount,
-                    showHiddenLexemes = showHiddenLexemes,
-                    onToggleShowHidden = { showHiddenLexemes = it },
-                    userContent = userContent,
-                    cardActions = cardActions,
-                    userContentRepository = userContentRepository,
-                    grammarPack = grammarPack,
-                    grammarState = grammarState,
-                    expandedLexemeId = expandedLexemeId,
-                    listState = lexemeListState,
-                    // One card at a time: tapping the open card closes it, tapping
-                    // another card moves the expansion instead of stacking cards.
-                    // Either way the previous card's clip stops (spec Playback:
-                    // a collapsed/switched card no longer previews).
-                    onToggleExpanded = { lexemeId ->
-                        playback?.stopPreview()
-                        expandedLexemeId = if (expandedLexemeId == lexemeId) {
-                            NO_EXPANDED_LEXEME
-                        } else {
-                            lexemeId
+                TrackDetailModeSwitch(
+                    lexemeMode = true,
+                    onSelectMode = { requested ->
+                        if (!requested) {
+                            playback?.stopPreview()
+                            expandedLexemeId = NO_EXPANDED_LEXEME
+                            lexemeMode = false
                         }
                     },
-                    canPlayLine = canPlayAudio,
-                    previewingLineId = (playbackState as? PlaybackState.Previewing)?.lineId,
-                    onPlayLine = { occurrence ->
-                        val previewing =
-                            (playbackState as? PlaybackState.Previewing)?.lineId ==
-                                occurrence.lyricLineId
-                        when {
-                            previewing -> playback?.stopPreview()
-                            playback != null && audioUri != null &&
-                                occurrence.lineEndMs > occurrence.lineStartMs -> {
-                                playback.previewLine(
-                                    PreviewRequest(
-                                        trackId = track.trackId,
-                                        lineId = occurrence.lyricLineId,
-                                        uri = audioUri,
-                                        startMs = occurrence.lineStartMs,
-                                        endMs = occurrence.lineEndMs,
-                                        // AC3 only requires the clip to play this
-                                        // one line; looping is a lyric-per-line
-                                        // control, never a silent card default.
-                                        loop = false,
-                                    ),
-                                )
+                )
+                if (packMissing != null) {
+                    Text(
+                        text = "${packMissing.language.displayName}歌词暂不提取词条：" +
+                            "${packMissing.language.displayName}语言包未安装。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("lexeme_pack_missing"),
+                    )
+                }
+                val rows = trackLexemes
+                // Fixed position above the browsing list. Export/restore must stay
+                // reachable when this song has no lexemes at all (nothing extracted
+                // yet, or every card hidden) — that is exactly when a learner needs
+                // to bring content back, so it cannot live inside the list.
+                userContentRepository?.let { UserContentTransferControls(it) }
+                // Same fixed area as the user-content transfer: a file export must
+                // stay reachable whatever the lexeme list looks like, and the
+                // request is the one place where lyrics leave the app, so its
+                // warning sits right next to its button.
+                GrammarPackExportControls(
+                    track = track,
+                    lyricLines = lines?.map { it.current },
+                    now = now,
+                    sink = grammarPackSink,
+                    // T15: re-export and deletion only make sense once a pack exists;
+                    // both stay available in the STALE state (re-export is exactly
+                    // what a learner does when the lyrics changed).
+                    hasPack = grammarPack != null,
+                    onDeletePack = onDeleteGrammarPack,
+                )
+                // T18: the interop snapshot is a whole-lexicon export, so it stays
+                // in the same fixed area and is reachable even with no lexemes.
+                // Without a data layer (previews/tests) the entry is omitted rather
+                // than shown as a disabled affordance that could never write a file.
+                interopExportSource?.let { exportSource ->
+                    AnkiCsvExportControls(
+                        source = exportSource,
+                        sink = ankiCsvSink,
+                    )
+                }
+                // Mounted only when there is a row to show: with no hint the card's
+                // own state line already says "暂无语法提示", and an empty section
+                // would take height from the lexeme browser to repeat it.
+                if (grammarHints.isNotEmpty()) {
+                    GrammarHintSection(
+                        hints = grammarHints,
+                        state = grammarState,
+                        onToggleHidden = onToggleGrammarHintHidden,
+                        // A fixed ceiling instead of a share of the leftover height:
+                        // the section keeps its own space on a small screen (the
+                        // browser below stays usable) and a long list scrolls inside
+                        // the section, whose `verticalScroll` owns the overflow.
+                        modifier = Modifier.heightIn(max = 220.dp),
+                    )
+                }
+                when {
+                    rows == null -> Text(
+                        text = "正在加载词条…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("lexemes_loading"),
+                    )
+                    rows.isEmpty() -> Text(
+                        text = "本曲暂无可浏览的词条：需要带 LRC 的歌词与对应语言包。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("lexemes_empty"),
+                    )
+                    else -> LexemeBrowserSection(
+                        // The browsing list takes the remaining height, so the transfer
+                        // controls above keep their own (content-sized) space.
+                        modifier = Modifier.weight(1f),
+                        // Hidden lexemes are filtered out unless the learner asks to
+                        // see them again; the count below keeps that reversible.
+                        lexemes = visibleLexemes,
+                        totalLexemeCount = orderedLexemes.orEmpty().size,
+                        hiddenLexemeCount = hiddenLexemeCount,
+                        showHiddenLexemes = showHiddenLexemes,
+                        onToggleShowHidden = { showHiddenLexemes = it },
+                        userContent = userContent,
+                        cardActions = cardActions,
+                        userContentRepository = userContentRepository,
+                        grammarPack = grammarPack,
+                        grammarState = grammarState,
+                        expandedLexemeId = expandedLexemeId,
+                        listState = lexemeListState,
+                        // One card at a time: tapping the open card closes it, tapping
+                        // another card moves the expansion instead of stacking cards.
+                        // Either way the previous card's clip stops (spec Playback:
+                        // a collapsed/switched card no longer previews).
+                        onToggleExpanded = { lexemeId ->
+                            playback?.stopPreview()
+                            expandedLexemeId = if (expandedLexemeId == lexemeId) {
+                                NO_EXPANDED_LEXEME
+                            } else {
+                                lexemeId
                             }
-                        }
-                    },
-                    onBackToLyrics = { occurrence ->
-                        // Locate by line id: lineOrder is not guaranteed to be a
-                        // 0-based index, and a shrinking list must not crash.
-                        val list = contexts
-                        val located = list?.indexOfFirst {
-                            it.current.lyricLineId == occurrence.lyricLineId
-                        } ?: -1
-                        val fallback = (occurrence.lineOrder - 1).coerceAtLeast(0)
-                        val lastIndex = (list?.lastIndex ?: 0).coerceAtLeast(0)
-                        selectedIndex =
-                            (if (located >= 0) located else fallback).coerceIn(0, lastIndex)
-                        expandedLexemeId = NO_EXPANDED_LEXEME
-                        lexemeMode = MODE_LYRICS
-                    },
-                )
+                        },
+                        canPlayLine = canPlayAudio,
+                        previewingLineId = (playbackState as? PlaybackState.Previewing)?.lineId,
+                        onPlayLine = { occurrence ->
+                            val previewing =
+                                (playbackState as? PlaybackState.Previewing)?.lineId ==
+                                    occurrence.lyricLineId
+                            when {
+                                previewing -> playback?.stopPreview()
+                                playback != null && audioUri != null &&
+                                    occurrence.lineEndMs > occurrence.lineStartMs -> {
+                                    playback.previewLine(
+                                        PreviewRequest(
+                                            trackId = track.trackId,
+                                            lineId = occurrence.lyricLineId,
+                                            uri = audioUri,
+                                            startMs = occurrence.lineStartMs,
+                                            endMs = occurrence.lineEndMs,
+                                            // AC3 only requires the clip to play this
+                                            // one line; looping is a lyric-per-line
+                                            // control, never a silent card default.
+                                            loop = false,
+                                        ),
+                                    )
+                                }
+                            }
+                        },
+                        onBackToLyrics = { occurrence ->
+                            // Locate by line id: lineOrder is not guaranteed to be a
+                            // 0-based index, and a shrinking list must not crash.
+                            val list = contexts
+                            val located = list?.indexOfFirst {
+                                it.current.lyricLineId == occurrence.lyricLineId
+                            } ?: -1
+                            val fallback = (occurrence.lineOrder - 1).coerceAtLeast(0)
+                            val lastIndex = (list?.lastIndex ?: 0).coerceAtLeast(0)
+                            selectedIndex =
+                                (if (located >= 0) located else fallback).coerceIn(0, lastIndex)
+                        revealSelectedContextOnLyricsOpen = true
+                            expandedLexemeId = NO_EXPANDED_LEXEME
+                            lexemeMode = MODE_LYRICS
+                        },
+                    )
+                }
             }
-        } else if (lines == null) {
-            Text(
-                text = "正在加载歌词…",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("lyric_lines_loading"),
-            )
-        } else if (lines.isEmpty()) {
-            Text(
-                text = "该歌曲没有歌词行；重新导入带 LRC 的歌曲后可逐句浏览。",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("lyric_lines_empty"),
-            )
         } else {
+            val lineContexts = lines.orEmpty()
             LyricLineBrowser(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .testTag("lyric_study_body"),
                 contexts = lines,
                 lexemeDataSource = lexemeDataSource,
                 // A shrinking line list can leave the saved index past the end.
-                selectedIndex = selectedIndex.coerceIn(0, lines.lastIndex),
+                selectedIndex = selectedIndex.coerceIn(
+                    0,
+                    (lineContexts.lastIndex).coerceAtLeast(0),
+                ),
+                revealSelectedContextOnOpen = revealSelectedContextOnLyricsOpen,
+                onSelectedContextRevealed = { revealSelectedContextOnLyricsOpen = false },
+                headerContent = {
+                    TrackPlaybackBar(
+                        track = track,
+                        health = health,
+                        audioUri = audioUri,
+                        playback = playback,
+                        state = playbackState,
+                    )
+                    TrackDetailModeSwitch(
+                        lexemeMode = false,
+                        onSelectMode = { requested ->
+                            if (requested) {
+                                playback?.stopPreview()
+                                expandedLexemeId = NO_EXPANDED_LEXEME
+                                lexemeMode = true
+                            }
+                        },
+                    )
+                    if (packMissing != null) {
+                        Text(
+                            text = "${packMissing.language.displayName}歌词暂不提取词条：" +
+                                "${packMissing.language.displayName}语言包未安装。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("lexeme_pack_missing"),
+                        )
+                    }
+                },
                 // Selecting another line is the collapse-equivalent for this
                 // ticket: audio and the visible current line stay one object.
                 // (The prototype's "collapse the context card" control does not
@@ -605,7 +637,7 @@ fun TrackDetailScreen(
                 // going through onSelectIndex) keeps the "select = stop preview"
                 // rule from cancelling the preview that was just started.
                 onPreviewLine = { index ->
-                    val line = lines[index].current
+                    val line = lineContexts[index].current
                     val previewing =
                         (playbackState as? PlaybackState.Previewing)?.lineId == line.lyricLineId
                     when {
@@ -654,7 +686,7 @@ fun TrackDetailScreen(
                 },
             )
         }
-    }
+        }
 }
 
 @Composable
@@ -1654,8 +1686,6 @@ private fun lexemePronunciation(lexeme: BrowsedLexeme): String {
 @Composable
 private fun TrackDetailHeader(
     identity: TrackDetailIdentity,
-    lexemeMode: Boolean,
-    onSelectMode: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     Column(
@@ -1677,29 +1707,17 @@ private fun TrackDetailHeader(
                 Text("返回曲库")
             }
             Text(
-                text = "歌曲学习",
+                text = identity.displayTitle,
                 style = MaterialTheme.typography.titleLarge,
-                // The title is the only flexible child: it yields width to the
-                // fixed back button and mode chips so both chips stay reachable
-                // on a narrow screen or at a large font scale.
+                // The song title stays in the fixed top bar and yields width to
+                // the back action on narrow screens and at larger font scales.
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .testTag("track_detail_title"),
-            )
-            TrackDetailModeSwitch(
-                lexemeMode = lexemeMode,
-                onSelectMode = onSelectMode,
+                    .testTag("track_detail_song_title"),
             )
         }
-        Text(
-            text = identity.displayTitle,
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag("track_detail_song_title"),
-        )
         Text(
             text = "歌手：${identity.displayArtist}",
             style = MaterialTheme.typography.bodySmall,
@@ -1827,8 +1845,12 @@ private fun TrackPlaybackBar(
 
 @Composable
 private fun LyricLineBrowser(
-    contexts: List<LyricLineContext>,
+    modifier: Modifier = Modifier,
+    contexts: List<LyricLineContext>?,
     selectedIndex: Int,
+    revealSelectedContextOnOpen: Boolean,
+    onSelectedContextRevealed: () -> Unit,
+    headerContent: @Composable () -> Unit,
     onSelectIndex: (Int) -> Unit,
     onPreviewLine: (Int) -> Unit,
     trackDurationMs: Long?,
@@ -1840,56 +1862,91 @@ private fun LyricLineBrowser(
     onToggleLoop: (LyricLineEntity) -> Unit,
     lexemeDataSource: LexemeDataSource? = null,
 ) {
-    val selected = contexts[selectedIndex]
-    val selectedLineId = selected.current.lyricLineId
+    val selected = contexts?.getOrNull(selectedIndex)
+    val selectedLineId = selected?.current?.lyricLineId
     val lexemeFlow = remember(selectedLineId, lexemeDataSource) {
-        lexemeDataSource?.observeLineLexemes(selectedLineId) ?: flowOf(emptyList())
+        if (selectedLineId == null) flowOf(emptyList())
+        else lexemeDataSource?.observeLineLexemes(selectedLineId) ?: flowOf(emptyList())
     }
     val lineLexemes by lexemeFlow.collectAsState(initial = emptyList())
-    Column(
-        modifier = Modifier.fillMaxSize(),
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val selectAndShowContext: (Int) -> Unit = { index ->
+        onSelectIndex(index)
+        scope.launch { listState.animateScrollToItem(1) }
+    }
+    LaunchedEffect(contexts, revealSelectedContextOnOpen) {
+        if (revealSelectedContextOnOpen && !contexts.isNullOrEmpty()) {
+            listState.scrollToItem(1)
+            onSelectedContextRevealed()
+        }
+    }
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Fixed above the list: selecting a deep line must never hide the
-        // current/previous/next hierarchy.
-        LyricContextCard(
-            context = selected,
-            trackDurationMs = trackDurationMs,
-            showRawTiming = showRawTiming,
-            onToggleRawTiming = onToggleRawTiming,
-            lineLexemes = lineLexemes,
-        )
-        Text(
-            text = "全部歌词（点击任意一句设为当前句）",
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.testTag("lyric_line_list_title"),
-        )
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .testTag("lyric_line_browser"),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            itemsIndexed(
-                items = contexts,
-                // Room primary key: unique even if a lineOrder ever repeats.
-                key = { _, context -> context.current.lyricLineId },
-            ) { index, context ->
-                val line = context.current
-                val previewing = (playbackState as? PlaybackState.Previewing)
-                    ?.lineId == line.lyricLineId
-                LyricLineRow(
-                    context = context,
-                    selected = index == selectedIndex,
-                    showRawTiming = showRawTiming,
-                    onClick = { onSelectIndex(index) },
-                    previewEnabled = canPlayAudio && isPreviewable(line),
-                    previewing = previewing,
-                    loopEnabled = loopLineOrder == line.lineOrder,
-                    onPreview = { onPreviewLine(index) },
-                    onToggleLoop = { onToggleLoop(line) },
+        item(key = "lyric_study_controls") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                headerContent()
+            }
+        }
+        when {
+            contexts == null -> item {
+                Text(
+                    text = "正在加载歌词…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("lyric_lines_loading"),
                 )
+            }
+            contexts.isEmpty() -> item {
+                Text(
+                    text = "该歌曲没有歌词行；重新导入带 LRC 的歌曲后可逐句浏览。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("lyric_lines_empty"),
+                )
+            }
+            else -> {
+                val current = requireNotNull(selected)
+                item(key = "lyric_context") {
+                    LyricContextCard(
+                        context = current,
+                        lineIndex = selectedIndex,
+                        lineCount = contexts.size,
+                        onPrevious = { selectAndShowContext(selectedIndex - 1) },
+                        onNext = { selectAndShowContext(selectedIndex + 1) },
+                        trackDurationMs = trackDurationMs,
+                        showRawTiming = showRawTiming,
+                        onToggleRawTiming = onToggleRawTiming,
+                        lineLexemes = lineLexemes,
+                    )
+                }
+                item(key = "lyric_line_list_title") {
+                    Text(
+                        text = "全部歌词（点击任意一句设为当前句）",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.testTag("lyric_line_list_title"),
+                    )
+                }
+                itemsIndexed(
+                    items = contexts,
+                    key = { _, context -> context.current.lyricLineId },
+                ) { index, context ->
+                    val line = context.current
+                    val previewing = (playbackState as? PlaybackState.Previewing)
+                        ?.lineId == line.lyricLineId
+                    LyricLineRow(
+                        context = context,
+                        selected = index == selectedIndex,
+                        showRawTiming = showRawTiming,
+                        onClick = { selectAndShowContext(index) },
+                        previewEnabled = canPlayAudio && isPreviewable(line),
+                        previewing = previewing,
+                        loopEnabled = loopLineOrder == line.lineOrder,
+                        onPreview = { onPreviewLine(index) },
+                        onToggleLoop = { onToggleLoop(line) },
+                    )
+                }
             }
         }
     }
@@ -1898,6 +1955,10 @@ private fun LyricLineBrowser(
 @Composable
 private fun LyricContextCard(
     context: LyricLineContext,
+    lineIndex: Int,
+    lineCount: Int,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
     trackDurationMs: Long?,
     showRawTiming: Boolean,
     onToggleRawTiming: (Boolean) -> Unit,
@@ -1937,6 +1998,27 @@ private fun LyricContextCard(
                 lexemes = lineLexemes,
                 modifier = Modifier.testTag("current_lyric_line"),
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    onClick = onPrevious,
+                    enabled = lineIndex > 0,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("line_previous")
+                        .semantics { contentDescription = "上一句" },
+                ) { Text("‹") }
+                TextButton(
+                    onClick = onNext,
+                    enabled = lineIndex < lineCount - 1,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("line_next")
+                        .semantics { contentDescription = "下一句" },
+                ) { Text("›") }
+            }
             LyricContextLine(
                 label = "下一句",
                 text = context.next?.normalizedText ?: "（无下一句）",

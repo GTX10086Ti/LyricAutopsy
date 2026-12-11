@@ -47,7 +47,7 @@ class SearchNavigationUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
-        composeRule.onNodeWithTag("lyric_line_browser")
+        composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_2"))
         composeRule.onNodeWithTag("lyric_line_2").assertIsSelected()
     }

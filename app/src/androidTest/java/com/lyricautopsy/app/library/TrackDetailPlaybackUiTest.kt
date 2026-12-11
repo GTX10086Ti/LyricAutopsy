@@ -46,6 +46,7 @@ class TrackDetailPlaybackUiTest {
     fun previewUsesTheNormalizedLineRange() {
         setDetailContent()
 
+        scrollToLyricAction("play_line_1")
         composeRule.onNodeWithTag("play_line_1").performClick()
         composeRule.waitForIdle()
 
@@ -62,10 +63,12 @@ class TrackDetailPlaybackUiTest {
     fun loopToggleIsAnExplicitModeNotAnIconChange() {
         setDetailContent()
 
+        scrollToLyricAction("loop_line_1")
         composeRule.onNodeWithTag("loop_line_1").assertTextContains("单句循环：关")
         composeRule.onNodeWithTag("loop_line_1").performClick()
         composeRule.onNodeWithTag("loop_line_1").assertTextContains("单句循环：开")
 
+        scrollToLyricAction("play_line_1")
         composeRule.onNodeWithTag("play_line_1").performClick()
         composeRule.waitForIdle()
 
@@ -91,10 +94,13 @@ class TrackDetailPlaybackUiTest {
     @Test
     fun selectingAnotherLineStopsThePreview() {
         setDetailContent()
+        scrollToLyricAction("play_line_1")
         composeRule.onNodeWithTag("play_line_1").performClick()
         composeRule.waitForIdle()
         controller.resetCalls()
 
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_2"))
         composeRule.onNodeWithTag("lyric_line_2").performClick()
         composeRule.waitForIdle()
 
@@ -117,6 +123,7 @@ class TrackDetailPlaybackUiTest {
                 }
             }
         }
+        scrollToLyricAction("play_line_1")
         composeRule.onNodeWithTag("play_line_1").performClick()
         composeRule.waitForIdle()
         controller.resetCalls()
@@ -159,6 +166,7 @@ class TrackDetailPlaybackUiTest {
             ),
         )
 
+        scrollToLyricAction("play_line_1")
         composeRule.onNodeWithTag("play_line_1").performClick()
         composeRule.waitForIdle()
 
@@ -175,8 +183,7 @@ class TrackDetailPlaybackUiTest {
 
         // The context card is tall, so the second row's buttons may start below
         // the fold; scroll it in before clicking.
-        composeRule.onNodeWithTag("lyric_line_browser")
-            .performScrollToNode(hasTestTag("play_line_2"))
+        scrollToLyricAction("play_line_2")
         composeRule.onNodeWithTag("play_line_2").performClick()
         composeRule.waitForIdle()
 
@@ -184,6 +191,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
         // Selecting the line must not stop the preview that was just started.
         assertEquals(0, controller.stopPreviewCalls)
+        scrollToLyricAction("preview_status")
         composeRule.onNodeWithTag("preview_status")
             .assertTextContains("预览中", substring = true)
     }
@@ -254,6 +262,11 @@ class TrackDetailPlaybackUiTest {
                 )
             }
         }
+    }
+
+    private fun scrollToLyricAction(tag: String) {
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag(tag))
     }
 
     private fun identity() = TrackDetailIdentity(

@@ -8,15 +8,15 @@ For each ticket, verify user-visible behavior through the existing Compose or de
 
 ## Ticket 01 — Reach and select any lyric line
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Let a learner open a song, read the current lyric line, and navigate to any other line on a small screen.
 
 ### Acceptance criteria
 
-- [ ] The song title stays in the fixed top bar. The compact playback panel, mode switch, context card, controls, and lyric list share a scrollable body.
-- [ ] Selecting a lyric row or using previous and next updates the current lyric and its context. Previous and next are adjacent to the current context, with sensible disabled states at the song boundaries.
-- [ ] Through the real app shell in a fixed small viewport, the learner can reach the last lyric row and all line-navigation controls at 1.0× and 1.3× font scale.
+- [x] The song title stays in the fixed top bar. The compact playback panel, mode switch, context card, controls, and lyric list share a scrollable body.
+- [x] Selecting a lyric row or using previous and next updates the current lyric and its context. Previous and next are adjacent to the current context, with sensible disabled states at the song boundaries.
+- [x] Through the real app shell in a fixed small viewport, the learner can reach the last lyric row and all line-navigation controls at 1.0× and 1.3× font scale.
 
 ---
 

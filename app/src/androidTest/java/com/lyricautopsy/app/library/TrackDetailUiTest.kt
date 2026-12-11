@@ -3,12 +3,15 @@ package com.lyricautopsy.app.library
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -37,7 +40,7 @@ class TrackDetailUiTest {
     fun currentLineHasOwnMarkerWhileNeighborsUsePlaceholdersOnFirstLine() {
         setDetailContent(lines = threeLines())
 
-        composeRule.onNodeWithTag("track_detail_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
         composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
         // Current line: own marker + large text, not only a color difference.
         composeRule.onNodeWithTag("current_line_marker").assertTextEquals("▶ 当前句")
@@ -48,7 +51,7 @@ class TrackDetailUiTest {
         composeRule.onNodeWithTag("lyric_line_1").assertIsSelected()
         // The context card grows with the current line's lexemes, so the second
         // row now needs scrolling before it is composed.
-        composeRule.onNodeWithTag("lyric_line_browser")
+        composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_2"))
         composeRule.onNodeWithTag("lyric_line_2").assertIsNotSelected()
     }
@@ -82,17 +85,24 @@ class TrackDetailUiTest {
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
         composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("First line")
         composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Third line")
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_2"))
         composeRule.onNodeWithTag("lyric_line_2").assertIsSelected()
         composeRule.onNodeWithTag("lyric_line_1").assertIsNotSelected()
     }
 
     @Test
-    fun contextCardStaysVisibleAfterSelectingADeepLine() {
+    fun contextCardRemainsReachableAfterSelectingADeepLine() {
         setDetailContent(lines = thirtyLines())
 
         selectLine(30)
 
-        // The hierarchy card is fixed above the list, so it never scrolls away.
+        // The hierarchy card shares the scrollable body with the line list.
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_30"))
+        composeRule.onNodeWithTag("lyric_line_30").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_context_card"))
         composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Line 30")
     }
@@ -118,7 +128,7 @@ class TrackDetailUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
-        composeRule.onNodeWithTag("lyric_line_browser").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_study_body").assertIsDisplayed()
     }
 
     @Test
@@ -130,6 +140,50 @@ class TrackDetailUiTest {
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
         composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("Second line")
         composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("（无下一句）")
+    }
+
+    @Test
+    fun adjacentNavigationUpdatesContextAndDisablesAtSongBoundaries() {
+        setDetailContent(lines = threeLines())
+
+        composeRule.onNodeWithTag("line_previous").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("上一句")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("下一句")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+        composeRule.onNodeWithTag("line_next").assertIsEnabled().performClick()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
+        composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("First line")
+        composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Third line")
+
+        composeRule.onNodeWithTag("line_next").performClick()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
+        composeRule.onNodeWithTag("line_next").assertIsNotEnabled()
+        composeRule.onNodeWithTag("line_previous").assertIsEnabled()
+        composeRule.onNodeWithContentDescription("上一句").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithContentDescription("下一句").assertIsDisplayed().assertIsNotEnabled()
+    }
+
+    @Test
+    fun lyricStudyControlsAndLastLineShareOneScrollableBody() {
+        setDetailContent(lines = thirtyLines())
+
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_30"))
+        composeRule.onNodeWithTag("lyric_line_30").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Line 30")
+        composeRule.onNodeWithTag("line_previous").assertIsEnabled()
+        composeRule.onNodeWithTag("line_next").assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_30"))
+        composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("track_playback_bar"))
+        composeRule.onNodeWithTag("track_playback_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("mode_lyrics").assertIsDisplayed()
     }
 
     @Test
@@ -301,10 +355,10 @@ class TrackDetailUiTest {
     )
 
     private fun selectLine(order: Int) {
-        val list = composeRule.onNodeWithTag("lyric_line_browser")
-        list.performScrollToNode(hasTestTag("lyric_line_$order"))
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_$order"))
         composeRule.onNodeWithTag("lyric_line_$order").performClick()
-        // The context card is fixed above the list, so it needs no scroll-back.
+        // Selecting the line brings its context back into view.
         composeRule.waitForIdle()
     }
 
