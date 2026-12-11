@@ -749,7 +749,7 @@ T19 → T20
 - [x] Cancellation does not leave a corrupt package.
 - [x] Failed export can be retried.
 
-### T16.10 — 迁移包契约测试
+### T16.10 — 迁移包契约测试 ✅
 
 **Blocked by:** T16.9
 
@@ -757,11 +757,11 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Manifest and checksums are verified.
-- [ ] UUID preservation is verified.
-- [ ] Metadata-only and audio modes are verified.
-- [ ] Cancel and failure recovery are verified.
-- [ ] T17 can recognize the exported package.
+- [x] Manifest and checksums are verified.
+- [x] UUID preservation is verified.
+- [x] Metadata-only and audio modes are verified.
+- [x] Cancel and failure recovery are verified.
+- [x] T17 can recognize the exported package.
 
 ## T17 — 本地迁移导入、冲突预览与重新关联
 
