@@ -249,7 +249,7 @@ class LexemeBrowsingUiTest {
         setDetailContent()
         // Turn loop on for line 2 in the lyric browser. The row is below the
         // context card, so scroll the lazy list to it first.
-        composeRule.onNodeWithTag("lyric_line_browser")
+        composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("loop_line_2"))
         composeRule.onNodeWithTag("loop_line_2").performClick()
         composeRule.waitForIdle()
@@ -267,9 +267,13 @@ class LexemeBrowsingUiTest {
         setDetailContent()
         expandCard(103L)
 
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme_back_to_lyrics"))
         composeRule.onNodeWithTag("lexeme_back_to_lyrics").performClick()
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("mode_lyrics"))
         composeRule.onNodeWithTag("mode_lyrics").assertIsSelected()
         composeRule.onNodeWithTag("lexeme_browser").assertDoesNotExist()
         composeRule.onNodeWithTag("current_lyric_text")
@@ -307,12 +311,14 @@ class LexemeBrowsingUiTest {
     fun narrowHeaderKeepsBothModeChipsReachable() {
         setDetailContent(width = 300.dp)
 
-        composeRule.onNodeWithTag("track_detail_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
         composeRule.onNodeWithTag("mode_lyrics").assertIsDisplayed()
         composeRule.onNodeWithTag("mode_lexemes").assertIsDisplayed()
     }
 
     private fun expandCard(lexemeId: Long) {
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("mode_lexemes"))
         composeRule.onNodeWithTag("mode_lexemes").performClick()
         composeRule.onNodeWithTag("lexeme_browser")
             .performScrollToNode(hasTestTag("lexeme_card_$lexemeId"))
