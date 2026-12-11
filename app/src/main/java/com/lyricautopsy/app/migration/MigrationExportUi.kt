@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 private const val MIGRATION_EXPORT_MIME = "application/octet-stream"
 
 /**
@@ -95,7 +96,7 @@ fun MigrationExportControls(
             onClick = { expanded = !expanded },
             modifier = Modifier.testTag("migration_export_toggle"),
         ) {
-            Text(if (expanded) "收起完整备份" else "完整备份 / 迁移")
+            Text(if (expanded) "收起完整备份" else "导出完整备份")
         }
         if (!expanded) return@Column
 
@@ -105,7 +106,7 @@ fun MigrationExportControls(
                 onClick = { policy = MigrationMediaPolicy.METADATA_ONLY },
                 modifier = Modifier.testTag("migration_export_policy_meta"),
             )
-            Text("仅元数据、歌词、词条与复习")
+            Text("歌曲、歌词、词条与复习记录（不含音频）")
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             RadioButton(
@@ -150,11 +151,6 @@ fun MigrationExportControls(
 
         state.preview?.let { preview ->
             Text(
-                text = preview.countsLabel(),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("migration_export_counts"),
-            )
-            Text(
                 text = "歌曲 ${preview.summary.tracks} 首",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("migration_export_song_count"),
@@ -165,7 +161,7 @@ fun MigrationExportControls(
                 modifier = Modifier.testTag("migration_export_lexeme_count"),
             )
             Text(
-                text = "复习事件 ${preview.summary.reviewEvents} 条",
+                text = "复习记录 ${preview.summary.reviewEvents} 条",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("migration_export_event_count"),
             )
@@ -175,13 +171,13 @@ fun MigrationExportControls(
                 modifier = Modifier.testTag("migration_export_audio_count"),
             )
             Text(
-                text = preview.estimate(),
+                text = preview.audioEstimate.learnerDescription(),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("migration_export_estimate"),
             )
             if (preview.policy == MigrationMediaPolicy.METADATA_ONLY) {
                 Text(
-                    text = "提醒：仅元数据导出的 Manifest 是明文 JSON，请妥善保存备份文件。",
+                    text = "此备份文件未加密，可直接查看内容。请妥善保存。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("migration_export_plaintext_notice"),
@@ -231,6 +227,22 @@ fun MigrationExportControls(
                     .testTag("migration_export_success")
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
+        }
+    }
+}
+
+private fun MigrationAudioEstimate.learnerDescription(): String {
+    if (!copiesAudio) {
+        return "导入后需要为歌曲重新选择本机音频文件。"
+    }
+
+    val megabytes = totalBytes.toDouble() / (1024.0 * 1024.0)
+    return buildString {
+        append("音频文件预计占用约 ")
+        append(String.format(Locale.ROOT, "%.2f MB", megabytes))
+        append("。")
+        if (unknownSizeCount > 0) {
+            append("部分音频文件大小无法读取，实际体积可能更多。")
         }
     }
 }

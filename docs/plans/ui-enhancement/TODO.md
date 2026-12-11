@@ -51,16 +51,16 @@ For each ticket, verify user-visible behavior through the existing Compose or de
 
 ## Ticket 04 — Run full-library backup and migration from the data sheet
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 03
 - **What to build:** Let a learner open full-library backup or migration on demand from the main top bar and return to the same page after closing the sheet.
 
 ### Acceptance criteria
 
-- [ ] The top-bar overflow opens the Data and Backup bottom sheet over the existing page. It preserves underlying content and scroll position, and the permanent backup and migration controls are removed.
-- [ ] Full-library backup and migration export, preview, and import remain reachable. The preview renders structured counts once, and existing full-library migration and interop contract tests pass.
-- [ ] A collapsed diagnostics disclosure contains the required identifiers, fingerprints, and permission details. The primary sheet and its previews use learner-facing labels.
-- [ ] The app-shell test verifies the overlay and dismissal without shifting the page. Temporary entry points for song operations remain reachable until their replacement is functional.
+- [x] The top-bar overflow opens the Data and Backup bottom sheet over the existing page. It preserves underlying content and scroll position, and the permanent backup and migration controls are removed.
+- [x] Full-library backup and migration export, preview, and import remain reachable. The preview renders structured counts once, and existing full-library migration and interop contract tests pass.
+- [x] A collapsed diagnostics disclosure contains the required identifiers, fingerprints, and permission details. The primary sheet and its previews use learner-facing labels.
+- [x] The app-shell test verifies the overlay and dismissal without shifting the page. Temporary entry points for song operations remain reachable until their replacement is functional.
 
 ---
 

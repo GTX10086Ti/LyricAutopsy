@@ -4,6 +4,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -74,14 +76,17 @@ class MigrationExportUiDeviceTest {
         )
         composeRule.onNodeWithTag("migration_export_song_count")
             .assertIsDisplayed().assertTextContains("歌曲 4", substring = true)
+        composeRule.onNodeWithTag("migration_export_counts").assertDoesNotExist()
         composeRule.onNodeWithTag("migration_export_lexeme_count")
             .assertIsDisplayed().assertTextContains("词条 2", substring = true)
         composeRule.onNodeWithTag("migration_export_event_count")
-            .assertIsDisplayed().assertTextContains("复习事件 6", substring = true)
+            .assertIsDisplayed().assertTextContains("复习记录 6", substring = true)
         composeRule.onNodeWithTag("migration_export_audio_count")
             .assertIsDisplayed().assertTextContains("音频 3", substring = true)
         composeRule.onNodeWithTag("migration_export_estimate")
-            .assertTextContains("3 个文件", substring = true)
+            .assertTextContains("1.91 MB", substring = true)
+        composeRule.onAllNodes(hasText("Manifest", substring = true)).assertCountEquals(0)
+        composeRule.onAllNodes(hasText("relink", substring = true)).assertCountEquals(0)
 
         composeRule.onNodeWithTag("migration_export_start").assertIsEnabled().performClick()
         assertEquals(MigrationMediaPolicy.WITH_AUDIO, pickedPolicy)
@@ -116,6 +121,37 @@ class MigrationExportUiDeviceTest {
             .assertIsDisplayed().assertTextContains("模拟写入失败", substring = true)
         composeRule.onNodeWithTag("migration_export_retry").assertIsEnabled().performClick()
         assertEquals(1, controller.retryCount)
+    }
+
+    @Test
+    fun metadataOnlyPreviewExplainsThatTheBackupIsUnencryptedWithoutFormatJargon() {
+        val controller = FakeController()
+        composeRule.setContent {
+            MaterialTheme {
+                MigrationExportControls(controller = controller)
+            }
+        }
+        composeRule.onNodeWithTag("migration_export_toggle").performClick()
+        controller.emit(
+            MigrationExportUiState(
+                phase = MigrationExportPhase.READY,
+                preview = MigrationExportPreview(
+                    policy = MigrationMediaPolicy.METADATA_ONLY,
+                    summary = MigrationDataSummary(tracks = 1, lexemes = 1),
+                    audioEstimate = MigrationAudioEstimate(
+                        copiesAudio = false,
+                        candidateCount = 0,
+                        fileCount = 0,
+                        totalBytes = 0,
+                        unknownSizeCount = 0,
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.onNodeWithTag("migration_export_plaintext_notice")
+            .assertIsDisplayed().assertTextContains("未加密", substring = true)
+        composeRule.onAllNodes(hasText("Manifest", substring = true)).assertCountEquals(0)
     }
 
     private class FakeController : MigrationExportUiController {
