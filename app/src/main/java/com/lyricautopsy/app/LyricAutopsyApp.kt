@@ -50,6 +50,8 @@ import com.lyricautopsy.app.library.TrackDetailIdentity
 import com.lyricautopsy.app.library.TrackDetailScreen
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
+import com.lyricautopsy.app.migration.MigrationExportControls
+import com.lyricautopsy.app.migration.MigrationExportUiController
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.review.REVIEW_EVENT_WRITE_ERROR_TEST_TAG
 import com.lyricautopsy.app.review.ReviewEventWriter
@@ -108,6 +110,9 @@ fun LyricAutopsyApp(
     // T18: read-only whole-library interop export; null keeps tests/previews
     // on the explicit "unavailable" path instead of writing an empty file.
     interopExportSource: AnkiCsvExportSource? = null,
+    // T16.9: whole-library backup controls; null keeps previews/tests free of
+    // any file staging or export side effects.
+    migrationExportController: MigrationExportUiController? = null,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -358,6 +363,13 @@ fun LyricAutopsyApp(
             }
             StatusNotice(backfillMessage, "lexeme_backfill_status")
             StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
+            // T16.9: the whole-library backup is always reachable from either
+            // primary destination without adding navigation or a database read
+            // to a composable.
+            MigrationExportControls(
+                controller = migrationExportController,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            )
             if (searchOpen && searchRepository != null) {
                 SearchScreen(
                     repository = searchRepository,

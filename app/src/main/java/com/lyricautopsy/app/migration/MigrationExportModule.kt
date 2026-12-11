@@ -1,10 +1,14 @@
 package com.lyricautopsy.app.migration
 
+import android.content.Context
 import com.lyricautopsy.app.BuildConfig
+import dagger.Binds
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.File
 import javax.inject.Qualifier
 import javax.inject.Singleton
 import kotlin.annotation.AnnotationRetention
@@ -45,4 +49,30 @@ object MigrationExportModule {
     @Singleton
     @MigrationExportClock
     fun provideMigrationExportClock(): () -> Long = { System.currentTimeMillis() }
+
+    /**
+     * A private staging area for incomplete exports. The SAF document is only
+     * opened after the whole package exists here and has been verified, so an
+     * abandoned export never publishes a corrupt file.
+     */
+    @Provides
+    @Singleton
+    @MigrationExportTempDirectory
+    fun provideMigrationExportTempDirectory(
+        @ApplicationContext context: Context,
+    ): File = File(context.cacheDir, "migration-export").apply { mkdirs() }
+}
+
+/**
+ * The Compose layer sees only [MigrationExportUiController]; the concrete
+ * controller owns the coroutine job and the file staging lifecycle.
+ */
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class MigrationExportBindings {
+    @Binds
+    @Singleton
+    abstract fun bindMigrationExportController(
+        implementation: MigrationExportController,
+    ): MigrationExportUiController
 }

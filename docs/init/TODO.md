@@ -736,7 +736,7 @@ T19 → T20
 - [x] Export app version is identifiable.
 - [x] Corrupted packages are detected before import.
 
-### T16.9 — 导出预览、进度、取消与错误恢复
+### T16.9 — 导出预览、进度、取消与错误恢复 ✅
 
 **Blocked by:** T16.8
 
@@ -744,10 +744,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Song, lexeme, event and audio counts are shown before export.
-- [ ] Large exports can be cancelled.
-- [ ] Cancellation does not leave a corrupt package.
-- [ ] Failed export can be retried.
+- [x] Song, lexeme, event and audio counts are shown before export.
+- [x] Large exports can be cancelled.
+- [x] Cancellation does not leave a corrupt package.
+- [x] Failed export can be retried.
 
 ### T16.10 — 迁移包契约测试
 

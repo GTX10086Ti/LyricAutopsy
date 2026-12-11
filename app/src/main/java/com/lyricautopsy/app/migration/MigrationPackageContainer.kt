@@ -1,6 +1,8 @@
 package com.lyricautopsy.app.migration
 
 import java.io.BufferedInputStream
+import java.io.Closeable
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
@@ -9,6 +11,44 @@ import java.util.zip.ZipOutputStream
 
 /** A container that cannot be written or understood safely. Reason is learner-facing. */
 class MigrationContainerException(reason: String) : Exception(reason)
+
+/**
+ * A ZIP package still being written.
+ *
+ * T16.9 needs to hand one audio file at a time to the writer while cancellation
+ * is still possible, so it opens the archive with [MigrationPackageContainer.openZip]
+ * instead of buffering every file into a list first. The manifest is committed
+ * before this object is returned: an abandoned writer can never produce a
+ * package with data entries but no authoritative manifest.
+ */
+class MigrationPackageZipWriter internal constructor(
+    private val zip: ZipOutputStream,
+) : Closeable {
+    private val names = HashSet<String>()
+    private var closed = false
+
+    @Throws(IOException::class)
+    fun writeAudio(name: String, bytes: ByteArray) {
+        check(!closed) { "迁移包写入器已关闭" }
+        MigrationPackageContainer.requireSafeEntryName(name)
+        if (name == MigrationPackageContainer.MANIFEST_ENTRY) {
+            throw MigrationContainerException(
+                "音频条目不得命名为 ${MigrationPackageContainer.MANIFEST_ENTRY}，" +
+                    "${MigrationPackageContainer.MANIFEST_ENTRY} 只能存放迁移包数据",
+            )
+        }
+        if (!names.add(name)) {
+            throw MigrationContainerException("压缩包内音频条目名重复：$name")
+        }
+        MigrationPackageContainer.writeEntry(zip, name, bytes)
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        zip.close()
+    }
+}
 
 /**
  * The on-disk shape of an audio-inclusive migration package.
@@ -64,12 +104,28 @@ object MigrationPackageContainer {
             )
         }
 
-        ZipOutputStream(output).use { zip ->
-            writeEntry(zip, MANIFEST_ENTRY, manifestText.toByteArray(Charsets.UTF_8))
+        openZip(output, manifestText).use { writer ->
             for ((name, bytes) in audio.sortedBy { it.first }) {
-                writeEntry(zip, name, bytes)
+                writer.writeAudio(name, bytes)
             }
         }
+    }
+
+    /**
+     * Starts a container with only [manifestText] committed. Callers must close
+     * the returned writer; on cancellation they close it and delete the whole
+     * temp file, so no half-written archive is ever published.
+     */
+    @Throws(IOException::class)
+    fun openZip(output: OutputStream, manifestText: String): MigrationPackageZipWriter {
+        val zip = ZipOutputStream(output)
+        try {
+            writeEntry(zip, MANIFEST_ENTRY, manifestText.toByteArray(Charsets.UTF_8))
+        } catch (failure: Throwable) {
+            runCatching { zip.close() }
+            throw failure
+        }
+        return MigrationPackageZipWriter(zip)
     }
 
     /**
@@ -160,7 +216,7 @@ object MigrationPackageContainer {
      * `..` segments and Windows separators. [MANIFEST_ENTRY] is handled by the
      * caller, because the manifest itself is a legal entry.
      */
-    private fun requireSafeEntryName(name: String) {
+    internal fun requireSafeEntryName(name: String) {
         if (name.isBlank()) {
             throw MigrationContainerException("压缩包内存在空白条目名")
         }
@@ -171,7 +227,7 @@ object MigrationPackageContainer {
         }
     }
 
-    private fun writeEntry(zip: ZipOutputStream, name: String, bytes: ByteArray) {
+    internal fun writeEntry(zip: ZipOutputStream, name: String, bytes: ByteArray) {
         val entry = ZipEntry(name)
         // A fixed timestamp keeps two exports of the same library byte-identical.
         entry.time = 0L

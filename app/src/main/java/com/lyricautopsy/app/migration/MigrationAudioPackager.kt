@@ -141,7 +141,16 @@ class MigrationAudioPackager @Inject constructor(
      * the backup. Nothing here holds more than one file's bytes: the stream is
      * hashed while it flows, so memory stays flat even for a large library.
      */
-    suspend fun collect(policy: MigrationMediaPolicy): MigrationAudioCollection {
+    suspend fun collect(
+        policy: MigrationMediaPolicy,
+        onProgress: (label: String, completed: Int, total: Int) -> Unit = { _, _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ): MigrationAudioCollection {
+        fun checkCancelled() {
+            if (isCancelled()) throw MigrationExportCancelled()
+        }
+
+        checkCancelled()
         val candidates = source.candidates()
         if (policy == MigrationMediaPolicy.METADATA_ONLY) {
             return MigrationAudioCollection(
@@ -160,7 +169,9 @@ class MigrationAudioPackager @Inject constructor(
         val entries = mutableListOf<ExportedAudioFile>()
         val included = mutableListOf<IncludedAudio>()
         val usesPerTrack = mutableMapOf<String, Int>()
-        for (candidate in candidates) {
+        for ((index, candidate) in candidates.withIndex()) {
+            checkCancelled()
+            onProgress("正在检查音频文件", index + 1, candidates.size)
             val locator = MigrationTrackExport.exportedLocator(candidate.locator)
             val displayName = reader.displayName(candidate.locator)
             val stream = try {
@@ -187,7 +198,7 @@ class MigrationAudioPackager @Inject constructor(
                 continue
             }
 
-            val read = digestOf(stream)
+            val read = digestOf(stream, isCancelled)
             if (read.size <= 0L) {
                 entries += skipped(
                     candidate = candidate,
@@ -224,6 +235,8 @@ class MigrationAudioPackager @Inject constructor(
             )
         }
 
+        checkCancelled()
+        onProgress("音频检查完成", candidates.size, candidates.size)
         val sortedIncluded = included.sortedWith(compareBy({ it.trackUuid }, { it.entryName }))
         return MigrationAudioCollection(
             entries = entries,
@@ -253,10 +266,12 @@ class MigrationAudioPackager @Inject constructor(
         collection: MigrationAudioCollection,
         sink: (entryName: String, bytes: ByteArray) -> Unit,
         onProgress: (copied: Long, total: Long) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
     ) {
         val total = collection.included.sumOf { it.byteSize }
         var copied = 0L
         for (file in collection.included) {
+            if (isCancelled()) throw MigrationExportCancelled()
             val stream = try {
                 reader.open(file.locator)
             } catch (failure: IOException) {
@@ -278,6 +293,7 @@ class MigrationAudioPackager @Inject constructor(
             sink(file.entryName, bytes)
             copied += bytes.size
             onProgress(copied, total)
+            if (isCancelled()) throw MigrationExportCancelled()
         }
     }
 
@@ -328,18 +344,20 @@ class MigrationAudioPackager @Inject constructor(
 
     private data class DigestRead(val size: Long, val sha256: String)
 
-    private fun digestOf(stream: InputStream): DigestRead {
+    private fun digestOf(stream: InputStream, isCancelled: () -> Boolean): DigestRead {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         var size = 0L
         stream.use { input ->
             while (true) {
+                if (isCancelled()) throw MigrationExportCancelled()
                 val read = input.read(buffer)
                 if (read < 0) break
                 digest.update(buffer, 0, read)
                 size += read
             }
         }
+        if (isCancelled()) throw MigrationExportCancelled()
         return DigestRead(size = size, sha256 = hexOf(digest.digest()))
     }
 
