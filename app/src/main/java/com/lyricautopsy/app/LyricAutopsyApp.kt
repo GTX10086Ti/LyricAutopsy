@@ -4,9 +4,17 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -24,10 +32,12 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -46,6 +56,8 @@ import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.LyricLineDataSource
+import com.lyricautopsy.app.data.MediaSourceEntity
+import com.lyricautopsy.app.data.TrackLibraryDataSource
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserContentDao
 import com.lyricautopsy.app.lexicon.BackfillResult
@@ -126,6 +138,7 @@ fun LyricAutopsyApp(
     // T17: migration import; null leaves the import controls on the explicit
     // "unavailable" path for previews/tests, with no document or database work.
     migrationImportController: MigrationImportUiController? = null,
+    trackLibraryDataSource: TrackLibraryDataSource? = null,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -138,6 +151,13 @@ fun LyricAutopsyApp(
     // Search is a local overlay over both destinations; it hides any open detail
     // while it is on screen and closes first on system back.
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var dataSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var topBarMenuExpanded by rememberSaveable { mutableStateOf(false) }
+    var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
+    var diagnosticsTracks by remember { mutableStateOf<List<LibraryTrack>>(emptyList()) }
+    var diagnosticMediaSources by remember {
+        mutableStateOf<Map<Long, List<MediaSourceEntity>>>(emptyMap())
+    }
     var reviewSessionFocused by rememberSaveable { mutableStateOf(false) }
     val detailOpen = openTrack.trackId != 0L
     val focusedDestination = searchOpen || reviewSessionFocused
@@ -336,6 +356,7 @@ fun LyricAutopsyApp(
         )
     }
 
+    BackHandler(enabled = dataSheetOpen) { dataSheetOpen = false }
     BackHandler(enabled = searchOpen) { searchOpen = false }
     // System back leaves the detail screen instead of finishing the activity.
     BackHandler(enabled = detailOpen && !searchOpen) { closeDetail() }
@@ -379,6 +400,15 @@ fun LyricAutopsyApp(
                             ) {
                                 Text("搜索")
                             }
+                            BoxTopBarOverflow(
+                                expanded = topBarMenuExpanded,
+                                onExpandedChange = { topBarMenuExpanded = it },
+                                onOpenData = {
+                                    topBarMenuExpanded = false
+                                    diagnosticsExpanded = false
+                                    dataSheetOpen = true
+                                },
+                            )
                         }
                     },
                     modifier = Modifier.testTag("main_top_bar"),
@@ -429,18 +459,6 @@ fun LyricAutopsyApp(
             if (!searchOpen && !reviewSessionFocused && !detailOpen) {
                 StatusNotice(backfillMessage, "lexeme_backfill_status")
                 StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
-            }
-            if (!focusedDestination) {
-                // T16.9: the whole-library backup is reachable from either
-                // primary destination without adding a navigation graph.
-                MigrationExportControls(
-                    controller = migrationExportController,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-                )
-                MigrationImportControls(
-                    controller = migrationImportController,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-                )
             }
             if (searchOpen && searchRepository != null) {
                 SearchScreen(
@@ -535,6 +553,98 @@ fun LyricAutopsyApp(
                         .padding(24.dp),
                 )
             }
+        }
+    }
+
+    if (dataSheetOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { dataSheetOpen = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            modifier = Modifier.testTag("data_and_backup_sheet"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "数据与备份",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    TextButton(
+                        onClick = { dataSheetOpen = false },
+                        modifier = Modifier.testTag("data_sheet_close"),
+                    ) { Text("关闭") }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("完整备份", style = MaterialTheme.typography.titleMedium)
+                MigrationExportControls(
+                    controller = migrationExportController,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+                Text("迁移至新设备", style = MaterialTheme.typography.titleMedium)
+                MigrationImportControls(
+                    controller = migrationImportController,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+                TextButton(
+                    onClick = { diagnosticsExpanded = !diagnosticsExpanded },
+                    modifier = Modifier.testTag("data_diagnostics_toggle"),
+                ) { Text(if (diagnosticsExpanded) "收起诊断信息" else "诊断信息") }
+                if (diagnosticsExpanded) {
+                    DataDiagnosticsDisclosure(diagnosticsTracks, diagnosticMediaSources)
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+
+    LaunchedEffect(dataSheetOpen, diagnosticsExpanded, trackLibraryDataSource) {
+        val source = trackLibraryDataSource
+        if (!dataSheetOpen || !diagnosticsExpanded || source == null) {
+            diagnosticsTracks = emptyList()
+            diagnosticMediaSources = emptyMap()
+        } else {
+            source.observeLibrary().collect { tracks ->
+                diagnosticsTracks = tracks
+                diagnosticMediaSources = tracks.associate { track ->
+                    track.trackId to source.mediaSourcesForTrack(track.trackId)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxTopBarOverflow(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onOpenData: () -> Unit,
+) {
+    androidx.compose.foundation.layout.Box {
+        IconButton(
+            onClick = { onExpandedChange(true) },
+            modifier = Modifier
+                .testTag("open_data_and_backup")
+                .semantics { contentDescription = "更多：数据与备份" },
+        ) {
+            Text("⋯", style = MaterialTheme.typography.titleLarge)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
+            DropdownMenuItem(
+                text = { Text("数据与备份") },
+                onClick = onOpenData,
+                modifier = Modifier.testTag("open_data_and_backup_menu_item"),
+            )
         }
     }
 }

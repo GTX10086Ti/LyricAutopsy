@@ -339,7 +339,9 @@ fun SongLearningScreen(
         // The import form grows with the LRC preview, Track Bundle summary and
         // library list. Make every state and recovery action reachable instead
         // of clipping them below the screen.
-        modifier = modifier.verticalScroll(rememberScrollState()),
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .testTag("song_learning_scroll_container"),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(

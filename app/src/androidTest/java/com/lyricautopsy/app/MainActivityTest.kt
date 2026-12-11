@@ -1,5 +1,6 @@
 package com.lyricautopsy.app
 
+import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -9,10 +10,18 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertEquals
 import com.lyricautopsy.app.di.BaselineContentModule
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -60,8 +69,7 @@ class MainActivityTest {
 
     @Test
     fun focusedSearchHidesPrimaryNavigationAndDataToolsAndBackRestoresShell() {
-        composeRule.onNodeWithTag("migration_export_toggle").assertIsDisplayed()
-        composeRule.onNodeWithTag("migration_import_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_data_and_backup").assertIsDisplayed()
         composeRule.onNodeWithTag("open_search").performClick()
 
         composeRule.onNodeWithTag("search_title").assertIsDisplayed()
@@ -70,14 +78,84 @@ class MainActivityTest {
         composeRule.onNodeWithTag("search_back").assertIsDisplayed()
         composeRule.onNodeWithTag("search_back").assert(hasText("返回"))
         composeRule.onNodeWithTag("destination_SongLearning").assertDoesNotExist()
-        composeRule.onNodeWithTag("migration_export_toggle").assertDoesNotExist()
-        composeRule.onNodeWithTag("migration_import_toggle").assertDoesNotExist()
+        composeRule.onNodeWithTag("open_data_and_backup").assertDoesNotExist()
 
         composeRule.activity.onBackPressedDispatcher.onBackPressed()
         composeRule.onNodeWithTag("destination_SongLearning").assertIsDisplayed()
-        composeRule.onNodeWithTag("migration_export_toggle").assertIsDisplayed()
-        composeRule.onNodeWithTag("migration_import_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_data_and_backup").assertIsDisplayed()
     }
+
+    @Test
+    fun dataAndBackupSheetOverlaysTheCurrentPageAndCanBeDismissed() {
+        val previousFontScale = shell("settings get system font_scale").trim()
+        val previousWindow = shell("wm size").trim()
+        val previousWindowOverride = Regex("(?m)^Override size:\\s*(\\d+x\\d+)\\s*$")
+            .find(previousWindow)?.groupValues?.get(1)
+        try {
+            shell("wm size 720x1280")
+            listOf("1.0", "1.3").forEach { scale ->
+                shell("settings put system font_scale $scale")
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    kotlin.math.abs(
+                        composeRule.activity.resources.configuration.fontScale - scale.toFloat(),
+                    ) < 0.01f
+                }
+                composeRule.waitForIdle()
+                val bodyAnchor = composeRule.onNodeWithTag("audio_import_title").performScrollTo()
+                val initialBodyAnchor = bodyAnchor
+                    .fetchSemanticsNode().boundsInRoot
+                composeRule.onNodeWithContentDescription("更多：数据与备份").assertIsDisplayed()
+                composeRule.onNodeWithTag("song_learning_scroll_container")
+                    .performSemanticsAction(SemanticsActions.ScrollBy) { action ->
+                        action(0f, 60f)
+                    }
+                val bodyAnchorAfterScroll = composeRule.onNodeWithTag("audio_import_title")
+                    .fetchSemanticsNode().boundsInRoot
+                assertNotEquals(initialBodyAnchor, bodyAnchorAfterScroll)
+                composeRule.onNodeWithTag("destination_SongLearning").assertIsSelected()
+
+                composeRule.onNodeWithTag("open_data_and_backup").performClick()
+                composeRule.onNodeWithTag("open_data_and_backup_menu_item").performClick()
+                composeRule.onNodeWithText("数据与备份").assertIsDisplayed()
+                composeRule.onNodeWithTag("migration_export_toggle").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("migration_import_toggle").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("data_diagnostics_toggle").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("data_diagnostics_details").assertDoesNotExist()
+                assertEquals(
+                    bodyAnchorAfterScroll,
+                    composeRule.onNodeWithTag("audio_import_title").fetchSemanticsNode().boundsInRoot,
+                )
+                composeRule.onNodeWithTag("data_diagnostics_toggle").performClick()
+                composeRule.onNodeWithTag("data_diagnostics_details").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("data_diagnostics_toggle").performClick()
+
+                composeRule.onNodeWithTag("data_sheet_close").performScrollTo().performClick()
+                composeRule.onNodeWithText("数据与备份").assertDoesNotExist()
+                assertEquals(
+                    bodyAnchorAfterScroll,
+                    composeRule.onNodeWithTag("audio_import_title").fetchSemanticsNode().boundsInRoot,
+                )
+                composeRule.onNodeWithTag("destination_SongLearning").assertIsSelected()
+                composeRule.onNodeWithTag("open_data_and_backup").performClick()
+                composeRule.onNodeWithTag("open_data_and_backup_menu_item").performClick()
+                composeRule.onNodeWithTag("data_diagnostics_details").assertDoesNotExist()
+                composeRule.onNodeWithTag("data_sheet_close").performScrollTo().performClick()
+            }
+        } finally {
+            if (previousFontScale.isBlank() || previousFontScale == "null") {
+                shell("settings delete system font_scale")
+            } else {
+                shell("settings put system font_scale $previousFontScale")
+            }
+            previousWindowOverride?.let { shell("wm size $it") } ?: shell("wm size reset")
+            composeRule.waitForIdle()
+        }
+    }
+
+    private fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(
+            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command),
+        ).bufferedReader().use { it.readText() }
 
     @Test
     fun searchIsReachableFromBothPrimaryDestinations() {

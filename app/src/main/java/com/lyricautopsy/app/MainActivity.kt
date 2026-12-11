@@ -11,6 +11,7 @@ import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.data.TrackLibraryDataSource
 import com.lyricautopsy.app.data.UserContentDao
 import com.lyricautopsy.app.grammar.RoomGrammarPackStateSource
 import com.lyricautopsy.app.interop.AnkiCsvExportSource
@@ -55,6 +56,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var trackMediaSourceDataSource: TrackMediaSourceDataSource
+
+    @Inject
+    lateinit var trackLibraryDataSource: TrackLibraryDataSource
 
     @Inject
     lateinit var playbackController: PlaybackController
@@ -142,6 +146,7 @@ class MainActivity : ComponentActivity() {
                     interopExportSource,
                     migrationExportController,
                     migrationImportController,
+                    trackLibraryDataSource,
                 )
             }
         }

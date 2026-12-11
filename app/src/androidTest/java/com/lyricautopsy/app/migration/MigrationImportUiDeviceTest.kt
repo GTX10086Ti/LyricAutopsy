@@ -5,6 +5,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -59,13 +61,29 @@ class MigrationImportUiDeviceTest {
                 ),
             ),
         )
-        composeRule.onNodeWithTag("migration_import_counts")
+        composeRule.onNodeWithTag("migration_import_song_count")
             .assertIsDisplayed().assertTextContains("歌曲 2", substring = true)
+        composeRule.onNodeWithTag("migration_import_lexeme_count").assertIsDisplayed()
+        composeRule.onNodeWithTag("migration_import_event_count").assertIsDisplayed()
+        composeRule.onNodeWithTag("migration_import_audio_count").assertIsDisplayed()
+        composeRule.onNodeWithTag("migration_import_audio_packed_summary").assertDoesNotExist()
+        composeRule.onNodeWithTag("migration_import_counts").assertDoesNotExist()
         composeRule.onNodeWithTag("migration_import_verified")
-            .assertTextContains("校验通过", substring = true)
-        composeRule.onNodeWithTag("migration_import_conflict_TRACK_UUID_EXISTS").assertIsDisplayed()
-        composeRule.onNodeWithTag("migration_import_relink_track-a")
-            .assertIsDisplayed().assertTextContains("需要重新关联", substring = true)
+            .assertIsDisplayed().assertTextContains("已核对备份内容", substring = true)
+        composeRule.onAllNodes(hasText("1 个音频", substring = true)).assertCountEquals(0)
+        composeRule.onNodeWithTag("migration_import_audio_relink_summary")
+            .assertIsDisplayed().assertTextContains("1 首歌曲需要重新选择音频", substring = true)
+        composeRule.onNodeWithTag("migration_import_conflict_0")
+            .assertIsDisplayed().assertTextContains("本机已有这首歌曲", substring = true)
+        composeRule.onNodeWithTag("migration_import_version").assertDoesNotExist()
+        composeRule.onAllNodes(hasText("TRACK_UUID_EXISTS", substring = true)).assertCountEquals(0)
+        composeRule.onAllNodes(hasText("track-a", substring = true)).assertCountEquals(0)
+        composeRule.onAllNodes(hasText("schema", substring = true, ignoreCase = true)).assertCountEquals(0)
+        composeRule.onNodeWithTag("migration_import_package_diagnostics").assertDoesNotExist()
+        composeRule.onNodeWithTag("migration_import_diagnostics_toggle").performClick()
+        composeRule.onNodeWithTag("migration_import_package_diagnostics").assertIsDisplayed()
+        composeRule.onAllNodes(hasText("TRACK_UUID_EXISTS", substring = true)).assertCountEquals(1)
+        composeRule.onAllNodes(hasText("track-a", substring = true)).assertCountEquals(2)
         composeRule.onNodeWithTag("migration_import_merge").assertIsEnabled().performClick()
         assertEquals(MigrationImportMode.MERGE, controller.confirmed)
 
@@ -109,6 +127,7 @@ class MigrationImportUiDeviceTest {
             ),
         )
         composeRule.onNodeWithTag("migration_import_blocked").assertIsDisplayed()
+        composeRule.onAllNodes(hasText("DUPLICATE_ID_IN_PACKAGE", substring = true)).assertCountEquals(0)
         composeRule.onNodeWithTag("migration_import_merge").assertIsNotEnabled()
         composeRule.onNodeWithTag("migration_import_replace").assertIsNotEnabled()
         composeRule.onNodeWithTag("migration_import_cancel").performClick()

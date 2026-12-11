@@ -15,9 +15,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -72,10 +74,12 @@ fun MigrationImportControls(
     val state by controller.state.collectAsState(initial = MigrationImportUiState())
     val context = LocalContext.current
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var diagnosticsExpanded by remember { mutableStateOf(false) }
     val openDocument = rememberLauncherForActivityResult(OpenMigrationPackageDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         controller.prepare { context.contentResolver.openInputStream(Uri.parse(uri))!! }
     }
+    LaunchedEffect(state.preview) { diagnosticsExpanded = false }
 
     fun chooseDocument() {
         if (onRequestDocument != null) {
@@ -90,7 +94,7 @@ fun MigrationImportControls(
             onClick = { expanded = !expanded },
             modifier = Modifier.testTag("migration_import_toggle"),
         ) {
-            Text(if (expanded) "收起迁移包导入" else "从本地迁移包导入")
+            Text(if (expanded) "收起迁移包导入" else "导入迁移包")
         }
         if (!expanded) return@Column
 
@@ -102,50 +106,51 @@ fun MigrationImportControls(
         ) { Text("选择迁移包并预览") }
 
         state.preview?.let { preview ->
+            Text("歌曲 ${preview.summary.tracks} 首", modifier = Modifier.testTag("migration_import_song_count"))
+            Text("词条 ${preview.summary.lexemes} 个", modifier = Modifier.testTag("migration_import_lexeme_count"))
+            Text("复习记录 ${preview.summary.reviewEvents} 条", modifier = Modifier.testTag("migration_import_event_count"))
+            Text("音频 ${preview.summary.audioFiles} 个", modifier = Modifier.testTag("migration_import_audio_count"))
             Text(
-                text = "导出版本 ${preview.appVersionName} · schema ${preview.schemaVersion}",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("migration_import_version"),
-            )
-            Text(
-                text = preview.countsLabel(),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("migration_import_counts"),
-            )
-            Text(
-                text = "校验通过 ${preview.verifiedSections.size} 个数据段；" +
-                    "已核对 ${preview.verifiedAudioEntries.size} 个音频条目",
+                text = "已核对备份内容；音频文件也已检查。",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("migration_import_verified"),
             )
-            preview.conflicts.forEach { conflict ->
+            preview.conflicts.forEachIndexed { index, conflict ->
                 Text(
-                    text = "${conflict.kind.name}：${conflict.detail}" +
-                        if (conflict.blocking) "（必须先处理冲突）" else "",
+                    text = conflict.kind.learnerSummary(conflict.blocking),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (conflict.blocking) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .padding(top = 2.dp)
-                        .testTag("migration_import_conflict_${conflict.kind.name}"),
+                        .testTag("migration_import_conflict_$index"),
                 )
             }
-            preview.audio.forEach { audio ->
-                val label = if (audio.state == MigrationAudioImportState.PACKED) {
-                    "音频已打包：${audio.entryName}"
-                } else {
-                    "需要重新关联音频：${audio.trackUuid}（${audio.reason.orEmpty()}）"
-                }
+            if (preview.relinkCount > 0) {
                 Text(
-                    text = label,
+                    text = "${preview.relinkCount} 首歌曲需要重新选择音频才能播放。",
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag(
-                        if (audio.state == MigrationAudioImportState.PACKED) {
-                            "migration_import_packed_${audio.trackUuid}"
-                        } else {
-                            "migration_import_relink_${audio.trackUuid}"
-                        },
-                    ),
+                    modifier = Modifier.testTag("migration_import_audio_relink_summary"),
                 )
+            }
+            TextButton(
+                onClick = { diagnosticsExpanded = !diagnosticsExpanded },
+                modifier = Modifier.testTag("migration_import_diagnostics_toggle"),
+            ) { Text(if (diagnosticsExpanded) "收起备份诊断信息" else "备份诊断信息") }
+            if (diagnosticsExpanded) {
+                Column(
+                    modifier = Modifier.testTag("migration_import_package_diagnostics"),
+                ) {
+                    Text("备份版本：${preview.appVersionName}")
+                    Text("数据格式编号：${preview.schemaVersion}")
+                    preview.conflicts.forEach { conflict ->
+                        Text("${conflict.kind.name} · ${conflict.identity} · ${conflict.detail}")
+                    }
+                    preview.audio.forEach { audio ->
+                        val packagePath = audio.entryName?.let { " · 文件位置 $it" }.orEmpty()
+                        val reason = audio.reason?.let { " · $it" }.orEmpty()
+                        Text("歌曲标识 ${audio.trackUuid}$packagePath$reason")
+                    }
+                }
             }
 
             Row {
@@ -166,7 +171,7 @@ fun MigrationImportControls(
             }
             if (preview.isBlocked) {
                 Text(
-                    text = "包内冲突无法自动合并；请取消导入并重新整理备份。",
+                    text = "有重复内容无法自动合并，请取消导入并先解决重复项。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier
@@ -212,4 +217,27 @@ fun MigrationImportControls(
             )
         }
     }
+}
+
+private fun MigrationImportConflictKind.learnerSummary(blocking: Boolean): String = when (this) {
+    MigrationImportConflictKind.DUPLICATE_ID_IN_PACKAGE ->
+        "备份中有重复内容，无法继续导入。"
+    MigrationImportConflictKind.TRACK_UUID_EXISTS ->
+        "本机已有这首歌曲；选择合并或替换来决定如何处理。"
+    MigrationImportConflictKind.TRACK_FINGERPRINT_COLLISION ->
+        "发现内容相同但来源不同的歌曲，无法自动合并。"
+    MigrationImportConflictKind.LEXEME_UUID_EXISTS ->
+        "本机已有这个词条；选择合并或替换来决定如何处理。"
+    MigrationImportConflictKind.LEXEME_HEAD_FORM_COLLISION ->
+        "本机已有词形相同的词条，无法自动合并。"
+    MigrationImportConflictKind.REVIEW_STATE_EXISTS ->
+        "本机已有部分词条的复习进度；按所选方式处理。"
+    MigrationImportConflictKind.REVIEW_EVENT_EXISTS ->
+        "备份中包含本机已有的复习记录。"
+    MigrationImportConflictKind.GRAMMAR_PACK_EXISTS ->
+        "本机已有部分歌曲的语法提示资料。"
+    MigrationImportConflictKind.USER_CONTENT_EXISTS ->
+        "本机已有部分词条的笔记或释义修正。"
+}.let { summary ->
+    if (blocking) "$summary 请先处理冲突。" else summary
 }
