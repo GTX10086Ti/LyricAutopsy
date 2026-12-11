@@ -109,8 +109,17 @@ object MigrationPackageVerifier {
      * [openStream] must return a fresh stream positioned at the start of the
      * same document on every call.
      */
-    fun verify(openStream: () -> InputStream): MigrationPackageVerification = try {
-        verifyStream(openStream)
+    fun verify(openStream: () -> InputStream): MigrationPackageVerification =
+        verifyStream(openStream) { false }
+
+    /** Cancellable variant used by the T16.9 export pipeline. */
+    fun verifyStream(
+        openStream: () -> InputStream,
+        isCancelled: () -> Boolean,
+    ): MigrationPackageVerification = try {
+        verifyStreamInternal(openStream, isCancelled)
+    } catch (exception: MigrationExportCancelled) {
+        throw exception
     } catch (exception: MigrationContainerException) {
         MigrationPackageVerification.Rejected(
             exception.message ?: "迁移包容器已损坏，无法读取",
@@ -149,8 +158,13 @@ object MigrationPackageVerifier {
         )
     }
 
-    private fun verifyStream(openStream: () -> InputStream): MigrationPackageVerification {
+    private fun verifyStreamInternal(
+        openStream: () -> InputStream,
+        isCancelled: () -> Boolean,
+    ): MigrationPackageVerification {
+        if (isCancelled()) throw MigrationExportCancelled()
         val manifestText = openStream().use { MigrationPackageContainer.readManifest(it) }
+        if (isCancelled()) throw MigrationExportCancelled()
         val packageValue = when (val decoded = MigrationManifestCodec.decode(manifestText)) {
             is MigrationPackageDecode.Rejected -> return MigrationPackageVerification.Rejected(
                 decoded.reason,
@@ -160,30 +174,34 @@ object MigrationPackageVerifier {
         val sections = sectionReports(packageValue)
         val included = includedAudio(packageValue.sections)
 
-        val stream = BufferedInputStream(openStream())
-        if (!MigrationPackageContainer.isZipPackage(stream)) {
-            if (included.isNotEmpty()) {
-                return MigrationPackageVerification.Rejected(
-                    "迁移包声明包含 ${included.size} 个已打包音频文件，" +
-                        "但文件不是压缩包，音频已经丢失",
+        // Always close the second stream: T16.9 writes into a temp file, and on
+        // Windows an unclosed FileInputStream would stop that file being
+        // deleted after a cancel or a failed publish.
+        BufferedInputStream(openStream()).use { stream ->
+            if (!MigrationPackageContainer.isZipPackage(stream)) {
+                if (included.isNotEmpty()) {
+                    return MigrationPackageVerification.Rejected(
+                        "迁移包声明包含 ${included.size} 个已打包音频文件，" +
+                            "但文件不是压缩包，音频已经丢失",
+                    )
+                }
+                // A plain-JSON package has no entries to compare; its sections
+                // were verified above, which is exactly what it claims.
+                return MigrationPackageVerification.Verified(
+                    packageValue = packageValue,
+                    sections = sections,
+                    audioEntries = emptyList(),
                 )
             }
-            // A plain-JSON package has no entries to compare; its sections were
-            // verified above, which is exactly what it claims to carry.
-            return MigrationPackageVerification.Verified(
-                packageValue = packageValue,
-                sections = sections,
-                audioEntries = emptyList(),
-            )
-        }
 
-        return when (val check = verifyArchive(stream, manifestText, included)) {
-            is ArchiveCheck.Failed -> MigrationPackageVerification.Rejected(check.reason)
-            is ArchiveCheck.Ok -> MigrationPackageVerification.Verified(
-                packageValue = packageValue,
-                sections = sections,
-                audioEntries = check.entries,
-            )
+            return when (val check = verifyArchive(stream, manifestText, included, isCancelled)) {
+                is ArchiveCheck.Failed -> MigrationPackageVerification.Rejected(check.reason)
+                is ArchiveCheck.Ok -> MigrationPackageVerification.Verified(
+                    packageValue = packageValue,
+                    sections = sections,
+                    audioEntries = check.entries,
+                )
+            }
         }
     }
 
@@ -229,6 +247,7 @@ object MigrationPackageVerifier {
         input: InputStream,
         manifestText: String,
         included: List<ExportedAudioFile>,
+        isCancelled: () -> Boolean,
     ): ArchiveCheck {
         val expected = included.associateBy { it.entryName!! }
         val seen = HashSet<String>(expected.size)
@@ -236,6 +255,7 @@ object MigrationPackageVerifier {
 
         ZipInputStream(input).use { zip ->
             while (true) {
+                if (isCancelled()) throw MigrationExportCancelled()
                 val entry = zip.nextEntry ?: break
                 if (entry.isDirectory) continue
 
@@ -265,6 +285,7 @@ object MigrationPackageVerifier {
                 var size = 0L
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                 while (true) {
+                    if (isCancelled()) throw MigrationExportCancelled()
                     val read = zip.read(buffer)
                     if (read < 0) break
                     digest.update(buffer, 0, read)

@@ -1,0 +1,225 @@
+package com.lyricautopsy.app.migration
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+private const val MIGRATION_EXPORT_MIME = "application/octet-stream"
+
+/**
+ * T16.9's entry point, hosted on the main screen rather than behind a new
+ * primary destination (the prototype puts migration in settings).
+ *
+ * Nothing queries Room here: the controller owns the export job and exposes a
+ * StateFlow. The SAF document is opened only after the preview was shown and
+ * the learner confirmed, so a large preview never creates a half-written file.
+ */
+@Composable
+fun MigrationExportControls(
+    controller: MigrationExportUiController?,
+    modifier: Modifier = Modifier,
+    /** Test/preview seam: hands over a destination instead of launching SAF. */
+    onRequestDestination: (
+        (policy: MigrationMediaPolicy, handOff: (MigrationExportDestination) -> Unit) -> Unit
+    )? = null,
+) {
+    if (controller == null) {
+        Text(
+            text = "完整本地备份不可用：本机数据层未就绪",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = modifier.testTag("migration_export_unavailable"),
+        )
+        return
+    }
+
+    val state by controller.state.collectAsState(initial = MigrationExportUiState())
+    val context = LocalContext.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var policy by rememberSaveable { mutableStateOf(MigrationMediaPolicy.METADATA_ONLY) }
+    val createDocument = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(MIGRATION_EXPORT_MIME),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        controller.start(policy, SafMigrationExportDestination(context, uri))
+    }
+
+    val running = when (state.phase) {
+        MigrationExportPhase.PREPARING,
+        MigrationExportPhase.WRITING,
+        MigrationExportPhase.VERIFYING,
+        MigrationExportPhase.PUBLISHING,
+        MigrationExportPhase.CANCELLING,
+        -> true
+        else -> false
+    }
+
+    fun beginExport() {
+        if (onRequestDestination != null) {
+            onRequestDestination(policy) { destination -> controller.start(policy, destination) }
+        } else {
+            createDocument.launch(
+                if (policy == MigrationMediaPolicy.WITH_AUDIO) {
+                    "lyricautopsy-backup-with-audio.zip"
+                } else {
+                    "lyricautopsy-backup.json"
+                },
+            )
+        }
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        TextButton(
+            onClick = { expanded = !expanded },
+            modifier = Modifier.testTag("migration_export_toggle"),
+        ) {
+            Text(if (expanded) "收起完整备份" else "完整备份 / 迁移")
+        }
+        if (!expanded) return@Column
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(
+                selected = policy == MigrationMediaPolicy.METADATA_ONLY,
+                onClick = { policy = MigrationMediaPolicy.METADATA_ONLY },
+                modifier = Modifier.testTag("migration_export_policy_meta"),
+            )
+            Text("仅元数据、歌词、词条与复习")
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(
+                selected = policy == MigrationMediaPolicy.WITH_AUDIO,
+                onClick = { policy = MigrationMediaPolicy.WITH_AUDIO },
+                modifier = Modifier.testTag("migration_export_policy_audio"),
+            )
+            Text("连同音频文件")
+        }
+        Row {
+            TextButton(
+                onClick = { controller.prepare(policy) },
+                enabled = !running,
+                modifier = Modifier.testTag("migration_export_preview"),
+            ) {
+                Text("预览导出内容")
+            }
+            TextButton(
+                onClick = { beginExport() },
+                enabled = state.preview != null && !running,
+                modifier = Modifier.testTag("migration_export_start"),
+            ) {
+                Text("选择文件并导出")
+            }
+            if (running) {
+                TextButton(
+                    onClick = { controller.cancel() },
+                    modifier = Modifier.testTag("migration_export_cancel"),
+                ) {
+                    Text("取消导出")
+                }
+            }
+            if (state.canRetry) {
+                TextButton(
+                    onClick = { controller.retry() },
+                    modifier = Modifier.testTag("migration_export_retry"),
+                ) {
+                    Text("重试")
+                }
+            }
+        }
+
+        state.preview?.let { preview ->
+            Text(
+                text = preview.countsLabel(),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("migration_export_counts"),
+            )
+            Text(
+                text = "歌曲 ${preview.summary.tracks} 首",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("migration_export_song_count"),
+            )
+            Text(
+                text = "词条 ${preview.summary.lexemes} 个",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("migration_export_lexeme_count"),
+            )
+            Text(
+                text = "复习事件 ${preview.summary.reviewEvents} 条",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("migration_export_event_count"),
+            )
+            Text(
+                text = "音频 ${preview.summary.audioFiles} 个",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("migration_export_audio_count"),
+            )
+            Text(
+                text = preview.estimate(),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("migration_export_estimate"),
+            )
+            if (preview.policy == MigrationMediaPolicy.METADATA_ONLY) {
+                Text(
+                    text = "提醒：仅元数据导出的 Manifest 是明文 JSON，请妥善保存备份文件。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("migration_export_plaintext_notice"),
+                )
+            }
+        }
+
+        state.progress?.let { progress ->
+            Text(
+                text = progress.label,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("migration_export_progress"),
+            )
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .height(4.dp),
+            )
+        }
+        state.failure?.let { failure ->
+            Text(
+                text = "导出失败：$failure",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("migration_export_failure"),
+            )
+        }
+        if (state.phase == MigrationExportPhase.CANCELLED) {
+            Text(
+                text = "导出已取消，未留下不完整的备份文件。",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("migration_export_cancelled"),
+            )
+        }
+        if (state.phase == MigrationExportPhase.SUCCEEDED) {
+            Text(
+                text = "已导出完整迁移包；请先校验文件再用于换机导入。",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("migration_export_success"),
+            )
+        }
+    }
+}

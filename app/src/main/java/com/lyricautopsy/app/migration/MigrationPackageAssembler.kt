@@ -78,14 +78,42 @@ class MigrationPackageAssembler @Inject constructor(
      * it is deliberately not caught here, because those reasons are already
      * learner-facing and T16.9 shows them as a retryable failure.
      */
-    suspend fun assemble(policy: MigrationMediaPolicy): MigrationPackageAssemblyResult {
-        val audioCollection = audio.collect(policy)
+    suspend fun assemble(
+        policy: MigrationMediaPolicy,
+        onProgress: (label: String, completed: Int, total: Int) -> Unit = { _, _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ): MigrationPackageAssemblyResult {
+        fun checkpoint(label: String, completed: Int, total: Int) {
+            if (isCancelled()) throw MigrationExportCancelled()
+            onProgress(label, completed, total)
+            if (isCancelled()) throw MigrationExportCancelled()
+        }
+
+        checkpoint("正在检查音频来源", 0, 7)
+        val audioCollection = audio.collect(
+            policy = policy,
+            onProgress = { label, completed, total ->
+                checkpoint(label, completed, total)
+            },
+            isCancelled = isCancelled,
+        )
+        checkpoint("正在读取歌曲与歌词", 1, 7)
+        val trackSections = MigrationTrackExport.sectionsOf(tracks.snapshot())
+        checkpoint("正在读取词条与出现位置", 2, 7)
+        val lexemeSections = MigrationLexemeExport.sectionsOf(lexemes.snapshot())
+        checkpoint("正在读取复习状态与事件", 3, 7)
+        val reviewSections = MigrationReviewExport.sectionsOf(review.snapshot())
+        checkpoint("正在读取 Grammar Pack", 4, 7)
+        val grammarSections = MigrationGrammarExport.sectionsOf(grammar.snapshot())
+        checkpoint("正在读取笔记与覆盖层", 5, 7)
+        val userSections = MigrationUserContentExport.sectionsOf(userContent.snapshot())
+        checkpoint("正在整理数据段", 6, 7)
         val parts = listOf(
-            MigrationTrackExport.sectionsOf(tracks.snapshot()),
-            MigrationLexemeExport.sectionsOf(lexemes.snapshot()),
-            MigrationReviewExport.sectionsOf(review.snapshot()),
-            MigrationGrammarExport.sectionsOf(grammar.snapshot()),
-            MigrationUserContentExport.sectionsOf(userContent.snapshot()),
+            trackSections,
+            lexemeSections,
+            reviewSections,
+            grammarSections,
+            userSections,
             MigrationAudioExport.sectionsOf(audioCollection.entries),
         )
 
@@ -114,6 +142,7 @@ class MigrationPackageAssembler @Inject constructor(
             MigrationSections.ALL.forEach { put(it, merged.getValue(it)) }
         }
 
+        checkpoint("正在生成摘要与校验和", 7, 7)
         val summary = MigrationDataSummary.fromSections(sections)
             ?: return MigrationPackageAssemblyResult.Rejected(
                 "无法从数据段推导摘要计数：每个数据段都必须是合法 JSON 数组",
