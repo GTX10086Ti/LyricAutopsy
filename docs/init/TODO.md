@@ -723,7 +723,7 @@ T19 → T20
 - [x] Estimated size is visible.
 - [x] Missing or uncopyable audio is recorded.
 
-### T16.8 — 校验和、版本与来源
+### T16.8 — 校验和、版本与来源 ✅
 
 **Blocked by:** T16.2, T16.3, T16.4, T16.5, T16.6, T16.7
 
@@ -731,10 +731,10 @@ T19 → T20
 
 **Acceptance criteria:**
 
-- [ ] Every data section can be verified.
-- [ ] Schema version is identifiable.
-- [ ] Export app version is identifiable.
-- [ ] Corrupted packages are detected before import.
+- [x] Every data section can be verified.
+- [x] Schema version is identifiable.
+- [x] Export app version is identifiable.
+- [x] Corrupted packages are detected before import.
 
 ### T16.9 — 导出预览、进度、取消与错误恢复
 

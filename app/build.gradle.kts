@@ -23,6 +23,9 @@ android {
 
     buildFeatures {
         compose = true
+        // T16.8: the migration package records the exporting build's versionName
+        // and versionCode, generated from this file at build time.
+        buildConfig = true
     }
 
     buildTypes {
