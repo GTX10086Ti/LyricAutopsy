@@ -107,6 +107,7 @@ fun ReviewDetailScreen(
     mixedReview: Boolean = false,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
+    notices: List<ReviewNotice> = emptyList(),
 ) {
     val card = remember(queue, entries, lexemeId) {
         recallCardOf(queue = queue, entries = entries, lexemeId = lexemeId)
@@ -118,6 +119,7 @@ fun ReviewDetailScreen(
             exitTag = "review_detail_empty_exit",
             onExit = onExit,
             modifier = modifier.testTag("review_detail"),
+            notices = notices,
         )
         return
     }
@@ -151,6 +153,7 @@ fun ReviewDetailScreen(
                     contentDescription = card.contentDescription
                 },
         )
+        ReviewStageNotices(notices)
 
         // Re-rating (T11.4): the same three options as recall, but here they
         // rewrite the provisional value only. The current option is drawn as a

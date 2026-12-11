@@ -23,6 +23,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.PrimaryDestination
@@ -422,6 +424,9 @@ fun AudioImportDraftSection(
         Text(
             text = "导入歌曲",
             style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier
+                .testTag("audio_import_title")
+                .semantics { heading() },
         )
         Text(
             text = "支持 MP3、FLAC 及常见音频格式。文件保留在本机。",

@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -67,7 +68,9 @@ private sealed interface SearchScreenState {
 fun SearchScreen(
     repository: SearchRepository,
     onOpenResult: (SearchResult) -> Unit,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
+    showHeader: Boolean = true,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var retryToken by remember { mutableIntStateOf(0) }
@@ -101,11 +104,23 @@ fun SearchScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = "搜索",
-            style = MaterialTheme.typography.headlineLarge,
-            modifier = Modifier.testTag("search_title"),
-        )
+        if (showHeader) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "搜索",
+                    style = MaterialTheme.typography.headlineLarge,
+                    modifier = Modifier
+                        .testTag("search_title")
+                        .semantics { heading() },
+                )
+                TextButton(onClick = onBack, modifier = Modifier.testTag("search_back")) {
+                    Text("返回")
+                }
+            }
+        }
         Text(
             text = "歌曲 · 歌词 · 词条 · 笔记 · 标签",
             style = MaterialTheme.typography.bodyMedium,

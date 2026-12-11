@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -228,6 +230,7 @@ fun TrackDetailScreen(
     /** T15: explicit removal of the song's whole pack (hints disappear). */
     onDeleteGrammarPack: () -> Unit = {},
     modifier: Modifier = Modifier,
+    statusContent: @Composable ColumnScope.() -> Unit = {},
 ) {
     val contextFlow = remember(track.trackId, lyricLineDataSource) {
         lyricLineDataSource.observeLyricLineContexts(track.trackId)
@@ -412,6 +415,7 @@ fun TrackDetailScreen(
                 onBack()
             },
         )
+        statusContent()
         val packMissing = extractionResult as? LexemeExtractionResult.LanguagePackNotInstalled
         val lines = contexts
         if (lexemeMode) {
@@ -1684,7 +1688,8 @@ private fun TrackDetailHeader(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .testTag("track_detail_song_title"),
+                    .testTag("track_detail_song_title")
+                    .semantics { heading() },
             )
         }
         Text(

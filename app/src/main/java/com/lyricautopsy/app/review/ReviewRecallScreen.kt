@@ -148,6 +148,7 @@ fun ReviewRecallScreen(
     onExit: () -> Unit,
     onSelectRating: (ReviewRating, Long) -> Unit,
     modifier: Modifier = Modifier,
+    notices: List<ReviewNotice> = emptyList(),
 ) {
     val card = remember(queue, entries) { recallCardOf(queue = queue, entries = entries) }
     if (card == null) {
@@ -157,6 +158,7 @@ fun ReviewRecallScreen(
             exitTag = "review_recall_empty_exit",
             onExit = onExit,
             modifier = modifier,
+            notices = notices,
         )
         return
     }
@@ -175,7 +177,6 @@ fun ReviewRecallScreen(
             onExit = onExit,
             exitTag = "review_recall_exit",
         )
-
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -194,6 +195,7 @@ fun ReviewRecallScreen(
                         contentDescription = card.contentDescription
                     },
             )
+            ReviewStageNotices(notices)
             Text(
                 text = "先判断，再展开详情",
                 style = MaterialTheme.typography.bodyMedium,

@@ -13,7 +13,31 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.lyricautopsy.app.StatusNotice
+
+data class ReviewNotice(
+    val message: String,
+    val testTag: String,
+    val onDismiss: (() -> Unit)? = null,
+)
+
+@Composable
+fun ReviewStageNotices(
+    notices: List<ReviewNotice>,
+) {
+    notices.forEach { notice ->
+        StatusNotice(
+            message = notice.message,
+            testTag = notice.testTag,
+            onDismiss = notice.onDismiss,
+            horizontalInset = 0.dp,
+            verticalInset = 0.dp,
+        )
+    }
+}
 
 /**
  * The header shared by the recall and detail stages: language badge, one middle
@@ -73,6 +97,7 @@ fun ReviewEmptyState(
     exitTag: String,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
+    notices: List<ReviewNotice> = emptyList(),
 ) {
     Column(
         modifier = modifier
@@ -83,8 +108,11 @@ fun ReviewEmptyState(
         Text(
             text = message,
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.testTag(messageTag),
+            modifier = Modifier
+                .testTag(messageTag)
+                .semantics { heading() },
         )
+        ReviewStageNotices(notices)
         Button(
             onClick = onExit,
             modifier = Modifier.testTag(exitTag),
