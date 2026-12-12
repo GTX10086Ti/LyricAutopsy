@@ -1,0 +1,253 @@
+# Listening Practice — TODO
+
+**Spec:** [docs/listening-practice/SPEC.md](SPEC.md) · [Storyboard](STORYBOARD.html) · [Research](RESEARCH.md) · [Glossary](../../CONTEXT.md)
+
+## How to work this list
+
+A ticket is available when its status is `ready-for-agent` and every blocker is `done`. Initially **01** and **14** are available. Take one ticket at a time in the shared checkout. Choose the lowest available number, verify each criterion, mark it complete and set the ticket to `done` in the same commit as the implementation.
+
+Walkthrough IDs refer to the [acceptance table](SPEC.md#acceptance-walkthroughs). Each ticket covers the behavior it introduces. When two paths meet, the later ticket exercises them together. Use the existing app shell and observable playback requests. Test time-dependent behavior with a controlled clock, persisted changes with a populated library, and actual playback with Media3 on a device. Record any audible truncation or gaps on FLAC and variable-bitrate MP3 separately from the requested times.
+
+Apply **P14** to every new control. Check both themes, a narrow screen, standard and 1.3× text, spoken labels and actions, scrolling and keyboard reachability where applicable. Run **P01–P14** together once all 17 tickets are complete.
+
+## Ticket 01 — Open a practice card and audition a selection
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Let a learner expand 精听 under a lyric line in song detail, narrow the selection with the compact slider and compare it with the original line. First isolate the existing preview completion rules so ordinary previews and practice can share the player safely.
+
+### Acceptance criteria
+- [ ] Selecting a lyric line exposes 原句, 单句循环 and 精听. The compact editor opens below it with the normalized line range, start focused, two operable handles, endpoint times and duration. The surrounding lyrics remain scrollable.
+- [ ] Drag either handle and press 试听. Playback uses the selected interval once, with an inclusive start and exclusive end. 循环 repeats that interval until stopped. 原句 plays the full line once at normal speed and 单句循环 repeats the full line. Both preserve the selection and lyric highlighting.
+- [ ] Opening the editor leaves a playing song running. The first practice request pauses it once. Subsequent requests keep that position. Practice ends quietly and explicit resume returns there. Ordinary one-shot preview completion still behaves as before (P09).
+- [ ] Only one card plays. Stopping, switching lines, closing, leaving the foreground or losing audio cancels old playback and late callbacks. A different line starts with its own range. Closing discards the draft. Rotation restores the draft silently.
+- [ ] An unavailable range leaves the line readable with a reason. Playback tests distinguish practice from an ordinary preview of the same interval and confirm that the song follower stays at its own position.
+
+---
+
+## Ticket 02 — Adjust a focused endpoint precisely
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 01
+- **What to build:** Let a learner choose which boundary to edit, drag in one-second steps, nudge by 0.2 seconds, enter an exact time or reset to the original line.
+
+### Acceptance criteria
+- [ ] Tapping either time or handle focuses that endpoint without moving it. Dragging also sets focus. Shape, labels and accessible actions distinguish the two endpoints even when the handles overlap.
+- [ ] The scale stays steady throughout a drag. A start of 12.450 s moves to 13.450 s after one default step and to 13.250 s after minus. Focusing the end makes both labeled nudge buttons affect only the end (P06).
+- [ ] Both elapsed seconds and minutes with seconds accept up to three fractional digits, including times past one minute. Valid input applies exactly. Malformed, reversed or out-of-track input explains the error and retains the last usable range.
+- [ ] Clamp drags and nudges to zero, the known recording end and a 50 ms minimum duration without swapping endpoints. A line with unusable timing can be bounded manually when valid audio positions become available.
+- [ ] Reset stops practice, restores the normalized line and start focus, and clears any text selection. The original lyric timing remains intact. Both endpoints and the active input stay reachable with the keyboard open (P14).
+
+---
+
+## Ticket 03 — Mark A and B during playback and cross lyric lines
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 01
+- **What to build:** Let a learner mark a passage by ear on the playing song and extend it across neighboring lines without losing their place.
+
+### Acceptance criteria
+- [ ] Mark A or B while the selected song plays. The requested endpoint takes the current absolute song position and playback continues. Another recording's clock cannot supply a mark.
+- [ ] A mark that would reverse the endpoints, leave less than 50 ms or exceed known bounds explains the problem and preserves the selection.
+- [ ] Toggle 全曲范围 between the whole recording and the line plus selection with about 1.1 s of context on either side. The range stays exact at both track edges. Unknown duration keeps the local scale usable until the full scale becomes available.
+- [ ] A passage crossing a line break auditions continuously and survives rotation without sound. Reset restores the local view and original line. Saving and reopening this selection are verified with clip storage (P07).
+
+---
+
+## Ticket 04 — Configure practice steps across the app
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 02
+- **What to build:** Offer 精听设置 from the editor and song actions. Share preferences across songs and learning contexts, starting with independent drag and nudge steps.
+
+### Acceptance criteria
+- [ ] Both entries open the same settings and return to the original reading position and active draft. Opening or dismissing settings never starts playback.
+- [ ] Drag choices are 200, 500, 1000 and 2000 ms. Nudge choices are 50, 100, 200 and 500 ms. Changing either updates the relevant gesture or button labels immediately and independently (P06).
+- [ ] A different song and a restarted app use the chosen values. Reset restores 1000 ms drag and 200 ms nudge while preserving the current endpoints and any saved work.
+- [ ] The compact editor works without exposing unfinished layout options. Further layouts can join the same preference and selection flow independently. An untouched preference allows Waveform to become the initial default when available (P01).
+
+---
+
+## Ticket 05 — Audition the last edited boundary automatically
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 04
+- **What to build:** Let learners hear the edge they just changed and switch automatic audition off for silent editing.
+
+### Acceptance criteria
+- [ ] Automatic audition starts enabled. After 330 ms without another completed edit, play up to the first 950 ms for a start edit or the last 950 ms for an end edit. A short selection stays within both bounds.
+- [ ] Rapid edits produce only the last eligible audition. Focus alone, invalid edits and an unfinished drag stay silent. Disabling automatic audition cancels pending sound and persists across app restarts.
+- [ ] Stop, manual playback, a card change, navigation, backgrounding or lost audio prevents a stale audition. The song stays paused at its parked position (P09).
+- [ ] When a selection loop is active, releasing an edited boundary restarts that loop from the revised start without a competing boundary audition. Cover cancellation and timing using controlled playback events (P08).
+
+---
+
+## Ticket 06 — Slow down and count repeated plays
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 04
+- **What to build:** Give learners speed and repetition choices in practice and settings, with a visible pass count and an immediate stop action.
+
+### Acceptance criteria
+- [ ] Choose 0.5×, 0.75× or 1× and 1, 3, 5 or unlimited plays. The default is 1× and unlimited. Inline and global controls agree after reopening and resetting. Compact keeps these controls in its options.
+- [ ] 试听 plays the selection once. 循环 uses the selection and 单句循环 uses the whole line with the chosen speed and count. 原句 remains a normal-speed one-shot. Speed changes preserve source timestamps and ordinary song speed.
+- [ ] The display counts the first play and shows the total or infinity. Finite loops finish exactly on the last pass with the selection ready. Unlimited playback continues until stopped or interrupted.
+- [ ] Editing a running selection restarts the current selection. Stale completion events cannot add a pass or resume the song. Verify counts deterministically and exercise slowed, clipped playback with Media3 (P08, P09).
+
+---
+
+## Ticket 07 — Leave a speaking gap between passes
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 06
+- **What to build:** Leave silence for the learner to repeat a phrase aloud and keep stop available throughout the wait.
+
+### Acceptance criteria
+- [ ] Choose no gap, 1 s, 2 s or the actual playback duration in either practice options or settings. The value persists and resets to no gap.
+- [ ] A 1.2 s selection at 0.5× with three plays and equal gaps produces three plays and two 2.4 s waits. No gap precedes the first pass or follows the last. A one-play plan never waits (P08).
+- [ ] Stop during silence prevents the next play. Switching cards, leaving the screen or foreground and losing audio cancel queued work. A boundary edit restarts only the revised selection.
+- [ ] The waiting state and stop action remain visible and accessible. Controlled-time tests cover late callbacks, finite counts and an interrupted unlimited loop.
+
+---
+
+## Ticket 08 — Practice from a lexeme context or a revealed review answer
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 01
+- **What to build:** Reuse the editor under a song's lexeme context and each lyric context on the revealed review answer while the learner keeps control of their judgment.
+
+### Acceptance criteria
+- [ ] The recall prompt gives no practice clues. After reveal, opening 精听 uses the chosen occurrence's song and original lyric line, including an answer with contexts from multiple songs (P10).
+- [ ] Moving between contexts stops prior audio. 原句 still requests the complete line. Returning to the answer preserves the pending rating, reading position and existing response timing rules.
+- [ ] Practice, settings and cancellation leave familiarity, scheduling and queue position unchanged. Advancing records the final chosen rating exactly once and cancels any old audio.
+- [ ] Verify both entry points through the app shell, including a different previously open song, the active global controls, narrow screens and large text. Keep review free of app-level navigation (P01, P09, P14).
+
+---
+
+## Ticket 09 — Save and reopen practice clips
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 01
+- **What to build:** Let learners name several clips from one line, find them in 练习片段 for the current song and return to the exact saved passage after a restart.
+
+### Acceptance criteria
+- [ ] 保存 shows the range and an editable suggestion from the selected text, the full line or a line number and sequence for free ranges. Cancelling keeps the draft. Confirming adds one clip. A clip can exist without a lexeme.
+- [ ] The song's list shows newest first with name, source, original context, endpoints and duration. Audition and 练这一段 use the saved range. Refining and saving creates a separate clip. Names, order and associations survive restart.
+- [ ] Save “remember” at 7.945–8.625 s and reopen the 0.680 s clip. 原句 still requests 7.200–10.800 s in song detail and review. Neighbors and song highlighting stay unchanged (P03).
+- [ ] A saved cross-line range survives reset and rotation. Saving from a revealed answer leaves its judgment pending. Reopening uses the preferred available layout (P07, P10).
+- [ ] Upgrade a populated Room library with a tested migration. Existing songs, lyric lines, inline timing, occurrences, annotations and reviews remain intact without reimport. The initial list is empty. Preserve clip identity, song and line, optional text or occurrence, source and estimate status without copying audio or relying on future lexeme extraction.
+
+---
+
+## Ticket 10 — Manage clips across audio changes
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 09
+- **What to build:** Rename and delete individual clips and keep practice data usable when a recording disappears or the learner links a different file.
+
+### Acceptance criteria
+- [ ] Rename one of several clips on repeated chorus lines and remove another. Reopen the song and verify the remaining identities, ranges, lyrics, song and learning history (P11).
+- [ ] Missing or unreadable audio explains why playback is unavailable. Lyrics, clip browsing, renaming, removal and relinking stay available. An unplayable replacement cannot discard the existing work.
+- [ ] Relink a playable recording with a different filename, URI or fingerprint. Refresh duration, stop stale audio and invalidate source-specific visual data. Preserve all names, ranges and song associations without a timing shift.
+- [ ] A shorter replacement leaves out-of-bounds clips listed with an explanation and allows a new selection. Restoring the original recording makes the preserved intervals playable again (P11).
+
+---
+
+## Ticket 11 — Choose the waveform editor and switch layouts
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 04
+- **What to build:** Open a real waveform by default and let learners switch between available editors from the practice heading or 精听设置 → 练习布局.
+
+### Acceptance criteria
+- [ ] Waveform is the first default. Both selectors show a short description and a check mark for the current layout. Dismissal leaves it unchanged. Explicit choices apply immediately, including across songs, review and restart (P01).
+- [ ] The selected recording supplies amplitude peaks for the visible extent. Two draggable handles, selected audio, surrounding audio and the moving playhead are distinguishable. Time, duration and practice controls remain reachable inline (P14).
+- [ ] The editor stays responsive during decoding. A slow or failed decode explains the fallback and leaves slider, direct entry and playback usable. Relinking discards stale results. A subsequent usable source shows its own waveform without changing the preference (P05, P11).
+- [ ] Switching layouts stops playback, waits and pending auditions, keeps the card open and preserves the exact interval, focus, text, extent, speed, repeat settings and parked position. Only an unfinished tap sequence clears. Switching plays and saves nothing (P02).
+- [ ] Test switching to Compact while looping or waiting. Minus still moves the last focused endpoint. Both selectors include Words as soon as that layout is available.
+
+---
+
+## Ticket 12 — Select words and phrases in the sung text
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 04
+- **What to build:** Add 逐词拼选 to both layout selectors. Select a particular word, syllable or contiguous phrase in the original lyric and keep manual adjustment available for any text.
+
+### Acceptance criteria
+- [ ] The original spelling and character positions identify each occurrence, including the second “go”, an inflected Japanese form and an unlisted particle. Translation text stays outside that selection (P04).
+- [ ] With a timed fixture, the first tap selects and auditions the unit. Tapping “remember” and “name” in either order selects 7.945–9.680 s. Tapping the same unit twice completes one unit. The next tap starts over. A manual edit ends the gesture and an active loop restarts on the new selection.
+- [ ] A phrase with only phrase-level timing uses its actual bounds. Partial or absent evidence keeps the current audio range and invites manual adjustment. Text can suggest a clip name. Estimates are labeled and competing candidates can be auditioned (P05).
+- [ ] Both times, fine adjustment and practice actions remain usable. A choice persists across contexts and restarts. Switching stops audio and retains the shared draft, including focus and text (P01, P02, P14).
+- [ ] Select 7.945–8.625 s, change layouts and extend the end by 200 ms. Returning shows 7.945–8.825 s until a new word tap restores the timed unit. Exercise all available layout pairs and both selectors.
+
+---
+
+## Ticket 13 — Recover reliable Enhanced LRC word timing
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 12
+- **What to build:** Make trustworthy inline timestamps usable from Words on newly imported and existing songs, while keeping older or incomplete lyrics editable.
+
+### Acceptance criteria
+- [ ] Import the repeated “go go home” fixture from the research. Selecting the second “go” requests 12.350–12.800 s. Verify offsets, original spelling and UTF-16 positions, including a supplementary character and translated text (P04).
+- [ ] Recover a mapping for an existing song only when source and displayed original agree. Preserve lyric identities, normalized line ranges, occurrences and existing study data without requiring reimport.
+- [ ] Timestamps without reliable text boundaries, mismatched originals and partially timed lines expose only supported intervals. Untimed portions retain manual selection. No word timing is fabricated from token order or equal divisions (P05).
+- [ ] Reopen a song, audition a timed occurrence, adjust it and select it again. The source word interval and full-line playback remain intact (P03).
+
+---
+
+## Ticket 14 — Preview and copy an external annotation prompt
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Open 外部标注 from the song, choose all relevant lyrics or specific words and phrases, and decide exactly what to copy to an external tool.
+
+### Acceptance criteria
+- [ ] All-text and targeted modes preserve sung spelling and distinguish repeated contexts. Targeted mode requires at least one selection. Learners can preview the prompt and see whether lyrics will be included.
+- [ ] 仅复制提示词 copies instructions, selected targets and the version 1 segment contract. The prompt asks for absolute integer milliseconds, exact excerpts, one-based original line numbers and explicit estimates when precision is uncertain.
+- [ ] 连同歌词复制 adds song information and numbered original lyrics with available times. Metadata and translation rows do not change the numbering. Inspect both clipboard results (P13).
+- [ ] Neither action includes recordings, private notes, ratings or local paths. Leaving the screen changes no library data. Prompt generation and copying work offline with the existing permission guardrail.
+
+---
+
+## Ticket 15 — Preview a local annotation file without writing
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 01
+- **What to build:** Choose a local timing JSON file in 外部标注 for one song. Inspect matches, audition each proposed passage and omit unwanted rows before saving anything.
+
+### Acceptance criteria
+- [ ] Reject malformed documents, unsupported versions, empty segment lists and settings files with a useful explanation. In a valid envelope, keep usable rows visible alongside row-specific reasons for rejection (P13).
+- [ ] Check one-based original lyric numbers, nonempty exact excerpts with case preserved, absolute integer endpoints, a minimum 50 ms range, known track bounds and the optional Boolean estimate flag. Flag repeats within the file.
+- [ ] Show line, text, times, duration and external source. Mark estimates clearly. An omitted estimate flag conveys no verification. For repeated text, allow a specific match or a line-level clip without silently selecting the first occurrence.
+- [ ] Audition a valid or estimated row, switch rows and omit individual suggestions. Only one preview plays and the interrupted song stays parked. Cancelling the picker or preview and reopening leaves lyrics, clips and study data untouched.
+- [ ] Exercise read-only preview and cancellation with a mixed fixture. The preview works before a learner has ever copied a prompt or created a clip.
+
+---
+
+## Ticket 16 — Apply annotations to clips and word selection
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 09, Ticket 12, Ticket 15
+- **What to build:** Confirm selected rows once, preserve existing manual work and use the resulting clips immediately from the song list and Words.
+
+### Acceptance criteria
+- [ ] Preview identifies duplicates within a file and against saved work by song, line, matched text or occurrence and interval. A conflicting timing remains an auditionable alternative that requires explicit inclusion. Existing manual clips stay intact.
+- [ ] Confirm once to add only included, valid, distinct segments in one transaction. Show counts for added, omitted, duplicate and rejected rows. An injected write failure leaves both the list and selectable timing unchanged (P13).
+- [ ] Imported clips display source and estimate status, audition and reopen after restart. Unambiguous or explicitly matched text becomes selectable in Words. Unresolved line-level clips remain usable without a false word match.
+- [ ] Reimport the same file and verify no duplicates. Different timings remain selectable alternatives. The original lyric timeline, prior clips, review records and ordinary full-line playback survive the round trip (P03, P13).
+
+---
+
+## Ticket 17 — Export and import complete practice settings
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 05, Ticket 07, Ticket 11, Ticket 12
+- **What to build:** Transfer a practice setup using a local preferences file and restore defaults without modifying any lyric, clip or learning data.
+
+### Acceptance criteria
+- [ ] Export a UTF-8 version 1 settings document with layout, drag, fine, speed, count, gap and auto using the specification's numeric and Boolean values. Inspect the file for absence of lyrics, timing segments, recordings, clips, personal notes and history.
+- [ ] Change settings, import the file and verify both selectors, active controls, other songs, review and restart. Round-trip all three layouts, unlimited playback and equal-duration gaps (P01, P12).
+- [ ] A version 1 storyboard export missing only layout preserves the current choice. Validate the entire document before applying anything. An unsupported version, missing required field, incorrect type, unsupported value, annotation file, failed read or cancellation leaves every preference untouched (P12).
+- [ ] Reset restores Waveform, 1000 ms drag, 200 ms nudge, 1×, unlimited repeats, no gap and automatic audition on. Changing layout through settings cancels pending playback while preserving endpoints, saved clips and the parked song position (P02).
