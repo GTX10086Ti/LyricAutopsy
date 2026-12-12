@@ -3,6 +3,7 @@ package com.lyricautopsy.app.library
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,14 +22,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.window.Dialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,6 +55,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,6 +90,15 @@ import com.lyricautopsy.app.usercontent.LexemeUserContent
 import com.lyricautopsy.app.usercontent.MeaningOrigin
 import com.lyricautopsy.app.usercontent.UserContentFileRead
 import com.lyricautopsy.app.usercontent.UserContentRepository
+import com.lyricautopsy.app.ui.PrimaryStudyButton
+import com.lyricautopsy.app.ui.SecondaryStudyButton
+import com.lyricautopsy.app.ui.StudyTextField
+import com.lyricautopsy.app.ui.StudyChoiceChip
+import com.lyricautopsy.app.ui.LabeledValueRow
+import com.lyricautopsy.app.ui.StudySectionCard
+import com.lyricautopsy.app.ui.StudyEmptyState
+import com.lyricautopsy.app.ui.StudyStateBanner
+import com.lyricautopsy.app.ui.TertiaryStudyButton
 import com.lyricautopsy.app.usercontent.UserContentRestoreResult
 import com.lyricautopsy.app.usercontent.USER_CONTENT_EXPORT_MIME_TYPE
 import com.lyricautopsy.app.usercontent.effectiveMeaning
@@ -731,16 +742,16 @@ private fun TrackDetailModeSwitch(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        FilterChip(
+        StudyChoiceChip(
+            label = "逐句",
             selected = !lexemeMode,
             onClick = { onSelectMode(MODE_LYRICS) },
-            label = { Text("逐句") },
             modifier = Modifier.testTag("mode_lyrics"),
         )
-        FilterChip(
+        StudyChoiceChip(
+            label = "词条",
             selected = lexemeMode,
             onClick = { onSelectMode(MODE_LEXEMES) },
-            label = { Text("词条") },
             modifier = Modifier.testTag("mode_lexemes"),
         )
     }
@@ -857,10 +868,9 @@ private fun LexemeBrowserSection(
         ) {
             if (lexemes.isEmpty()) {
                 item(key = "lexemes-empty") {
-                    Text(
-                        text = emptyMessage
+                    StudyEmptyState(
+                        title = emptyMessage
                             ?: "全部词条已隐藏；打开上方“显示已隐藏”可恢复。",
-                        style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.testTag(emptyTag),
                     )
                 }
@@ -1243,7 +1253,7 @@ private fun GrammarPackExportControls(
                 // right next to re-export, so one stray tap must not remove it.
                 // The first tap only arms the button (same tag, new label); the
                 // second tap on the same tag performs the delete.
-                TextButton(
+                PrimaryStudyButton(
                     onClick = {
                         if (deleteArmed) {
                             deleteArmed = false
@@ -1317,9 +1327,9 @@ private fun LexemeContextCard(
     // languages or scripts can share a normalized form, so the id is the only
     // unique card key.
     val tagSuffix = lexeme.lexemeId
-    Card(modifier = Modifier.fillMaxWidth()) {
+    StudySectionCard {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Column(
@@ -1639,16 +1649,17 @@ internal fun LexemeUserContentEditor(
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
         )
-        OutlinedTextField(
+        StudyTextField(
             value = noteDraft ?: content?.note.orEmpty(),
             onValueChange = { noteDraft = it },
-            label = { Text("笔记") },
+            label = "笔记",
             minLines = 2,
+            imeAction = ImeAction.Done,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("lexeme_note_field"),
         )
-        TextButton(
+        PrimaryStudyButton(
             onClick = {
                 actions.setNote(lexemeId, noteDraft ?: content?.note)
                 noteDraft = null
@@ -1679,8 +1690,16 @@ internal fun LexemeUserContentEditor(
                     InputChip(
                         selected = true,
                         onClick = { actions.removeTag(lexemeId, tag) },
-                        label = { Text("$tag ✕") },
+                        label = { Text("$tag ✕", fontWeight = FontWeight.Bold) },
                         modifier = Modifier.testTag("lexeme_tag_remove_$tag"),
+                        colors = InputChipDefaults.inputChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        border = androidx.compose.foundation.BorderStroke(
+                            2.dp,
+                            MaterialTheme.colorScheme.onPrimary,
+                        ),
                     )
                 }
             }
@@ -1690,16 +1709,21 @@ internal fun LexemeUserContentEditor(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            OutlinedTextField(
+            StudyTextField(
                 value = tagDraft,
                 onValueChange = { tagDraft = it },
-                label = { Text("添加标签") },
+                label = "添加标签",
                 singleLine = true,
+                imeAction = ImeAction.Done,
+                onImeAction = {
+                    actions.addTag(lexemeId, tagDraft)
+                    tagDraft = ""
+                },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("lexeme_tag_input"),
             )
-            TextButton(
+            SecondaryStudyButton(
                 onClick = {
                     actions.addTag(lexemeId, tagDraft)
                     tagDraft = ""
@@ -1759,16 +1783,17 @@ internal fun LexemeUserContentEditor(
                 onClick = { actions.setFamiliarity(lexemeId, Familiarity.KNOWN) },
             )
         }
-        OutlinedTextField(
+        StudyTextField(
             value = overrideDraft ?: content?.meaningOverride.orEmpty(),
             onValueChange = { overrideDraft = it },
-            label = { Text("纠正释义（不改动词典原文）") },
+            label = "纠正释义（不改动词典原文）",
+            imeAction = ImeAction.Done,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("lexeme_meaning_override_field"),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(
+            PrimaryStudyButton(
                 onClick = {
                     actions.setMeaningOverride(
                         lexemeId,
@@ -1780,7 +1805,7 @@ internal fun LexemeUserContentEditor(
             ) {
                 Text("保存纠正")
             }
-            TextButton(
+            TertiaryStudyButton(
                 onClick = {
                     actions.setMeaningOverride(lexemeId, null)
                     overrideDraft = null
@@ -1802,10 +1827,10 @@ private fun FamiliarityChip(
     selected: Familiarity,
     onClick: () -> Unit,
 ) {
-    FilterChip(
+    StudyChoiceChip(
+        label = label,
         selected = selected == familiarity,
         onClick = onClick,
-        label = { Text(label) },
         modifier = Modifier.testTag(testTag),
     )
 }
@@ -1908,11 +1933,9 @@ private fun TrackDetailHeader(
                 }
             }
         }
-        Text(
-            text = "歌手：${identity.displayArtist}",
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        LabeledValueRow(
+            label = "歌手",
+            value = identity.displayArtist,
             modifier = Modifier.testTag("track_detail_artist"),
         )
     }
@@ -1990,20 +2013,19 @@ private fun TrackPlaybackBar(
                 )
             }
             if (state is PlaybackState.Error) {
-                Text(
+                StudyStateBanner(
                     text = "播放失败（${stageLabel(state.stage)}）：${state.message}。" +
                         "请重试或重新关联音频；歌词与学习进度未被修改。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
                     modifier = Modifier
                         .testTag("playback_error")
                         .semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.error,
                 )
             }
             if (state is PlaybackState.Error && state.stage == PlaybackStage.MAIN) {
                 // A failed player is idle: the retry must re-prepare the media,
                 // not just seek and play, or the retry stays silent.
-                TextButton(
+                SecondaryStudyButton(
                     onClick = { audioUri?.let { playback?.retryMain(it) } },
                     enabled = playback != null && audioUri != null && !blocked,
                     modifier = Modifier.testTag("main_retry"),
@@ -2014,7 +2036,7 @@ private fun TrackPlaybackBar(
             if (state is PlaybackState.Error && state.stage == PlaybackStage.PREVIEW) {
                 // The failing player is the preview one, so the retry replays the
                 // last clip instead of restarting the whole song.
-                TextButton(
+                SecondaryStudyButton(
                     onClick = { playback?.retryPreview() },
                     enabled = playback != null && audioUri != null && !blocked,
                     modifier = Modifier.testTag("preview_retry"),
@@ -2165,16 +2187,16 @@ private fun LyricContextCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
+                StudyChoiceChip(
+                    label = "规范化时间",
                     selected = !showRawTiming,
                     onClick = { onToggleRawTiming(false) },
-                    label = { Text("规范化时间") },
                     modifier = Modifier.testTag("toggle_normalized_timing"),
                 )
-                FilterChip(
+                StudyChoiceChip(
+                    label = "原始时间",
                     selected = showRawTiming,
                     onClick = { onToggleRawTiming(true) },
-                    label = { Text("原始时间") },
                     modifier = Modifier.testTag("toggle_raw_timing"),
                 )
             }
@@ -2192,7 +2214,7 @@ private fun LyricContextCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TextButton(
+                SecondaryStudyButton(
                     onClick = onPrevious,
                     enabled = lineIndex > 0,
                     modifier = Modifier
@@ -2200,7 +2222,7 @@ private fun LyricContextCard(
                         .testTag("line_previous")
                         .semantics { contentDescription = "上一句" },
                 ) { Text("‹") }
-                TextButton(
+                SecondaryStudyButton(
                     onClick = onNext,
                     enabled = lineIndex < lineCount - 1,
                     modifier = Modifier
@@ -2471,10 +2493,20 @@ private fun LyricLineRow(
                 )
                 .background(
                     if (selected) {
-                        MaterialTheme.colorScheme.secondaryContainer
+                        MaterialTheme.colorScheme.primaryContainer
                     } else {
                         MaterialTheme.colorScheme.surface
                     },
+                    shape = RoundedCornerShape(8.dp),
+                )
+                .border(
+                    width = if (selected) 2.dp else 1.dp,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.outline
+                    },
+                    shape = RoundedCornerShape(8.dp),
                 )
                 .padding(8.dp)
                 .testTag("lyric_line_${line.lineOrder}"),
@@ -2488,6 +2520,11 @@ private fun LyricLineRow(
                     MaterialTheme.typography.bodyMedium
                 },
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
                 modifier = Modifier.testTag("lyric_line_text_${line.lineOrder}"),
             )
             Text(
@@ -2514,14 +2551,14 @@ private fun LyricLineRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(
+            SecondaryStudyButton(
                 onClick = onPreview,
                 enabled = previewEnabled || previewing,
                 modifier = Modifier.testTag("play_line_${line.lineOrder}"),
             ) {
                 Text(if (previewing) "停止预览" else "播放原句")
             }
-            TextButton(
+            SecondaryStudyButton(
                 onClick = onToggleLoop,
                 enabled = previewEnabled || previewing,
                 modifier = Modifier.testTag("loop_line_${line.lineOrder}"),

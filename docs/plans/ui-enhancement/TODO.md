@@ -94,16 +94,16 @@ For each ticket, verify user-visible behavior through the existing Compose or de
 
 ## Ticket 07 — Study and edit comfortably in either system theme
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 03
 - **What to build:** Let learners read and edit their learning content in a consistent interface that follows the system's light or dark setting.
 
 ### Acceptance criteria
 
-- [ ] The window, system bars, and Compose UI follow the system theme with fixed light and dark palettes. Wallpaper changes leave the brand palette intact. Accent use follows the storyboard.
-- [ ] Study and editing flows use shared typography, spacing, cards, labeled rows, banners, empty states, and button hierarchy. Remaining screens adopt the same primitives as their feature tickets land.
-- [ ] Notes, tags, and meaning corrections use the same field style, retain their existing save behavior, and expose suitable keyboard actions.
-- [ ] Selection uses fill, border, and weight as well as selected or toggled semantics. Disabled actions stay legible, icon buttons have meaningful names, and status changes retain live-region announcements.
+- [x] The window, system bars, and Compose UI follow the system theme with fixed light and dark palettes. Wallpaper changes leave the brand palette intact. Accent use follows the storyboard.
+- [x] Study and editing flows use shared typography, spacing, cards, labeled rows, banners, empty states, and button hierarchy. Remaining screens adopt the same primitives as their feature tickets land.
+- [x] Notes, tags, and meaning corrections use the same field style, retain their existing save behavior, and expose suitable keyboard actions.
+- [x] Selection uses fill, border, and weight as well as selected or toggled semantics. Disabled actions stay legible, icon buttons have meaningful names, and status changes retain live-region announcements.
 
 ---
 

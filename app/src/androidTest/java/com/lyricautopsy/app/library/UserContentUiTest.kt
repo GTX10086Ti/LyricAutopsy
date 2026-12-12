@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performImeAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.data.Familiarity
 import com.lyricautopsy.app.data.LexemeDataSource
@@ -135,6 +136,22 @@ class UserContentCardUiTest {
         }
 
         assertEquals("副歌反复出现", repository.state.value.getValue(100L).note)
+    }
+
+    @Test
+    fun tagFieldDoneActionAddsTheTagAndClearsTheDraft() {
+        val repository = FakeUserContentRepository()
+        setDetailContent(repository)
+        expandCard(100L)
+
+        composeRule.onNodeWithTag("lexeme_tag_input").performTextInput("chorus")
+        composeRule.onNodeWithTag("lexeme_tag_input").performImeAction()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            repository.state.value[100L]?.tags?.contains("chorus") == true
+        }
+
+        assertEquals(listOf("chorus"), repository.state.value.getValue(100L).tags)
+        composeRule.onNodeWithTag("lexeme_tag_input").assert(hasText(""))
     }
 
     @Test
