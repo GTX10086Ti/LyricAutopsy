@@ -1,6 +1,8 @@
 package com.lyricautopsy.app
 
 import android.os.ParcelFileDescriptor
+import android.content.res.Configuration
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -49,6 +51,49 @@ class MainActivityTest {
             .assertTextEquals("背词")
             .assertIsDisplayed()
         composeRule.onAllNodes(isSelected()).assertCountEquals(1)
+    }
+
+    @Test
+    fun systemNightModeChangesTheActivitySystemBarContrastAndRestoresIt() {
+        val originalNightMode = shell("cmd uimode night")
+            .lineSequence()
+            .map(String::trim)
+            .firstOrNull { it.startsWith("Night mode:", ignoreCase = true) }
+            ?.substringAfter(':')
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.matches(Regex("[a-z-]+")) }
+            ?: "auto"
+        var wasDark = false
+        composeRule.activityRule.scenario.onActivity { activity ->
+            wasDark = (activity.resources.configuration.uiMode and
+                Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        }
+        fun currentActivityMatches(expectedDark: Boolean): Boolean {
+            var matches = false
+            composeRule.activityRule.scenario.onActivity { activity ->
+                val isDark = (activity.resources.configuration.uiMode and
+                    Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                val controller = WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+                matches = isDark == expectedDark &&
+                    controller.isAppearanceLightStatusBars == !isDark &&
+                    controller.isAppearanceLightNavigationBars == !isDark
+            }
+            return matches
+        }
+        try {
+            shell("cmd uimode night ${if (wasDark) "no" else "yes"}")
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                currentActivityMatches(!wasDark)
+            }
+            composeRule.onNodeWithTag("main_screen_title").assertIsDisplayed()
+            shell("cmd uimode night ${if (wasDark) "yes" else "no"}")
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                currentActivityMatches(wasDark)
+            }
+        } finally {
+            shell("cmd uimode night $originalNightMode")
+        }
     }
 
     @Test

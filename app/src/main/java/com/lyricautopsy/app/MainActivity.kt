@@ -4,6 +4,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.core.view.WindowCompat
 import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
 import com.lyricautopsy.app.baseline.BaselineContentProvider
 import com.lyricautopsy.app.data.GrammarPackDao
@@ -27,6 +31,7 @@ import com.lyricautopsy.app.review.ReviewRepository
 import com.lyricautopsy.app.search.SearchRepository
 import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.usercontent.UserContentRepository
+import com.lyricautopsy.app.ui.LyricAutopsyTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -120,34 +125,40 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
-            MaterialTheme {
-                LyricAutopsyApp(
-                    baselineContentProvider,
-                    audioImportDraftFactory,
-                    lrcImportInteractor,
-                    trackImporter,
-                    trackImportRepository,
-                    languagePackRepository,
-                    lyricLineDataSource,
-                    trackMediaSourceDataSource,
-                    playbackController,
-                    lexemeDataSource,
-                    lexemeExtractionService,
-                    userContentRepository,
-                    searchRepository,
-                    reviewRepository,
-                    libraryLexemeBackfill,
-                    reviewEventWriter,
-                    applicationScope,
-                    grammarPackDao,
-                    grammarPackStateSource,
-                    userContentDao,
-                    interopExportSource,
-                    migrationExportController,
-                    migrationImportController,
-                    trackLibraryDataSource,
-                )
+            LyricAutopsyTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    LyricAutopsyApp(
+                        baselineContentProvider,
+                        audioImportDraftFactory,
+                        lrcImportInteractor,
+                        trackImporter,
+                        trackImportRepository,
+                        languagePackRepository,
+                        lyricLineDataSource,
+                        trackMediaSourceDataSource,
+                        playbackController,
+                        lexemeDataSource,
+                        lexemeExtractionService,
+                        userContentRepository,
+                        searchRepository,
+                        reviewRepository,
+                        libraryLexemeBackfill,
+                        reviewEventWriter,
+                        applicationScope,
+                        grammarPackDao,
+                        grammarPackStateSource,
+                        userContentDao,
+                        interopExportSource,
+                        migrationExportController,
+                        migrationImportController,
+                        trackLibraryDataSource,
+                    )
+                }
             }
         }
     }

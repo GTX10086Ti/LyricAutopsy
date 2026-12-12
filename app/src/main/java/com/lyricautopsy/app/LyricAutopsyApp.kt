@@ -87,6 +87,7 @@ import com.lyricautopsy.app.search.SearchResultKind
 import com.lyricautopsy.app.search.SearchScreen
 import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.usercontent.UserContentRepository
+import com.lyricautopsy.app.ui.StudyStateBanner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -815,11 +816,10 @@ fun StatusNotice(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
+            StudyStateBanner(
                 text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.error,
             )
             onDismiss?.let { dismiss ->
                 TextButton(onClick = dismiss) { Text("知道了") }
