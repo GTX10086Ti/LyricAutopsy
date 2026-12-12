@@ -61,6 +61,40 @@ class ImportStateFlowTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun importPermissionFailureShowsLocalRecoveryAndCanRetry() {
+        val environment = RecoverablePermissionEnvironment()
+        setScreen(
+            ArrayDeque(listOf(audioSelection(), audioSelection())),
+            ScriptedRepository(),
+            CountingTrackImporter(),
+            CountingLrcEnvironment(VALID_LRC),
+            audioEnvironment = environment,
+        )
+
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("import_state_failure").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("import_state_failure")
+            .assert(hasText("请从「内部存储」中的 Download 文件夹重新选择歌曲音频", substring = true))
+        composeRule.onAllNodesWithText("No persistable permission grants found", substring = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithText("UID 10148", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("content://fixture/audio/1", substring = true)
+            .assertCountEquals(0)
+
+        composeRule.onNodeWithTag("reselect_files_after_failure")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("import_state_audio_chosen").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("audio_uri_status").assertExists()
+        composeRule.onNodeWithTag("next_import_step").assertIsEnabled()
+    }
+
+    @Test
     fun validFixtureShowsWaitingParsingWritingAndSuccessStates() {
         val repository = ScriptedRepository()
         val importer = CountingTrackImporter()
@@ -457,6 +491,21 @@ class ImportStateFlowTest {
         override fun resolveDisplayName(uriString: String): String = "fixture.flac"
         override fun persistReadPermission(uriString: String) = Unit
         override fun hasPersistedReadPermission(uriString: String): Boolean = true
+    }
+
+    private class RecoverablePermissionEnvironment : AudioImportEnvironment {
+        private var persistCalls = 0
+
+        override fun resolveDisplayName(uriString: String): String = "fixture.flac"
+        override fun persistReadPermission(uriString: String) {
+            persistCalls += 1
+            if (persistCalls == 1) {
+                throw SecurityException(
+                    "No persistable permission grants found for UID 10148 and Uri content://fixture/audio/1",
+                )
+            }
+        }
+        override fun hasPersistedReadPermission(uriString: String): Boolean = persistCalls > 1
     }
 
     private object NotPersistableEnvironment : AudioImportEnvironment {

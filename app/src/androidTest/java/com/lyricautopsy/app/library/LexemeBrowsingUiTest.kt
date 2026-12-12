@@ -20,6 +20,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Dp
@@ -174,7 +175,7 @@ class LexemeBrowsingUiTest {
         composeRule.onAllNodesWithTag("lexeme_surface").assertCountEquals(0)
     }
 
-    /** AC4: no Grammar Pack is a stated, normal state, independent of any meaning. */
+    /** AC4: missing grammar guidance is a stated, normal state, independent of meaning. */
     @Test
     fun grammarHintIsStatedNeutrallyWithoutAPack() {
         setDetailContent()
@@ -186,7 +187,8 @@ class LexemeBrowsingUiTest {
             .performScrollToNode(hasTestTag("grammar_state_none"))
         composeRule.onNodeWithTag("grammar_state_none")
             .assertIsDisplayed()
-            .assert(hasText("语法提示：未生成（可稍后导入 Grammar Pack）"))
+            .assert(hasText("语法提示：未生成"))
+        composeRule.onNodeWithText("Grammar Pack", substring = true).assertDoesNotExist()
     }
 
     /**

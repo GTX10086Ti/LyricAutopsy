@@ -252,8 +252,8 @@ class AnkiCsvExportTest {
             assertEquals(ANKI_CSV_NOT_BACKUP_NOTICE, row["notBackupNotice"])
         }
         listOf(
-            "音频", "歌词时间轴", "笔记", "标签", "隐藏", "纠正", "Grammar Pack", "语言包", "迁移包",
-            "lyricautopsy-migration-package", "manifest", "校验和",
+            "音频", "歌词时间轴", "笔记", "标签", "隐藏标记", "释义修正", "语法提示", "语言包",
+            "完整歌曲库数据", "完整迁移包",
         ).forEach { missing ->
             assertTrue(
                 "非备份声明缺少 $missing",
@@ -261,6 +261,13 @@ class AnkiCsvExportTest {
             )
         }
         assertTrue(ANKI_CSV_NOT_BACKUP_NOTICE.contains("不是完整备份"))
+        assertTrue(ANKI_CSV_NOT_BACKUP_NOTICE.contains("换机或灾备"))
+        assertFalse(ANKI_CSV_NOT_BACKUP_NOTICE.contains("T16"))
+        assertFalse(ANKI_CSV_NOT_BACKUP_NOTICE.contains("lyricautopsy-migration-package"))
+        assertFalse(ANKI_CSV_NOT_BACKUP_NOTICE.contains("Grammar Pack"))
+        assertEquals("lyricautopsy-interop-anki-csv", ANKI_CSV_EXPORT_FORMAT)
+        assertEquals(1, ANKI_CSV_EXPORT_VERSION)
+        assertEquals("interop-not-backup-v1", INTEROP_EXPORT_KIND)
         // The notice names the excluded manifest, but the file has no such column.
         assertFalse(csv.lines().first().contains("manifest"))
         assertFalse(csv.contains("checksum"))

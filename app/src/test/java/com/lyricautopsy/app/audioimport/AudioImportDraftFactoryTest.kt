@@ -147,7 +147,9 @@ class AudioImportDraftFactoryTest {
         )
 
         val state = draft.permissionState as AudioUriPermissionState.Error
-        assertTrue(state.message.contains("provider refused"))
+        assertTrue(state.message.contains("内部存储"))
+        assertFalse(state.message.contains("provider refused"))
+        assertFalse(state.message.contains("content://"))
         assertFalse(draft.canProceedToLyrics)
     }
 

@@ -63,7 +63,7 @@ enum class LexemeMeaningSource(val label: String) {
  * *normal* browsing state, not an error: the card states it in neutral text.
  */
 enum class GrammarHintState(val label: String) {
-    NOT_GENERATED("语法提示：未生成（可稍后导入 Grammar Pack）"),
+    NOT_GENERATED("语法提示：未生成"),
 }
 
 /**

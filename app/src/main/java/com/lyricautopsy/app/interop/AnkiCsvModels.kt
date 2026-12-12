@@ -6,7 +6,7 @@ import com.lyricautopsy.app.data.ReviewStateEntity
 import com.lyricautopsy.app.review.ReviewLexemeContext
 import com.lyricautopsy.app.review.ReviewRating
 
-/** Stable format name, kept separate from T16's `lyricautopsy-migration-package`. */
+/** Stable format name for the Anki interoperability snapshot. */
 const val ANKI_CSV_EXPORT_FORMAT = "lyricautopsy-interop-anki-csv"
 
 /** First version of the flat interoperability row set. */
@@ -17,9 +17,8 @@ const val INTEROP_EXPORT_KIND = "interop-not-backup-v1"
 
 /** The same warning is shown in the file, in the UI and in this constant. */
 const val ANKI_CSV_NOT_BACKUP_NOTICE =
-    "互操作快照，不是完整备份：不含音频、歌词时间轴、笔记 / 标签 / 隐藏 / 纠正、" +
-        "Grammar Pack、语言包；不含 manifest、校验和、全量数据。" +
-        "换机或灾备请使用 T16 完整迁移包（format: lyricautopsy-migration-package）。"
+    "互操作快照，不是完整备份：不含音频、歌词时间轴、笔记、标签、隐藏标记、释义修正、" +
+        "语法提示、语言包和完整歌曲库数据。换机或灾备请使用「数据与备份」中的完整迁移包。"
 
 /** Import guidance for both spreadsheet tools and Anki's CSV text importer. */
 const val ANKI_CSV_IMPORT_HINT =

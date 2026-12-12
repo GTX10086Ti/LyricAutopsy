@@ -125,19 +125,15 @@ class AudioImportDraftFactory @Inject constructor(
                 AudioUriPermissionState.NotPersistable
             } else {
                 AudioUriPermissionState.Error(
-                    "无法持久保存读取权限：${exception.message ?: "系统拒绝"}",
+                    "无法保存音频读取权限。请从「内部存储」中的 Download 文件夹重新选择歌曲音频。",
                 )
             }
-        } catch (exception: RuntimeException) {
+        } catch (_: RuntimeException) {
             AudioUriPermissionState.Error(
-                "无法持久保存读取权限：${exception.message ?: "未知错误"}",
+                "无法保存音频读取权限。请从「内部存储」中的 Download 文件夹重新选择歌曲音频。",
             )
         }
 
-        return AudioImportDraft(
-            uriString = uriString,
-            fileName = displayName,
-            permissionState = state,
-        )
+        return AudioImportDraft(uriString, displayName, state)
     }
 }

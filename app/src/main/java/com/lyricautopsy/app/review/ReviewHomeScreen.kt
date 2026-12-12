@@ -550,13 +550,7 @@ private fun ReviewHomeCards(
     }
 
     Text(
-        text = "全部词条由 T12 提供",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.testTag("review_all_lexemes_placeholder"),
-    )
-    Text(
-        text = "到期数量按本机复习记录计算；调度策略见 T11.9。",
+        text = "到期数量按本机复习记录计算。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.testTag("review_due_explanation"),

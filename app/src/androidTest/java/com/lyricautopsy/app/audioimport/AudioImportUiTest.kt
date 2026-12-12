@@ -63,9 +63,16 @@ class AudioImportUiTest {
         assertEquals("audio/*", audioIntent.type)
         assertEquals("text/*", lyricsIntent.type)
         assertArrayEquals(
-            arrayOf("text/plain", "text/x-lrc", "application/x-lrc"),
+            arrayOf(
+                "text/plain",
+                "text/x-lrc",
+                "application/x-lrc",
+                "application/lrc",
+                "application/octet-stream",
+            ),
             lyricsIntent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES),
         )
+        assertFalse("*/*" in lyricsIntent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES).orEmpty())
     }
 
     @Test
