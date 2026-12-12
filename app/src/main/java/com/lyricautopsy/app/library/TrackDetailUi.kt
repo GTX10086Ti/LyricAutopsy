@@ -318,10 +318,11 @@ fun TrackDetailScreen(
         health == MediaHealthState.ERROR
     val canPlayAudio = playback != null && audioUri != null && !audioBlocked
     val canSeekCurrentTrack = canPlayAudio && playbackState.mainTrackIdOrNull() == track.trackId
+    val playbackPositionTrackId = playbackState.positionTrackId(contexts)
     var followPlayback by rememberSaveable(track.trackId) { mutableStateOf(true) }
     var playbackPositionMs by remember(track.trackId) {
         mutableStateOf(
-            if (playbackState.mainTrackIdOrNull() == track.trackId) {
+            if (playbackPositionTrackId == track.trackId) {
                 playback?.mainPositionMs() ?: 0L
             } else {
                 0L
@@ -330,7 +331,7 @@ fun TrackDetailScreen(
     }
     var playbackDurationMs by remember(track.trackId) {
         mutableStateOf(
-            if (playbackState.mainTrackIdOrNull() == track.trackId) {
+            if (playbackPositionTrackId == track.trackId) {
                 (playback?.mainDurationMs() ?: 0L).takeIf { it > 0L }
                     ?: track.trackDurationMs ?: 0L
             } else {
@@ -353,7 +354,7 @@ fun TrackDetailScreen(
     }
     fun togglePlaybackFollowing() {
         followPlayback = !followPlayback
-        if (followPlayback && playbackState.mainTrackIdOrNull() == track.trackId) {
+        if (followPlayback && playbackState.positionTrackId(contexts) == track.trackId) {
             refreshTransportPosition(playback?.mainPositionMs() ?: playbackPositionMs)
         }
     }
@@ -364,7 +365,7 @@ fun TrackDetailScreen(
     }
     LaunchedEffect(track.trackId, playbackState, followPlayback, contexts, playback) {
         while (true) {
-            val isPositionForCurrentTrack = playbackState.mainTrackIdOrNull() == track.trackId
+            val isPositionForCurrentTrack = playbackState.positionTrackId(contexts) == track.trackId
             val position = if (isPositionForCurrentTrack) {
                 playback?.mainPositionMs() ?: 0L
             } else {
@@ -2737,6 +2738,16 @@ private fun PlaybackState.mainTrackIdOrNull(): Long? = when (this) {
     is PlaybackState.MainPausedForPreview -> trackId
     else -> null
 }
+
+private fun PlaybackState.positionTrackId(contexts: List<LyricLineContext>?): Long? =
+    if (this is PlaybackState.Previewing) {
+        contexts
+            ?.firstOrNull { it.current.lyricLineId == lineId }
+            ?.current
+            ?.trackId
+    } else {
+        mainTrackIdOrNull()
+    }
 
 private fun formatPlaybackTime(positionMs: Long): String {
     val totalSeconds = (positionMs.coerceAtLeast(0L) / 1_000L)

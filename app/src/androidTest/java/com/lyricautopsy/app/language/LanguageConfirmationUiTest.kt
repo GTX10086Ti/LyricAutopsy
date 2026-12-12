@@ -11,6 +11,8 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -77,12 +79,18 @@ class LanguageConfirmationUiTest {
         composeRule.onNodeWithTag("language_confirmation_section").assertIsDisplayed()
         composeRule.onNodeWithText("检测：英语（置信度 100%）").assertIsDisplayed()
         composeRule.onNodeWithTag("language_suggestion").assertIsDisplayed()
+        composeRule.onNodeWithTag("select_language_en").assertIsNotSelected()
+        composeRule.onNodeWithTag("select_language_ja").assertIsNotSelected()
 
         composeRule.onNodeWithTag("select_language_en").performClick()
+        composeRule.onNodeWithTag("select_language_en").assertIsSelected()
+        composeRule.onNodeWithTag("select_language_ja").assertIsNotSelected()
         composeRule.onNodeWithTag("language_confirmation_status")
             .assert(hasText("已确认语言：英语（en）", substring = true))
 
         composeRule.onNodeWithTag("select_language_ja").performClick()
+        composeRule.onNodeWithTag("select_language_ja").assertIsSelected()
+        composeRule.onNodeWithTag("select_language_en").assertIsNotSelected()
         composeRule.onNodeWithTag("language_confirmation_status")
             .assert(hasText("已确认语言：日语（ja）", substring = true))
 

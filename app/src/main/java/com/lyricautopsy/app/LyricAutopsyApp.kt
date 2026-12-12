@@ -32,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.Alignment
@@ -165,6 +166,7 @@ fun LyricAutopsyApp(
         mutableStateOf<Map<Long, List<MediaSourceEntity>>>(emptyMap())
     }
     var reviewSessionFocused by rememberSaveable { mutableStateOf(false) }
+    val destinationStateHolder = rememberSaveableStateHolder()
     val detailOpen = openTrack.trackId != 0L
     val focusedDestination = searchOpen || reviewSessionFocused
     val detailDataSource = lyricLineDataSource
@@ -546,55 +548,59 @@ fun LyricAutopsyApp(
                         .padding(24.dp),
                 )
             } else {
-                DestinationScreen(
-                    destination = selectedDestination,
-                    contentProvider = contentProvider,
-                    audioImportDraftFactory = audioImportDraftFactory,
-                    lrcImportInteractor = lrcImportInteractor,
-                    trackImporter = trackImporter,
-                    trackImportRepository = trackImportRepository,
-                    languagePackRepository = languagePackRepository,
-                    reviewRepository = reviewRepository,
-                    reviewNotices = reviewNotices,
-                    onFinalResult = onReviewFinalResult,
-                    onReviewRoundStart = { reviewEventError = null },
-                    // T12: the review detail reuses the same read-only seams as
-                    // the song screen, and "回到歌词" deep-links to that line.
-                    reviewUserContentRepository = userContentRepository,
-                    reviewMediaSourceDataSource = trackMediaSourceDataSource,
-                    reviewPlayback = playbackController,
-                    onOpenReviewLyricLine = { context -> openReviewLine(context) },
-                    onOpenReviewGrammarPack = {
-                        unavailableMessage = "语法提示尚未生成：请稍后导入 Grammar Pack。"
-                    },
-                    onReviewSessionFocused = { reviewSessionFocused = it },
-                    onOpenTrack = { track ->
-                        if (detailDataSource == null) {
-                            // Never fail silently: say why the detail screen cannot open.
-                            unavailableMessage =
-                                "无法打开逐句浏览：歌词数据层不可用，请重新导入该歌曲后重试。"
-                        } else {
-                            unavailableMessage = null
-                            openTrack = TrackDetailIdentity(
-                                trackId = track.trackId,
-                                title = track.title,
-                                artist = track.artist,
-                                trackDurationMs = track.durationMs,
-                                // The library row is the only entry point that
-                                // carries the stable identity a Grammar Pack
-                                // request needs (external UUID + fingerprint).
-                                externalUuid = track.externalUuid,
-                                sourceFingerprint = track.sourceFingerprint,
-                                primaryLanguage = track.primaryLanguage,
-                            )
-                        }
-                    },
-                    grammarPackStateSource = grammarPackStateSource,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .padding(24.dp),
-                )
+                destinationStateHolder.SaveableStateProvider(
+                    key = "destination-${selectedDestination.name}",
+                ) {
+                    DestinationScreen(
+                        destination = selectedDestination,
+                        contentProvider = contentProvider,
+                        audioImportDraftFactory = audioImportDraftFactory,
+                        lrcImportInteractor = lrcImportInteractor,
+                        trackImporter = trackImporter,
+                        trackImportRepository = trackImportRepository,
+                        languagePackRepository = languagePackRepository,
+                        reviewRepository = reviewRepository,
+                        reviewNotices = reviewNotices,
+                        onFinalResult = onReviewFinalResult,
+                        onReviewRoundStart = { reviewEventError = null },
+                        // T12: the review detail reuses the same read-only seams as
+                        // the song screen, and "回到歌词" deep-links to that line.
+                        reviewUserContentRepository = userContentRepository,
+                        reviewMediaSourceDataSource = trackMediaSourceDataSource,
+                        reviewPlayback = playbackController,
+                        onOpenReviewLyricLine = { context -> openReviewLine(context) },
+                        onOpenReviewGrammarPack = {
+                            unavailableMessage = "语法提示尚未生成：请稍后导入 Grammar Pack。"
+                        },
+                        onReviewSessionFocused = { reviewSessionFocused = it },
+                        onOpenTrack = { track ->
+                            if (detailDataSource == null) {
+                                // Never fail silently: say why the detail screen cannot open.
+                                unavailableMessage =
+                                    "无法打开逐句浏览：歌词数据层不可用，请重新导入该歌曲后重试。"
+                            } else {
+                                unavailableMessage = null
+                                openTrack = TrackDetailIdentity(
+                                    trackId = track.trackId,
+                                    title = track.title,
+                                    artist = track.artist,
+                                    trackDurationMs = track.durationMs,
+                                    // The library row is the only entry point that
+                                    // carries the stable identity a Grammar Pack
+                                    // request needs (external UUID + fingerprint).
+                                    externalUuid = track.externalUuid,
+                                    sourceFingerprint = track.sourceFingerprint,
+                                    primaryLanguage = track.primaryLanguage,
+                                )
+                            }
+                        },
+                        grammarPackStateSource = grammarPackStateSource,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .padding(24.dp),
+                    )
+                }
             }
             }
             if (searchOpen && searchRepository != null) {

@@ -9,6 +9,7 @@ class AudioImportDraftFactoryTest {
     private class FakeEnvironment(
         private val displayName: String = "song.flac",
         private val persistError: String? = null,
+        private val persistRuntimeError: String? = null,
         private val persistedAfterTake: Boolean = true,
         private val mimeType: String? = "audio/flac",
         private val readable: Boolean = true,
@@ -25,6 +26,7 @@ class AudioImportDraftFactoryTest {
         override fun persistReadPermission(uriString: String) {
             persistCalls += 1
             persistError?.let { throw SecurityException(it) }
+            persistRuntimeError?.let { throw IllegalStateException(it) }
         }
 
         override fun hasPersistedReadPermission(uriString: String): Boolean = persistedAfterTake
@@ -151,6 +153,22 @@ class AudioImportDraftFactoryTest {
         assertFalse(state.message.contains("provider refused"))
         assertFalse(state.message.contains("content://"))
         assertFalse(draft.canProceedToLyrics)
+    }
+
+    @Test
+    fun `persist permission failures share one actionable recovery message`() {
+        val grant = UriGrantSnapshot(hasReadPermission = true, canPersistReadPermission = true)
+        val securityFailure = AudioImportDraftFactory(
+            FakeEnvironment(persistError = "provider refused"),
+        ).createDraft("content://provider/audio/security", grant)
+        val runtimeFailure = AudioImportDraftFactory(
+            FakeEnvironment(persistRuntimeError = "provider unavailable"),
+        ).createDraft("content://provider/audio/runtime", grant)
+
+        val securityMessage = (securityFailure.permissionState as AudioUriPermissionState.Error).message
+        val runtimeMessage = (runtimeFailure.permissionState as AudioUriPermissionState.Error).message
+        assertEquals(securityMessage, runtimeMessage)
+        assertTrue(securityMessage.contains("内部存储"))
     }
 
     @Test

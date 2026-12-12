@@ -50,6 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 fun ImportStatusSection(
     importState: ImportState,
     modifier: Modifier = Modifier,
+    awaitingLanguageConfirmation: Boolean = false,
 ) {
     StudySectionCard(modifier = modifier.testTag("import_status_section")) {
         Column(
@@ -57,7 +58,7 @@ fun ImportStatusSection(
         ) {
             Text("导入进度", style = MaterialTheme.typography.titleSmall)
             Text(
-                text = importState.progressText(),
+                text = if (awaitingLanguageConfirmation) "歌词已解析。" else importState.progressText(),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag(importState.stateTag()),
             )
@@ -99,6 +100,7 @@ fun TrackImportPersistenceSection(
     grammarStateSource: GrammarPackStateSource? = null,
     onCancelImport: () -> Unit = {},
     onRetryRelink: () -> Unit = {},
+    relinkFeedbackState: ImportState? = null,
     onStartAnother: () -> Unit = onReselectFiles,
     onPersistJob: (Job) -> Unit = {},
     cancellationGate: ImportCancellationGate? = null,
@@ -121,6 +123,7 @@ fun TrackImportPersistenceSection(
     val hasFailed = importState is ImportState.Failure || importState is ImportState.Interrupted
     val failure = importState as? ImportState.Failure
     val languageReady = languageGate?.isConfirmed ?: true
+    val languageBlocked = bundle != null && !languageReady
     val scope = rememberCoroutineScope()
     val saveLock = remember(bundle) { AtomicBoolean(false) }
     val statusText = importState.statusText()
@@ -181,7 +184,10 @@ fun TrackImportPersistenceSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ImportStatusSection(importState = importState)
+        ImportStatusSection(
+            importState = importState,
+            awaitingLanguageConfirmation = languageBlocked,
+        )
         if (importState is ImportState.Success) {
             StudySectionCard(
                 modifier = Modifier.testTag("import_success_card"),
@@ -220,19 +226,37 @@ fun TrackImportPersistenceSection(
                 Text("保存到本机曲库")
             }
         }
-        if (bundle != null && !languageReady) {
+        if (languageBlocked) {
             Text(
                 text = "请先确认语言后再保存到曲库。",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("save_blocked_by_language_reason"),
             )
         }
-        if (statusText != null && importState !is ImportState.Success) {
+        if (statusText != null && importState !is ImportState.Success && !languageBlocked) {
             Text(
                 text = statusText,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("track_import_status"),
             )
+        }
+        val relinkStatusText = relinkFeedbackState?.statusText()
+        if (relinkStatusText != null) {
+            Text(
+                text = relinkStatusText,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("relink_status"),
+            )
+            if ((relinkFeedbackState as? ImportState.Failure)?.recovery ==
+                ImportRecoveryAction.RELINK_AUDIO
+            ) {
+                TextButton(
+                    onClick = onRetryRelink,
+                    modifier = Modifier.testTag("retry_relink"),
+                ) {
+                    Text("重试重新关联")
+                }
+            }
         }
         if (importState.canCancel()) {
             TextButton(
