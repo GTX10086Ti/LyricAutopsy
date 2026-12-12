@@ -128,6 +128,36 @@ class DefaultPlaybackCoordinatorTest {
     }
 
     @Test
+    fun replacedPreviewCompletionCannotFinishTheNewPreview() {
+        coordinator.previewLine(TRACK, URI, LINE_1, 1_000L, 3_000L, loop = false)
+        val oldPreview = factory.preview!!
+        oldPreview.endWhenStopped = true
+
+        coordinator.previewLine(TRACK, URI, LINE_2, 3_000L, 5_000L, loop = false)
+
+        assertEquals(ClipRange(3_000L, 5_000L), factory.preview?.clip)
+        assertEquals(
+            PlaybackState.Previewing(LINE_2, loop = false, startMs = 3_000L, endMs = 5_000L),
+            coordinator.state.value,
+        )
+        assertTrue(coordinator.isPreviewPlaying())
+    }
+
+    @Test
+    fun stalePreviewErrorCannotReplaceResumedMainPlayback() {
+        coordinator.playTrack(TRACK, URI)
+        coordinator.previewLine(TRACK, URI, LINE_1, 1_000L, 3_000L, loop = false)
+        val finishedPreview = factory.preview!!
+
+        finishedPreview.end()
+        assertEquals(PlaybackState.PlayingMain(TRACK, 0L), coordinator.state.value)
+        finishedPreview.fail("late preview error")
+
+        assertEquals(PlaybackState.PlayingMain(TRACK, 0L), coordinator.state.value)
+        assertTrue(coordinator.isMainPlaying())
+    }
+
+    @Test
     fun naturalPreviewEndResumesMainFromTheSnapshot() {
         coordinator.playTrack(TRACK, URI)
         factory.main.position = 20_000L
@@ -144,6 +174,32 @@ class DefaultPlaybackCoordinatorTest {
         assertNull(coordinator.previewPositionMs())
         assertEquals(PlaybackState.PlayingMain(TRACK, 20_000L), coordinator.state.value)
         assertTrue(factory.preview?.released == true)
+    }
+
+    @Test
+    fun practiceRequestSurvivesCoordinatorAndNaturalEndKeepsMainParked() {
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 20_000L
+        val request = PreviewRequest(
+            trackId = TRACK,
+            lineId = LINE_1,
+            uri = URI,
+            startMs = 1_000L,
+            endMs = 3_000L,
+            loop = false,
+            purpose = PlaybackPurpose.PRACTICE,
+        )
+
+        coordinator.previewLine(request)
+        assertEquals(PlaybackPurpose.PRACTICE, (coordinator.state.value as PlaybackState.Previewing).purpose)
+        factory.preview?.end()
+
+        assertFalse(coordinator.isMainPlaying())
+        assertEquals(20_000L, factory.main.position)
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 20_000L, wasPlaying = true),
+            coordinator.state.value,
+        )
     }
 
     @Test
@@ -377,6 +433,7 @@ class DefaultPlaybackCoordinatorTest {
         var appliedVolume = 1f
         var released = false
         var prepareCount = 0
+        var endWhenStopped = false
 
         override fun prepare(uri: String, clip: ClipRange?, loop: Boolean) {
             preparedUri = uri
@@ -396,6 +453,7 @@ class DefaultPlaybackCoordinatorTest {
 
         override fun stop() {
             playing = false
+            if (endWhenStopped) listener?.onEnded(this)
         }
 
         override fun seekTo(positionMs: Long) {

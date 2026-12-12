@@ -99,6 +99,22 @@ class PreviewPolicyTest {
     }
 
     @Test
+    fun practicePreviewEndsQuietlyAndExplicitResumeReturnsToTheParkedSongPosition() {
+        val practice = request(purpose = PlaybackPurpose.PRACTICE)
+        policy.startPreview(practice, MainPlaybackInfo(TRACK, 42_000L, true))
+
+        assertEquals(
+            listOf(PlaybackCommand.FinishPreview),
+            policy.previewEnded(),
+        )
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = true),
+            policy.state,
+        )
+        assertEquals(listOf(PlaybackCommand.PlayMain(42_000L)), policy.restoreMain())
+    }
+
+    @Test
     fun previewEndedStaysParkedWhenMainWasPaused() {
         policy.startPreview(request(), MainPlaybackInfo(TRACK, 12_000L, false))
 
@@ -241,13 +257,17 @@ class PreviewPolicyTest {
         assertEquals(PlaybackState.PlayingMain(TRACK, 42_000L), policy.state)
     }
 
-    private fun request(lineId: Long = LINE_1) = PreviewRequest(
+    private fun request(
+        lineId: Long = LINE_1,
+        purpose: PlaybackPurpose = PlaybackPurpose.LYRIC_PREVIEW,
+    ) = PreviewRequest(
         trackId = TRACK,
         lineId = lineId,
         uri = "content://audio/track",
         startMs = 1_000L,
         endMs = 3_000L,
         loop = false,
+        purpose = purpose,
     )
 
     private companion object {

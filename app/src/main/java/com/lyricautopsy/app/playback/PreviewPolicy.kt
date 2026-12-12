@@ -87,6 +87,7 @@ class PreviewPolicy {
             loop = request.loop,
             startMs = request.startMs,
             endMs = request.endMs,
+            purpose = request.purpose,
         )
         commands += PlaybackCommand.StartPreview(request)
         return commands
@@ -101,9 +102,9 @@ class PreviewPolicy {
      * through [previewFinished] instead and never auto-resumes.
      */
     fun previewEnded(): List<PlaybackCommand> {
-        if (state !is PlaybackState.Previewing) return emptyList()
+        val preview = state as? PlaybackState.Previewing ?: return emptyList()
         val saved = snapshot
-        if (saved != null && saved.wasPlaying) {
+        if (preview.purpose == PlaybackPurpose.LYRIC_PREVIEW && saved != null && saved.wasPlaying) {
             snapshot = null
             state = PlaybackState.PlayingMain(
                 trackId = saved.trackId,

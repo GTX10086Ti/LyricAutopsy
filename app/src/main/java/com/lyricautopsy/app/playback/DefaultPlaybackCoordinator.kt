@@ -45,10 +45,12 @@ class DefaultPlaybackCoordinator(
         }
 
         override fun onError(engine: PlaybackEngine, message: String) {
-            val stage = if (engine === previewEngine) {
-                PlaybackStage.PREVIEW
-            } else {
-                PlaybackStage.MAIN
+            val stage = when (engine) {
+                previewEngine -> PlaybackStage.PREVIEW
+                mainEngine -> PlaybackStage.MAIN
+                // A player can notify after it was replaced. Its failure has
+                // no bearing on the currently owned preview or main player.
+                else -> return
             }
             if (stage == PlaybackStage.MAIN) {
                 // An ExoPlayer that failed is IDLE: it must be prepared again
@@ -130,28 +132,33 @@ class DefaultPlaybackCoordinator(
         endMs: Long,
         loop: Boolean,
     ) {
-        if (endMs <= startMs) {
+        previewLine(
+            PreviewRequest(
+                trackId = trackId,
+                lineId = lineId,
+                uri = uri,
+                startMs = startMs,
+                endMs = endMs,
+                loop = loop,
+            ),
+        )
+    }
+
+    override fun previewLine(request: PreviewRequest) {
+        if (request.endMs <= request.startMs) {
             // An invalid range is not a playable request, so it must never be
             // retried as if it were the previous line.
             lastPreviewRequest = null
             applyCommands(
                 policy.onError(
                     PlaybackStage.PREVIEW,
-                    "该行的结束时间必须晚于开始时间（$startMs → $endMs）",
+                    "该行的结束时间必须晚于开始时间（${request.startMs} → ${request.endMs}）",
                 ),
             )
             return
         }
-        val request = PreviewRequest(
-            trackId = trackId,
-            lineId = lineId,
-            uri = uri,
-            startMs = startMs,
-            endMs = endMs,
-            loop = loop,
-        )
         val main = if (mainPrepared) {
-            mainEngine?.let { MainPlaybackInfo(trackId, it.positionMs(), it.isPlaying()) }
+            mainEngine?.let { MainPlaybackInfo(request.trackId, it.positionMs(), it.isPlaying()) }
         } else {
             null
         }
@@ -271,11 +278,13 @@ class DefaultPlaybackCoordinator(
     }
 
     private fun releasePreviewEngine() {
-        previewEngine?.let {
-            it.stop()
-            it.release()
-        }
+        // Detach before stop/release: some players deliver a final completion
+        // synchronously while being torn down. That callback belongs to the
+        // outgoing preview and must not finish the replacement request.
+        val outgoing = previewEngine
         previewEngine = null
+        outgoing?.stop()
+        outgoing?.release()
     }
 
     private fun publish() {

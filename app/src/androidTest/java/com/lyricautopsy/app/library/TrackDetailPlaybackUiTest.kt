@@ -11,12 +11,17 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.data.LyricLineContext
 import com.lyricautopsy.app.data.LyricLineDataSource
@@ -28,6 +33,7 @@ import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.MediaSourceKind
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
 import kotlinx.coroutines.flow.Flow
@@ -61,9 +67,206 @@ class TrackDetailPlaybackUiTest {
         assertEquals(3_000L, call.endMs)
         assertEquals(1L, call.lineId)
         assertEquals(false, call.loop)
+        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, call.purpose)
         scrollToLyricAction("preview_status")
         composeRule.onNodeWithTag("preview_status")
             .assertTextContains("预览中：单句", substring = true)
+    }
+
+    @Test
+    fun practiceEditorStartsAtTheNormalizedLineRangeAndRequestsPracticePlayback() {
+        setDetailContent()
+
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_start_time")
+            .assertTextContains("0:01.000", substring = true)
+        composeRule.onNodeWithTag("practice_end_time")
+            .assertTextContains("0:03.000", substring = true)
+        composeRule.onNodeWithTag("practice_duration")
+            .assertTextContains("0:02.000", substring = true)
+        composeRule.onNodeWithTag("practice_audition").performClick()
+        composeRule.waitForIdle()
+
+        val call = controller.previewCalls.last()
+        assertEquals(PlaybackPurpose.PRACTICE, call.purpose)
+        assertEquals(1_000L, call.startMs)
+        assertEquals(3_000L, call.endMs)
+        composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("practice_loop").performClick()
+        composeRule.waitForIdle()
+        assertEquals(true, controller.previewCalls.last().loop)
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
+        composeRule.waitForIdle()
+        val original = controller.previewCalls.last()
+        assertEquals(PlaybackPurpose.PRACTICE, original.purpose)
+        assertEquals(1_000L, original.startMs)
+        assertEquals(3_000L, original.endMs)
+    }
+
+    @Test
+    fun explicitSingleLineLoopStartsFromIdleAndUsesTheOriginalLineRange() {
+        setDetailContent()
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+
+        composeRule.onNodeWithTag("single_line_loop_1").performClick()
+        composeRule.waitForIdle()
+
+        val call = controller.previewCalls.last()
+        assertEquals(1L, call.lineId)
+        assertEquals(1_000L, call.startMs)
+        assertEquals(3_000L, call.endMs)
+        assertEquals(true, call.loop)
+        assertEquals(PlaybackPurpose.PRACTICE, call.purpose)
+        composeRule.onNodeWithTag("stop_practice_1").assertIsDisplayed().performClick()
+        assertEquals(1, controller.stopPreviewCalls)
+    }
+
+    @Test
+    fun originalLineDuringPracticeIsOneShotAndKeepsTheEditedSelection() {
+        setDetailContent()
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_end_time")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(2_500f) }
+        composeRule.onNodeWithTag("practice_end_time")
+            .assertTextContains("0:02.500", substring = true)
+        composeRule.onNodeWithTag("practice_start_time")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(1_500f) }
+        composeRule.onNodeWithTag("practice_start_time")
+            .assertTextContains("0:01.500", substring = true)
+        composeRule.onNodeWithTag("practice_loop").performClick()
+        val selectionLoop = controller.previewCalls.last()
+        assertEquals(1_500L, selectionLoop.startMs)
+        assertEquals(2_500L, selectionLoop.endMs)
+        assertEquals(true, selectionLoop.loop)
+        composeRule.onNodeWithTag("single_line_loop_1").assertTextEquals("单句循环")
+        composeRule.onNodeWithTag("single_line_loop_1").performClick()
+        val fullLineLoop = controller.previewCalls.last()
+        assertEquals(1_000L, fullLineLoop.startMs)
+        assertEquals(3_000L, fullLineLoop.endMs)
+        assertEquals(true, fullLineLoop.loop)
+        composeRule.onNodeWithTag("original_line_1").performClick()
+        composeRule.waitForIdle()
+
+        val call = controller.previewCalls.last()
+        assertEquals(1_000L, call.startMs)
+        assertEquals(3_000L, call.endMs)
+        assertEquals(false, call.loop)
+        assertEquals(PlaybackPurpose.PRACTICE, call.purpose)
+        composeRule.onNodeWithTag("practice_start_time")
+            .assertTextContains("0:01.500", substring = true)
+        composeRule.onNodeWithTag("practice_end_time")
+            .assertTextContains("0:02.500", substring = true)
+        composeRule.onNodeWithTag("practice_audition").performClick()
+        val audition = controller.previewCalls.last()
+        assertEquals(1_500L, audition.startMs)
+        assertEquals(2_500L, audition.endMs)
+        assertEquals(false, audition.loop)
+    }
+
+    @Test
+    fun compactSliderDragsBothHandlesAndAuditionsTheSelectedRange() {
+        setDetailContent()
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+
+        val slider = composeRule.onNodeWithTag("practice_range_slider")
+        val sliderSize = slider.fetchSemanticsNode().size
+        slider.performTouchInput {
+            swipe(
+                start = Offset(sliderSize.width * 0.95f, centerY),
+                end = Offset(sliderSize.width * 0.75f, centerY),
+                durationMillis = 500,
+            )
+        }
+        val movedEnd = composeRule.onNodeWithTag("practice_end_time")
+            .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current.toLong()
+        assertTrue("end thumb stayed at $movedEnd", movedEnd in 2_001L..2_999L)
+
+        slider.performTouchInput {
+            swipe(
+                start = Offset(sliderSize.width * 0.05f, centerY),
+                end = Offset(sliderSize.width * 0.25f, centerY),
+                durationMillis = 500,
+            )
+        }
+        val movedStart = composeRule.onNodeWithTag("practice_start_time")
+            .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current.toLong()
+        assertTrue("start thumb stayed at $movedStart", movedStart in 1_001L..1_999L)
+
+        composeRule.onNodeWithTag("practice_audition").performClick()
+        val request = controller.previewCalls.last()
+        assertEquals(movedStart, request.startMs)
+        assertEquals(movedEnd, request.endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, request.purpose)
+    }
+
+    @Test
+    fun openingPracticeStopsAnOrdinaryPreviewSoItsStopActionIsNotHidden() {
+        setDetailContent()
+        scrollToLyricAction("loop_line_1")
+        composeRule.onNodeWithTag("loop_line_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, controller.previewCalls.last().purpose)
+        controller.resetCalls()
+
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+
+        composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
+        assertTrue(controller.stopPreviewCalls >= 1)
+        composeRule.onNodeWithTag("stop_practice_1").assertDoesNotExist()
+    }
+
+    @Test
+    fun openingPracticeDoesNotStopFullSongPlayback() {
+        controller.playTrack(trackId = 7L, uri = "content://media/t05-track")
+        setDetailContent()
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+
+        composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
+        assertEquals(PlaybackState.PlayingMain(7L, 0L), controller.state.value)
+        assertEquals(0, controller.stopPreviewCalls)
+    }
+
+    @Test
+    fun rotationRestoresThePracticeDraftWithoutStartingPlayback() {
+        val restorationTester = StateRestorationTester(composeRule)
+        restorationTester.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = identity(),
+                    lyricLineDataSource = FakeLyricLineDataSource(threeLines()),
+                    onBack = {},
+                    mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
+                    playback = controller,
+                )
+            }
+        }
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_end_time")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(2_500f) }
+        composeRule.onNodeWithTag("practice_start_time")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(1_500f) }
+
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+
+        scrollToLyricAction("practice_editor_1")
+        composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_start_time")
+            .assertTextContains("0:01.500", substring = true)
+        composeRule.onNodeWithTag("practice_end_time")
+            .assertTextContains("0:02.500", substring = true)
+        assertTrue(controller.previewCalls.isEmpty())
     }
 
     @Test
@@ -71,15 +274,15 @@ class TrackDetailPlaybackUiTest {
         setDetailContent()
 
         scrollToLyricAction("loop_line_1")
-        composeRule.onNodeWithTag("loop_line_1").assertTextContains("单句循环：关")
+        composeRule.onNodeWithTag("loop_line_1").assertTextContains("单句循环")
         composeRule.onNodeWithTag("loop_line_1").performClick()
         composeRule.onNodeWithTag("loop_line_1").assertTextContains("单句循环：开")
-
-        scrollToLyricAction("play_line_1")
-        composeRule.onNodeWithTag("play_line_1").performClick()
         composeRule.waitForIdle()
 
         assertEquals(true, controller.previewCalls.last().loop)
+        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, controller.previewCalls.last().purpose)
+        assertEquals(1_000L, controller.previewCalls.last().startMs)
+        assertEquals(3_000L, controller.previewCalls.last().endMs)
         scrollToLyricAction("preview_status")
         composeRule.onNodeWithTag("preview_status")
             .assertTextContains("预览中：循环", substring = true)
@@ -444,6 +647,7 @@ class TrackDetailPlaybackUiTest {
         val startMs: Long,
         val endMs: Long,
         val loop: Boolean,
+        val purpose: PlaybackPurpose,
     )
 
     private class FakePlaybackController : PlaybackController {
@@ -500,8 +704,25 @@ class TrackDetailPlaybackUiTest {
             endMs: Long,
             loop: Boolean,
         ) {
-            previewCalls += PreviewCall(lineId, startMs, endMs, loop)
+            previewCalls += PreviewCall(lineId, startMs, endMs, loop, PlaybackPurpose.LYRIC_PREVIEW)
             state.value = PlaybackState.Previewing(lineId, loop, startMs, endMs)
+        }
+
+        override fun previewLine(request: com.lyricautopsy.app.playback.PreviewRequest) {
+            previewCalls += PreviewCall(
+                request.lineId,
+                request.startMs,
+                request.endMs,
+                request.loop,
+                request.purpose,
+            )
+            state.value = PlaybackState.Previewing(
+                request.lineId,
+                request.loop,
+                request.startMs,
+                request.endMs,
+                request.purpose,
+            )
         }
 
         override fun stopPreview() {
