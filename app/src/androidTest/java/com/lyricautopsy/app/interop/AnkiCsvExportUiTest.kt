@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -75,6 +76,10 @@ class AnkiCsvExportUiTest {
             .assertTextContains("不是完整备份", substring = true)
             .assertTextContains("不含音频", substring = true)
             .assertTextContains("完整迁移包", substring = true)
+        composeRule.onNodeWithText("T16", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("lyricautopsy-migration-package", substring = true)
+            .assertDoesNotExist()
+        composeRule.onNodeWithText("Grammar Pack", substring = true).assertDoesNotExist()
         composeRule.onNodeWithTag("anki_csv_toggle_mapping").performClick()
         composeRule.onNodeWithTag("anki_csv_field_mapping")
             .assertIsDisplayed()

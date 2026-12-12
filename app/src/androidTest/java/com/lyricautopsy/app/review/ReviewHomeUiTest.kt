@@ -41,8 +41,7 @@ class ReviewHomeUiTest {
             .assert(hasText("到期 0 · 新词 2", substring = true))
         composeRule.onNodeWithTag("review_due_explanation")
             .assert(hasText("到期数量按本机复习记录计算", substring = true))
-        composeRule.onNodeWithTag("review_due_explanation")
-            .assert(hasText("T11.9", substring = true))
+        composeRule.onNodeWithText("T11.9", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -79,11 +78,11 @@ class ReviewHomeUiTest {
     }
 
     @Test
-    fun allLexemesIsAnExplicitT12Placeholder() {
+    fun reviewHomeDoesNotExposeTicketPlaceholder() {
         setReviewHome()
 
-        composeRule.onNodeWithTag("review_all_lexemes_placeholder")
-            .assert(hasText("全部词条由 T12 提供"))
+        composeRule.onNodeWithTag("review_all_lexemes_placeholder").assertDoesNotExist()
+        composeRule.onNodeWithText("T12", substring = true).assertDoesNotExist()
     }
 
     @Test

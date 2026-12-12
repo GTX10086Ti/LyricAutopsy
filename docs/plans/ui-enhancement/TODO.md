@@ -184,13 +184,13 @@ For each ticket, verify user-visible behavior through the existing Compose or de
 
 ## Ticket 13 — Verify the complete learning flow on MuMu
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Tickets 01–12
 - **What to build:** Verify that a learner can go from local import to study and review, then find search, backup, and song tools through their intended entry points on a device.
 
 ### Acceptance criteria
 
-- [ ] Walk through the approved storyboard on the verified MuMu device in light and dark themes. Cover import and recovery, library, both song study modes, playback, review, search, full-library backup and migration, and song-scoped actions.
-- [ ] Use the real app shell on a fixed small viewport to verify primary lists and actions at 1.0× and 1.3× font scale. If the check changes the device font setting, restore it afterward.
-- [ ] Unit tests, lint, release assembly, and connected instrumentation pass. Record totals against the spec's baseline, including any new tests, and report warnings and skips. Full-library migration, interop, and song scoping are covered.
-- [ ] Verify that the release manifest has no `INTERNET` permission and confirm that opening and studying a local song works offline.
+- [x] Walk through the approved storyboard on the verified MuMu device in light and dark themes. Cover import and recovery, library, both song study modes, playback, review, search, full-library backup and migration, and song-scoped actions.
+- [x] Use the real app shell on a fixed small viewport to verify primary lists and actions at 1.0× and 1.3× font scale. If the check changes the device font setting, restore it afterward.
+- [x] Unit tests, lint, release assembly, and connected instrumentation pass. Record totals against the spec's baseline, including any new tests, and report warnings and skips. Full-library migration, interop, and song scoping are covered.
+- [x] Verify that the release manifest has no `INTERNET` permission and confirm that opening and studying a local song works offline.
