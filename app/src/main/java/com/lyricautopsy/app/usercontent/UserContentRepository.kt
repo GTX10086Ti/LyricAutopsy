@@ -36,6 +36,27 @@ sealed interface UserContentRestoreResult {
     data class Rejected(val reason: String) : UserContentRestoreResult
 }
 
+/** Counts visible in a song transfer preview. Shared lexemes are protected. */
+data class UserContentTransferPreview(
+    val lexemeCount: Int,
+    val noteCount: Int,
+    val tagCount: Int,
+    val meaningCorrectionCount: Int,
+    val protectedSharedLexemeCount: Int,
+    val available: Boolean = true,
+)
+
+/** Read-only impact of a candidate transfer file before the learner confirms. */
+data class UserContentTransferFilePreview(
+    val compatible: Boolean,
+    val reason: String? = null,
+    val lexemeCount: Int = 0,
+    val noteCount: Int = 0,
+    val tagCount: Int = 0,
+    val meaningCorrectionCount: Int = 0,
+    val skippedCount: Int = 0,
+)
+
 /**
  * Read/write seam over the user-content/override layer.
  *
@@ -119,6 +140,22 @@ interface UserContentRepository {
      * is [UserContentRestoreResult.Rejected] and writes nothing.
      */
     suspend fun restoreJson(text: String): UserContentRestoreResult
+
+    /** Counts only transferable content for one song; shared lexemes are excluded. */
+    suspend fun previewTrackTransfer(trackId: Long): UserContentTransferPreview =
+        UserContentTransferPreview(0, 0, 0, 0, 0, available = false)
+
+    /** Existing JSON envelope/UUID matching, restricted to private lexemes of one song. */
+    suspend fun exportTrackJson(trackId: Long, exportedAt: Long): String =
+        error("本机暂不支持本曲内容移转")
+
+    /** Read-only parse and scope check; no user tables are touched. */
+    suspend fun previewTrackRestore(trackId: Long, text: String): UserContentTransferFilePreview =
+        UserContentTransferFilePreview(compatible = false, reason = "本机暂不支持本曲内容移转")
+
+    /** Applies note/tag/meaning corrections only to private lexemes in the selected song. */
+    suspend fun restoreTrackJson(trackId: Long, text: String): UserContentRestoreResult =
+        UserContentRestoreResult.Rejected("本机暂不支持本曲内容移转")
 }
 
 /** Hilt-bound implementation; the only place user content is persisted. */
@@ -364,6 +401,146 @@ class UserContentRepositoryImpl @Inject constructor(
         } else {
             UserContentRestoreResult.PartiallyRestored(restored, skipped)
         }
+    }
+
+    override suspend fun previewTrackTransfer(trackId: Long): UserContentTransferPreview {
+        val content = userContentDao.exportContentRowsForTrack(trackId)
+            .filter { it.note?.isNotBlank() == true }
+        val tags = userContentDao.exportTagRowsForTrack(trackId)
+        val overrides = userContentDao.exportOverrideRowsForTrack(trackId)
+            .filter { it.field == UserOverrideField.MEANING.storageKey && it.value.isNotBlank() }
+        return UserContentTransferPreview(
+            lexemeCount = (content.map { it.externalUuid } + tags.map { it.externalUuid } +
+                overrides.map { it.externalUuid }).toSet().size,
+            noteCount = content.count { it.note != null },
+            tagCount = tags.size,
+            meaningCorrectionCount = overrides.size,
+            protectedSharedLexemeCount = userContentDao.sharedLexemesWithTransferableContent(trackId).size,
+            available = true,
+        )
+    }
+
+    override suspend fun exportTrackJson(trackId: Long, exportedAt: Long): String {
+        val entries = linkedMapOf<String, ExportBuilder>()
+        userContentDao.exportContentRowsForTrack(trackId).forEach { row ->
+            if (row.note.isNullOrBlank()) return@forEach
+            entries.getOrPut(row.externalUuid, ::ExportBuilder).apply {
+                note = row.note
+            }
+        }
+        userContentDao.exportTagRowsForTrack(trackId).forEach { row ->
+            entries.getOrPut(row.externalUuid, ::ExportBuilder).tags += row.name
+        }
+        userContentDao.exportOverrideRowsForTrack(trackId).forEach { row ->
+            if (row.field == UserOverrideField.MEANING.storageKey && row.value.isNotBlank()) {
+                entries.getOrPut(row.externalUuid, ::ExportBuilder).meaningOverride = row.value
+            }
+        }
+        return encodeUserContent(
+            UserContentExportDocument(
+                exportedAt = exportedAt,
+                lexemes = entries.entries.sortedBy { it.key }.map { (uuid, builder) ->
+                    ExportedLexemeContent(
+                        externalUuid = uuid,
+                        note = builder.note,
+                        tags = builder.tags.sorted(),
+                        meaningOverride = builder.meaningOverride,
+                    )
+                },
+            ),
+        )
+    }
+
+    override suspend fun previewTrackRestore(
+        trackId: Long,
+        text: String,
+    ): UserContentTransferFilePreview {
+        val document = when (val decoded = decodeUserContent(text)) {
+            is UserContentDecode.Rejected -> return UserContentTransferFilePreview(
+                compatible = false,
+                reason = decoded.reason,
+            )
+            is UserContentDecode.Valid -> decoded.document
+        }
+        val safeIds = userContentDao.privateLexemeIdsForTrack(trackId).toSet()
+        var skipped = 0
+        val applicable = document.lexemes.mapNotNull { entry ->
+            val lexeme = lexemeDao.findByExternalUuid(entry.externalUuid)
+            if (lexeme == null || lexeme.lexemeId !in safeIds) {
+                skipped++
+                null
+            } else entry
+        }
+        return UserContentTransferFilePreview(
+            compatible = true,
+            lexemeCount = applicable.count { it.note?.isNotBlank() == true ||
+                it.tags.any { tag -> normalizeTag(tag) != null } ||
+                it.meaningOverride?.isNotBlank() == true },
+            noteCount = applicable.count { it.note?.isNotBlank() == true },
+            tagCount = applicable.sumOf { entry ->
+                entry.tags.mapNotNull(::normalizeTag).distinct().size
+            },
+            meaningCorrectionCount = applicable.count { it.meaningOverride?.isNotBlank() == true },
+            skippedCount = skipped,
+        )
+    }
+
+    override suspend fun restoreTrackJson(
+        trackId: Long,
+        text: String,
+    ): UserContentRestoreResult {
+        val document = when (val decoded = decodeUserContent(text)) {
+            is UserContentDecode.Rejected -> return UserContentRestoreResult.Rejected(decoded.reason)
+            is UserContentDecode.Valid -> decoded.document
+        }
+        // Recheck scope immediately before resolving writes. Shared lexemes are globally visible,
+        // so they are deliberately protected from a song-scoped transfer.
+        val safeIds = userContentDao.privateLexemeIdsForTrack(trackId).toSet()
+        val contents = mutableListOf<UserLexemeContentEntity>()
+        val tags = mutableListOf<Pair<Long, String>>()
+        val overrides = mutableListOf<UserOverrideEntity>()
+        var skipped = 0
+        val namedIds = document.lexemes.mapNotNull { entry ->
+            lexemeDao.findByExternalUuid(entry.externalUuid)?.lexemeId
+        }.toSet()
+        val timestamp = now()
+        for (entry in document.lexemes) {
+            val lexeme = lexemeDao.findByExternalUuid(entry.externalUuid)
+            if (lexeme == null || lexeme.lexemeId !in safeIds) {
+                skipped++
+                continue
+            }
+            val note = entry.note?.trim()?.takeIf { it.isNotEmpty() }
+            if (note != null) {
+                contents += UserLexemeContentEntity(
+                    lexemeId = lexeme.lexemeId,
+                    note = note,
+                    familiarity = Familiarity.UNKNOWN.storageKey,
+                    hidden = false,
+                    updatedAt = timestamp,
+                )
+            }
+            entry.tags.forEach { tag -> normalizeTag(tag)?.let { tags += lexeme.lexemeId to it } }
+            entry.meaningOverride?.trim()?.takeIf { it.isNotEmpty() }?.let { value ->
+                overrides += UserOverrideEntity(
+                    lexemeId = lexeme.lexemeId,
+                    field = UserOverrideField.MEANING.storageKey,
+                    value = value,
+                    updatedAt = timestamp,
+                )
+            }
+        }
+        val result = userContentDao.applyTrackTransfer(
+            trackId = trackId,
+            notes = contents,
+            tags = tags,
+            overrides = overrides,
+            namedLexemeIds = namedIds,
+            now = timestamp,
+        )
+        skipped = maxOf(skipped, result.skippedLexemeCount)
+        return if (skipped == 0) UserContentRestoreResult.Restored(result.restoredLexemeCount)
+        else UserContentRestoreResult.PartiallyRestored(result.restoredLexemeCount, skipped)
     }
 
     private fun now(): Long = System.currentTimeMillis()

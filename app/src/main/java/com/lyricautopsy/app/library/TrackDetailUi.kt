@@ -187,6 +187,8 @@ fun TrackDetailScreen(
     lexemeDataSource: LexemeDataSource? = null,
     lexemeExtraction: LexemeExtraction? = null,
     userContentRepository: UserContentRepository? = null,
+    /** Test seam for the SAF result; production leaves this null and opens the document picker. */
+    userContentTransferImportSource: (() -> String?)? = null,
     sessionShuffleSeed: Long = Random.Default.nextLong(),
     /**
      * T13 test seam: when non-null, "导出语法请求" hands the generated JSON to
@@ -287,6 +289,7 @@ fun TrackDetailScreen(
     var exportMenuExpanded by remember(track.trackId) { mutableStateOf(false) }
     var showGrammarExport by remember(track.trackId) { mutableStateOf(false) }
     var showAnkiExport by remember(track.trackId) { mutableStateOf(false) }
+    var showUserTransfer by remember(track.trackId) { mutableStateOf(false) }
 
     val mediaSourceFlow = remember(track.trackId, mediaSourceDataSource) {
         mediaSourceDataSource?.observeMediaSource(track.trackId) ?: flowOf(null)
@@ -419,6 +422,8 @@ fun TrackDetailScreen(
             onExportMenuExpandedChange = { exportMenuExpanded = it },
             onExportGrammar = { showGrammarExport = true },
             onExportAnkiCsv = { showAnkiExport = true },
+            hasUserContentTransfer = userContentRepository != null,
+            onTransferUserContent = { showUserTransfer = true },
             hasAnkiCsvExport = interopExportSource != null,
             onBack = {
                 playback?.stopPreview()
@@ -427,6 +432,14 @@ fun TrackDetailScreen(
             },
         )
         statusContent()
+        if (showUserTransfer && userContentRepository != null) {
+            UserContentTransferDialog(
+                track = track,
+                repository = userContentRepository,
+                importSource = userContentTransferImportSource,
+                onDismiss = { showUserTransfer = false },
+            )
+        }
         if (showGrammarExport) {
             Dialog(onDismissRequest = { showGrammarExport = false }) {
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -585,7 +598,6 @@ fun TrackDetailScreen(
                                         modifier = Modifier.testTag("lexeme_pack_missing"),
                                     )
                                 }
-                                userContentRepository?.let { UserContentTransferControls(it) }
                                 if (grammarHints.isNotEmpty()) {
                                     GrammarHintSection(
                                         hints = grammarHints,
@@ -885,102 +897,212 @@ private fun LexemeBrowserSection(
  * what happened.
  */
 @Composable
-private fun UserContentTransferControls(repository: UserContentRepository) {
+private fun UserContentTransferDialog(
+    track: TrackDetailIdentity,
+    repository: UserContentRepository,
+    importSource: (() -> String?)?,
+    onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var preview by remember(track.trackId) {
+        mutableStateOf<com.lyricautopsy.app.usercontent.UserContentTransferPreview?>(null)
+    }
+    var importPreview by remember { mutableStateOf<com.lyricautopsy.app.usercontent.UserContentTransferFilePreview?>(null) }
+    var pendingImport by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
+    var writing by remember { mutableStateOf(false) }
+    var confirmationInFlight by remember { mutableStateOf(false) }
+    LaunchedEffect(track.trackId) {
+        try {
+            preview = repository.previewTrackTransfer(track.trackId)
+            if (preview?.available == false) status = "本机暂不支持本曲内容移转。"
+        } catch (_: Exception) {
+            preview = com.lyricautopsy.app.usercontent.UserContentTransferPreview(
+                lexemeCount = 0,
+                noteCount = 0,
+                tagCount = 0,
+                meaningCorrectionCount = 0,
+                protectedSharedLexemeCount = 0,
+                available = false,
+            )
+            status = "读取本曲内容失败，请关闭后重试。"
+        }
+    }
+    fun previewImport(text: String) {
+        scope.launch {
+            try {
+                val filePreview = repository.previewTrackRestore(track.trackId, text)
+                if (filePreview.compatible) {
+                    pendingImport = text
+                    importPreview = filePreview
+                    status = null
+                } else status = "文件与本机数据不兼容，未修改歌曲。"
+            } catch (_: Exception) {
+                status = "无法读取备份文件，请重新选择。"
+            }
+        }
+    }
+    fun handleFileRead(read: UserContentFileRead) {
+        when (read) {
+            is UserContentFileRead.TooLarge -> status =
+                "文件过大，已拒绝导入（上限 ${read.limitBytes / (1024 * 1024)} MB）。"
+            is UserContentFileRead.Read -> previewImport(read.text)
+        }
+    }
     val createDocument = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(USER_CONTENT_EXPORT_MIME_TYPE),
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null) {
+            status = "已取消选择，未导出文件。"
+            return@rememberLauncherForActivityResult
+        }
         scope.launch {
             status = runCatching {
-                // Blocking document IO stays off the main thread.
                 withContext(Dispatchers.IO) {
-                    val json = repository.exportJson(System.currentTimeMillis())
+                    val json = repository.exportTrackJson(track.trackId, System.currentTimeMillis())
                     val stream = context.contentResolver.openOutputStream(uri)
                         ?: error("无法写入所选文件")
                     stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
                 }
-                "已导出用户内容（笔记 / 标签 / 隐藏 / 熟悉度 / 纠正，不含歌词与词典）"
-            }.getOrElse { "导出失败：${it.message ?: "无法写入文件"}" }
+                "已导出「${track.displayTitle}」的笔记、标签和释义修正。"
+            }.getOrElse { "无法写入备份文件，请重试。" }
         }
     }
     val openDocument = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null) {
+            status = "已取消选择，歌曲未修改。"
+            return@rememberLauncherForActivityResult
+        }
         scope.launch {
-            status = runCatching {
-                // Reading a learner-picked file is blocking IO too, and it is
-                // size-capped: a huge file is refused before it reaches the parser
-                // (and therefore before anything is written).
+            val result = runCatching {
                 val read = withContext(Dispatchers.IO) {
                     val stream = context.contentResolver.openInputStream(uri)
                         ?: error("无法读取所选文件")
                     stream.use { readUserContentText(it) }
                 }
-                when (read) {
-                    is UserContentFileRead.TooLarge -> "文件过大，已拒绝导入" +
-                        "（上限 ${read.limitBytes / (1024 * 1024)} MB）"
-                    is UserContentFileRead.Read -> when (
-                        val result = repository.restoreJson(read.text)
-                    ) {
-                        is UserContentRestoreResult.Restored ->
-                            "已恢复 ${result.lexemeCount} 个词条的用户内容"
-                        is UserContentRestoreResult.PartiallyRestored ->
-                            "已恢复 ${result.restoredLexemeCount} 个词条，跳过 " +
-                                "${result.skippedLexemeCount} 个本机不存在的词条"
-                        is UserContentRestoreResult.Rejected -> "未导入：${result.reason}"
-                    }
-                }
-            }.getOrElse { "恢复失败：${it.message ?: "无法读取文件"}" }
+                handleFileRead(read)
+            }
+            if (result.isFailure) status = "无法读取备份文件，请重新选择。"
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = "用户内容（笔记 / 标签 / 隐藏 / 熟悉度 / 纠正）",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("user_content_transfer_title"),
-        )
-        Text(
-            // Spec: the first export format is plaintext, so say so where the
-            // learner creates the file instead of only in the docs.
-            text = "导出为明文 JSON（不含歌词与词典），请妥善保管。",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("user_content_export_plaintext_warning"),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(
-                onClick = { createDocument.launch("lyricautopsy-user-content.json") },
-                modifier = Modifier.testTag("export_user_content"),
+    Dialog(onDismissRequest = { if (!writing) onDismiss() }) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("导出用户内容")
-            }
-            TextButton(
-                onClick = {
-                    // Some file providers report JSON files as octet-stream.
-                    openDocument.launch(
-                        arrayOf(
-                            "application/json",
-                            "text/plain",
-                            "application/octet-stream",
-                        ),
+                Text("移转本曲用户内容", style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.testTag("user_content_transfer_title"))
+                Text("将影响「${track.displayTitle}」", modifier = Modifier.testTag("user_content_transfer_song"))
+                if (importPreview == null) {
+                    preview?.takeIf { it.available }?.let {
+                        Text(
+                            "笔记 ${it.noteCount} · 标签 ${it.tagCount} · 释义修正 ${it.meaningCorrectionCount}",
+                            modifier = Modifier.testTag("user_content_transfer_counts"),
+                        )
+                        if (it.protectedSharedLexemeCount > 0) {
+                            Text("${it.protectedSharedLexemeCount} 个共享词条会跳过，以免影响其他歌曲。")
+                        }
+                    }
+                    if (preview?.available == true) Text("备份文件未加密，请妥善保管。")
+                    if (preview == null) {
+                        Text("正在读取本曲内容…", modifier = Modifier.testTag("user_content_transfer_loading"))
+                    }
+                    if (preview?.available == false) {
+                        Text("此处暂不支持本曲内容移转。")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = { createDocument.launch("lyricautopsy-user-content.json") },
+                            enabled = preview?.available == true,
+                            modifier = Modifier.testTag("export_user_content"),
+                        ) { Text("导出本曲内容") }
+                        TextButton(
+                            onClick = {
+                                if (importSource != null) {
+                                    importSource.invoke()?.let {
+                                        handleFileRead(UserContentFileRead.Read(it))
+                                    } ?: run { status = "已取消选择，歌曲未修改。" }
+                                } else openDocument.launch(arrayOf(
+                                    "application/json", "text/plain", "application/octet-stream",
+                                ))
+                            },
+                            enabled = preview?.available == true,
+                            modifier = Modifier.testTag("restore_user_content"),
+                        ) { Text("选择要导入的文件") }
+                    }
+                } else {
+                    val impact = importPreview!!
+                    Text("文件将应用到「${track.displayTitle}」")
+                    Text(
+                        "笔记 ${impact.noteCount} · 标签 ${impact.tagCount} · 释义修正 ${impact.meaningCorrectionCount}",
+                        modifier = Modifier.testTag("user_content_import_counts"),
                     )
-                },
-                modifier = Modifier.testTag("restore_user_content"),
-            ) {
-                Text("恢复用户内容")
+                    if (impact.skippedCount > 0) Text("${impact.skippedCount} 个其他或共享词条将跳过。")
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = {
+                            status = "已取消移转，未修改歌曲。"
+                            pendingImport = null
+                            importPreview = null
+                        }, enabled = !writing,
+                            modifier = Modifier.testTag("user_content_import_cancel")) { Text("取消") }
+                        TextButton(onClick = {
+                            if (writing || confirmationInFlight) return@TextButton
+                            val json = pendingImport ?: return@TextButton
+                            confirmationInFlight = true
+                            writing = true
+                            scope.launch {
+                                try {
+                                    when (val result = repository.restoreTrackJson(track.trackId, json)) {
+                                        is UserContentRestoreResult.Restored -> status = if (result.lexemeCount == 0) {
+                                            "文件没有可应用的笔记、标签或释义修正，歌曲未改变。"
+                                        } else "已为「${track.displayTitle}」移转 ${result.lexemeCount} 个词条的内容。"
+                                        is UserContentRestoreResult.PartiallyRestored -> status =
+                                            "已为「${track.displayTitle}」移转 ${result.restoredLexemeCount} 个词条，跳过 ${result.skippedLexemeCount} 个其他或共享词条。"
+                                        is UserContentRestoreResult.Rejected -> status =
+                                            "文件与本机数据不兼容，未修改歌曲。"
+                                    }
+                                } catch (_: Exception) {
+                                    status = "移转失败，请重试。"
+                                } finally {
+                                    writing = false
+                                    confirmationInFlight = false
+                                    pendingImport = null
+                                    importPreview = null
+                                }
+                                try {
+                                    preview = repository.previewTrackTransfer(track.trackId)
+                                } catch (_: Exception) {
+                                    // The commit result is already clear; a failed count refresh
+                                    // must not replace it with a misleading transfer failure.
+                                }
+                            }
+                        }, enabled = !writing,
+                            modifier = Modifier.testTag("user_content_import_confirm")) {
+                            Text(if (writing) "正在移转…" else "确认移转")
+                        }
+                    }
+                }
+                if (writing) Text("正在保存本曲内容…", modifier = Modifier.testTag("user_content_transfer_writing"))
+                status?.let {
+                    Text(
+                        it,
+                        modifier = Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("user_content_transfer_status"),
+                    )
+                }
+                TextButton(onClick = onDismiss, enabled = !writing,
+                    modifier = Modifier.testTag("user_content_transfer_close")) {
+                    Text("关闭")
+                }
             }
-        }
-        status?.let { message ->
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("user_content_transfer_status"),
-            )
         }
     }
 }
@@ -1710,6 +1832,8 @@ private fun TrackDetailHeader(
     onExportGrammar: () -> Unit,
     onExportAnkiCsv: () -> Unit,
     hasAnkiCsvExport: Boolean,
+    hasUserContentTransfer: Boolean,
+    onTransferUserContent: () -> Unit,
     onBack: () -> Unit,
 ) {
     Column(
@@ -1754,6 +1878,16 @@ private fun TrackDetailHeader(
                 expanded = exportMenuExpanded,
                 onDismissRequest = { onExportMenuExpandedChange(false) },
             ) {
+                if (hasUserContentTransfer) {
+                    DropdownMenuItem(
+                        text = { Text("移转本曲用户内容") },
+                        onClick = {
+                            onExportMenuExpandedChange(false)
+                            onTransferUserContent()
+                        },
+                        modifier = Modifier.testTag("menu_transfer_user_content"),
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("导出语法请求") },
                     onClick = {

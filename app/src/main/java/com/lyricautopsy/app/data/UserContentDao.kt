@@ -52,6 +52,8 @@ data class UserOverrideExportRow(
     @ColumnInfo(name = "value") val value: String,
 )
 
+data class TrackTransferApplyResult(val restoredLexemeCount: Int, val skippedLexemeCount: Int)
+
 /**
  * Every write in this DAO touches only the user-content tables
  * (`user_lexeme_content`, `tags`, `lexeme_tags`, `user_overrides`,
@@ -252,6 +254,68 @@ interface UserContentDao {
     )
     suspend fun exportHiddenGrammarPoints(): List<HiddenGrammarPointEntity>
 
+    /** Lexemes owned by this song alone. Shared lexemes have globally shared user content. */
+    @Query(
+        "SELECT DISTINCT o.lexemeId FROM occurrences o " +
+            "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
+            "WHERE ll.trackId = :trackId AND NOT EXISTS (" +
+            "SELECT 1 FROM occurrences other JOIN lyric_lines otherLine " +
+            "ON otherLine.id = other.lyricLineId " +
+            "WHERE other.lexemeId = o.lexemeId AND otherLine.trackId != :trackId) " +
+            "ORDER BY o.lexemeId ASC",
+    )
+    suspend fun privateLexemeIdsForTrack(trackId: Long): List<Long>
+
+    @Query(
+        "SELECT DISTINCT o.lexemeId FROM occurrences o " +
+            "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
+            "WHERE ll.trackId = :trackId AND EXISTS (" +
+            "SELECT 1 FROM occurrences other JOIN lyric_lines ol ON ol.id = other.lyricLineId " +
+            "WHERE other.lexemeId = o.lexemeId AND ol.trackId != :trackId) " +
+            "AND ((SELECT c.note FROM user_lexeme_content c WHERE c.lexemeId = o.lexemeId) " +
+            "IS NOT NULL AND TRIM((SELECT c.note FROM user_lexeme_content c " +
+            "WHERE c.lexemeId = o.lexemeId)) != '' OR " +
+            "EXISTS (SELECT 1 FROM lexeme_tags lt WHERE lt.lexemeId = o.lexemeId) " +
+            "OR EXISTS (SELECT 1 FROM user_overrides u WHERE u.lexemeId = o.lexemeId " +
+            "AND u.field = 'MEANING')) ORDER BY o.lexemeId ASC",
+    )
+    suspend fun sharedLexemesWithTransferableContent(trackId: Long): List<Long>
+
+    @Query(
+        "SELECT l.externalUuid AS externalUuid, c.note AS note, " +
+            "c.familiarity AS familiarity, c.hidden AS hidden " +
+            "FROM user_lexeme_content c JOIN lexemes l ON l.id = c.lexemeId " +
+            "WHERE EXISTS (SELECT 1 FROM occurrences o JOIN lyric_lines ll " +
+            "ON ll.id = o.lyricLineId WHERE o.lexemeId = c.lexemeId AND ll.trackId = :trackId) " +
+            "AND NOT EXISTS (SELECT 1 FROM occurrences other JOIN lyric_lines ol " +
+            "ON ol.id = other.lyricLineId WHERE other.lexemeId = c.lexemeId " +
+            "AND ol.trackId != :trackId) ORDER BY l.externalUuid ASC",
+    )
+    suspend fun exportContentRowsForTrack(trackId: Long): List<UserContentExportRow>
+
+    @Query(
+        "SELECT l.externalUuid AS externalUuid, t.name AS name " +
+            "FROM lexeme_tags lt JOIN tags t ON t.tagId = lt.tagId " +
+            "JOIN lexemes l ON l.id = lt.lexemeId " +
+            "WHERE EXISTS (SELECT 1 FROM occurrences o JOIN lyric_lines ll " +
+            "ON ll.id = o.lyricLineId WHERE o.lexemeId = lt.lexemeId AND ll.trackId = :trackId) " +
+            "AND NOT EXISTS (SELECT 1 FROM occurrences other JOIN lyric_lines ol " +
+            "ON ol.id = other.lyricLineId WHERE other.lexemeId = lt.lexemeId " +
+            "AND ol.trackId != :trackId) ORDER BY l.externalUuid ASC, t.name ASC",
+    )
+    suspend fun exportTagRowsForTrack(trackId: Long): List<UserTagExportRow>
+
+    @Query(
+        "SELECT l.externalUuid AS externalUuid, o.field AS field, o.value AS value " +
+            "FROM user_overrides o JOIN lexemes l ON l.id = o.lexemeId " +
+            "WHERE EXISTS (SELECT 1 FROM occurrences x JOIN lyric_lines ll " +
+            "ON ll.id = x.lyricLineId WHERE x.lexemeId = o.lexemeId AND ll.trackId = :trackId) " +
+            "AND NOT EXISTS (SELECT 1 FROM occurrences other JOIN lyric_lines ol " +
+            "ON ol.id = other.lyricLineId WHERE other.lexemeId = o.lexemeId " +
+            "AND ol.trackId != :trackId) ORDER BY l.externalUuid ASC, o.field ASC",
+    )
+    suspend fun exportOverrideRowsForTrack(trackId: Long): List<UserOverrideExportRow>
+
     /**
      * Applies one restore in a single transaction: content fields overwrite,
      * tags are unioned, overrides overwrite and hidden grammar points are added.
@@ -275,6 +339,40 @@ interface UserContentDao {
         hiddenGrammarPoints.forEach { insertHiddenGrammarPoint(it) }
         return (contents.map { it.lexemeId } + tags.map { it.first } +
             overrides.map { it.lexemeId }).toSet().size
+    }
+
+    /** Rechecks song ownership inside the write transaction and preserves non-transfer fields. */
+    @Transaction
+    suspend fun applyTrackTransfer(
+        trackId: Long,
+        notes: List<UserLexemeContentEntity>,
+        tags: List<Pair<Long, String>>,
+        overrides: List<UserOverrideEntity>,
+        namedLexemeIds: Set<Long>,
+        now: Long,
+    ): TrackTransferApplyResult {
+        val allowed = privateLexemeIdsForTrack(trackId).toSet()
+        val safeNotes = notes.filter { it.lexemeId in allowed }
+        val safeTags = tags.filter { it.first in allowed }
+        val safeOverrides = overrides.filter { it.lexemeId in allowed }
+        safeNotes.forEach { incoming ->
+            val existing = content(incoming.lexemeId) ?: UserLexemeContentEntity(
+                lexemeId = incoming.lexemeId,
+                note = null,
+                familiarity = Familiarity.UNKNOWN.storageKey,
+                hidden = false,
+                updatedAt = now,
+            )
+            upsertContent(existing.copy(note = incoming.note, updatedAt = now))
+        }
+        safeTags.forEach { (lexemeId, name) -> attachTag(lexemeId, name, now) }
+        safeOverrides.forEach { upsertOverride(it) }
+        val written = (safeNotes.map { it.lexemeId } + safeTags.map { it.first } +
+            safeOverrides.map { it.lexemeId }).toSet()
+        return TrackTransferApplyResult(
+            restoredLexemeCount = written.size,
+            skippedLexemeCount = (namedLexemeIds - allowed).size,
+        )
     }
 
     /** Test seam: empties the whole user layer without touching source tables. */

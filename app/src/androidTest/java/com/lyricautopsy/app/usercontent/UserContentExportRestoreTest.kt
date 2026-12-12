@@ -209,6 +209,92 @@ class UserContentExportRestoreTest {
         assertEquals(1, userContentDao.contents().size)
     }
 
+    @Test
+    fun songTransferExportsAndRestoresOnlyPrivateLexemesOfSelectedSong() = runBlocking {
+        val selectedLine = seedLine("selected")
+        val otherLine = seedLine("other")
+        val selectedId = seedLexeme("selected", SELECTED_UUID, selectedLine)
+        val sharedId = seedLexeme("shared", SHARED_UUID, selectedLine, start = 0)
+        val otherId = seedLexeme("other", OTHER_UUID, otherLine)
+        addOccurrence(sharedId, otherLine, "shared")
+        repository.setNote(selectedId, "当前歌曲原笔记")
+        repository.setFamiliarity(selectedId, Familiarity.KNOWN)
+        repository.setHidden(selectedId, true)
+        repository.addTag(selectedId, "当前标签")
+        repository.setOverride(selectedId, UserOverrideField.MEANING, "当前纠正")
+        repository.setNote(sharedId, "共享词条原笔记")
+        repository.setNote(otherId, "另一首歌曲原笔记")
+
+        val preview = repository.previewTrackTransfer(selectedLine.trackId)
+        assertEquals(1, preview.lexemeCount)
+        assertEquals(1, preview.noteCount)
+        assertEquals(1, preview.tagCount)
+        assertEquals(1, preview.meaningCorrectionCount)
+        assertEquals(1, preview.protectedSharedLexemeCount)
+
+        val json = repository.exportTrackJson(selectedLine.trackId, 1_700_000_000_000L)
+        assertTrue(json.contains(SELECTED_UUID))
+        assertTrue(!json.contains(SHARED_UUID))
+        assertTrue(!json.contains(OTHER_UUID))
+
+        val incoming = encodeUserContent(
+            UserContentExportDocument(
+                exportedAt = 1_700_000_000_001L,
+                lexemes = listOf(
+                    ExportedLexemeContent(
+                        externalUuid = SELECTED_UUID,
+                        note = "新笔记",
+                        tags = listOf("新标签"),
+                        meaningOverride = "新纠正",
+                    ),
+                    ExportedLexemeContent(externalUuid = SHARED_UUID, note = "不可覆盖共享词条"),
+                    ExportedLexemeContent(externalUuid = OTHER_UUID, note = "不可写入另一首"),
+                ),
+            ),
+        )
+        val beforeCancelledPreview = userContentDao.contents()
+        val beforeCancelledTags = userContentDao.lexemeTags()
+        val beforeCancelledOverrides = userContentDao.overrides()
+        val importPreview = repository.previewTrackRestore(selectedLine.trackId, incoming)
+        assertTrue(importPreview.compatible)
+        assertEquals(1, importPreview.lexemeCount)
+        assertEquals(2, importPreview.skippedCount)
+        // Choosing a file and reviewing its impact is the cancelable phase; it is read-only.
+        assertEquals(beforeCancelledPreview, userContentDao.contents())
+        assertEquals(beforeCancelledTags, userContentDao.lexemeTags())
+        assertEquals(beforeCancelledOverrides, userContentDao.overrides())
+        assertEquals(
+            UserContentRestoreResult.PartiallyRestored(1, 2),
+            repository.restoreTrackJson(selectedLine.trackId, incoming),
+        )
+
+        assertEquals("新笔记", repository.observeContent(selectedId).first()!!.note)
+        assertEquals(Familiarity.KNOWN, repository.observeContent(selectedId).first()!!.familiarity)
+        assertTrue(repository.observeContent(selectedId).first()!!.hidden)
+        assertEquals(listOf("当前标签", "新标签"), repository.observeTags(selectedId).first().sorted())
+        assertEquals("新纠正", repository.observeOverride(selectedId, UserOverrideField.MEANING).first())
+        assertEquals("共享词条原笔记", repository.observeContent(sharedId).first()!!.note)
+        assertEquals("另一首歌曲原笔记", repository.observeContent(otherId).first()!!.note)
+    }
+
+    @Test
+    fun incompatibleSongTransferLeavesSelectedAndOtherSongUntouched() = runBlocking {
+        val selectedLine = seedLine("selected")
+        val otherLine = seedLine("other")
+        val selectedId = seedLexeme("selected", SELECTED_UUID, selectedLine)
+        val otherId = seedLexeme("other", OTHER_UUID, otherLine)
+        repository.setNote(selectedId, "选中歌曲原笔记")
+        repository.setNote(otherId, "另一首原笔记")
+        val before = userContentDao.contents()
+
+        val incompatible = """{"format":"$USER_CONTENT_EXPORT_FORMAT","version":99,"exportedAt":1,"lexemes":[]}"""
+        assertTrue(!repository.previewTrackRestore(selectedLine.trackId, incompatible).compatible)
+        assertTrue(repository.restoreTrackJson(selectedLine.trackId, incompatible) is UserContentRestoreResult.Rejected)
+        assertEquals(before, userContentDao.contents())
+        assertEquals("选中歌曲原笔记", repository.observeContent(selectedId).first()!!.note)
+        assertEquals("另一首原笔记", repository.observeContent(otherId).first()!!.note)
+    }
+
     // --- fixtures -----------------------------------------------------------
 
     private suspend fun seedLine(text: String): LyricLineEntity {
@@ -284,8 +370,29 @@ class UserContentExportRestoreTest {
         return lexemeDao.findByExternalUuid(uuid)!!.lexemeId
     }
 
+    private suspend fun addOccurrence(lexemeId: Long, line: LyricLineEntity, form: String) {
+        lexemeDao.insertOccurrences(
+            listOf(
+                OccurrenceEntity(
+                    lexemeId = lexemeId,
+                    lyricLineId = line.lyricLineId,
+                    language = "en",
+                    surface = form,
+                    utf16Start = 0,
+                    utf16End = form.length,
+                    contextualMeaning = null,
+                    provenance = null,
+                    createdAt = 1_700_000_000_000L,
+                ),
+            ),
+        )
+    }
+
     private companion object {
         const val LINGER_UUID = "77777777-1111-2222-3333-444444444444"
         const val MEMORY_UUID = "88888888-1111-2222-3333-444444444444"
+        const val SELECTED_UUID = "11111111-1111-2222-3333-444444444444"
+        const val SHARED_UUID = "22222222-1111-2222-3333-444444444444"
+        const val OTHER_UUID = "33333333-1111-2222-3333-444444444444"
     }
 }
