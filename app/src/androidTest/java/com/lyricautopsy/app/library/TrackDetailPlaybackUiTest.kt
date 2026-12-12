@@ -1,6 +1,7 @@
 package com.lyricautopsy.app.library
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -127,7 +128,8 @@ class TrackDetailPlaybackUiTest {
         assertEquals(3_000L, call.endMs)
         assertEquals(true, call.loop)
         assertEquals(PlaybackPurpose.PRACTICE, call.purpose)
-        composeRule.onNodeWithTag("stop_practice_1").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("stop_practice_1")
+            .performScrollTo().assertIsDisplayed().performClick()
         assertEquals(1, controller.stopPreviewCalls)
     }
 
@@ -747,6 +749,240 @@ class TrackDetailPlaybackUiTest {
         assertEquals(30_000L, controller.previewCalls.last().endMs)
         composeRule.onNodeWithTag("lyric_line_time_1", useUnmergedTree = true)
             .assertTextContains("0:02.000 → 0:00.500", substring = true)
+    }
+
+    @Test
+    fun marksUseThePlayingSongsClockAndLeavePlaybackRunning() {
+        startMainPlayback(positionMs = 1_800L)
+        setDetailContent(
+            lines = listOf(line(order = 1, text = "First line", start = 1_000L, end = 3_000L)),
+            identity = identity().copy(trackDurationMs = 40_000L),
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        controller.resetCalls()
+
+        composeRule.onNodeWithTag("practice_mark_a").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1_800L, currentMs("practice_start_time"))
+        assertEquals(3_000L, currentMs("practice_end_time"))
+        composeRule.onNodeWithTag("practice_mark_message")
+            .assertTextContains("已标记起点 0:01.800", substring = true)
+        assertEquals(0, controller.stopPreviewCalls)
+        assertTrue(controller.previewCalls.isEmpty())
+        assertEquals(PlaybackState.PlayingMain(7L, 1_800L), controller.state.value)
+
+        controller.position = 2_600L
+        controller.state.value = PlaybackState.PlayingMain(7L, 2_600L)
+        composeRule.onNodeWithTag("practice_mark_b").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1_800L, currentMs("practice_start_time"))
+        assertEquals(2_600L, currentMs("practice_end_time"))
+        composeRule.onNodeWithTag("practice_mark_message")
+            .assertTextContains("已标记终点 0:02.600", substring = true)
+        assertEquals(0, controller.stopPreviewCalls)
+        assertTrue(controller.previewCalls.isEmpty())
+        assertEquals(PlaybackState.PlayingMain(7L, 2_600L), controller.state.value)
+
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().performClick()
+        val audition = controller.previewCalls.last()
+        assertEquals(1_800L, audition.startMs)
+        assertEquals(2_600L, audition.endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, audition.purpose)
+    }
+
+    @Test
+    fun marksIgnoreAnotherRecordingAPausedSongAndAPreviewPosition() {
+        setDetailContent(
+            lines = listOf(line(order = 1, text = "First line", start = 1_000L, end = 3_000L)),
+            identity = identity().copy(trackDurationMs = 40_000L),
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+
+        // Another song's playing clock must never supply this draft's mark.
+        controller.playTrack(99L, "content://media/other-track")
+        controller.position = 2_000L
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_mark_b").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(3_000L, currentMs("practice_end_time"))
+        composeRule.onNodeWithTag("practice_mark_message")
+            .assertTextContains("请先播放本曲", substring = true)
+        assertTrue(controller.previewCalls.isEmpty())
+        assertEquals(0, controller.stopPreviewCalls)
+
+        // A paused song has a position but is not a live playhead.
+        controller.state.value = PlaybackState.MainPaused(7L, 2_500L)
+        controller.position = 2_500L
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_mark_b").performScrollTo().performClick()
+        assertEquals(3_000L, currentMs("practice_end_time"))
+
+        // A preview of the same line reports its own interval, not the song's.
+        controller.state.value = PlaybackState.Previewing(1L, false, 1_500L, 2_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_mark_b").performScrollTo().performClick()
+        assertEquals(3_000L, currentMs("practice_end_time"))
+    }
+
+    @Test
+    fun invalidMarksExplainTheProblemAndPreserveTheSelection() {
+        startMainPlayback(positionMs = 2_980L)
+        setDetailContent(
+            lines = listOf(line(order = 1, text = "First line", start = 1_000L, end = 3_000L)),
+            identity = identity().copy(trackDurationMs = 40_000L),
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        controller.resetCalls()
+
+        // 20 ms before the end: too short, never a swap.
+        composeRule.onNodeWithTag("practice_mark_a").performScrollTo().performClick()
+        assertEquals(1_000L, currentMs("practice_start_time"))
+        assertEquals(3_000L, currentMs("practice_end_time"))
+        composeRule.onNodeWithTag("practice_mark_message")
+            .assertTextContains("起点必须早于终点至少 0.050 秒", substring = true)
+
+        // A reverse end mark is rejected with the other endpoint named.
+        controller.position = 500L
+        controller.state.value = PlaybackState.PlayingMain(7L, 500L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_mark_b").performScrollTo().performClick()
+        assertEquals(3_000L, currentMs("practice_end_time"))
+        composeRule.onNodeWithTag("practice_mark_message")
+            .assertTextContains("终点必须晚于起点至少 0.050 秒", substring = true)
+
+        // Beyond the known recording end is out of bounds.
+        controller.position = 40_001L
+        controller.state.value = PlaybackState.PlayingMain(7L, 40_001L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_mark_b").performScrollTo().performClick()
+        assertEquals(3_000L, currentMs("practice_end_time"))
+        composeRule.onNodeWithTag("practice_mark_message")
+            .assertTextContains("录音范围", substring = true)
+
+        assertTrue(controller.previewCalls.isEmpty())
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(PlaybackState.PlayingMain(7L, 40_001L), controller.state.value)
+    }
+
+    @Test
+    fun fullRangeToggleKeepsTheExactSelectionIncludingBothTrackEdges() {
+        setDetailContent(
+            lines = listOf(line(order = 1, text = "Edge", start = 0L, end = 1_000L)),
+            identity = identity().copy(trackDurationMs = 2_000L),
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        typeTime("practice_start_input", "practice_start_apply", "0")
+        typeTime("practice_end_input", "practice_end_apply", "2.000")
+        assertEquals(0L, currentMs("practice_start_time"))
+        assertEquals(2_000L, currentMs("practice_end_time"))
+
+        composeRule.onNodeWithTag("practice_full_range").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_full_range").assertTextEquals("回到本句")
+        assertEquals(0L, currentMs("practice_start_time"))
+        assertEquals(2_000L, currentMs("practice_end_time"))
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().performClick()
+        assertEquals(0L, controller.previewCalls.last().startMs)
+        assertEquals(2_000L, controller.previewCalls.last().endMs)
+
+        composeRule.onNodeWithTag("practice_full_range").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_full_range").assertTextEquals("全曲范围")
+        assertEquals(0L, currentMs("practice_start_time"))
+        assertEquals(2_000L, currentMs("practice_end_time"))
+    }
+
+    @Test
+    fun unknownDurationKeepsTheLocalScaleUsableUntilTheFullOneArrives() {
+        controller.duration = 0L
+        startMainPlayback(positionMs = 1_500L)
+        setDetailContent(
+            lines = listOf(line(order = 1, text = "First line", start = 1_000L, end = 3_000L)),
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+
+        composeRule.onNodeWithTag("practice_full_range").performScrollTo()
+            .assertIsNotEnabled()
+            .assertTextContains("时长未知", substring = true)
+        // Local marking and audition still work with no known duration.
+        composeRule.onNodeWithTag("practice_mark_a").performScrollTo().performClick()
+        assertEquals(1_500L, currentMs("practice_start_time"))
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().performClick()
+        assertEquals(1_500L, controller.previewCalls.last().startMs)
+
+        controller.duration = 40_000L
+        composeRule.waitUntil(3_000) {
+            val node = composeRule.onNodeWithTag("practice_full_range")
+                .fetchSemanticsNode()
+            node.config[SemanticsProperties.Text].toString().contains("全曲范围") &&
+                !node.config.contains(SemanticsProperties.Disabled)
+        }
+        composeRule.onNodeWithTag("practice_full_range").assertIsEnabled()
+        composeRule.onNodeWithTag("practice_full_range").performClick()
+        composeRule.onNodeWithTag("practice_full_range").assertTextEquals("回到本句")
+        assertEquals(1_500L, currentMs("practice_start_time"))
+        assertEquals(3_000L, currentMs("practice_end_time"))
+    }
+
+    @Test
+    fun crossingLineBreakAuditionsContinuouslySurvivesRotationAndResetRestoresTheLine() {
+        val restorationTester = StateRestorationTester(composeRule)
+        val content = @Composable {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = identity().copy(trackDurationMs = 40_000L),
+                    lyricLineDataSource = FakeLyricLineDataSource(threeLines()),
+                    onBack = {},
+                    mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
+                    playback = controller,
+                )
+            }
+        }
+        restorationTester.setContent(content)
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        typeTime("practice_start_input", "practice_start_apply", "2.500")
+        typeTime("practice_end_input", "practice_end_apply", "5.000")
+        assertEquals(2_500L, currentMs("practice_start_time"))
+        assertEquals(5_000L, currentMs("practice_end_time"))
+
+        // One continuous request spans the neighboring line: 3.000 s is the
+        // first line's end and the second line's start.
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().performClick()
+        val audition = controller.previewCalls.last()
+        assertEquals(2_500L, audition.startMs)
+        assertEquals(5_000L, audition.endMs)
+        assertTrue(audition.startMs < 3_000L && 3_000L < audition.endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, audition.purpose)
+
+        controller.resetCalls()
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+        scrollToLyricAction("practice_editor_1")
+        composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
+        assertEquals(2_500L, currentMs("practice_start_time"))
+        assertEquals(5_000L, currentMs("practice_end_time"))
+        assertTrue("rotation must not start audio", controller.previewCalls.isEmpty())
+
+        scrollToLyricAction("practice_reset")
+        composeRule.onNodeWithTag("practice_reset").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1_000L, currentMs("practice_start_time"))
+        assertEquals(3_000L, currentMs("practice_end_time"))
+        composeRule.onNodeWithTag("practice_full_range").assertTextEquals("全曲范围")
+        composeRule.onNodeWithTag("lyric_line_time_1", useUnmergedTree = true)
+            .assertTextContains("0:01.000 → 0:03.000", substring = true)
+    }
+
+    private fun startMainPlayback(positionMs: Long, trackId: Long = 7L) {
+        controller.playTrack(trackId, "content://media/t05-track")
+        controller.position = positionMs
+        controller.state.value = PlaybackState.PlayingMain(trackId, positionMs)
     }
 
     private fun currentMs(tag: String): Long = composeRule.onNodeWithTag(tag)

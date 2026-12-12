@@ -42,15 +42,15 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 03 — Mark A and B during playback and cross lyric lines
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 01
 - **What to build:** Let a learner mark a passage by ear on the playing song and extend it across neighboring lines without losing their place.
 
 ### Acceptance criteria
-- [ ] Mark A or B while the selected song plays. The requested endpoint takes the current absolute song position and playback continues. Another recording's clock cannot supply a mark.
-- [ ] A mark that would reverse the endpoints, leave less than 50 ms or exceed known bounds explains the problem and preserves the selection.
-- [ ] Toggle 全曲范围 between the whole recording and the line plus selection with about 1.1 s of context on either side. The range stays exact at both track edges. Unknown duration keeps the local scale usable until the full scale becomes available.
-- [ ] A passage crossing a line break auditions continuously and survives rotation without sound. Reset restores the local view and original line. Saving and reopening this selection are verified with clip storage (P07).
+- [x] Mark A or B while the selected song plays. The requested endpoint takes the current absolute song position and playback continues. Another recording's clock cannot supply a mark.
+- [x] A mark that would reverse the endpoints, leave less than 50 ms or exceed known bounds explains the problem and preserves the selection.
+- [x] Toggle 全曲范围 between the whole recording and the line plus selection with about 1.1 s of context on either side. The range stays exact at both track edges. Unknown duration keeps the local scale usable until the full scale becomes available.
+- [x] A passage crossing a line break auditions continuously and survives rotation without sound. Reset restores the local view and original line. Saving and reopening this selection are verified with clip storage (P07).
 
 ---
 

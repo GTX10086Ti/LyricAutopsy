@@ -147,6 +147,92 @@ fun parsePracticeTime(input: String): Long? {
     return minutes * 60_000L + seconds * 1_000L + millis
 }
 
+/**
+ * Around-the-line context kept on each side of the local timeline. The full
+ * timeline covers the known recording instead; both leave [PracticeRange]
+ * values untouched.
+ */
+const val PRACTICE_CONTEXT_MS = 1_100L
+
+/** The timeline the compact slider currently shows. */
+data class PracticeExtent(val minMs: Long, val maxMs: Long, val full: Boolean)
+
+/**
+ * A mark is accepted only when it can become the requested endpoint without
+ * crossing the other one, dropping below [PRACTICE_MIN_DURATION_MS] or leaving
+ * the known recording. Rejections keep the caller's previous range.
+ */
+sealed class PracticeMarkResult {
+    data class Accepted(val range: PracticeRange, val message: String) : PracticeMarkResult()
+    data class Rejected(val message: String) : PracticeMarkResult()
+}
+
+/**
+ * Capture one absolute playhead value into the requested endpoint. Unlike drag
+ * and direct entry a mark never clamps: an invalid position explains itself so
+ * the learner can try again while the song keeps playing.
+ */
+fun markPracticeEndpoint(
+    range: PracticeRange,
+    markEnd: Boolean,
+    positionMs: Long,
+    maxMs: Long? = null,
+): PracticeMarkResult {
+    val bounds = when {
+        maxMs != null -> "（00:00.000 – ${formatLyricTime(maxMs)}）"
+        else -> ""
+    }
+    if (positionMs < 0L || (maxMs != null && positionMs > maxMs)) {
+        return PracticeMarkResult.Rejected("标记位置超出录音范围$bounds，已保留上次选区。")
+    }
+    if (markEnd) {
+        if (positionMs < range.startMs + PRACTICE_MIN_DURATION_MS) {
+            return PracticeMarkResult.Rejected(
+                "终点必须晚于起点至少 0.050 秒，已保留上次选区。",
+            )
+        }
+        return PracticeMarkResult.Accepted(
+            PracticeRange(range.startMs, positionMs),
+            "已标记终点 ${formatLyricTime(positionMs)}",
+        )
+    }
+    if (positionMs > range.endMs - PRACTICE_MIN_DURATION_MS) {
+        return PracticeMarkResult.Rejected(
+            "起点必须早于终点至少 0.050 秒，已保留上次选区。",
+        )
+    }
+    return PracticeMarkResult.Accepted(
+        PracticeRange(positionMs, range.endMs),
+        "已标记起点 ${formatLyricTime(positionMs)}",
+    )
+}
+
+/**
+ * Full view is 0..known duration. Local view is the original lyric line and
+ * the current selection with [PRACTICE_CONTEXT_MS] on each side, clamped
+ * exactly at zero and at the known record end. An unknown duration never
+ * claims a full scale; the local view stays usable until one arrives.
+ */
+fun practiceExtent(
+    lineStartMs: Long,
+    lineEndMs: Long,
+    range: PracticeRange,
+    maxMs: Long?,
+    full: Boolean,
+): PracticeExtent {
+    val known = maxMs?.takeIf { it > 0L }
+    if (full && known != null) return PracticeExtent(0L, known, full = true)
+
+    val lineLow = minOf(lineStartMs, lineEndMs).coerceAtLeast(0L)
+    val lineHigh = maxOf(lineStartMs, lineEndMs).coerceAtLeast(0L)
+    val low = minOf(lineLow, range.startMs.coerceAtLeast(0L), range.endMs.coerceAtLeast(0L))
+    val high = maxOf(lineHigh, range.startMs.coerceAtLeast(0L), range.endMs.coerceAtLeast(0L))
+    val min = (low - PRACTICE_CONTEXT_MS).coerceAtLeast(0L)
+    val requestedMax = high + PRACTICE_CONTEXT_MS
+    val max = if (known != null) minOf(requestedMax, known).coerceAtLeast(min) else requestedMax
+    return PracticeExtent(min, max, full = false)
+}
+
 /** Result of an exact-time entry; [Rejected] never changes the draft. */
 sealed class PracticeInputResult {
     data class Accepted(val range: PracticeRange) : PracticeInputResult()

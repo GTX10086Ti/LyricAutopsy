@@ -142,9 +142,23 @@ class TrackDetailReachabilityShellTest {
                     "practice_nudge_minus",
                     "practice_nudge_plus",
                     "practice_reset",
+                    // Ticket 03: A/B marking and the timeline toggle stay
+                    // reachable at both text scales with the keyboard open.
+                    "practice_mark_a",
+                    "practice_mark_b",
+                    "practice_full_range",
                 ).forEach { tag ->
                     composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
                 }
+                val markStartLabel = composeRule.onNodeWithTag("practice_mark_a")
+                    .fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
+                val markEndLabel = composeRule.onNodeWithTag("practice_mark_b")
+                    .fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
+                val rangeLabel = composeRule.onNodeWithTag("practice_full_range")
+                    .fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
+                assert(markStartLabel.any { it.contains("标记起点 A") })
+                assert(markEndLabel.any { it.contains("标记终点 B") })
+                assert(rangeLabel.any { it.contains("全曲") })
                 // P14: the editor is taller than the viewport at 1.3x text, so
                 // every horizontal-editor control must be reachable by vertical
                 // scrolling, never hidden behind the keyboard or navigation.

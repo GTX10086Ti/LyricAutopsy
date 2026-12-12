@@ -293,6 +293,9 @@ fun TrackDetailScreen(
     var practiceStartMs by rememberSaveable(track.trackId) { mutableStateOf(0L) }
     var practiceEndMs by rememberSaveable(track.trackId) { mutableStateOf(0L) }
     var practiceFocusEnd by rememberSaveable(track.trackId) { mutableStateOf(false) }
+    // Ticket 03: the visible timeline is part of the draft, so 全曲范围 survives
+    // rotation but reset returns to the local line-and-selection scale.
+    var practiceFullRange by rememberSaveable(track.trackId) { mutableStateOf(false) }
     // Bumped by reset so the editor drops its in-flight text selection without
     // rewriting the lyric line or the saved draft on rotation.
     var practiceResetVersion by remember(track.trackId) { mutableStateOf(0) }
@@ -344,6 +347,11 @@ fun TrackDetailScreen(
     val audioBlocked = health == MediaHealthState.STALE_PERMISSION ||
         health == MediaHealthState.ERROR
     val canPlayAudio = playback != null && audioUri != null && !audioBlocked
+    // The known duration may come from the library row or, once it is ready,
+    // from the prepared song. Until then the local practice scale stays usable
+    // and the full-song scale is not offered.
+    val practiceKnownDurationMs = track.trackDurationMs
+        ?: playback?.mainDurationMs()?.takeIf { it > 0L }
     var previousAudioUri by remember(track.trackId) { mutableStateOf(audioUri) }
     LaunchedEffect(audioUri, canPlayAudio) {
         val sourceChanged = previousAudioUri != audioUri
@@ -837,6 +845,7 @@ fun TrackDetailScreen(
                     }
                 },
                 trackDurationMs = track.trackDurationMs,
+                practiceKnownDurationMs = practiceKnownDurationMs,
                 showRawTiming = showRawTiming,
                 onToggleRawTiming = { showRawTiming = it },
                 canPlayAudio = canPlayAudio,
@@ -847,6 +856,34 @@ fun TrackDetailScreen(
                 practiceFocusEnd = practiceFocusEnd,
                 onPracticeFocusEnd = { practiceFocusEnd = it },
                 practiceResetVersion = practiceResetVersion,
+                practiceFullRange = practiceFullRange,
+                onPracticeFullRangeChange = { practiceFullRange = it },
+                onPracticeMark = { markEnd ->
+                    // Only the visible, playing main song may supply a mark. A
+                    // preview's position, another recording or a paused song
+                    // never moves the selection; playback is left running.
+                    val playing = playbackState as? PlaybackState.PlayingMain
+                    if (playing == null || playing.trackId != track.trackId ||
+                        playback?.isMainPlaying() != true || audioUri == null || !canPlayAudio
+                    ) {
+                        PracticeMarkResult.Rejected("请先播放本曲，再按歌曲当前位置标记。")
+                    } else {
+                        when (val result = markPracticeEndpoint(
+                            range = PracticeRange(practiceStartMs, practiceEndMs),
+                            markEnd = markEnd,
+                            positionMs = playback.mainPositionMs(),
+                            maxMs = practiceKnownDurationMs,
+                        )) {
+                            is PracticeMarkResult.Accepted -> {
+                                practiceStartMs = result.range.startMs
+                                practiceEndMs = result.range.endMs
+                                practiceFocusEnd = markEnd
+                                result
+                            }
+                            is PracticeMarkResult.Rejected -> result
+                        }
+                    }
+                },
                 onOpenPractice = { line ->
                     // Expanding over an ordinary preview would otherwise hide
                     // its only stop action. Stop a same-line preview first;
@@ -860,17 +897,19 @@ fun TrackDetailScreen(
                     val initial = initialPracticeRange(
                         startMs = timing.startTimeMs,
                         endMs = timing.endTimeMs,
-                        maxMs = track.trackDurationMs,
+                        maxMs = practiceKnownDurationMs,
                     )
                     practiceLineId = line.lyricLineId
                     practiceStartMs = initial.startMs
                     practiceEndMs = initial.endMs
                     practiceFocusEnd = false
+                    practiceFullRange = false
                 },
                 onClosePractice = {
                     val previewing = playbackState as? PlaybackState.Previewing
                     if (previewing?.purpose == PlaybackPurpose.PRACTICE) playback?.stopPreview()
                     practiceLineId = 0L
+                    practiceFullRange = false
                 },
                 onPracticeRangeChange = { start, end ->
                     practiceStartMs = start
@@ -879,18 +918,23 @@ fun TrackDetailScreen(
                 onPracticeReset = {
                     val previewing = playbackState as? PlaybackState.Previewing
                     if (previewing?.purpose == PlaybackPurpose.PRACTICE) playback?.stopPreview()
-                    val line = lineContexts.getOrNull(selectedIndex)?.current
+                    // Restore the draft's own line: follow-playback may have
+                    // moved the reading cursor onto a neighboring line.
+                    val line = lineContexts.firstOrNull {
+                        it.current.lyricLineId == practiceLineId
+                    }?.current
                     if (line != null) {
                         val timing = LyricTimingLayers.from(line).normalized
                         val original = initialPracticeRange(
                             startMs = timing.startTimeMs,
                             endMs = timing.endTimeMs,
-                            maxMs = track.trackDurationMs,
+                            maxMs = practiceKnownDurationMs,
                         )
                         practiceStartMs = original.startMs
                         practiceEndMs = original.endMs
                     }
                     practiceFocusEnd = false
+                    practiceFullRange = false
                     practiceResetVersion += 1
                 },
                 onPracticePlayback = { line, loop ->
@@ -2338,6 +2382,10 @@ private fun LyricLineBrowser(
     practiceFocusEnd: Boolean,
     onPracticeFocusEnd: (Boolean) -> Unit,
     practiceResetVersion: Int,
+    practiceFullRange: Boolean,
+    onPracticeFullRangeChange: (Boolean) -> Unit,
+    onPracticeMark: (Boolean) -> PracticeMarkResult,
+    practiceKnownDurationMs: Long?,
     onOpenPractice: (LyricLineEntity) -> Unit,
     onClosePractice: () -> Unit,
     onPracticeRangeChange: (Long, Long) -> Unit,
@@ -2445,7 +2493,11 @@ private fun LyricLineBrowser(
                         practiceFocusEnd = practiceFocusEnd,
                         onPracticeFocusEnd = onPracticeFocusEnd,
                         practiceResetVersion = practiceResetVersion,
+                        practiceFullRange = practiceFullRange,
+                        onPracticeFullRangeChange = onPracticeFullRangeChange,
+                        onPracticeMark = onPracticeMark,
                         trackDurationMs = trackDurationMs,
+                        practiceKnownDurationMs = practiceKnownDurationMs,
                         practiceAvailable = canPlayAudio &&
                             (isPracticeRange(line) || trackDurationMs != null),
                         onOpenPractice = {
@@ -2777,7 +2829,11 @@ private fun LyricLineRow(
     practiceFocusEnd: Boolean,
     onPracticeFocusEnd: (Boolean) -> Unit,
     practiceResetVersion: Int,
+    practiceFullRange: Boolean,
+    onPracticeFullRangeChange: (Boolean) -> Unit,
+    onPracticeMark: (Boolean) -> PracticeMarkResult,
     trackDurationMs: Long?,
+    practiceKnownDurationMs: Long?,
     practiceAvailable: Boolean,
     onOpenPractice: () -> Unit,
     onClosePractice: () -> Unit,
@@ -2916,7 +2972,10 @@ private fun LyricLineRow(
                     endMs = practiceEndMs,
                     focusEnd = practiceFocusEnd,
                     enabled = practiceAvailable,
-                    maxMs = trackDurationMs,
+                    maxMs = practiceKnownDurationMs,
+                    fullRange = practiceFullRange,
+                    onFullRangeChange = onPracticeFullRangeChange,
+                    onMark = onPracticeMark,
                     resetVersion = practiceResetVersion,
                     onFocusEndChange = onPracticeFocusEnd,
                     onRangeChange = onPracticeRangeChange,
@@ -2962,6 +3021,9 @@ private fun PracticeCompactEditor(
     focusEnd: Boolean,
     enabled: Boolean,
     maxMs: Long?,
+    fullRange: Boolean,
+    onFullRangeChange: (Boolean) -> Unit,
+    onMark: (Boolean) -> PracticeMarkResult,
     resetVersion: Int,
     onFocusEndChange: (Boolean) -> Unit,
     onRangeChange: (Long, Long) -> Unit,
@@ -2982,21 +3044,20 @@ private fun PracticeCompactEditor(
     val safeStart = safe.startMs
     val safeEnd = safe.endMs
 
-    // The scale covers the local normalized lyric extent plus any draft value
-    // entered directly. It is frozen for the whole pointer gesture, so moving
-    // a thumb can never move the scale underneath the learner's finger.
-    val lineStart = timing.startTimeMs.coerceAtLeast(0L)
-    val lineEnd = timing.endTimeMs.coerceAtLeast(0L)
-    val extentMin = minOf(lineStart, lineEnd, safeStart, safeEnd).coerceAtLeast(0L)
-    val extentMaxRaw = minOf(maxOf(lineStart, lineEnd, safeStart, safeEnd), knownEnd ?: Long.MAX_VALUE)
-    val extentMax = maxOf(
-        if (extentMaxRaw - extentMin >= PRACTICE_MIN_DURATION_MS) {
-            extentMaxRaw
-        } else {
-            (extentMin + 1_000L).let { if (knownEnd != null) minOf(it, knownEnd) else it }
-        },
-        extentMin + PRACTICE_MIN_DURATION_MS,
+    // Local scale: the original line and the current selection with 1.1 s of
+    // context on each side, exact at either track edge. Full scale: the whole
+    // known recording. Both preserve the selected milliseconds exactly; the
+    // chosen scale is frozen for a pointer gesture so it never moves under the
+    // learner's finger.
+    val extent = practiceExtent(
+        lineStartMs = timing.startTimeMs,
+        lineEndMs = timing.endTimeMs,
+        range = safe,
+        maxMs = knownEnd,
+        full = fullRange,
     )
+    val extentMin = extent.minMs
+    val extentMax = extent.maxMs
     var gestureScale by remember { mutableStateOf<LongRange?>(null) }
     val visibleScale = gestureScale ?: (extentMin..extentMax)
     val scaleMin = visibleScale.first
@@ -3008,6 +3069,9 @@ private fun PracticeCompactEditor(
     var startText by remember { mutableStateOf(formatLyricTime(safeStart)) }
     var endText by remember { mutableStateOf(formatLyricTime(safeEnd)) }
     var inputError by remember { mutableStateOf<String?>(null) }
+    // Feedback from A/B marking: success and rejection both keep the song
+    // playing; a rejection leaves the draft range exactly as it was.
+    var markMessage by remember { mutableStateOf<String?>(null) }
     var startFocused by remember { mutableStateOf(false) }
     var endFocused by remember { mutableStateOf(false) }
     val latestSafe = rememberUpdatedState(safe)
@@ -3027,6 +3091,14 @@ private fun PracticeCompactEditor(
         startText = formatLyricTime(safeStart)
         endText = formatLyricTime(safeEnd)
         inputError = null
+        markMessage = null
+    }
+
+    fun commitMark(markEnd: Boolean) {
+        markMessage = when (val result = onMark(markEnd)) {
+            is PracticeMarkResult.Accepted -> result.message
+            is PracticeMarkResult.Rejected -> result.message
+        }
     }
 
     fun commitInput(isEnd: Boolean) {
@@ -3078,6 +3150,58 @@ private fun PracticeCompactEditor(
                     }
                     .testTag("practice_end_handle"),
             ) { Text("● 终点") }
+        }
+
+        // Mark by ear from the playing song's own clock. The buttons stay
+        // tappable when the song is not playing so the explanation is spoken;
+        // the callback then leaves the draft untouched and audio alone.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SecondaryStudyButton(
+                onClick = { commitMark(false) },
+                enabled = enabled,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = "标记起点 A，读取当前歌曲播放位置" }
+                    .testTag("practice_mark_a"),
+            ) { Text("标记 A") }
+            SecondaryStudyButton(
+                onClick = { commitMark(true) },
+                enabled = enabled,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = "标记终点 B，读取当前歌曲播放位置" }
+                    .testTag("practice_mark_b"),
+            ) { Text("标记 B") }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth()) {
+            SecondaryStudyButton(
+                onClick = { onFullRangeChange(!fullRange) },
+                enabled = enabled && knownEnd != null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        contentDescription = if (knownEnd == null) {
+                            "全曲范围暂不可用，录音时长未知"
+                        } else if (extent.full) {
+                            "回到本句时间轴，当前显示全曲"
+                        } else {
+                            "切换到全曲时间轴，当前显示本句"
+                        }
+                    }
+                    .testTag("practice_full_range"),
+            ) {
+                Text(
+                    when {
+                        knownEnd == null -> "全曲范围：时长未知"
+                        extent.full -> "回到本句"
+                        else -> "全曲范围"
+                    },
+                )
+            }
         }
 
         Row(
@@ -3323,6 +3447,20 @@ private fun PracticeCompactEditor(
                 modifier = Modifier
                     .semantics { liveRegion = LiveRegionMode.Assertive }
                     .testTag("practice_input_error"),
+            )
+        }
+        markMessage?.let { message ->
+            Text(
+                text = message,
+                color = if (message.startsWith("已标记")) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.error
+                },
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .semantics { liveRegion = LiveRegionMode.Assertive }
+                    .testTag("practice_mark_message"),
             )
         }
 
