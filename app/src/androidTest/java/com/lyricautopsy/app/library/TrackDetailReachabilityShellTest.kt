@@ -128,7 +128,42 @@ class TrackDetailReachabilityShellTest {
                 composeRule.onNodeWithTag("lyric_study_body")
                     .performScrollToNode(hasTestTag("practice_editor_40"))
                 composeRule.onNodeWithTag("practice_editor_40").assertIsDisplayed()
-                composeRule.onNodeWithTag("practice_range_slider").assertIsDisplayed()
+                // P14: focus the start input to simulate the soft keyboard being
+                // open. Both endpoints and the active input must stay reachable
+                // by scrolling alone, without clicking any other control.
+                composeRule.onNodeWithTag("practice_start_input")
+                    .performScrollTo()
+                    .performClick()
+                listOf(
+                    "practice_start_handle",
+                    "practice_end_handle",
+                    "practice_start_apply",
+                    "practice_end_input",
+                    "practice_nudge_minus",
+                    "practice_nudge_plus",
+                    "practice_reset",
+                ).forEach { tag ->
+                    composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+                }
+                // P14: the editor is taller than the viewport at 1.3x text, so
+                // every horizontal-editor control must be reachable by vertical
+                // scrolling, never hidden behind the keyboard or navigation.
+                composeRule.onNodeWithTag("practice_start_handle")
+                    .performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_end_handle")
+                    .performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_range_slider")
+                    .performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_nudge_minus")
+                    .performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_nudge_plus")
+                    .performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_reset")
+                    .performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_start_input")
+                    .performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_end_input")
+                    .performScrollTo().assertIsDisplayed()
                 composeRule.onNodeWithTag("practice_audition").performScrollTo().assertIsDisplayed()
                 composeRule.onNodeWithTag("practice_loop").performScrollTo().assertIsDisplayed()
                 composeRule.onNodeWithTag("practice_start_time")
