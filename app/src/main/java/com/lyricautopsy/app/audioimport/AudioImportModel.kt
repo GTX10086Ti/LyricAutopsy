@@ -3,6 +3,9 @@ package com.lyricautopsy.app.audioimport
 import javax.inject.Inject
 import com.lyricautopsy.app.library.SongDisplayName
 
+internal const val PERSIST_PERMISSION_RECOVERY_MESSAGE =
+    "无法保存音频读取权限。请从「内部存储」中的 Download 文件夹重新选择歌曲音频。"
+
 /** MIME types offered to SAF. MP3, FLAC and other common local audio files stay local-only. */
 object AudioImportMimeTypes {
     val ACCEPTED: List<String> = listOf(
@@ -125,12 +128,12 @@ class AudioImportDraftFactory @Inject constructor(
                 AudioUriPermissionState.NotPersistable
             } else {
                 AudioUriPermissionState.Error(
-                    "无法保存音频读取权限。请从「内部存储」中的 Download 文件夹重新选择歌曲音频。",
+                    PERSIST_PERMISSION_RECOVERY_MESSAGE,
                 )
             }
         } catch (_: RuntimeException) {
             AudioUriPermissionState.Error(
-                "无法保存音频读取权限。请从「内部存储」中的 Download 文件夹重新选择歌曲音频。",
+                PERSIST_PERMISSION_RECOVERY_MESSAGE,
             )
         }
 

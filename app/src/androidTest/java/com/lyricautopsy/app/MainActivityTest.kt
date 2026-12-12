@@ -33,17 +33,26 @@ import org.junit.Assert.assertEquals
 import com.lyricautopsy.app.di.BaselineContentModule
 import com.lyricautopsy.app.data.LexemeDao
 import com.lyricautopsy.app.data.LexemeEntity
+import com.lyricautopsy.app.data.LyricLineEntity
+import com.lyricautopsy.app.data.LyricLineValidityState
+import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.LyricAutopsyDatabase
+import com.lyricautopsy.app.data.MediaHealthState
+import com.lyricautopsy.app.data.MediaSourceEntity
+import com.lyricautopsy.app.data.MediaSourceKind
 import com.lyricautopsy.app.data.ReviewEventDao
 import com.lyricautopsy.app.data.ReviewStateDao
 import com.lyricautopsy.app.data.ReviewStateEntity
+import com.lyricautopsy.app.data.OccurrenceEntity
 import com.lyricautopsy.app.data.TrackEntity
+import com.lyricautopsy.app.data.TrackDao
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.UninstallModules
 import org.junit.Rule
 import org.junit.Test
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import java.util.UUID
 import javax.inject.Inject
 
@@ -67,6 +76,9 @@ class MainActivityTest {
 
     @Inject
     lateinit var database: LyricAutopsyDatabase
+
+    @Inject
+    lateinit var trackDao: TrackDao
 
     @Test
     fun appLaunchesWithTwoPrimaryDestinations() {
@@ -448,12 +460,25 @@ class MainActivityTest {
                 val latestResult = runBlocking { reviewEventDao.eventsForLexeme(lexemeId).last() }
                 assertEquals("KNOW", latestResult.initialRating)
                 assertEquals("FORGET", latestResult.finalRating)
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    composeRule.onAllNodesWithTag("review_recall_progress")
+                        .fetchSemanticsNodes().isNotEmpty() ||
+                        composeRule.onAllNodesWithTag("destination_GlobalReview")
+                            .fetchSemanticsNodes().isNotEmpty()
+                }
                 val hasNextCard = composeRule.onAllNodesWithTag("review_recall_progress")
                     .fetchSemanticsNodes().isNotEmpty()
                 if (hasNextCard) {
                     composeRule.onNodeWithTag("review_recall_progress")
                         .assert(hasText("第 2 /", substring = true))
-                    composeRule.onNodeWithTag("review_recall_exit").performScrollTo().performClick()
+                    composeRule.onNodeWithTag("review_recall_exit")
+                        .performScrollTo()
+                        .assertIsDisplayed()
+                        .performClick()
+                }
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    composeRule.onAllNodesWithTag("destination_GlobalReview")
+                        .fetchSemanticsNodes().isNotEmpty()
                 }
                 composeRule.onNodeWithTag("destination_GlobalReview").assertIsDisplayed()
             }
@@ -469,6 +494,146 @@ class MainActivityTest {
                 arrayOf(lexemeId),
             )
             composeRule.waitForIdle()
+        }
+    }
+
+    @Test
+    fun openingLyricFromPendingReviewReturnsToSameJudgementAndCommitsOnce() {
+        hiltRule.inject()
+        val unique = UUID.randomUUID().toString()
+        val lineText = "I remember the quiet ocean"
+        val now = System.currentTimeMillis()
+        val lexemeId = runBlocking {
+            lexemeDao.insertLexeme(
+                LexemeEntity(
+                    externalUuid = "review-return-$unique",
+                    language = "en",
+                    normalizedForm = "remember",
+                    displayForm = "remember",
+                    partOfSpeech = null,
+                    ipa = null,
+                    baseMeaning = "recall",
+                    meaningSource = "DICTIONARY",
+                    createdAt = now,
+                ),
+            )
+        }
+        var trackId = 0L
+        try {
+            trackId = runBlocking {
+                trackDao.insertTrackWithMediaSource(
+                    TrackEntity(
+                        externalUuid = unique,
+                        title = "Review return fixture",
+                        artist = "Test",
+                        durationMs = 4_000L,
+                        primaryLanguage = "en",
+                        sourceFingerprint = "review-return-$unique",
+                        createdAt = now,
+                    ),
+                    MediaSourceEntity(
+                        trackId = 0L,
+                        sourceKind = MediaSourceKind.LOCAL_FILE.storageKey,
+                        locator = "content://lyricautopsy.test/review-return",
+                        healthState = MediaHealthState.HEALTHY.storageKey,
+                        permissionState = "PERSISTED",
+                        permissionDetail = null,
+                        createdAt = now,
+                    ),
+                    listOf(
+                        LyricLineEntity(
+                            trackId = 0L,
+                            lineOrder = 1,
+                            rawStartTimeMs = 0L,
+                            rawEndTimeMs = 4_000L,
+                            rawLineNumber = 1,
+                            rawText = lineText,
+                            startTimeMs = 0L,
+                            endTimeMs = 4_000L,
+                            timingSource = LyricTimingSource.RAW.storageKey,
+                            normalizedText = lineText,
+                            language = "en",
+                            inlineTimingMs = null,
+                            validityState = LyricLineValidityState.VALID.storageKey,
+                        ),
+                    ),
+                )
+            }
+            val lyricLineId = runBlocking {
+                trackDao.observeLyricLines(trackId).first().single().lyricLineId
+            }
+            runBlocking {
+                lexemeDao.insertOccurrences(
+                    listOf(
+                        OccurrenceEntity(
+                            lexemeId = lexemeId,
+                            lyricLineId = lyricLineId,
+                            language = "en",
+                            surface = "remember",
+                            utf16Start = lineText.indexOf("remember"),
+                            utf16End = lineText.indexOf("remember") + "remember".length,
+                            contextualMeaning = "recall",
+                            provenance = "DICTIONARY",
+                            createdAt = now,
+                        ),
+                    ),
+                )
+                reviewStateDao.upsertState(
+                    ReviewStateEntity(
+                        lexemeId = lexemeId,
+                        lastRating = "KNOW",
+                        lastReviewedAt = 1L,
+                        dueAt = now - 60_000L,
+                        reviewCount = 1,
+                        updatedAt = 1L,
+                    ),
+                )
+            }
+            composeRule.onNodeWithTag("destination_GlobalReview").performClick()
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.onAllNodesWithTag("review_entries_loading").fetchSemanticsNodes().isEmpty()
+            }
+            composeRule.onNodeWithTag("review_start_en").performScrollTo().performClick()
+            composeRule.onNodeWithTag("review_rating_know").performScrollTo().performClick()
+            composeRule.onNodeWithTag("review_detail_provisional").assertTextEquals("暂定判断：认识")
+            composeRule.onNodeWithTag("review_context_back_to_lyrics").performScrollTo().performClick()
+            composeRule.onNodeWithTag("current_lyric_text").assertTextEquals(lineText)
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+            composeRule.onNodeWithTag("review_detail_lexeme").assertTextEquals("remember")
+            composeRule.onNodeWithTag("review_detail_provisional").assertTextEquals("暂定判断：认识")
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+            composeRule.onNodeWithTag("review_pending_exit_dialog").assertIsDisplayed()
+            composeRule.onNodeWithTag("review_pending_exit_continue").performClick()
+            composeRule.onNodeWithTag("review_detail_provisional").assertTextEquals("暂定判断：认识")
+            composeRule.onNodeWithTag("review_detail_rate_forget").performScrollTo().performClick()
+            composeRule.onNodeWithTag("review_detail_provisional").assertTextEquals("暂定判断：忘记")
+            assertEquals(0, runBlocking { reviewEventDao.eventsForLexeme(lexemeId).size })
+            composeRule.onNodeWithTag("review_detail_next").performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                runBlocking { reviewEventDao.eventsForLexeme(lexemeId).size == 1 }
+            }
+            val result = runBlocking { reviewEventDao.eventsForLexeme(lexemeId).single() }
+            assertEquals("KNOW", result.initialRating)
+            assertEquals("FORGET", result.finalRating)
+        } finally {
+            if (trackId != 0L) {
+                database.openHelper.writableDatabase.execSQL(
+                    "DELETE FROM tracks WHERE id = ?",
+                    arrayOf(trackId),
+                )
+            }
+            database.openHelper.writableDatabase.execSQL(
+                "DELETE FROM review_events WHERE lexemeId = ?",
+                arrayOf(lexemeId),
+            )
+            database.openHelper.writableDatabase.execSQL(
+                "DELETE FROM review_states WHERE lexemeId = ?",
+                arrayOf(lexemeId),
+            )
+            database.openHelper.writableDatabase.execSQL(
+                "DELETE FROM lexemes WHERE id = ?",
+                arrayOf(lexemeId),
+            )
         }
     }
 }

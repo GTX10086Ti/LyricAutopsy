@@ -152,6 +152,96 @@ class ImportStateFlowTest {
     }
 
     @Test
+    fun relinkingLibraryTrackKeepsConfirmedImportSaveableAfterSuccess() {
+        val repository = ScriptedRepository(
+            relinkResult = TrackRelinkResult.Success(
+                trackId = 2L,
+                healthState = MediaHealthState.HEALTHY,
+            ),
+            initialItems = listOf(existingTrack(2L)),
+        )
+        val importer = CountingTrackImporter()
+        setScreen(
+            ArrayDeque(listOf(audioSelection(), audioSelection())),
+            repository,
+            importer,
+            CountingLrcEnvironment(VALID_LRC),
+        )
+
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.onNodeWithTag("next_import_step").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) { importer.createBundleCalls == 1 }
+        composeRule.onNodeWithTag("confirm_language").performScrollTo().performClick()
+        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().assertIsEnabled()
+
+        composeRule.onNodeWithTag("relink_audio_2").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { repository.relinkCalls == 1 }
+        composeRule.onNodeWithText("已重新关联音频；歌词与学习数据保持不变。")
+            .performScrollTo()
+            .assertExists()
+        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("save_track_to_library").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) { repository.persistCompleted == 1 }
+
+        assertEquals(1, repository.persistCompleted)
+    }
+
+    @Test
+    fun failedRelinkingLibraryTrackKeepsConfirmedImportSaveable() {
+        val repository = ScriptedRepository(
+            relinkResult = TrackRelinkResult.Rejected(
+                trackId = 2L,
+                healthState = MediaHealthState.NOT_PERSISTABLE,
+                reason = "无法持久保存读取权限，请从内部存储重新选择。",
+            ),
+            initialItems = listOf(existingTrack(2L)),
+        )
+        val importer = CountingTrackImporter()
+        setScreen(
+            ArrayDeque(listOf(audioSelection(), audioSelection())),
+            repository,
+            importer,
+            CountingLrcEnvironment(VALID_LRC),
+        )
+
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.onNodeWithTag("next_import_step").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) { importer.createBundleCalls == 1 }
+        composeRule.onNodeWithTag("confirm_language").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("relink_audio_2").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { repository.relinkCalls == 1 }
+        composeRule.onNodeWithText("导入失败（阶段：写入曲库）", substring = true)
+            .performScrollTo()
+            .assertExists()
+        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("save_track_to_library").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) { repository.persistCompleted == 1 }
+
+        assertEquals(1, repository.persistCompleted)
+    }
+
+    @Test
+    fun languageGateReasonIsShownOnceWhileImportWaitsForConfirmation() {
+        val repository = ScriptedRepository()
+        val importer = CountingTrackImporter()
+        setScreen(
+            ArrayDeque(listOf(audioSelection())),
+            repository,
+            importer,
+            CountingLrcEnvironment(VALID_LRC),
+        )
+
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.onNodeWithTag("next_import_step").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) { importer.createBundleCalls == 1 }
+
+        composeRule.onAllNodesWithText("请先确认语言后再保存到曲库。")
+            .assertCountEquals(1)
+        composeRule.onNodeWithTag("track_import_status").assertDoesNotExist()
+    }
+
+    @Test
     fun invalidAudioIsRejectedNearItsCardAndCanBeReselected() {
         val repository = ScriptedRepository()
         setScreen(
@@ -431,8 +521,11 @@ class ImportStateFlowTest {
         }
     }
 
-    private class ScriptedRepository : TrackImportRepository {
-        private val itemsFlow = MutableStateFlow<List<LibraryTrack>>(emptyList())
+    private class ScriptedRepository(
+        private val relinkResult: TrackRelinkResult = TrackRelinkResult.TrackNotFound,
+        initialItems: List<LibraryTrack> = emptyList(),
+    ) : TrackImportRepository {
+        private val itemsFlow = MutableStateFlow(initialItems)
         override val library: Flow<List<LibraryTrack>> = itemsFlow.asStateFlow()
         val items: List<LibraryTrack> get() = itemsFlow.value
 
@@ -454,7 +547,13 @@ class ImportStateFlowTest {
         override suspend fun relinkMedia(
             trackId: Long,
             draft: AudioImportDraft,
-        ): TrackRelinkResult = TrackRelinkResult.TrackNotFound
+        ): TrackRelinkResult {
+            relinkCalls += 1
+            return relinkResult
+        }
+
+        var relinkCalls = 0
+            private set
 
         override suspend fun persist(
             bundle: TrackBundle,
@@ -486,6 +585,17 @@ class ImportStateFlowTest {
             return TrackImportResult.Saved(trackId, uuid)
         }
     }
+
+    private fun existingTrack(trackId: Long) = LibraryTrack(
+        trackId = trackId,
+        externalUuid = "existing-$trackId",
+        title = "Existing song",
+        artist = "Existing artist",
+        durationMs = 180_000L,
+        primaryLanguage = "en",
+        sourceFingerprint = "existing-fingerprint-$trackId",
+        mediaHealthState = MediaHealthState.STALE_PERMISSION.storageKey,
+    )
 
     private object PersistedEnvironment : AudioImportEnvironment {
         override fun resolveDisplayName(uriString: String): String = "fixture.flac"

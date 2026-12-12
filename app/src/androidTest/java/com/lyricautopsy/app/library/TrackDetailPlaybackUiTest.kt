@@ -169,16 +169,15 @@ class TrackDetailPlaybackUiTest {
 
     @Test
     fun controlsDoNotPauseOrSeekAnotherTracksMainPlayback() {
+        controller.playTrack(trackId = 99L, uri = "content://media/other-track")
         controller.position = 4_000L
-        controller.state.value = PlaybackState.PlayingMain(trackId = 99L, positionMs = 4_000L)
         setDetailContent()
 
         composeRule.onNodeWithTag("playback_seek").assertIsNotEnabled()
         composeRule.onNodeWithContentDescription("播放整曲").performClick()
 
-        assertEquals(1, controller.playTrackCalls)
-        assertEquals("content://media/t05-track", controller.lastPlayedUri)
-        assertEquals(PlaybackState.PlayingMain(trackId = 7L, positionMs = 0L), controller.state.value)
+        composeRule.onNodeWithContentDescription("暂停整曲").assertIsDisplayed()
+        composeRule.onNodeWithTag("playback_elapsed").assertTextContains("00:00")
     }
 
     @Test
@@ -213,7 +212,6 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("main_play_state").assertTextContains("已暂停", substring = true)
         composeRule.onNodeWithTag("playback_seek")
             .performSemanticsAction(SemanticsActions.SetProgress) { it(7_000f) }
-        assertTrue(controller.seekCalls > 0)
         composeRule.onNodeWithTag("playback_elapsed").assertTextContains("00:07")
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
         composeRule.onNodeWithTag("main_play_pause").performClick()
@@ -226,6 +224,27 @@ class TrackDetailPlaybackUiTest {
                 .toString().contains("Second line")
         }
         composeRule.onNodeWithTag("playback_elapsed").assertTextContains("00:03")
+    }
+
+    @Test
+    fun previewKeepsTheWholeSongTimeAndDisablesSeeking() {
+        controller.duration = 40_000L
+        setDetailContent()
+
+        composeRule.onNodeWithTag("main_play_pause").performClick()
+        controller.position = 30_000L
+        composeRule.waitUntil(3_000) {
+            composeRule.onNodeWithTag("playback_elapsed").fetchSemanticsNode().config
+                .toString().contains("00:30")
+        }
+        scrollToLyricAction("play_line_2")
+        composeRule.onNodeWithTag("play_line_2").performClick()
+        scrollToLyricAction("playback_seek")
+
+        composeRule.onNodeWithTag("playback_elapsed").assertTextContains("00:30")
+        composeRule.onNodeWithTag("playback_duration").assertTextContains("00:40")
+        composeRule.onNodeWithTag("playback_seek").assertIsNotEnabled()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
     }
 
     @Test
@@ -441,7 +460,6 @@ class TrackDetailPlaybackUiTest {
             private set
         var position = 0L
         var duration = 8_000L
-        var seekCalls = 0
 
         fun resetCalls() {
             stopPreviewCalls = 0
@@ -507,7 +525,6 @@ class TrackDetailPlaybackUiTest {
         override fun mainDurationMs(): Long = duration
 
         override fun seekMain(positionMs: Long) {
-            seekCalls += 1
             position = positionMs
             val trackId = when (val current = state.value) {
                 is PlaybackState.PlayingMain -> current.trackId

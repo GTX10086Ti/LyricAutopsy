@@ -118,11 +118,13 @@ fun StudyChoiceChip(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     FilterChip(
         selected = selected,
         onClick = onClick,
+        enabled = enabled,
         label = {
             Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
         },

@@ -104,6 +104,7 @@ fun SongLearningScreen(
     }
     var relinkTrackId by remember { mutableStateOf<Long?>(null) }
     var lastRelinkTrackId by remember { mutableStateOf<Long?>(null) }
+    var relinkFeedbackState by remember { mutableStateOf<ImportState?>(null) }
     var persistJob by remember { mutableStateOf<Job?>(null) }
     var parsingJob by remember { mutableStateOf<Job?>(null) }
     var audioValidationJob by remember { mutableStateOf<Job?>(null) }
@@ -163,6 +164,7 @@ fun SongLearningScreen(
         savedPermissionMessage = null
         relinkTrackId = null
         lastRelinkTrackId = null
+        relinkFeedbackState = null
         clearLrcImportState()
         importState = ImportState.Waiting
         importRun += 1
@@ -212,6 +214,7 @@ fun SongLearningScreen(
         relinkTrackId = null
         if (result == null || trackId == null) return@rememberLauncherForActivityResult
         lastRelinkTrackId = trackId
+        relinkFeedbackState = null
         scope.launch {
             val draft = withContext(Dispatchers.IO) {
                 audioImportDraftFactory.createDraft(
@@ -223,7 +226,7 @@ fun SongLearningScreen(
                     ),
                 )
             }
-            importState = when (
+            relinkFeedbackState = when (
                 val outcome = trackImportRepository.relinkMedia(trackId, draft)
             ) {
                 is TrackRelinkResult.Success -> ImportState.ActionSuccess(
@@ -450,14 +453,17 @@ fun SongLearningScreen(
             onCancelImport = { resetImport() },
             onRetryRelink = {
                 lastRelinkTrackId?.let { trackId ->
+                    relinkFeedbackState = null
                     relinkTrackId = trackId
                     relinkPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
                 }
             },
+            relinkFeedbackState = relinkFeedbackState,
             onPersistJob = { persistJob = it },
             cancellationGate = gate,
             languageGate = languageGate,
             onRelinkTrack = { trackId ->
+                relinkFeedbackState = null
                 relinkTrackId = trackId
                 relinkPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
             },

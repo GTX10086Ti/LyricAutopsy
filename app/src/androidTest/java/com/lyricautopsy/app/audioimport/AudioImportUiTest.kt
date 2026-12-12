@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -279,10 +280,11 @@ class AudioImportUiTest {
 
         assertEquals(1, repository.relinkCalls)
         assertEquals(AudioUriPermissionState.NotPersistable, repository.lastDraft?.permissionState)
-        composeRule.onNodeWithText(
-            "导入失败（阶段：写入曲库）：$reason",
-            substring = true,
-        ).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("relink_status")
+            .assertIsDisplayed()
+            .assertTextContains(reason, substring = true)
+        composeRule.onNodeWithTag("retry_relink").assertIsDisplayed()
+        composeRule.onNodeWithTag("track_import_status").assertDoesNotExist()
         composeRule.onNodeWithText("已重新关联音频；歌词与学习数据保持不变。")
             .assertIsNotDisplayed()
     }

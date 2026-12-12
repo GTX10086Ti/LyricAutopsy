@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.StatusNotice
 
@@ -56,29 +57,37 @@ fun ReviewStageHeader(
     onExit: () -> Unit,
     exitTag: String,
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            text = badgeLabel,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.testTag(badgeTag),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = badgeLabel,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag(badgeTag),
+            )
+            TextButton(
+                onClick = onExit,
+                modifier = Modifier.testTag(exitTag),
+            ) {
+                Text("退出")
+            }
+        }
         if (centerLabel != null && centerTag != null) {
             Text(
                 text = centerLabel,
                 style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.testTag(centerTag),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(centerTag),
             )
-        }
-        TextButton(
-            onClick = onExit,
-            modifier = Modifier.testTag(exitTag),
-        ) {
-            Text("退出")
         }
     }
 }
