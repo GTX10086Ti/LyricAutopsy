@@ -67,9 +67,17 @@ class DefaultPlaybackCoordinator(
         if (policy.state is PlaybackState.Previewing) {
             applyCommands(policy.stopPreview())
         }
+        val resumePosition = policy.snapshot
+            ?.takeIf { it.trackId == trackId }
+            ?.positionMs
+            ?: (policy.state as? PlaybackState.MainPaused)
+                ?.takeIf { it.trackId == trackId }
+                ?.positionMs
+            ?: (policy.state as? PlaybackState.MainPausedForPreview)
+                ?.takeIf { it.trackId == trackId }
+                ?.resumePositionMs
         val engine = ensureMainEngine()
         mainTrackId = trackId
-        val resumePosition = policy.snapshot?.takeIf { it.trackId == trackId }?.positionMs
         mainPrepared = false
         engine.prepare(uri = uri, clip = null, loop = false)
         mainPrepared = true
@@ -175,16 +183,24 @@ class DefaultPlaybackCoordinator(
     override fun seekMain(positionMs: Long) {
         val engine = mainEngine ?: return
         if (!mainPrepared || policy.state is PlaybackState.Previewing) return
+        val currentTrackId = when (val current = policy.state) {
+            is PlaybackState.PlayingMain -> current.trackId
+            is PlaybackState.MainPaused -> current.trackId
+            is PlaybackState.MainPausedForPreview -> current.trackId
+            else -> return
+        }
+        if (currentTrackId != mainTrackId) return
         val target = positionMs.coerceAtLeast(0L).let { requested ->
             val duration = engine.durationMs()
             if (duration > 0L) requested.coerceAtMost(duration) else requested
         }
         engine.seekTo(target)
         lastMainPositionMs = target
-        when (val current = policy.state) {
-            is PlaybackState.PlayingMain -> policy.onMainPlayed(current.trackId, target)
-            is PlaybackState.MainPaused -> policy.onMainPaused(current.trackId, target)
-            is PlaybackState.MainPausedForPreview -> Unit
+        when (policy.state) {
+            is PlaybackState.PlayingMain -> policy.onMainPlayed(currentTrackId, target)
+            is PlaybackState.MainPaused,
+            is PlaybackState.MainPausedForPreview,
+            -> policy.onMainPaused(currentTrackId, target)
             else -> Unit
         }
         publish()

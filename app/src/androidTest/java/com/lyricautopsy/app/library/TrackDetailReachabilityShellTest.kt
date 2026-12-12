@@ -96,6 +96,17 @@ class TrackDetailReachabilityShellTest {
                 composeRule.onNodeWithTag("open_track_$testTrackId").performScrollTo()
                 composeRule.onNodeWithTag("open_track_$testTrackId").performClick()
 
+                // The whole-song transport remains reachable in the real shell
+                // at both supported font scales, even when it pushes lyric rows
+                // below the fold.
+                composeRule.onNodeWithTag("lyric_study_body")
+                    .performScrollToNode(hasTestTag("playback_seek"))
+                composeRule.onNodeWithTag("main_play_pause").assertIsDisplayed()
+                composeRule.onNodeWithTag("playback_seek").assertIsDisplayed()
+                composeRule.onNodeWithTag("playback_elapsed").assertIsDisplayed()
+                composeRule.onNodeWithTag("playback_duration").assertIsDisplayed()
+                composeRule.onNodeWithTag("follow_playback").assertIsDisplayed()
+
                 composeRule.onNodeWithTag("lyric_study_body")
                     .performScrollToNode(hasTestTag("lyric_line_40"))
                 composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
@@ -144,6 +155,7 @@ class TrackDetailReachabilityShellTest {
                 val lastCardId = lastCardTag.removePrefix("lexeme_card_").toLong()
                 val contextLine = trackLexemes.first { it.lexemeId == lastCardId }.lineText
                 composeRule.onNodeWithTag(lastCardTag)
+                    .performScrollTo()
                     .assertIsDisplayed()
                     .performClick()
                 composeRule.onNodeWithTag("lexeme_browser")

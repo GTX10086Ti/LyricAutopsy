@@ -40,6 +40,8 @@ class TrackDetailUiTest {
     fun currentLineHasOwnMarkerWhileNeighborsUsePlaceholdersOnFirstLine() {
         setDetailContent(lines = threeLines())
 
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_context_card"))
         composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
         composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
         // Current line: own marker + large text, not only a color difference.
@@ -48,6 +50,8 @@ class TrackDetailUiTest {
         composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("（无上一句）")
         composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Second line")
         // Selection is exposed as semantics, not just background color.
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_1"))
         composeRule.onNodeWithTag("lyric_line_1").assertIsSelected()
         // The context card grows with the current line's lexemes, so the second
         // row now needs scrolling before it is composed.
@@ -266,9 +270,13 @@ class TrackDetailUiTest {
             ),
         )
 
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_context_card"))
         composeRule.onNodeWithTag("invalid_timing_warning")
             .assertTextEquals("时间轴无效：请检查该行的原始 LRC 时间戳")
             .assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_1"))
         composeRule.onNodeWithTag("line_invalid_timing_1", useUnmergedTree = true)
             .assertTextEquals("时间轴无效")
     }

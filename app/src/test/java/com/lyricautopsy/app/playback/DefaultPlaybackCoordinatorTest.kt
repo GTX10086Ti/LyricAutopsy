@@ -30,6 +30,58 @@ class DefaultPlaybackCoordinatorTest {
     }
 
     @Test
+    fun pausingAndPlayingTheSameTrackResumesFromThePausedPosition() {
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 12_500L
+        coordinator.pauseMain()
+
+        coordinator.playTrack(TRACK, URI)
+
+        assertTrue(coordinator.isMainPlaying())
+        assertEquals(12_500L, factory.main.position)
+        assertEquals(PlaybackState.PlayingMain(TRACK, 12_500L), coordinator.state.value)
+    }
+
+    @Test
+    fun seekingWhilePausedChangesThePositionUsedWhenPlaybackResumes() {
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 5_000L
+        coordinator.pauseMain()
+
+        coordinator.seekMain(7_000L)
+        assertEquals(7_000L, factory.main.position)
+        assertEquals(PlaybackState.MainPaused(TRACK, 7_000L), coordinator.state.value)
+
+        coordinator.playTrack(TRACK, URI)
+
+        assertTrue(coordinator.isMainPlaying())
+        assertEquals(7_000L, factory.main.position)
+        assertEquals(PlaybackState.PlayingMain(TRACK, 7_000L), coordinator.state.value)
+    }
+
+    @Test
+    fun startingAnotherTrackDoesNotReuseThePreviousTracksPausedPosition() {
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 12_500L
+        coordinator.pauseMain()
+
+        coordinator.playTrack(OTHER_TRACK, OTHER_URI)
+
+        assertEquals(OTHER_URI, factory.main.preparedUri)
+        assertEquals(0L, factory.main.position)
+        assertEquals(PlaybackState.PlayingMain(OTHER_TRACK, 0L), coordinator.state.value)
+    }
+
+    @Test
+    fun seekingBeforeMainPlaybackHasBeenPreparedIsIgnored() {
+        coordinator.seekMain(7_000L)
+
+        assertEquals(PlaybackState.Idle, coordinator.state.value)
+        assertEquals(0L, coordinator.mainPositionMs())
+        assertNull(factory.mainOrNull())
+    }
+
+    @Test
     fun previewUsesLineClipAndPausesMainAtItsPosition() {
         coordinator.playTrack(TRACK, URI)
         factory.main.position = 12_500L
@@ -301,6 +353,8 @@ class DefaultPlaybackCoordinatorTest {
         var preview: FakeEngine? = null
         var lastPreview: FakeEngine? = null
 
+        fun mainOrNull(): FakeEngine? = if (::main.isInitialized) main else null
+
         override fun create(isPreview: Boolean): PlaybackEngine {
             val engine = FakeEngine(isPreview)
             if (isPreview) {
@@ -376,5 +430,7 @@ class DefaultPlaybackCoordinatorTest {
         const val LINE_1 = 101L
         const val LINE_2 = 102L
         const val URI = "content://audio/track"
+        const val OTHER_TRACK = 8L
+        const val OTHER_URI = "content://audio/other-track"
     }
 }
