@@ -168,6 +168,13 @@ class ReviewAdvanceUiTest {
 
         composeRule.onNodeWithTag("review_detail_exit").performClick()
 
+        composeRule.onNodeWithTag("review_pending_exit_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_pending_exit_continue").performClick()
+        composeRule.onNodeWithTag("review_pending_exit_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("review_detail").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_detail_exit").performClick()
+        composeRule.onNodeWithTag("review_pending_exit_discard").performClick()
+
         // AC4: "退出" is not "下一词" — back on the home, no notice, no result.
         // "The same word is still first" is deliberately *not* asserted here:
         // the exit path drops the session without calling advance, so re-entering
@@ -179,6 +186,44 @@ class ReviewAdvanceUiTest {
         composeRule.onNodeWithTag("review_home_title").assertIsDisplayed()
         composeRule.onNodeWithTag("review_recall_progress").assertDoesNotExist()
         composeRule.onNodeWithTag(COMPLETION_NOTICE_TEST_TAG).assertDoesNotExist()
+    }
+
+    @Test
+    fun emptyRoundOffersSecondaryReturnAction() {
+        val repository = FakeReviewRepository(
+            summaries = listOf(ReviewLanguageSummary("de", due = 0, newCount = 0)),
+            entries = emptyList(),
+        )
+        setHome(
+            repository = repository,
+            initialQueue = ReviewQueueState(
+                languageTag = null,
+                mode = ReviewQueueMode.MIXED,
+                orderedLexemeIds = emptyList(),
+            ),
+        )
+        composeRule.onNodeWithTag("review_recall_empty").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_recall_empty_exit").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_recall_empty_exit").performClick()
+        composeRule.onNodeWithTag("review_home_title").assertIsDisplayed()
+    }
+
+    @Test
+    fun discardingPendingJudgementKeepsEarlierFinalResults() {
+        val results = mutableListOf<ReviewFinalResult>()
+        setHome(onFinalResult = results::add)
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_know").performClick()
+        composeRule.onNodeWithTag(NEXT_LEXEME_TEST_TAG).performClick()
+        assertEquals(listOf(3L), results.map { it.lexemeId })
+
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+        composeRule.onNodeWithTag("review_detail_exit").performClick()
+        composeRule.onNodeWithTag("review_pending_exit_discard").performClick()
+
+        assertEquals(listOf(3L), results.map { it.lexemeId })
+        composeRule.onNodeWithTag("review_home_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_pending_exit_dialog").assertDoesNotExist()
     }
 
     @Test

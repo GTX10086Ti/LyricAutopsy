@@ -56,10 +56,6 @@ import kotlinx.coroutines.launch
 internal fun ReviewDetailAnswer(
     lexemeId: Long,
     languageTag: String,
-    // The judged lexeme's display form. Required because the mapping line is
-    // part of the answer even when the selected language has no occurrence
-    // left: only the contexts can be empty, never the word itself.
-    headForm: String,
     contextsFlow: Flow<List<ReviewLexemeContext>>,
     modifier: Modifier = Modifier,
     userContentRepository: UserContentRepository? = null,
@@ -91,6 +87,19 @@ internal fun ReviewDetailAnswer(
     val scope = rememberCoroutineScope()
 
     val head = contexts.firstOrNull()
+    val contextualMeaningEntry = contexts.firstOrNull { it.contextualSense() != null }
+    val contextualMeaning = contextualMeaningEntry?.contextualSense()
+    val (baseMeaning, baseMeaningOrigin) = effectiveMeaning(
+        baseMeaning = head?.dictionaryGloss(),
+        override = userContent?.meaningOverride,
+    )
+    val displayMeaning = baseMeaning ?: contextualMeaning
+    val meaningSourceLabel = when {
+        baseMeaningOrigin == MeaningOrigin.USER_OVERRIDE -> MeaningOrigin.USER_OVERRIDE.label
+        baseMeaningOrigin == MeaningOrigin.DICTIONARY -> LexemeMeaningSource.DICTIONARY.label
+        contextualMeaning != null -> LexemeMeaningSource.CONTEXTUAL.label
+        else -> null
+    }
     val actions = remember(userContentRepository, scope) {
         userContentRepository?.let { repository ->
             LexemeCardActions(
@@ -146,20 +155,27 @@ internal fun ReviewDetailAnswer(
                 modifier = Modifier.testTag("review_detail_mixed_notice"),
             )
         }
-        // The mapping is part of the answer even when the selected language has
-        // no occurrence left: an empty context list hides the word's contexts,
-        // never its Surface → Lexeme mapping, so the fallback keeps the same
-        // line shape with the surface side explicitly unknown.
-        val mappingLabel = if (head != null) {
-            surfaceToLexemeLabel(head)
+        if (displayMeaning == null) {
+            Text(
+                text = "暂无释义",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("review_detail_base_meaning"),
+            )
         } else {
-            surfaceFallbackLabel(headForm)
+            Text(
+                text = "释义：$displayMeaning",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("review_detail_base_meaning"),
+            )
         }
-        Text(
-            text = mappingLabel,
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.testTag("review_surface_lexeme"),
-        )
+        if (meaningSourceLabel != null) {
+            Text(
+                text = "释义来源：$meaningSourceLabel",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("review_detail_meaning_source"),
+            )
+        }
         if (head == null) {
             Text(
                 text = "当前语言暂无歌词语境。",
@@ -178,35 +194,6 @@ internal fun ReviewDetailAnswer(
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("review_detail_pronunciation"),
             )
-            val (shownBase, origin) = effectiveMeaning(
-                baseMeaning = head.dictionaryGloss(),
-                override = userContent?.meaningOverride,
-            )
-            Text(
-                text = when (origin) {
-                    MeaningOrigin.USER_OVERRIDE -> "基础释义：$shownBase（用户纠正）"
-                    MeaningOrigin.DICTIONARY -> "基础释义：$shownBase"
-                    MeaningOrigin.NONE -> "基础释义：暂无释义"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("review_detail_base_meaning"),
-            )
-            Text(
-                // Same precedence as the library card: a per-line sense still
-                // labels its own line; otherwise a correction outranks the
-                // source label it replaces, and a total absence says so.
-                text = "释义来源：" + when {
-                    head.contextualSense() != null -> LexemeMeaningSource.CONTEXTUAL.label
-                    origin == MeaningOrigin.USER_OVERRIDE -> MeaningOrigin.USER_OVERRIDE.label
-                    else -> when {
-                        head.dictionaryGloss() != null -> LexemeMeaningSource.DICTIONARY.label
-                        else -> LexemeMeaningSource.NONE.label
-                    }
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("review_detail_meaning_source"),
-            )
         }
 
         contexts.forEach { context ->
@@ -215,6 +202,7 @@ internal fun ReviewDetailAnswer(
                 audio = audio[context.trackId],
                 playback = playback,
                 previewing = previewingLineId == context.lyricLineId,
+                resolvedMeaning = displayMeaning,
                 onBackToLyrics = onBackToLyrics,
                 onOpenGrammarPack = onOpenGrammarPack,
             )
@@ -237,6 +225,7 @@ private fun ReviewDetailContextCard(
     audio: ReviewTrackAudio?,
     playback: PlaybackController?,
     previewing: Boolean,
+    resolvedMeaning: String?,
     onBackToLyrics: (ReviewLexemeContext) -> Unit,
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit,
 ) {
@@ -287,22 +276,13 @@ private fun ReviewDetailContextCard(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.testTag("review_context_line"),
             )
-            sense?.let {
+            sense?.takeIf { it != resolvedMeaning }?.let {
                 Text(
                     text = "此处（语境义）：$it",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.testTag("review_context_meaning"),
                 )
             }
-            Text(
-                text = "释义来源：" + when {
-                    sense != null -> LexemeMeaningSource.CONTEXTUAL.label
-                    else -> LexemeMeaningSource.DICTIONARY.label
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("review_context_meaning_source"),
-            )
             Text(
                 text = GrammarHintState.NOT_GENERATED.label,
                 style = MaterialTheme.typography.bodySmall,

@@ -44,6 +44,7 @@ class ReviewRecallUiTest {
 
         composeRule.onNodeWithTag("review_recall_language").assertTextEquals("英语 EN")
         composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 1 / 3 词条")
+        composeRule.onNodeWithTag("review_recall_progress_indicator").assertIsDisplayed()
         composeRule.onNodeWithTag("review_recall_lexeme").assertTextEquals("apple")
         composeRule.onNodeWithTag("review_recall_hint").assertTextEquals("先判断，再展开详情")
         composeRule.onNodeWithTag("review_recall_exit").assertIsDisplayed()
@@ -198,7 +199,7 @@ class ReviewRecallUiTest {
         )
 
         composeRule.onNodeWithTag("review_recall_empty")
-            .assertTextEquals("本轮没有待复习词条")
+            .assertTextEquals("当前没有到期词条")
             .assert(isHeading())
         composeRule.onNodeWithTag("review_recall_lexeme").assertDoesNotExist()
         composeRule.onNodeWithTag("review_recall_empty_exit")

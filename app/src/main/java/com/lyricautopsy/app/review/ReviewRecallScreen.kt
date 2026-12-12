@@ -6,7 +6,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -153,7 +157,7 @@ fun ReviewRecallScreen(
     val card = remember(queue, entries) { recallCardOf(queue = queue, entries = entries) }
     if (card == null) {
         ReviewEmptyState(
-            message = "本轮没有待复习词条",
+            message = "当前没有到期词条",
             messageTag = "review_recall_empty",
             exitTag = "review_recall_empty_exit",
             onExit = onExit,
@@ -176,6 +180,15 @@ fun ReviewRecallScreen(
             centerTag = "review_recall_progress",
             onExit = onExit,
             exitTag = "review_recall_exit",
+        )
+        LinearProgressIndicator(
+            progress = { card.position.toFloat() / card.total.coerceAtLeast(1) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("review_recall_progress_indicator")
+                .semantics {
+                    contentDescription = "复习进度：${card.position} / ${card.total}"
+                },
         )
         Column(
             modifier = Modifier
@@ -212,16 +225,29 @@ fun ReviewRecallScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 ReviewRating.entries.forEach { rating ->
-                    Button(
-                        onClick = { onSelectRating(rating, card.lexemeId) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag(ratingTestTag(rating))
-                            .semantics {
-                                contentDescription = "${rating.label}：${rating.description}"
-                            },
-                    ) {
-                        Text(rating.label)
+                    val ratingModifier = Modifier
+                        .weight(1f)
+                        .testTag(ratingTestTag(rating))
+                        .semantics {
+                            contentDescription = "${rating.label}：${rating.description}"
+                        }
+                    when (rating) {
+                        ReviewRating.KNOW -> Button(
+                            onClick = { onSelectRating(rating, card.lexemeId) },
+                            modifier = ratingModifier,
+                        ) { Text(rating.label) }
+                        ReviewRating.FUZZY -> OutlinedButton(
+                            onClick = { onSelectRating(rating, card.lexemeId) },
+                            modifier = ratingModifier,
+                        ) { Text(rating.label) }
+                        ReviewRating.FORGET -> FilledTonalButton(
+                            onClick = { onSelectRating(rating, card.lexemeId) },
+                            modifier = ratingModifier,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                        ) { Text(rating.label) }
                     }
                 }
             }

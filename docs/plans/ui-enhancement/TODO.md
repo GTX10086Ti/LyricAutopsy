@@ -139,17 +139,17 @@ For each ticket, verify user-visible behavior through the existing Compose or de
 
 ## Ticket 10 — Review a lexeme and record a judgement deliberately
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 03
 - **What to build:** Let a learner judge a lexeme, see the answer and its lyric context, and control whether a pending judgement is recorded.
 
 ### Acceptance criteria
 
-- [ ] Review home distinguishes loading, an empty schedule, and due lexemes. An empty round explains that nothing is due and offers a secondary return action.
-- [ ] During a round, the learner sees the count and progress indicator, with no bottom navigation, search, or data tools. The prompt uses the canonical lexeme, and the three judgements are visually and semantically distinguishable.
-- [ ] After judging, the answer shows the resolved meaning with a single source label, or one missing-meaning message. The original lyric line preserves and highlights the actual occurrence.
-- [ ] The explanation says that Next records the final judgement. A learner can change it before advancing. Back with a pending judgement offers continue or discard and exit, while previously recorded judgements remain saved.
-- [ ] UI tests cover the focused shell, rating changes, meaning states, and the commit and discard boundaries.
+- [x] Review home distinguishes loading, an empty schedule, and due lexemes. An empty round explains that nothing is due and offers a secondary return action.
+- [x] During a round, the learner sees the count and progress indicator, with no bottom navigation, search, or data tools. The prompt uses the canonical lexeme, and the three judgements are visually and semantically distinguishable.
+- [x] After judging, the answer shows the resolved meaning with a single source label, or one missing-meaning message. The original lyric line preserves and highlights the actual occurrence.
+- [x] The explanation says that Next records the final judgement. A learner can change it before advancing. Back with a pending judgement offers continue or discard and exit, while previously recorded judgements remain saved.
+- [x] UI tests cover the focused shell, rating changes, meaning states, and the commit and discard boundaries.
 
 ---
 

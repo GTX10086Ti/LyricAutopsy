@@ -2,12 +2,15 @@ package com.lyricautopsy.app.review
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -32,6 +35,7 @@ import com.lyricautopsy.app.usercontent.UserContentRestoreResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -95,14 +99,15 @@ class ReviewDetailContextsUiTest {
         composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
 
         composeRule.onNodeWithTag("review_detail_answer").assertIsDisplayed()
-        composeRule.onNodeWithTag("review_surface_lexeme")
-            .assertTextEquals("Surface：lingers → 词条（Lexeme）：linger")
+        composeRule.onNodeWithTag("review_surface_lexeme").assertDoesNotExist()
         composeRule.onNodeWithTag("review_detail_part_of_speech")
             .assertTextEquals("词性：verb")
         composeRule.onNodeWithTag("review_detail_pronunciation")
             .assertTextEquals("IPA：/ˈlɪŋɡəz/")
         composeRule.onNodeWithTag("review_detail_base_meaning")
-            .assertTextEquals("基础释义：徘徊")
+            .assertTextEquals("释义：徘徊")
+        composeRule.onAllNodesWithTag("review_detail_meaning_source").assertCountEquals(1)
+        composeRule.onAllNodesWithTag("review_context_meaning_source").assertCountEquals(0)
 
         // AC2: two English contexts from two songs, no Japanese line.
         composeRule.onAllNodes(hasTestTag("review_detail_context_101")).assertCountEquals(1)
@@ -110,6 +115,10 @@ class ReviewDetailContextsUiTest {
         composeRule.onAllNodes(hasTestTag("review_detail_context_103")).assertCountEquals(0)
         composeRule.onAllNodesWithTag("review_context_track").assertCountEquals(2)
         composeRule.onAllNodesWithTag("review_context_line").assertCountEquals(2)
+        val originalLyric = composeRule.onAllNodesWithTag("review_context_line")[0]
+            .fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        assertEquals("Every lingers in the dark.", originalLyric.text)
+        assertTrue(originalLyric.spanStyles.any { it.start == 6 && it.end == 13 })
         composeRule.onAllNodes(hasText("Song A", substring = true)).assertCountEquals(1)
         composeRule.onAllNodes(hasText("Song B", substring = true)).assertCountEquals(1)
 
@@ -130,6 +139,93 @@ class ReviewDetailContextsUiTest {
         assertEquals(1, backToLyricsCalls)
         composeRule.onAllNodesWithTag("review_context_grammar")[0].performClick()
         assertEquals(1, grammarCalls)
+    }
+
+    @Test
+    fun missingMeaningIsShownOnceAlongsideTheOriginalLyricLine() {
+        repository.contexts.value = listOf(
+            context(
+                occurrenceId = 201L,
+                trackId = 1L,
+                lineOrder = 1,
+                lexemeId = 3L,
+                surface = "apple",
+                normalizedForm = "apple",
+                title = "Song A",
+                lineText = "An apple falls from the tree.",
+                baseMeaning = null,
+                meaningSource = null,
+                provenance = null,
+            ),
+        )
+        setHome()
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_know").performClick()
+
+        composeRule.onNodeWithTag("review_detail_base_meaning")
+            .assertTextEquals("暂无释义")
+        composeRule.onNodeWithTag("review_detail_meaning_source").assertDoesNotExist()
+        composeRule.onNodeWithTag("review_context_line")
+            .assertTextEquals("An apple falls from the tree.")
+    }
+
+    @Test
+    fun contextualMeaningIsUsedWhenTheDictionaryGlossIsMissing() {
+        repository.contexts.value = listOf(
+            context(
+                occurrenceId = 202L,
+                trackId = 1L,
+                lineOrder = 1,
+                lexemeId = 3L,
+                surface = "apple",
+                normalizedForm = "apple",
+                title = "Song A",
+                lineText = "An apple falls from the tree.",
+                baseMeaning = null,
+                meaningSource = "GENERATED",
+                contextualMeaning = "树上落下的果实",
+                provenance = "GENERATED",
+            ),
+        )
+        setHome()
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_know").performClick()
+
+        composeRule.onNodeWithTag("review_detail_base_meaning")
+            .assertTextEquals("释义：树上落下的果实")
+        composeRule.onNodeWithTag("review_detail_meaning_source")
+            .assertTextEquals("释义来源：语境义")
+        composeRule.onAllNodesWithTag("review_detail_meaning_source").assertCountEquals(1)
+        composeRule.onAllNodesWithTag("review_context_meaning_source").assertCountEquals(0)
+        composeRule.onAllNodes(hasText("暂无释义", substring = true)).assertCountEquals(0)
+    }
+
+    @Test
+    fun storedMeaningCorrectionStillAppearsWhenTheLexemeHasNoLyricContext() {
+        repository.contexts.value = emptyList()
+        userContent.content.value = LexemeUserContent(
+            lexemeId = 3L,
+            meaningOverride = "我保存的释义",
+        )
+        setHome()
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_know").performClick()
+
+        composeRule.onNodeWithTag("review_detail_contexts_empty").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_detail_base_meaning")
+            .assertTextEquals("释义：我保存的释义")
+        composeRule.onNodeWithTag("review_detail_meaning_source")
+            .assertTextEquals("释义来源：用户纠正")
+        composeRule.onAllNodesWithTag("review_detail_meaning_source").assertCountEquals(1)
+        composeRule.onNodeWithTag("lexeme_meaning_override_field")
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.EditableText,
+                    AnnotatedString("我保存的释义"),
+                ),
+            )
+        composeRule.onAllNodesWithTag("lexeme_meaning_override_field").assertCountEquals(1)
+        composeRule.onAllNodesWithTag("review_detail_base_meaning").assertCountEquals(1)
     }
 
     @Test
@@ -171,8 +267,8 @@ class ReviewDetailContextsUiTest {
         composeRule.onNodeWithTag("review_detail_pronunciation")
             .assertTextEquals("读音（假名）：のこる")
         composeRule.onAllNodesWithTag("review_context_track").assertCountEquals(1)
-        // The surface appears in the mapping line and in the highlighted lyric.
-        composeRule.onAllNodes(hasText("残って", substring = true)).assertCountEquals(2)
+        // The occurrence remains in its original lyric line without a jargon mapping row.
+        composeRule.onAllNodes(hasText("残って", substring = true)).assertCountEquals(1)
         composeRule.onAllNodes(hasText("lingers", substring = true)).assertCountEquals(0)
     }
 
@@ -273,6 +369,10 @@ private fun context(
     normalizedForm: String = "linger",
     reading: String? = null,
     ipa: String? = "/ˈlɪŋɡəz/",
+    baseMeaning: String? = "徘徊",
+    meaningSource: String? = "DICTIONARY",
+    contextualMeaning: String? = null,
+    provenance: String? = "DICTIONARY",
 ): ReviewLexemeContext = ReviewLexemeContext(
     occurrenceId = occurrenceId,
     lexemeId = lexemeId,
@@ -287,10 +387,10 @@ private fun context(
     partOfSpeech = "verb",
     ipa = ipa,
     reading = reading,
-    baseMeaning = "徘徊",
-    meaningSource = "DICTIONARY",
-    contextualMeaning = null,
-    provenance = "DICTIONARY",
+    baseMeaning = baseMeaning,
+    meaningSource = meaningSource,
+    contextualMeaning = contextualMeaning,
+    provenance = provenance,
     lineText = lineText,
     lineStartMs = 1_000L,
     lineEndMs = 2_000L,
@@ -305,7 +405,9 @@ private class FakeReviewUserContentRepository : UserContentRepository {
 
     override fun observeContent(lexemeId: Long): Flow<LexemeUserContent?> = content
     override fun observeTags(lexemeId: Long): Flow<List<String>> = tags
-    override fun observeOverride(lexemeId: Long, field: UserOverrideField) = flowOf<String?>(null)
+    override fun observeOverride(lexemeId: Long, field: UserOverrideField) = content.map {
+        it?.meaningOverride
+    }
     override fun observeHiddenLexemeIds(trackId: Long): Flow<Set<Long>> = flowOf(emptySet())
     override fun observeTrackUserContent(trackId: Long): Flow<Map<Long, LexemeUserContent>> =
         flowOf(emptyMap())

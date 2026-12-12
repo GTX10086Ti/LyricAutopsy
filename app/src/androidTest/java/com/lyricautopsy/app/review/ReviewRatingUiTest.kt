@@ -60,6 +60,7 @@ class ReviewRatingUiTest {
             .assertTextEquals("暂定判断：认识")
 
         composeRule.onNodeWithTag("review_detail_exit").performClick()
+        composeRule.onNodeWithTag("review_pending_exit_discard").performClick()
         composeRule.onNodeWithTag("review_card_en").assertIsDisplayed()
         composeRule.onNodeWithTag("review_detail").assertDoesNotExist()
 
@@ -105,7 +106,7 @@ class ReviewRatingUiTest {
         // asserted in ReviewDetailContextsUiTest with seeded contexts).
         composeRule.onNodeWithTag("review_detail_answer").assertIsDisplayed()
         composeRule.onNodeWithTag("review_detail_pending_note")
-            .assertTextEquals("点击下一词才确认本次判断；结果尚未写入存储。")
+            .assertTextEquals("点「下一词」后才记录最终评定。")
     }
 
     @Test
@@ -138,6 +139,7 @@ class ReviewRatingUiTest {
         composeRule.onNodeWithTag("review_start_en").performClick()
         composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
         composeRule.onNodeWithTag("review_detail_exit").performClick()
+        composeRule.onNodeWithTag("review_pending_exit_discard").performClick()
 
         // AC4: the provisional rating and the detail visit are not a result, so
         // the queue is untouched and the same lexeme is still first.

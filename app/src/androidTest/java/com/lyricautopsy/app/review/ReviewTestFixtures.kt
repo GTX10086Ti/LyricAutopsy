@@ -44,6 +44,7 @@ class FakeReviewRepository(
     summaries: List<ReviewLanguageSummary> = DEFAULT_SUMMARIES,
     entries: List<ReviewLexemeEntry> = ENTRIES,
     private val entriesNeverEmit: Boolean = false,
+    private val summariesNeverEmit: Boolean = false,
 ) : ReviewRepository {
     val summaries = MutableStateFlow(summaries)
     val entries = MutableStateFlow(entries)
@@ -51,7 +52,7 @@ class FakeReviewRepository(
     val contexts = MutableStateFlow<List<ReviewLexemeContext>>(emptyList())
 
     override fun observeLanguageSummaries(now: Long): Flow<List<ReviewLanguageSummary>> =
-        summaries
+        if (summariesNeverEmit) flow { awaitCancellation() } else summaries
 
     override fun observeLexemeEntries(): Flow<List<ReviewLexemeEntry>> =
         if (entriesNeverEmit) flow { awaitCancellation() } else entries

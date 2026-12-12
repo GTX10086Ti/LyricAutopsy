@@ -187,6 +187,33 @@ class ReviewHomeUiTest {
         composeRule.onNodeWithTag("review_recall_lexeme").assertDoesNotExist()
     }
 
+    @Test
+    fun reviewHomeShowsLoadingUntilTheScheduleArrives() {
+        val repository = FakeReviewRepository(summariesNeverEmit = true)
+        composeRule.setContent {
+            MaterialTheme { ReviewHomeScreen(repository = repository) }
+        }
+        composeRule.onNodeWithTag("review_home_loading").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_home_empty").assertDoesNotExist()
+    }
+
+    @Test
+    fun reviewHomeExplainsAnEmptyScheduleAndKeepsLanguageCards() {
+        val emptyRepository = FakeReviewRepository(
+            summaries = listOf(
+                ReviewLanguageSummary("en", due = 0, newCount = 0),
+                ReviewLanguageSummary("ja", due = 0, newCount = 0),
+            ),
+            entries = emptyList(),
+        )
+        composeRule.setContent {
+            MaterialTheme { ReviewHomeScreen(repository = emptyRepository) }
+        }
+        composeRule.onNodeWithTag("review_home_empty").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_home_loading").assertDoesNotExist()
+        composeRule.onNodeWithTag("review_card_en").assertIsDisplayed()
+    }
+
     private fun setReviewHome(repository: FakeReviewRepository = FakeReviewRepository()) {
         composeRule.setContent {
             MaterialTheme {
