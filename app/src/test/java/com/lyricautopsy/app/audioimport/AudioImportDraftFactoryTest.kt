@@ -10,11 +10,17 @@ class AudioImportDraftFactoryTest {
         private val displayName: String = "song.flac",
         private val persistError: String? = null,
         private val persistedAfterTake: Boolean = true,
+        private val mimeType: String? = "audio/flac",
+        private val readable: Boolean = true,
+        private val hasAudioTrack: Boolean = true,
     ) : AudioImportEnvironment {
         var persistCalls = 0
             private set
 
         override fun resolveDisplayName(uriString: String): String = displayName
+        override fun resolveMimeType(uriString: String): String? = mimeType
+        override fun canRead(uriString: String): Boolean = readable
+        override fun containsAudioTrack(uriString: String): Boolean = hasAudioTrack
 
         override fun persistReadPermission(uriString: String) {
             persistCalls += 1
@@ -141,6 +147,50 @@ class AudioImportDraftFactoryTest {
         )
 
         assertTrue(draft.permissionState is AudioUriPermissionState.Error)
+        assertFalse(draft.canProceedToLyrics)
+    }
+
+    @Test
+    fun `rejects a readable non audio document and offers actionable error state`() {
+        val factory = AudioImportDraftFactory(
+            FakeEnvironment(displayName = "notes.pdf", mimeType = "application/pdf"),
+        )
+
+        val draft = factory.createDraft(
+            "content://provider/file/1",
+            UriGrantSnapshot(hasReadPermission = true, canPersistReadPermission = true),
+        )
+
+        assertTrue((draft.permissionState as AudioUriPermissionState.Error).message.contains("音频"))
+        assertFalse(draft.canProceedToLyrics)
+    }
+
+    @Test
+    fun `accepts provider MIME variants when filename identifies local audio`() {
+        val factory = AudioImportDraftFactory(
+            FakeEnvironment(displayName = "local-track.m4a", mimeType = "application/octet-stream"),
+        )
+
+        val draft = factory.createDraft(
+            "content://provider/file/2",
+            UriGrantSnapshot(hasReadPermission = true, canPersistReadPermission = false),
+        )
+
+        assertTrue(draft.canProceedToLyrics)
+    }
+
+    @Test
+    fun `rejects a readable audio labeled empty or undecodable document`() {
+        val factory = AudioImportDraftFactory(
+            FakeEnvironment(displayName = "silent.mp3", mimeType = "audio/mpeg", hasAudioTrack = false),
+        )
+
+        val draft = factory.createDraft(
+            "content://provider/file/3",
+            UriGrantSnapshot(hasReadPermission = true, canPersistReadPermission = true),
+        )
+
+        assertTrue((draft.permissionState as AudioUriPermissionState.Error).message.contains("可播放的音频"))
         assertFalse(draft.canProceedToLyrics)
     }
 }

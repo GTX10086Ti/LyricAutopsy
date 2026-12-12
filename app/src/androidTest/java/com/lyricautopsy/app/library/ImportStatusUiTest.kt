@@ -34,11 +34,17 @@ class ImportStatusUiTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun importStatusSectionShowsAllFiveDistinctStates() {
+    fun importStatusSectionShowsEveryPipelineState() {
         val cases = listOf(
             ImportState.Waiting to "import_state_waiting",
+            ImportState.ValidatingAudio to "import_state_validating_audio",
+            ImportState.AudioChosen to "import_state_audio_chosen",
             ImportState.Parsing to "import_state_parsing",
+            ImportState.LyricsParsed to "import_state_lyrics_parsed",
+            ImportState.LanguageConfirmed to "import_state_language_confirmed",
             ImportState.Writing to "import_state_writing",
+            ImportState.Interrupted to "import_state_interrupted",
+            ImportState.ActionSuccess("操作完成") to "import_state_action_success",
             ImportState.Success("已保存") to "import_state_success",
             ImportState.Failure(ImportStage.WRITING, "写库失败") to "import_state_failure",
         )
@@ -52,9 +58,11 @@ class ImportStatusUiTest {
             composeRule.waitForIdle()
 
             composeRule.onNodeWithTag("import_status_section").assertIsDisplayed()
-            composeRule.onNodeWithTag(tag).assertIsDisplayed()
-            composeRule.onNodeWithText(phase.progressText(), substring = true).assertIsDisplayed()
-            composeRule.onNodeWithText(phase.stateLabel(), substring = true).assertIsDisplayed()
+            composeRule.onNodeWithTag(tag)
+                .assertIsDisplayed()
+                .assert(hasText(phase.progressText(), substring = true))
+            composeRule.onNodeWithTag("import_current_state")
+                .assert(hasText(phase.stateLabel(), substring = true))
             cases.filterIndexed { other, _ -> other != index }.forEach { (_, otherTag) ->
                 composeRule.onNodeWithTag(otherTag).assertDoesNotExist()
             }
@@ -79,7 +87,7 @@ class ImportStatusUiTest {
             composeRule.waitForIdle()
 
             composeRule.onNodeWithTag("import_state_failure").assertIsDisplayed()
-            composeRule.onNodeWithText("第 5/5 阶段：导入失败（写入曲库）").assertIsDisplayed()
+            composeRule.onNodeWithText("导入失败（写入曲库）：模拟失败").assertIsDisplayed()
             composeRule.onNodeWithTag("import_failure_next_action")
                 .assert(hasText(action.displayLabel, substring = true))
             composeRule.onNodeWithTag("import_failure_next_action")
@@ -107,13 +115,21 @@ class ImportStatusUiTest {
             }
         }
 
-        listOf(ImportState.Waiting, ImportState.Parsing, ImportState.Writing).forEach { phase ->
+        listOf(
+            ImportState.Waiting,
+            ImportState.ValidatingAudio,
+            ImportState.AudioChosen,
+            ImportState.Parsing,
+            ImportState.LyricsParsed,
+            ImportState.LanguageConfirmed,
+            ImportState.Writing,
+        ).forEach { phase ->
             state.value = phase
             composeRule.waitForIdle()
             composeRule.onNodeWithTag(phase.stateTag()).assertExists()
             composeRule.onNodeWithTag("cancel_import").assertExists().performClick()
         }
-        assertEquals(3, cancellations)
+        assertEquals(7, cancellations)
 
         state.value = ImportState.Success("完成")
         composeRule.waitForIdle()

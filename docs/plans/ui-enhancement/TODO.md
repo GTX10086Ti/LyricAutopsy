@@ -109,16 +109,16 @@ For each ticket, verify user-visible behavior through the existing Compose or de
 
 ## Ticket 08 — Pick files, confirm language, and save a song once
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Let a learner import a local audio file and timed lyrics, recover from invalid input, and move on after a successful save.
 
 ### Acceptance criteria
 
-- [ ] The audio picker requests audio and the lyric picker requests text. The app validates the returned file and presents a nearby error with an actionable recovery. The selected-audio card shows a filename and short permission status, with a secondary reselect action.
-- [ ] The progress card accurately reports waiting, audio chosen, lyrics parsed, language confirmed, writing, success, or the failed stage and next action. Replacing an input reflects its effect on later steps, and the language gate explains why saving is blocked once.
-- [ ] The mixed-language checkbox is readable, with spacing between the control and label. Save cannot write a second copy during the current in-flight or completed import.
-- [ ] After success, the learner sees a plain confirmation and can open the saved song or start a fresh import. UI tests cover MIME requests, invalid files, gating, saving, and completion.
+- [x] The audio picker requests audio and the lyric picker requests text. The app validates the returned file and presents a nearby error with an actionable recovery. The selected-audio card shows a filename and short permission status, with a secondary reselect action.
+- [x] The progress card accurately reports waiting, audio chosen, lyrics parsed, language confirmed, writing, success, or the failed stage and next action. Replacing an input reflects its effect on later steps, and the language gate explains why saving is blocked once.
+- [x] The mixed-language checkbox is readable, with spacing between the control and label. Save cannot write a second copy during the current in-flight or completed import.
+- [x] After success, the learner sees a plain confirmation and can open the saved song or start a fresh import. UI tests cover MIME requests, invalid files, gating, saving, and completion.
 
 ---
 

@@ -230,4 +230,34 @@ class MainActivityTest {
         composeRule.onNodeWithTag("select_audio").assertIsNotDisplayed()
         composeRule.onNodeWithTag("next_import_step").assertIsNotDisplayed()
     }
+
+    @Test
+    fun songImportActionsStayReachableAtNormalAndLargeFontScale() {
+        val previousFontScale = shell("settings get system font_scale").trim()
+        val previousWindow = shell("wm size").trim()
+        val previousWindowOverride = Regex("(?m)^Override size:\\s*(\\d+x\\d+)\\s*$")
+            .find(previousWindow)?.groupValues?.get(1)
+        try {
+            shell("wm size 360x640")
+            listOf("1.0", "1.3").forEach { scale ->
+                shell("settings put system font_scale $scale")
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    kotlin.math.abs(
+                        composeRule.activity.resources.configuration.fontScale - scale.toFloat(),
+                    ) < 0.01f
+                }
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("select_audio").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("next_import_step").performScrollTo().assertIsNotEnabled()
+            }
+        } finally {
+            if (previousFontScale.isBlank() || previousFontScale == "null") {
+                shell("settings delete system font_scale")
+            } else {
+                shell("settings put system font_scale $previousFontScale")
+            }
+            previousWindowOverride?.let { shell("wm size $it") } ?: shell("wm size reset")
+            composeRule.waitForIdle()
+        }
+    }
 }

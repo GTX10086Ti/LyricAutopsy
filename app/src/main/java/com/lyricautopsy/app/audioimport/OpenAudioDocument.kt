@@ -15,7 +15,7 @@ class OpenAudioDocument : ActivityResultContract<Array<String>, AudioSelectionRe
     override fun createIntent(context: Context, input: Array<String>): Intent =
         Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
+            type = "audio/*"
             putExtra(Intent.EXTRA_MIME_TYPES, input)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)

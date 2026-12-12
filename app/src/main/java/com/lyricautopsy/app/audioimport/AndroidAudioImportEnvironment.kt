@@ -3,6 +3,7 @@ package com.lyricautopsy.app.audioimport
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.media.MediaMetadataRetriever
 import android.provider.OpenableColumns
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -28,6 +29,29 @@ class AndroidAudioImportEnvironment @Inject constructor(
                 null
             }
         } ?: uri.lastPathSegment?.takeIf { it.isNotBlank() } ?: "未知文件名"
+    }
+
+    override fun resolveMimeType(uriString: String): String? =
+        context.contentResolver.getType(Uri.parse(uriString))
+
+    override fun canRead(uriString: String): Boolean = try {
+        context.contentResolver.openInputStream(Uri.parse(uriString))?.use { input ->
+            input.read() != -1
+        } ?: false
+    } catch (_: Exception) {
+        false
+    }
+
+    override fun containsAudioTrack(uriString: String): Boolean {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, Uri.parse(uriString))
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+        } catch (_: Exception) {
+            false
+        } finally {
+            retriever.release()
+        }
     }
 
     override fun persistReadPermission(uriString: String) {

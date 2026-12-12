@@ -11,7 +11,10 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -62,12 +65,20 @@ class ImportStateFlowTest {
         val repository = ScriptedRepository()
         val importer = CountingTrackImporter()
         val lrc = CountingLrcEnvironment(VALID_LRC)
-        setScreen(ArrayDeque(listOf(audioSelection())), repository, importer, lrc)
+        var openedTrackId: Long? = null
+        setScreen(
+            ArrayDeque(listOf(audioSelection())), repository, importer, lrc,
+            onOpenTrack = { openedTrackId = it.trackId },
+        )
 
         composeRule.onNodeWithTag("import_state_waiting").assertExists()
         composeRule.onNodeWithTag("select_audio").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("audio_file_name").assertExists()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("import_state_audio_chosen").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("import_state_audio_chosen").assertExists()
 
         composeRule.onNodeWithTag("next_import_step").assertIsEnabled().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {
@@ -75,23 +86,90 @@ class ImportStateFlowTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("track_bundle_summary").assertExists()
-        composeRule.onNodeWithTag("import_state_waiting").assertExists()
+        composeRule.onNodeWithTag("import_state_lyrics_parsed").assertExists()
 
         // The detected language is only a suggestion; saving stays blocked until
         // the user confirms it explicitly.
         composeRule.onNodeWithTag("save_track_to_library").performScrollTo().assertIsNotEnabled()
+        composeRule.onAllNodesWithText("请先确认语言后再保存到曲库。")
+            .assertCountEquals(1)
         composeRule.onNodeWithTag("confirm_language").performScrollTo().performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("import_state_language_confirmed").assertExists()
 
         composeRule.onNodeWithTag("save_track_to_library").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) { repository.persistCompleted == 1 }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("import_state_success").assertExists()
-        composeRule.onNodeWithText("已保存到本机曲库", substring = true).assertExists()
-        composeRule.onNodeWithTag("cancel_import").assertDoesNotExist()
-        composeRule.onNodeWithTag("track_library_empty").assertDoesNotExist()
+        composeRule.onNodeWithText("歌曲已保存到本机曲库。", substring = true).assertExists()
+        composeRule.onNodeWithTag("save_track_to_library").assertDoesNotExist()
+        composeRule.onNodeWithTag("select_audio").assertDoesNotExist()
+        composeRule.onNodeWithTag("next_import_step").assertDoesNotExist()
+        composeRule.onNodeWithTag("open_saved_track").assertIsEnabled().performClick()
+        assertEquals(1L, openedTrackId)
+        composeRule.onNodeWithTag("import_another_song").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("import_state_success").assertDoesNotExist()
+        composeRule.onNodeWithTag("audio_import_hint").assertExists()
+        composeRule.onNodeWithTag("track_bundle_summary").assertDoesNotExist()
+        composeRule.onNodeWithTag("cancel_import").assertExists()
         assertEquals(1, repository.items.size)
+    }
+
+    @Test
+    fun invalidAudioIsRejectedNearItsCardAndCanBeReselected() {
+        val repository = ScriptedRepository()
+        setScreen(
+            ArrayDeque(listOf(audioSelection())),
+            repository,
+            CountingTrackImporter(),
+            CountingLrcEnvironment(VALID_LRC),
+            audioEnvironment = TextFileAudioEnvironment,
+        )
+
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("import_state_failure").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("audio_file_name").assertExists()
+        composeRule.onNodeWithTag("audio_uri_status")
+            .assert(hasText("所选文件不是可识别的音频文件", substring = true))
+        composeRule.onNodeWithTag("next_import_step").assertIsNotEnabled()
+        composeRule.onNodeWithTag("select_audio").assertExists()
+        assertEquals(0, repository.persistStarted)
+    }
+
+    @Test
+    fun replacingAudioClearsConfirmedLyricsBeforeTheNewFileCanBeSaved() {
+        val repository = ScriptedRepository()
+        val importer = CountingTrackImporter()
+        val lrc = CountingLrcEnvironment(VALID_LRC)
+        setScreen(
+            ArrayDeque(listOf(audioSelection(), audioSelection())),
+            repository,
+            importer,
+            lrc,
+        )
+
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("import_state_audio_chosen").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("next_import_step").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { importer.createBundleCalls == 1 }
+        composeRule.onNodeWithTag("confirm_language").performScrollTo().performClick()
+        composeRule.onNodeWithTag("select_audio").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("import_state_audio_chosen").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("track_bundle_summary").assertDoesNotExist()
+        composeRule.onNodeWithTag("language_confirmation_section").assertDoesNotExist()
+        composeRule.onNodeWithTag("save_track_to_library").assertIsNotEnabled()
+        assertEquals(0, repository.persistStarted)
     }
 
     @Test
@@ -140,8 +218,16 @@ class ImportStateFlowTest {
         composeRule.onNodeWithTag("confirm_language").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("save_track_to_library").performScrollTo().performClick()
+        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) { repository.persistStarted == 1 }
+        composeRule.waitForIdle()
+        assertEquals(1, repository.persistStarted)
         composeRule.onNodeWithTag("import_state_writing").assertExists()
+        composeRule.onNodeWithTag("select_audio").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("next_import_step").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("select_language_ja").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("mixed_language_toggle").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().assertIsNotEnabled()
 
         composeRule.onNodeWithTag("cancel_import").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -193,7 +279,7 @@ class ImportStateFlowTest {
 
         composeRule.onNodeWithTag("select_audio").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("此来源不支持持久保存读取权限", substring = true).assertExists()
+        composeRule.onNodeWithText("仅本次会话可读", substring = true).assertExists()
         composeRule.onNodeWithTag("next_import_step").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) { lrc.readCalls == 1 }
         composeRule.waitForIdle()
@@ -205,7 +291,7 @@ class ImportStateFlowTest {
         composeRule.onNodeWithTag("import_state_waiting").assertExists()
         composeRule.onNodeWithTag("audio_import_hint").assertExists()
         composeRule.onNodeWithTag("audio_uri_status").assertDoesNotExist()
-        composeRule.onNodeWithText("此来源不支持持久保存读取权限", substring = true)
+        composeRule.onNodeWithText("仅本次会话可读", substring = true)
             .assertDoesNotExist()
         composeRule.onNodeWithTag("lrc_parse_error").assertDoesNotExist()
         composeRule.onNodeWithTag("track_bundle_summary").assertDoesNotExist()
@@ -220,6 +306,7 @@ class ImportStateFlowTest {
         importer: CountingTrackImporter,
         lrcEnvironment: CountingLrcEnvironment,
         audioEnvironment: AudioImportEnvironment = PersistedEnvironment,
+        onOpenTrack: (LibraryTrack) -> Unit = {},
     ) {
         val registry = ScriptedResultRegistry(audioResults, lrcSelection())
         composeRule.setContent {
@@ -235,6 +322,7 @@ class ImportStateFlowTest {
                         lrcImportInteractor = LrcImportInteractor(lrcEnvironment),
                         trackImporter = importer,
                         trackImportRepository = repository,
+                        onOpenTrack = onOpenTrack,
                     )
                 }
             }
@@ -376,6 +464,13 @@ class ImportStateFlowTest {
         override fun persistReadPermission(uriString: String) =
             throw SecurityException("权限不可持久保存")
         override fun hasPersistedReadPermission(uriString: String): Boolean = false
+    }
+
+    private object TextFileAudioEnvironment : AudioImportEnvironment {
+        override fun resolveDisplayName(uriString: String) = "notes.txt"
+        override fun resolveMimeType(uriString: String) = "text/plain"
+        override fun persistReadPermission(uriString: String) = Unit
+        override fun hasPersistedReadPermission(uriString: String) = true
     }
 
     private companion object {
