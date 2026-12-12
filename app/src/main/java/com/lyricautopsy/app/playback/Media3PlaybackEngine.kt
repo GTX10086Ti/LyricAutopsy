@@ -81,6 +81,8 @@ class Media3PlaybackEngine(
 
     override fun positionMs(): Long = player.currentPosition.coerceAtLeast(0L)
 
+    override fun durationMs(): Long = player.duration.takeIf { it >= 0L } ?: 0L
+
     override fun isPlaying(): Boolean = player.isPlaying
 
     override fun setVolume(volume: Float) {
