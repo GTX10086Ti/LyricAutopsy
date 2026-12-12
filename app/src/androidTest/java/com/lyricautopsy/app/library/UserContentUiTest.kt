@@ -12,10 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
@@ -138,13 +140,121 @@ class UserContentCardUiTest {
     @Test
     fun exportAndRestoreEntriesAreAvailableWithAUserContentLayer() {
         setDetailContent(FakeUserContentRepository())
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_transfer_user_content").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("user_content_transfer_song")
+            .assertIsDisplayed().assert(hasText("Midnight Static", substring = true))
+        composeRule.onNodeWithTag("user_content_transfer_counts")
+            .assertIsDisplayed().assert(hasText("笔记 1 · 标签 2 · 释义修正 3"))
+        composeRule.onAllNodesWithTag("user_content_transfer_counts").assertCountEquals(1)
+        composeRule.onNodeWithTag("user_content_transfer_close").performClick()
         composeRule.onNodeWithTag("mode_lexemes").performClick()
-        composeRule.onNodeWithTag("lexeme_browser")
-            .performScrollToNode(hasTestTag("export_user_content"))
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_transfer_user_content").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_transfer_user_content").performClick()
+        composeRule.onNodeWithTag("user_content_transfer_song").assertIsDisplayed()
+    }
 
-        composeRule.onNodeWithTag("export_user_content").assertExists()
-        composeRule.onNodeWithTag("restore_user_content").assertExists()
-        composeRule.onNodeWithTag("user_content_transfer_title").assertExists()
+    @Test
+    fun cancellingAFilePreviewLeavesBothSongsUntouched() {
+        val repository = FakeUserContentRepository()
+        setDetailContent(repository, importSource = {
+            """{"format":"lyricautopsy-user-content","version":1,"exportedAt":1,"lexemes":[{"externalUuid":"selected","note":"incoming"}]}"""
+        })
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_transfer_user_content").performClick()
+        composeRule.onNodeWithTag("restore_user_content").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("user_content_import_counts").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("user_content_import_cancel").performClick()
+
+        composeRule.onNodeWithTag("user_content_transfer_status")
+            .assert(hasText("已取消移转，未修改歌曲。"))
+        assertEquals(0, repository.trackRestoreCalls)
+    }
+
+    @Test
+    fun cancellingTheDocumentPickerReportsNoSongWasChanged() {
+        val repository = FakeUserContentRepository()
+        setDetailContent(repository, importSource = { null })
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_transfer_user_content").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("restore_user_content").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("restore_user_content").performClick()
+
+        composeRule.onNodeWithTag("user_content_transfer_status")
+            .assert(hasText("已取消选择，歌曲未修改。"))
+        assertEquals(0, repository.trackRestoreCalls)
+    }
+
+    @Test
+    fun failedInitialReadShowsAnErrorInsteadOfLoadingForever() {
+        val repository = FakeUserContentRepository().apply { failTrackPreview = true }
+        setDetailContent(repository)
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_transfer_user_content").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("user_content_transfer_status")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("user_content_transfer_status")
+            .assert(hasText("读取本曲内容失败，请关闭后重试。"))
+        composeRule.onNodeWithTag("user_content_transfer_loading").assertDoesNotExist()
+    }
+
+    @Test
+    fun incompatibleFileUsesTheSharedPreviewAndDoesNotOfferConfirmation() {
+        val repository = FakeUserContentRepository()
+        setDetailContent(repository, importSource = {
+            """{"format":"lyricautopsy-user-content","version":99,"exportedAt":1,"lexemes":[]}"""
+        })
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_transfer_user_content").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("restore_user_content").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("restore_user_content").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("user_content_transfer_status").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("user_content_transfer_status")
+            .assert(hasText("文件与本机数据不兼容，未修改歌曲。"))
+        composeRule.onNodeWithTag("user_content_import_confirm").assertDoesNotExist()
+        assertEquals(0, repository.trackRestoreCalls)
+    }
+
+    @Test
+    fun successfulTransferRemainsSuccessfulWhenRefreshingPreviewFails() {
+        val repository = FakeUserContentRepository().apply { failTrackPreviewAfterRestore = true }
+        setDetailContent(repository, importSource = {
+            """{"format":"lyricautopsy-user-content","version":1,"exportedAt":1,"lexemes":[{"externalUuid":"selected","note":"incoming"}]}"""
+        })
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_transfer_user_content").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("restore_user_content").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("restore_user_content").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("user_content_import_confirm").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("user_content_import_confirm").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            repository.trackRestoreCalls == 1 &&
+                composeRule.onAllNodesWithTag("user_content_transfer_status").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("user_content_transfer_status")
+            .assert(hasText("已为「Midnight Static」移转 1 个词条的内容。"))
     }
 
     /**
@@ -157,13 +267,8 @@ class UserContentCardUiTest {
         composeRule.onNodeWithTag("mode_lexemes").performClick()
 
         composeRule.onNodeWithTag("lexemes_empty").assertIsDisplayed()
-        composeRule.onNodeWithTag("lexeme_browser")
-            .performScrollToNode(hasTestTag("export_user_content"))
-        composeRule.onNodeWithTag("export_user_content").assertIsDisplayed()
-        composeRule.onNodeWithTag("restore_user_content").assertIsDisplayed()
-        // The spec warning travels with the control, not with the song.
-        composeRule.onNodeWithTag("user_content_export_plaintext_warning")
-            .assert(hasText("明文 JSON", substring = true))
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_transfer_user_content").assertIsDisplayed()
     }
 
     /**
@@ -211,6 +316,7 @@ class UserContentCardUiTest {
     private fun setDetailContent(
         repository: UserContentRepository?,
         lexemes: List<LineLexeme> = LEXEMES,
+        importSource: (() -> String?)? = null,
     ) {
         composeRule.setContent {
             MaterialTheme {
@@ -220,6 +326,7 @@ class UserContentCardUiTest {
                     onBack = {},
                     lexemeDataSource = FakeLexemeDataSource(lexemes),
                     userContentRepository = repository,
+                    userContentTransferImportSource = importSource,
                     sessionShuffleSeed = 1L,
                 )
             }
@@ -258,6 +365,10 @@ class UserContentCardUiTest {
         initial: Map<Long, LexemeUserContent> = emptyMap(),
     ) : UserContentRepository {
         val state = MutableStateFlow(initial)
+        var trackRestoreCalls = 0
+        var failTrackPreview = false
+        var failTrackPreviewAfterRestore = false
+        var trackRestoreResult: UserContentRestoreResult = UserContentRestoreResult.Restored(1)
 
         override fun observeContent(lexemeId: Long): Flow<LexemeUserContent?> =
             state.map { it[lexemeId] }
@@ -322,6 +433,25 @@ class UserContentCardUiTest {
 
         override suspend fun restoreJson(text: String): UserContentRestoreResult =
             UserContentRestoreResult.Rejected("UI 测试不覆盖导出/恢复")
+
+        override suspend fun previewTrackTransfer(trackId: Long): com.lyricautopsy.app.usercontent.UserContentTransferPreview {
+            if (failTrackPreview) error("initial preview failed")
+            if (failTrackPreviewAfterRestore && trackRestoreCalls > 0) error("preview refresh failed")
+            return com.lyricautopsy.app.usercontent.UserContentTransferPreview(3, 1, 2, 3, 1)
+        }
+
+        override suspend fun exportTrackJson(trackId: Long, exportedAt: Long): String = ""
+
+        override suspend fun previewTrackRestore(trackId: Long, text: String) =
+            com.lyricautopsy.app.usercontent.UserContentTransferFilePreview(
+                compatible = !text.contains("\"version\":99"),
+                reason = "内部拒绝原因不得展示",
+            )
+
+        override suspend fun restoreTrackJson(trackId: Long, text: String): UserContentRestoreResult {
+            trackRestoreCalls++
+            return trackRestoreResult
+        }
 
         private fun update(
             lexemeId: Long,

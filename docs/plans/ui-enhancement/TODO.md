@@ -80,15 +80,15 @@ For each ticket, verify user-visible behavior through the existing Compose or de
 
 ## Ticket 06 — Transfer learning content for one song
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 05
 - **What to build:** Let a learner transfer the current song's learning content from the song overflow and understand which song the transfer affects.
 
 ### Acceptance criteria
 
-- [ ] The transfer entry uses the song overflow from both study modes. Its preview identifies the relevant song and shows the applicable counts once.
-- [ ] In a two-song fixture, only the selected song's transferable notes, tags, and meaning corrections are included or applied. Existing identity matching and the transfer format are preserved.
-- [ ] An incompatible or cancelled transfer does not modify either song. Successful transfer leaves the other song's content intact and gives a plain-language result.
+- [x] The transfer entry uses the song overflow from both study modes. Its preview identifies the relevant song and shows the applicable counts once.
+- [x] In a two-song fixture, only the selected song's transferable notes, tags, and meaning corrections are included or applied. Existing identity matching and the transfer format are preserved.
+- [x] An incompatible or cancelled transfer does not modify either song. Successful transfer leaves the other song's content intact and gives a plain-language result.
 
 ---
 
