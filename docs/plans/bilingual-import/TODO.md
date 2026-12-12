@@ -1,0 +1,434 @@
+# V1.2 · File selection, bilingual lyrics and lyric versions — TODO
+
+**Spec:** `docs/plans/bilingual-import/spec.md`
+
+## Implementation contract
+
+- Follow the [product spec](spec.md), the approved [Storyboard](STORYBOARD.html) **variant A** archived at local commit `44001f1`, the [database guide](database.md) and its [reference SQL](migration-13-14.sql). The phone in A governs layout, hierarchy, labels, transitions and states. The spec governs behavior. The database guide and SQL govern durable data, identity, transactions and migration. Resolve any real conflict before changing the affected contract. The demo's in-memory data, parser, playback and mock providers are examples only.
+- If the HTML is absent, recover the single artifact as described in the spec's Further Notes. Keep the feature checkout and its current database guide. Use one-based scene and frame numbers. For example, S1.08 opens with `?scene=S1&frame=8&variant=A`. The phone is the implementation surface. Exclude the desktop guide, simulated status bar, variant switcher, B layouts and C batch queue. V1.2 exposes no multi-select entry or queue storage.
+- Work the frontier. A ticket is eligible when **all** its direct blockers are done. Start with 01 or 02. Mark a ticket done only after checking its criteria and recording the evidence. Keep each slice compilable. Use seeded data to verify features whose production entry point comes later. Ticket 04 is the single coordinated Room change. Do not split its required writers across incompatible schema revisions.
+- At planning time both local feature branches export Room v12. The pinned V1.1 reference is `200493d274a6c012ff1fa08d1def8bb2a7a2ad3b`. Recheck the actual starting revision. Reuse integrated practice behavior where present. Otherwise bring across the required clip, timing, annotation and waveform capabilities in their owning tickets. Do not assume that the branch name supplies them or import unrelated work. If v14 is already occupied, reconcile the baseline and regenerate the compatible migration fixtures before applying the delta.
+- Keep interactive second-version creation closed through Ticket 19. Use fixtures for version isolation and backup tests. Production creation opens in Ticket 20 after the read, practice, grammar and backup gates. Do not release an intermediate build that can expose multiple versions through restore while read isolation is incomplete.
+
+## Evidence required on each ticket
+
+1. Cite the affected A frames, user story numbers and database guide sections below. Frame ranges are inclusive. For a storage-only change, use its named observable scenario and database checks. For each UI change, report the transitions exercised. Save labeled Android screenshots outside the repository in `../LA_screenshot/` and never commit them. Check spoken labels, focus after dismissal, system Back, keyboard and system insets, and touch targets of at least 48 dp. Follow **Android 尺寸与交互规范** and the existing theme.
+2. Extend the closest existing user-flow or repository tests. Report actual commands, device or emulator, results and any unverified behavior. Use populated Room databases for persistent changes, close and reopen after success and injected failure, and check identities as well as counts. The [SQLite checks](verify-migration.ps1) supplement Android migration tests. They cannot certify Room, provider grants or audible playback.
+3. Carry stable Song and version identities, the expected active selection, relevant media revision and request token across asynchronous work. Probe files, parse, hash and ask for confirmation outside Room transactions. Recheck ownership and freshness inside the write transaction. Throw on post-write failure so Room rolls back. Never use destructive migration, disabled foreign keys or SQLite REPLACE on owned records. Preserve the last committed state on rejection or cancellation and distinguish a completed commit from a cancelled attempt.
+4. Keep learner data attached to the Lexeme, clips attached to the Song and version-owned material isolated. Keep picker route preferences separate by file kind. Store the last successful split rule and separator only after a lyric save commits. Reuse one single-Song draft boundary for new import, with narrower actions for lyrics-only and audio-only changes.
+
+## Tickets
+
+## Ticket 01 — Preserve practice clips across the v13 upgrade
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Let a learner with an existing v12 library save a practice interval, reopen it and find its original context intact. Establish the exact V1.1 storage baseline for the version migration.
+- **Reference:** S6.01 · Stories 47, 53 · Database §§1–3, 8
+
+### Acceptance criteria
+- [ ] Compare the checkout with the pinned v13 export. Reuse or port its practice_clips entity, DAO, registered 12 → 13 migration, schema export and populated PracticeClipMigrationTest. Keep the historical v13 shape including its original pointer semantics.
+- [ ] Create a clip on a populated Song with an Occurrence and another without one. Reopen Room and read both by Song. Verify UUIDs, names, source, estimate flag, text, offsets, line identity and absolute endpoints.
+- [ ] Run fresh v13 and populated v12 → v13 opens with real Room. Existing Songs, Occurrences, grammar, notes, ratings and schedules survive. Retain earlier migrations and supply a reproducible v13 fixture for Ticket 04.
+
+---
+
+## Ticket 02 — Import a Song in three full-screen steps
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** From the library, complete an ordinary single-Song import through 音频 → 歌词 → 核对 and open the saved Song. Keep the next action visible without scrolling through the library.
+- **Reference:** S1.01, S1.04–05, S1.07–10, S2.07, S2.11 · Stories 1–2, 6, 8, 15, 52 · Database §§1, 5
+
+### Acceptance criteria
+- [ ] First separate the single-Song draft and cancellation gate from picker callbacks. Drive the existing system picker and save path with one draft. Preserve the current persistence contract until Ticket 04 lands.
+- [ ] Match the A toolbar, labeled progress, file summary, illustration placement and bottom action. Keep destination navigation, library rows and language pack management outside the flow. Only the middle region scrolls. Both file actions are reachable immediately.
+- [ ] 选择音频 advances on successful validation. Show the selected filename, duration and 更换. 选择 LRC 歌词 advances to a continuous preview with both names, 换歌词, language and confirmation visible. Prevent repeated launches while busy.
+- [ ] Back closes a sheet first, then moves one step. 继续选择歌词 and 继续核对 reuse valid files. Cancelled or rejected replacements and late callbacks preserve the accepted selection. Close or first-step Back confirms discard for a nonempty draft. Empty drafts exit directly.
+- [ ] Exercise AudioImportUiTest and ImportStateFlowTest through Back, rotation, validation failure, draft discard, interruption and retry. Confirm one save, 打开歌曲 and 继续导入 from the success state.
+
+---
+
+## Ticket 03 — Choose independent audio and LRC providers
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 02
+- **What to build:** Use the system picker for one file and an installed manager such as MT Manager for the other. Repeat the import with the remembered routes and recover when a handler disappears.
+- **Reference:** S1.01–02, S1.04–06, S1.08–09 · Stories 2–8, 52 · Database §§2, 5
+
+### Acceptance criteria
+- [ ] Match the split action and route label in A. Default to Open Document. Offer an openable Get Content chooser through the arrow. Resolve installed handlers through Android and preserve a route back to the system picker.
+- [ ] Persist only the last successful route per file kind. Exercise both mixed directions after restart. A missing handler falls back with the frame's explanation and keeps the draft.
+- [ ] Open and validate actual streams even with generic MIME types. Read LRC content while the grant lasts. Reject unreadable, empty or wrong-content candidates with a file-specific retry. Keep recoverable split errors for review.
+- [ ] Deliver cancelled, superseded and out-of-order results. Verify no preference change on failed selection, no automatic advance and no loss of the last valid preview. Record real chooser behavior on a device with and without a compatible handler.
+
+---
+
+## Ticket 04 — Upgrade the library to v14 and keep all writers valid
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 01
+- **What to build:** Upgrade a populated library and open any old Song with its original lyrics and learning history. Import a new Song, restore a fixture and reopen both without exposing partially written records.
+- **Reference:** S3.01, S6.01, S6.05 · Stories 39–42, 47, 52–53 · Database §§1–3, 5, 8 and SQL steps 1–6
+
+### Acceptance criteria
+- [ ] Land the Room entities, DAOs, registration in all builders, generated schema, migration and all Song, line, grammar, restore and fixture writers in one compiling change. Match SQL columns, types, nullability, defaults, index order, uniqueness, composite ownership and delete actions exactly. Generate the identity hash with Room.
+- [ ] Preflight missing parents, orphan clips and duplicate clip UUIDs. Run the reference statements individually in order under Room's transaction. Preserve child IDs and sqlite_sequence high-water marks. Do not probe providers, reparse lyrics, redetect languages or rerun extraction during migration.
+- [ ] Create one 原有歌词 LEGACY version per old Song, including zero-line Songs. Its version UUID equals the Song's external UUID. Copy language, mixed flag and creation time. Set visibility true. Leave source absent and new optional translation, range and fingerprint data null.
+- [ ] Verify the rebuilt line, Occurrence and clip tables, version-scoped pack and marker indexes, and nullable media evidence with revision zero. Preserve valid live links only when all SQL predicates match. Stale optional links become null while their snapshots survive.
+- [ ] Every writer creates or targets a version and exactly one owned track_lyric_state per Song. New versions get fresh UUIDs. Keep both language projection fields synchronized. Forbid missing state, cross-Song activation, duplicate keys within a version and active deletion.
+- [ ] Run the count guard and consume foreign_key_check with zero rows. Compare fresh v14 with empty and populated v12 → v13 → v14 and v13 → v14. Include repeated choruses, standalone markers, stale pointers and deleted high IDs. Inject a mid-copy failure and reopen the intact previous schema. Run the SQLite probes as a separate check.
+
+---
+
+## Ticket 05 — Save exactly the reviewed originals and source
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 02, Ticket 04
+- **What to build:** Review an unsplit LRC, correct or select the original language and save the exact confirmed preview as the Song's first version. Reopen it without losing the original document.
+- **Reference:** S1.10, S2.07, S2.11–13, S6.05–06 · Stories 15–16, 22–24, 38, 52 · Database §§2, 4–5
+
+### Acceptance criteria
+- [ ] Preserve decoded UTF-8 source before BOM handling, newline changes, trimming, metadata removal or expansion. Record one-based raw rows, original text, offsets and marker positions. Verify a document exceeding a cursor window through bounded reads. Keep full source out of list queries.
+- [ ] Start with 不拆分 (NONE). Show both filenames, count, one preview and fixed 原文语言 with the mixed-language sheet. Inconclusive detection offers 选择原文语言. Dismissing the sheet preserves prior choices. Keep per-line languages independent of the confirmed primary language.
+- [ ] Require 确认语言 followed by 确认导入. Rebuild and invalidate confirmation on relevant edits. Only the second action starts duplicate checking and persistence. Preserve an immutable reviewed result through saving and retry.
+- [ ] Atomically insert Song, recording, fresh version, source, ordered lines and active state. Keep TrackBundleFingerprint for the Song and implement the distinct lyrics-v1 digest per §4 including its published test vector. Assign line keys per version. Never generate a LEGACY version for a new import.
+- [ ] Verify raw and normalized fields, language projection, no partial state after interruption, unchanged preferences on failure and a successful retry after reopening. Test cancellation before commit and a late cancellation after commit separately.
+
+---
+
+## Ticket 06 — Split inline translations and read them below originals
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 05
+- **What to build:** Choose a tab, repeated spaces or a literal delimiter, inspect the resulting pairs and read them below the sung originals after saving. Only originals enter study material.
+- **Reference:** S2.04–07, S3.01, S3.05–06 · Stories 17, 21–24, 26 · Database §§4–6
+
+### Acceptance criteria
+- [ ] Add TAB, SPACES and CUSTOM alongside NONE. Use the first valid boundary with nonblank sides. SPACES requires at least two ASCII spaces. CUSTOM is literal and preserves intentional whitespace. Empty custom input offers 填写分隔符 and prevents saving.
+- [ ] Rebuild from the preserved source before cleanup. Keep unmatched originals whole. Store translationText and the same one-based translationRow for inline translations, otherwise both null. Store the separator only for CUSTOM. Keep translation-only markers out of original timing.
+- [ ] Update both counts immediately. Reconfirm language on rule or separator changes. Remember only the successfully saved rule and separator across restarts. Verify the exact digest vector in §4 and equal output from different rules.
+- [ ] Use A's 16 sp original, 14 sp secondary translation and 12 sp time. Only the original owns the interval and opens practice. No version label or switcher in the reader. Test a partial translation and literal regex punctuation through LrcImportUiTest, parsing, Room and detail.
+- [ ] Verify original-only input to language detection, line keys, grammar, Lexeme extraction, search snippets and review. Include a word found only in translation and assert it creates no Occurrence.
+
+---
+
+## Ticket 07 — Split a single space only at a clear language boundary
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 06
+- **What to build:** Choose 单空格 · 语言边界 for a mixed-script file and keep normal English word spacing and ambiguous lines intact in preview, study and storage.
+- **Reference:** S2.01, S3.01 · Stories 16, 18, 21–24 · Database §4
+
+### Acceptance criteria
+- [ ] Apply SPACE_BOUNDARY only when selected. Find a unique Latin/CJK transition at one ASCII space, ignoring adjacent punctuation and digits for script classification. Never infer a split between Han and kana.
+- [ ] Verify “Hold me close 抱紧我” retains all three English words. Cover the reverse script direction with the sung original first, multiple competing boundaries, punctuation, numbers, no transition and a missing translation.
+- [ ] Compare counts, raw row, normalized original, translation, language, offsets, digest and reopened Song. Switching back to NONE must restore the complete timed text and require confirmation again.
+
+---
+
+## Ticket 08 — Pair translations across rows without changing playback
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 06
+- **What to build:** Import paired timestamped or untimed translations, see one playable Lyric line per pair and recover from unsupported extra input using the source row number.
+- **Reference:** S2.02–03, S2.08, S3.06 · Stories 19–24 · Database §4
+
+### Acceptance criteria
+- [ ] SAME_TIME uses the first two text rows at exactly equal effective milliseconds before clamping, in source order after start expansion. Ignore metadata and empty markers. Refuse a third text at that start with its source number. Do not guess singer roles.
+- [ ] UNTIMED_NEXT consumes one immediately following nonempty untimed text row and applies it to every start of that original. Reject unpaired untimed text with a numbered explanation and 重新选择歌词. Preserve unmatched timed originals.
+- [ ] Pair before assigning one-based lineOrder, language or interval ends. Preserve the companion translationRow. Outside SAME_TIME keep equal starts separate and derive their ends from the next strictly greater start. Preserve explicit ends, last-line fallback and invalid-time diagnostics. Apply offsets once.
+- [ ] Exercise the six-original sample with five translations, the eleven-row unsplit view, repeated choruses, multiple tags, near-equal starts and source errors. Verify reopened timings, playback highlights and no interval allocated to a translation.
+
+---
+
+## Ticket 09 — Keep reliable word timing on the sung text
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 06
+- **What to build:** Practice the intended occurrence of a repeated word after bilingual splitting, with the existing V1.1 fallback when a timing span cannot be trusted.
+- **Reference:** S3.05–06 · Stories 24–25, 40 · Database §§2, 4, 6
+
+### Acceptance criteria
+- [ ] Reuse or integrate the V1.1 Enhanced LRC selection and timing behavior. Map original markers from the untouched source through cleanup and pairing to the final original. Keep original inlineTimingMs and ordered inlineRangesJson with utf16Start, utf16End and timeMs.
+- [ ] Use zero-based half-open UTF-16 spans. Refuse ranges crossing the split, breaking surrogate pairs or disagreeing with the selected text. Leave unreliable mappings null. Never synthesize timing from token counts or translation markers.
+- [ ] Select the second repeated word after a supplementary character. Check the exact intended audio request and valid fallback after reopen. Exercise offset handling, mixed scripts and a seeded paired-row fixture. Repeat with Ticket 08's pairing rules in Ticket 26.
+
+---
+
+## Ticket 10 — Remember translation visibility without giving recall hints
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 06
+- **What to build:** Hide or reveal one translation or the entire Song while preserving playback and keeping the recall prompt free of translation clues.
+- **Reference:** S3.01–06, S6.03 · Stories 26–29 · Database §§2, 5–6
+
+### Acceptance criteria
+- [ ] Start visible. Tapping translation text hides just that line and leaves 查看译文. The 译文 toggle collapses translation space globally. In hidden mode only translated rows expose 译, which temporarily reveals the selected line.
+- [ ] Persist only track_lyric_state.showTranslations. Clear in-memory exceptions on global toggle, leaving the Song and a version identity change. Reopen and verify the preference belongs to this Song alone.
+- [ ] Verify unchanged playhead, selection and practice state on translation taps. Original taps still open practice. Use a missing translation and a long wrapped pair in both themes. Check visible and accessibility text on the recall prompt for leaks.
+
+---
+
+## Ticket 11 — Read and extract only the active version
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 04
+- **What to build:** Open a seeded two-version Song and consistently see the active originals, their timing and their Lexeme occurrences as the selected version changes.
+- **Reference:** S3.01, S3.05–06, S4.09 · Stories 24, 39–40, 43–44 · Database §§4–6
+
+### Acceptance criteria
+- [ ] Seed two owned versions with the same line keys and different order, language and timing. Join the active state before sorting, limits, counts and neighbors. Emit one consistent tagged snapshot for detail, library summaries and playback. No newest-version fallback.
+- [ ] Key extraction by Song and version after commit or detail open. Target that exact version. Preserve idempotent Lexeme and Occurrence writes, retry after missing language pack installation, and reject late writes against a deleted or superseded version.
+- [ ] Change state through a guarded fixture transaction while detail remains open. Verify the new lines and highlighted time arrive together, stale deep links return to the current Song and repeated switches create no duplicate Occurrences. Test both equal and different line keys.
+
+---
+
+## Ticket 12 — Keep search and review useful when contexts disappear
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 11
+- **What to build:** Find current lyric contexts across Songs, keep a shared Lexeme's note and rating, and review it on schedule even if its last visible example disappears.
+- **Reference:** S3.05, S6.02–04 · Stories 24, 29, 39, 41–42 · Database §§5–6
+
+### Acceptance criteria
+- [ ] Scope study displays, nested first-hit queries, grouped counts, review examples, search OR branches and context-based interop exports before limits and pagination. Search normalized originals. Keep global headwords and notes searchable without any current Occurrence.
+- [ ] Use two Songs sharing a Lexeme and an inactive-only example. Check active neighbors, contextual meanings and navigation. Edit a note, rate once and switch the seeded state. Check that events, due/new counts, overrides, tags and schedule are unchanged by the switch.
+- [ ] Exercise the clue-free recall prompt, reveal with no current example, and later return of the original example. Keep destructive per-Song transfer checks aware of all versions of every Song, including inactive ownership.
+
+---
+
+## Ticket 13 — Bind grammar packs and hidden hints to one version
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 04
+- **What to build:** Import grammar for a particular version, hide a hint and retrieve the same choices later without changing another version with identical original lyrics.
+- **Reference:** S3.05, S4.09, S6.02 · Stories 24, 39–41, 54 · Database §§2, 5–7
+
+### Acceptance criteria
+- [ ] Scope pack load, preview, apply, replace, badge, coverage, batch identity and hidden markers by Song external UUID and version UUID. Preserve child IDs and existing quote, language, Song fingerprint and original-only lyrics fingerprint validation.
+- [ ] Use independent v2 contract constants for request and response. Include versionUuid in manifests, prompts and batch matching. Reject stale targets at apply time. Keep stored v1 pack metadata. Accept standalone v1 responses only with one unambiguous, active and confirmed target, otherwise require a fresh request.
+- [ ] Round-trip version-scoped hidden markers through user-content v2. Map v1 markers to deterministic legacy scope. Preserve unbound markers without displaying them under another owner. Never write an empty version UUID.
+- [ ] Seed identical originals and different packs. Replace one, hide a point, switch and switch back. Verify the other version's grammar, hints and badges remain unchanged after a failed batch or a late response.
+
+---
+
+## Ticket 14 — Play saved clip snapshots and isolate external timing
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 09, Ticket 11
+- **What to build:** Open clips from any version of a Song and play their saved intervals. Only verified live annotations may contribute word timing to the current version.
+- **Reference:** S3.06, S6.01 · Stories 25, 40, 44, 47 · Database §§2, 5–6
+
+### Acceptance criteria
+- [ ] Integrate the required V1.1 clip list, playback and external annotation preview/apply behavior. Save stable clip identity, Song owner, source version, context, key, order, selected text, offsets, flags and absolute endpoints. Keep optional live line and Occurrence IDs separate.
+- [ ] Capture the target version and media revision before preview. On apply revalidate owner, active version, original, ranges, interval and revision. Switching invalidates the plan. A live line with no dictionary Occurrence can remain valid.
+- [ ] Use identical line keys in two versions. Only exact active live text and range matches can supply timing. Older and detached clips still play by snapshot, even after reopening. Check that stale preview work cannot attach to the new version.
+
+---
+
+## Ticket 14a — Keep rejected annotations out of repeated-word matching
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 14
+- **What to build:** Let learners verify which repeated word will receive a timing before confirming the import. Fix this before the V1.2 release.
+- **Reference:** Ticket 14 · V1.1 review at `ac4c1b5`, `docs/listening-practice/SPEC.md` lines 208–209
+
+### Acceptance criteria
+- [ ] Determine automatic occurrence choices from valid rows only. Adding a rejected row cannot change the binding of a valid row. Leave a lone ambiguous row unresolved unless the learner explicitly chooses a match.
+- [ ] Show the effective occurrence in preview, including automatic choices. Respect explicit overrides and use the same mapping for preview and confirmed writes.
+- [ ] Test “go go home” with one valid “go” alone and alongside an invalid-duration “go” in either file order. Verify no silent first match. With two valid timings, verify distinct occurrences in audio order and check the saved text offsets after reopening.
+
+---
+
+## Ticket 14b — Accept equivalent numeric speeds in practice settings
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 14
+- **What to build:** Import supported playback speeds regardless of how a JSON number is written. Reuse the V1.1 practice settings importer and its tests when integrating practice support.
+- **Reference:** V1.1 review at `ac4c1b5`, `docs/listening-practice/SPEC.md` line 184 · Practice settings file, separate from library backup
+
+### Acceptance criteria
+- [ ] Compare exact numeric values against 0.5, 0.75 and 1. Accept equivalent forms such as `0.500`, `0.750` and `1.0` without rounding unsupported values into the allowed set.
+- [ ] Replace the test that rejects `0.500` with successful import and round-trip coverage. Reject strings such as `"0.5"` and unsupported numbers such as `0.51` without changing existing preferences.
+
+---
+
+## Ticket 15 — Restore a v1 backup into the upgraded library
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 04
+- **What to build:** Preview and restore an older backup and see the same original Song, line identities and learning records as after an in-place legacy upgrade.
+- **Reference:** S6.07–08 · Stories 47, 53–54 · Database §§3, 7–8
+
+### Acceptance criteria
+- [ ] Verify the v1 format marker, original section list, manifest counts and checksums before normalization. Reject unknown formats. Keep package, Room and grammar schema versions independent.
+- [ ] Synthesize one LEGACY version per Song with the same UUID, label, language and visibility convention as Ticket 04. Preserve existing keys, packs and marker scope. Invent no original source, translations, range data or clips.
+- [ ] Restore an actual legacy fixture with changed local IDs. Resolve owned parents and Occurrences exactly. Compare the reopened result with an equivalent upgraded library. Corrupt a required link and verify no partial rows or orphan staged files survive.
+
+---
+
+## Ticket 16 — Round-trip every version and clip in a v2 backup
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 15
+- **What to build:** Back up a seeded Song with multiple lyric versions and restore it to a fresh library with the same active lyrics, preference, clips, grammar and review history.
+- **Reference:** S6.07–08 · Story 54 · Database §§2, 7–8
+
+### Acceptance criteria
+- [ ] Export a consistent full snapshot as package v2. Update section declarations, deterministic order, nonempty rules, manifest, counts, checksum verification, reader, preview and assembly together. Preserve audio packing policy, all existing learner data and v1 reading.
+- [ ] Include tracks with selection and visibility, lyricVersions with exact nullable source, versioned lyricLines, Occurrences, grammar packs, unboundGrammarMarkers exactly once and practiceClips. Follow the complete §7 field list including detached status and distinct live Occurrence offsets. No portable keys based on local row IDs.
+- [ ] Validate every parent chain. Restore in §7 order in one transaction using fresh local IDs. Resolve each Occurrence by track UUID, version UUID, line key, Lexeme UUID and start offset. Keep detached provenance without recreating a deleted version. Recompute active language and recheck local media access.
+- [ ] Restore two versions with identical keys, differing translations, annotations, one live and one detached clip. Reopen and compare all sections. Include size tests around the shared 5 Mi-character limit for manifest and sections. Reject oversized output before publishing and never truncate sources.
+
+---
+
+## Ticket 17 — Merge backups without duplicating learning history
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 16
+- **What to build:** Restore a package twice into an existing library, choose MERGE or REPLACE and keep unrelated versions, clips and recording data intact. Conflicting packages leave the library untouched.
+- **Reference:** S6.05, S6.07–08 · Stories 41, 47, 52, 54 · Database §§5, 7–8
+
+### Acceptance criteria
+- [ ] Show conflict and summary counts before writing. Both modes add missing versions. MERGE preserves local labels, active choice, visibility and conflicting learner data. REPLACE adopts the imported choices and approved mutable fields without replacing the Song row.
+- [ ] Keep other local versions and clips. A lyrics-only merge preserves the actual recording and its matching duration. Keep distinct version UUIDs even with equal digests. Compare immutable data directly when fingerprints are unavailable.
+- [ ] Block foreign owners, altered immutable content under a shared UUID, broken live pointers, conflicting clip UUIDs, fingerprint collisions and Lexeme identity conflicts. Verify rollback after a late failure including staged file cleanup limited to this attempt.
+- [ ] Run repeated imports in both modes with changed row IDs and overlapping Songs. Reopen and compare versions, ratings, clips, marker ownership and schedules. Run the existing migration device contract and Room import suites.
+
+---
+
+## Ticket 18 — Open lyric management and rename a version
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 04
+- **What to build:** Reach 歌词管理 through Song details, identify the current lyrics and rename a version without changing its file or the Song being studied.
+- **Reference:** S1.07, S4.01–04 · Stories 30, 33–34, 46 · Database §§2, 5–6
+
+### Acceptance criteria
+- [ ] Use 歌曲详情 → ⋮ → 歌词管理. The library overflow can link to the same destination. Keep the reader, title bar and library rows free of version labels, counts and direct switching controls.
+- [ ] List only this Song's versions newest first with the UUID tie-breaker. Show display name, import date, language, line count, translation coverage and available word timing. Avoid loading full sources. Match A's check, outline, 当前 and separate overflow target.
+- [ ] Use a filename-based name or localized fallback. Disable saving a blank trimmed name. Update exactly the owned UUID. Verify after reopen that filename, source, fingerprints, order, timestamps and activation did not change.
+- [ ] Protect the current and sole version in the menu. Use seeded rows for multiple-version layout checks. Expose subsequent actions as their owning tickets land without adding placeholder app controls.
+
+---
+
+## Ticket 19 — Switch lyrics while keeping the Song playing
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 10, Ticket 12, Ticket 13, Ticket 14, Ticket 18
+- **What to build:** Tap a different version in management and return to the same playback position with the correct lyrics, highlights, study contexts and grammar. Stop any old line preview or practice session.
+- **Reference:** S3.01–06, S4.02–03, S4.09, S6.01–04 · Stories 27–28, 30, 32, 39–44, 47 · Database §§5–6, 8
+
+### Acceptance criteria
+- [ ] Use a seeded pair. Guard activation by Song, expected active UUID and owned target UUID. Require exactly one update, then project both language fields in the same transaction. Re-selecting the active version can return unchanged. A stale selection cannot partially update language.
+- [ ] Keep the same main player, locator, playback state, playhead, recording revision, title, artist, duration and Song visibility preference. Reposition highlighting from the current time. Stop old preview, loop, practice, pending auditions and annotation work. Clear stale selection, neighbors and single-line reveals.
+- [ ] Observe one consistent version across detail, library, search, review, Lexeme contexts, grammar and practice. Exercise A → B → A with equal line keys and distinct translations, timings, packs and hidden hints. Verify restoration after reopen without creating ratings or cross-version Occurrences.
+- [ ] Race switching with extraction and an external response. Reject stale writes. Verify a failed switch restores the old complete snapshot and a stale deep link cannot land on an unrelated line.
+
+---
+
+## Ticket 20 — Add lyrics to a Song or reuse an existing version
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 05, Ticket 17, Ticket 19
+- **What to build:** Choose a new LRC from management, review it without selecting audio again and activate it on the existing Song. Reuse an exact match only after the learner agrees.
+- **Reference:** S2.07, S2.12–13, S4.07, S4.09–10, S6.05–06 · Stories 31–32, 35, 38, 52 · Database §§4–7
+
+### Acceptance criteria
+- [ ] Enter from 歌词管理 with an existing Song and expected selection. Skip audio selection and reuse the same LRC reader, current file-wide rules, preview and language confirmation. End with 保存并启用. Keep the recording and Song identity even when audio is unavailable.
+- [ ] Compare the §4 content digest against all versions of this Song, including inactive ones. Verify stored source, output and confirmed language before reuse. Same source and output with another rule can reuse a version. Translation-only changes and corrected language can create distinct versions. Unknown legacy identity is not a verified match.
+- [ ] On exact match offer the stored version and defer activation until the choice. Otherwise atomically insert a fresh version, exact source and owned lines and activate through Ticket 19's guarded operation. No new Song or media row. Start version-specific extraction only after commit.
+- [ ] Demonstrate cancellation, repeated submission, stale target and injected failure after inserting lines. Verify no orphan data, preference change or playback change on failure. Reopen and back up the new version and its predecessor.
+
+---
+
+## Ticket 21 — Reparse preserved lyrics without overwriting a version
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 20
+- **What to build:** Choose 重新解析, correct a file-wide rule and save the result independently. Re-select the original LRC when a legacy version has no full source.
+- **Reference:** S4.05–07, S4.09, S6.06 · Stories 32, 35–38, 52 · Database §§2, 4–5
+
+### Acceptance criteria
+- [ ] Read the explicitly selected version's complete source and stored rule, literal separator and language choices. Keep source identity separate from the expected active version. Use the same preview and reconfirmation as add-version.
+- [ ] An absent source requires selecting an LRC again. Never reconstruct it from normalized lines. Cancellation, rejection and incomplete reads leave the original and current choice intact.
+- [ ] Verify an unchanged reparse offers reuse without writing. A changed translation or split creates a new active version, preserves old line keys and annotations on their owner, and leaves the original available after restart. Exercise a legacy Song and a large stored source.
+
+---
+
+## Ticket 22 — Delete only an inactive version and keep saved practice
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 19
+- **What to build:** Confirm deletion of an old version, keep the currently studied Song intact and continue playing saved intervals or reviewing a Lexeme whose last active example has disappeared.
+- **Reference:** S4.03, S4.08, S6.01–04 · Stories 41–42, 45–47, 52 · Database §§2, 5–6, 8
+
+### Acceptance criteria
+- [ ] Show the short A confirmation explaining loss of this version's lyrics and annotations. Cancel leaves every row untouched. Disable deletion of the active or last version and recheck ownership and current state at commit.
+- [ ] Delete only the exact external Song/version pair's markers and pack, then perform the guarded inactive delete. Require one affected row. Test a target activated during confirmation and an injected failure after grammar cleanup. Roll back the entire operation on either failure.
+- [ ] Verify source, lines and their Occurrences disappear. Surviving versions with identical keys and their grammar remain. Saved clips retain origin UUID, snapshot fields and endpoints with live links set null. Play them without contributing timing to a different version.
+- [ ] Keep Lexemes, notes, tags, ratings, schedules and overrides. Reopen, reveal an answer with no active context and verify subsequent review remains possible.
+
+---
+
+## Ticket 23 — Resolve duplicate recordings and lyrics across providers
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 03, Ticket 20
+- **What to build:** Recognize a previously imported recording under another provider. Open an exact match, add different lyrics to the chosen Song, save independently or cancel without silently merging records.
+- **Reference:** S2.09–11, S4.07, S4.10, S6.06 · Stories 12–14, 31, 35, 52 · Database §§4–5
+
+### Acceptance criteria
+- [ ] Use size and available duration or locator evidence to screen candidates. Stream actual bytes in bounded buffers outside Room for plausible matches. Verify mutable cached evidence, including a changed file at the same URI. Names and duration alone never prove equality.
+- [ ] Check exact audio plus verified lyrics first, including inactive versions. Offer opening the existing Song without a duplicate write. For the same audio and different lyrics present open, add version, save separately and cancel. Allow target choice for multiple Songs and an explicit decision when evidence is insufficient.
+- [ ] Preserve the original Song UUID and source fingerprint through relinks. For verified distinct or explicit independent saves use the §4 track-independent-v2 digest on collision and keep the chosen new UUID stable across retries. Audio and lyric hashes remain nonunique.
+- [ ] Serialize the last check and insert. Revalidate candidate IDs and media revisions, retry comparison outside Room if evidence changed and verify identity after any constraint rollback. Test racing imports, unknown size, two providers, a live performance and an existing URI with changed bytes.
+
+---
+
+## Ticket 24 — Keep temporary audio usable and recover from lost access
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 03, Ticket 04
+- **What to build:** Import readable temporary audio without copying it. When access is lost, keep study actions available and give the learner a direct route to reconnect the recording.
+- **Reference:** S1.03–04, S5.01–03, S6.02–04 · Stories 9–11, 48, 51–52 · Database §§2, 5–6
+
+### Acceptance criteria
+- [ ] Verify a playable stream and the actual persisted grant. Accept readable NOT_PERSISTABLE audio even after a failed persist attempt. Show 仅临时可读，失效后可重新关联 beside its filename. Do not request broad access or copy the recording.
+- [ ] Use one media-health decision in library, details, practice and review. Handle PERSISTED, ERROR, RELINK_REQUIRED and verified APP_PRIVATE restores including legacy lowercase persisted records. Verify ownership and access for restored files without requiring a document grant.
+- [ ] Probe on reopen, foreground return and playback failure. Refresh health only for the same media ID, locator and revision. Ignore a late failure after a newer binding. Show the A unavailable state and direct 重新关联音频 action.
+- [ ] Exercise persisted access, readable then expired temporary access and a revoked grant on a device. Verify unavailable playback is disabled with a reason. Read lyrics, edit notes, review, manage versions and inspect clips while unavailable. Confirm the media file and app storage contain no import copy.
+
+---
+
+## Ticket 25 — Relink audio and recover out-of-range playback
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 14, Ticket 24
+- **What to build:** Choose 更换音频 for a working or missing recording without reimporting lyrics. See the impact of a shorter source, then restore the original recording and hear the same saved intervals again.
+- **Reference:** S5.01–07, S6.01 · Stories 47–52 · Database §§2, 5–6, 8
+
+### Acceptance criteria
+- [ ] Offer the same audio-only flow from the library and Song menus and from the unavailable state. Validate and probe before writing. An ordinary replacement finishes directly. A deliberate relink needs no fingerprint match. Cancel or reject unreadable candidates without stopping valid playback.
+- [ ] Compare old and proposed availability for all versions' lines and each Song clip once. Only newly unavailable ranges trigger A's warning with both durations, affected counts and possible sync difference. Handle unknown duration conservatively. Do not shift, trim or permanently invalidate intervals.
+- [ ] Recheck the lowest-ID primary media source and expected recordingRevision, or recheck absence before insertion. Preserve extra sources. Atomically update locator, access, byte evidence, duration including unknown and revision. Preserve Song UUID, source fingerprint, all versions and clip endpoints.
+- [ ] After success stop old playback and previews, invalidate pending work and refresh all clients including review. Integrate V1.1 waveform revision handling so a late decode for the same URI cannot win. Give each unusable interval a reason.
+- [ ] Test normal replacement, warning cancellation, accepted shorter audio, stale revision rejection and return to longer audio. Reopen and verify audible playback, refreshed waveform, exact saved times and no duplicate Song.
+
+---
+
+## Ticket 26 — Verify the entire approved import-to-review experience
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 07, Ticket 08, Ticket 14a, Ticket 14b, Ticket 21, Ticket 22, Ticket 23, Ticket 25
+- **What to build:** Demonstrate the shipped single-Song flow, version isolation, audio recovery, migration and portable restore together on Android. Produce evidence another agent can reproduce.
+- **Reference:** S1.01–10, S2.01–13, S3.01–06, S4.01–10, S5.01–07, S6.01–08 · Stories 1–54 · Database §8 and all seven spec testing decisions
+
+### Acceptance criteria
+- [ ] Account for all 54 A frames with actual Android captures and transition results. Include narrow and enlarged text, both themes, system Back, keyboard, insets, screen-reader actions and reachable fixed controls. Report any mismatch by frame. Exclude prototype-only alternatives and future batch controls.
+- [ ] Run library → guided import → Song details → review after restart. Cross both real picker routes, test fallback and cancellation, then exercise all seven rules in first import, add-version and reparse. Check exact counts, language reconfirmation, repeated timestamps, offsets, inline spans and original-only learning data.
+- [ ] Run exact duplicate, uncertain evidence and independent-save cases. Switch A → B → A during main playback and practice with identical keys and different grammar. Save two clips, edit a note, hide a hint, rate a Lexeme, delete an inactive version and review without an active example.
+- [ ] Exercise real grant loss, failed relink, short-source warning, recovery and waveform refresh. Verify audible playback on a device and distinguish simulated requests from what was heard.
+- [ ] Run all SQLite probes plus the populated Room upgrade, integrity, rollback and interruption suites. Restore v1 and v2 into fresh and populated libraries twice in each mode. Include detached clips, conflicting UUIDs, broken live links and an injected late failure. Verify the reopened database and prior library after each failure.
+- [ ] Report build revision, test commands, fixture IDs, device configuration and any outstanding failures. Resolve failed criteria in the owning slice and rerun affected checks before marking this ticket done.
