@@ -114,7 +114,7 @@ fun ReviewDetailScreen(
     }
     if (card == null) {
         ReviewEmptyState(
-            message = "本轮没有待复习词条",
+            message = "当前没有到期词条",
             messageTag = "review_detail_empty",
             exitTag = "review_detail_empty_exit",
             onExit = onExit,
@@ -209,9 +209,6 @@ fun ReviewDetailScreen(
         ReviewDetailAnswer(
             lexemeId = lexemeId,
             languageTag = card.languageTag,
-            // The judged entry's display form: the mapping line and its empty
-            // context fallback need the word even when no occurrence remains.
-            headForm = card.normalizedForm,
             contextsFlow = contextsFlow,
             userContentRepository = userContentRepository,
             mediaSourceDataSource = mediaSourceDataSource,
@@ -224,7 +221,7 @@ fun ReviewDetailScreen(
         // Still true after the answer is shown: opening detail or re-rating
         // records nothing, only "下一词" confirms the provisional judgement.
         Text(
-            text = "点击下一词才确认本次判断；结果尚未写入存储。",
+            text = "点「下一词」后才记录最终评定。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("review_detail_pending_note"),

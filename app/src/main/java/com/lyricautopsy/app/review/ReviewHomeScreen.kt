@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -91,7 +94,8 @@ fun ReviewHomeScreen(
     val entriesFlow: Flow<List<ReviewLexemeEntry>> = remember(repository) {
         repository?.observeLexemeEntries() ?: flowOf(emptyList())
     }
-    val summaries by summariesFlow.collectAsState(initial = emptyList())
+    val summaries: List<ReviewLanguageSummary>? by
+        summariesFlow.collectAsState(initial = null as List<ReviewLanguageSummary>?)
     // Null until entries actually arrive. The session queue is restored
     // synchronously from saved state while this Flow comes back asynchronously,
     // so "not loaded yet" must never look like "nothing left to review".
@@ -115,6 +119,7 @@ fun ReviewHomeScreen(
     // instead of a separate screen. Saving it keeps the notice across
     // recreation, and starting a new round clears it.
     var completionNotice by rememberSaveable { mutableStateOf(false) }
+    var confirmPendingExit by rememberSaveable { mutableStateOf(false) }
 
     // Re-reads the wall clock when the user comes back to the home, so a lexeme
     // whose `dueAt` passed during the round counts as due again. Only on a
@@ -189,6 +194,36 @@ fun ReviewHomeScreen(
     // a rating that was already given. Kept at the top level so the Flow is not
     // recreated inside a conditional branch.
     val current = session
+    BackHandler(enabled = current != null) {
+        if (current?.showsDetail == true) {
+            confirmPendingExit = true
+        } else {
+            session = null
+        }
+    }
+    if (confirmPendingExit && current?.showsDetail == true) {
+        AlertDialog(
+            onDismissRequest = { confirmPendingExit = false },
+            title = { Text("退出本轮复习？") },
+            text = { Text("当前评定尚未记录。已提交的评定会保留。") },
+            confirmButton = {
+                TextButton(
+                    onClick = { confirmPendingExit = false },
+                    modifier = Modifier.testTag("review_pending_exit_continue"),
+                ) { Text("继续复习") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        confirmPendingExit = false
+                        session = null
+                    },
+                    modifier = Modifier.testTag("review_pending_exit_discard"),
+                ) { Text("放弃这次评定并退出") }
+            },
+            modifier = Modifier.testTag("review_pending_exit_dialog"),
+        )
+    }
     LaunchedEffect(current != null) {
         onFocusedDestinationChanged(current != null)
     }
@@ -296,7 +331,7 @@ fun ReviewHomeScreen(
                     entries = loadedEntries,
                     rating = current.provisionalRating!!,
                     lexemeId = current.currentLexemeId!!,
-                    onExit = { session = null },
+                    onExit = { confirmPendingExit = true },
                     // Read the session again instead of reusing `current`: a
                     // re-rating only re-writes the provisional value, so the
                     // stage, the bound lexeme and the queue stay as they are.
@@ -382,7 +417,7 @@ const val COMPLETION_NOTICE_TEST_TAG = "review_completion_notice"
 
 @Composable
 private fun ReviewHomeCards(
-    summaries: List<ReviewLanguageSummary>,
+    summaries: List<ReviewLanguageSummary>?,
     entriesReady: Boolean,
     completionNotice: Boolean,
     showTitle: Boolean,
@@ -419,6 +454,23 @@ private fun ReviewHomeCards(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    if (summaries == null) {
+        Text(
+            text = "正在加载复习安排…",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("review_home_loading"),
+        )
+        return
+    }
+    if (summaries.isEmpty() || summaries.none { it.due > 0 || it.newCount > 0 }) {
+        Text(
+            text = "今天没有待复习词条。新词或到期词条出现后会显示在这里。",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("review_home_empty"),
+        )
+    }
     if (!entriesReady) {
         Text(
             text = "正在加载词条…",

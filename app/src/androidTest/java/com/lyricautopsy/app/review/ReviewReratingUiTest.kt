@@ -96,6 +96,7 @@ class ReviewReratingUiTest {
 
         composeRule.onNodeWithTag(reratingTestTag(ReviewRating.FORGET)).performClick()
         composeRule.onNodeWithTag("review_detail_exit").performClick()
+        composeRule.onNodeWithTag("review_pending_exit_discard").performClick()
 
         // Exiting records nothing, so re-entering shows the same first card of
         // the same queue: the re-rating neither completed nor advanced it.

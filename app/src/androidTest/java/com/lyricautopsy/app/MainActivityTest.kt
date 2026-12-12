@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -16,6 +17,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -25,11 +27,20 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertEquals
 import com.lyricautopsy.app.di.BaselineContentModule
+import com.lyricautopsy.app.data.LexemeDao
+import com.lyricautopsy.app.data.LexemeEntity
+import com.lyricautopsy.app.data.LyricAutopsyDatabase
+import com.lyricautopsy.app.data.ReviewEventDao
+import com.lyricautopsy.app.data.ReviewStateDao
+import com.lyricautopsy.app.data.ReviewStateEntity
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.UninstallModules
 import org.junit.Rule
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
+import java.util.UUID
+import javax.inject.Inject
 
 @HiltAndroidTest
 @UninstallModules(BaselineContentModule::class)
@@ -39,6 +50,18 @@ class MainActivityTest {
 
     @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @Inject
+    lateinit var lexemeDao: LexemeDao
+
+    @Inject
+    lateinit var reviewStateDao: ReviewStateDao
+
+    @Inject
+    lateinit var reviewEventDao: ReviewEventDao
+
+    @Inject
+    lateinit var database: LyricAutopsyDatabase
 
     @Test
     fun appLaunchesWithTwoPrimaryDestinations() {
@@ -257,6 +280,113 @@ class MainActivityTest {
                 shell("settings put system font_scale $previousFontScale")
             }
             previousWindowOverride?.let { shell("wm size $it") } ?: shell("wm size reset")
+            composeRule.waitForIdle()
+        }
+    }
+
+    @Test
+    fun reviewSessionUsesFocusedShellAtNormalAndLargeFontScale() {
+        hiltRule.inject()
+        val reviewForm = "0review-${UUID.randomUUID()}"
+        val lexemeId = runBlocking {
+            lexemeDao.insertLexeme(
+                LexemeEntity(
+                    externalUuid = "review-shell-${UUID.randomUUID()}",
+                    language = "en",
+                    normalizedForm = reviewForm,
+                    displayForm = reviewForm,
+                    partOfSpeech = null,
+                    ipa = null,
+                    reading = null,
+                    baseMeaning = null,
+                    meaningSource = null,
+                    createdAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+        val previousFontScale = shell("settings get system font_scale").trim()
+        val previousWindow = shell("wm size").trim()
+        val previousWindowOverride = Regex("(?m)^Override size:\\s*(\\d+x\\d+)\\s*$")
+            .find(previousWindow)?.groupValues?.get(1)
+        try {
+            shell("wm size 360x640")
+            listOf("1.0", "1.3").forEach { scale ->
+                runBlocking {
+                    reviewStateDao.upsertState(
+                        ReviewStateEntity(
+                            lexemeId = lexemeId,
+                            lastRating = "KNOW",
+                            lastReviewedAt = 1L,
+                            dueAt = System.currentTimeMillis() - 60_000L,
+                            reviewCount = 1,
+                            updatedAt = 1L,
+                        ),
+                    )
+                }
+                shell("settings put system font_scale $scale")
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    kotlin.math.abs(
+                        composeRule.activity.resources.configuration.fontScale - scale.toFloat(),
+                    ) < 0.01f
+                }
+                composeRule.onNodeWithTag("destination_GlobalReview").performClick()
+                composeRule.waitForIdle()
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    composeRule.onAllNodesWithTag("review_entries_loading")
+                        .fetchSemanticsNodes().isEmpty()
+                }
+                composeRule.onNodeWithTag("review_count_en").assert(hasText("到期 1", substring = true))
+                composeRule.onNodeWithTag("review_start_en").performScrollTo().assertIsEnabled().performClick()
+                composeRule.onNodeWithTag("destination_SongLearning").assertDoesNotExist()
+                composeRule.onNodeWithTag("destination_GlobalReview").assertDoesNotExist()
+                composeRule.onNodeWithTag("open_data_and_backup").assertDoesNotExist()
+                composeRule.onNodeWithTag("open_search").assertDoesNotExist()
+                composeRule.onNodeWithTag("review_recall_progress").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("review_recall_lexeme").performScrollTo()
+                composeRule.onNodeWithTag("review_rating_know").performScrollTo().performClick()
+                composeRule.onNodeWithTag("review_detail_lexeme").assertTextEquals(reviewForm)
+                composeRule.onNodeWithTag("review_detail_rerate_title").performScrollTo()
+                composeRule.onNodeWithTag("review_detail_rate_forget").performScrollTo().performClick()
+                composeRule.onNodeWithTag("review_detail_provisional")
+                    .assertTextEquals("暂定判断：忘记")
+                composeRule.onNodeWithTag("review_detail_pending_note").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("review_detail_contexts_empty")
+                    .performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("review_detail_base_meaning")
+                    .assertTextEquals("暂无释义")
+                composeRule.onNodeWithTag("review_detail_meaning_source").assertDoesNotExist()
+                composeRule.activity.onBackPressedDispatcher.onBackPressed()
+                composeRule.onNodeWithTag("review_pending_exit_dialog").assertIsDisplayed()
+                composeRule.onNodeWithTag("review_pending_exit_continue").performClick()
+                composeRule.onNodeWithTag("review_detail_next").performScrollTo().performClick()
+                composeRule.onNodeWithTag("review_detail").assertDoesNotExist()
+                val expectedEventCount = if (scale == "1.0") 1 else 2
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    runBlocking { reviewEventDao.eventsForLexeme(lexemeId).size >= expectedEventCount }
+                }
+                val latestResult = runBlocking { reviewEventDao.eventsForLexeme(lexemeId).last() }
+                assertEquals("KNOW", latestResult.initialRating)
+                assertEquals("FORGET", latestResult.finalRating)
+                val hasNextCard = composeRule.onAllNodesWithTag("review_recall_progress")
+                    .fetchSemanticsNodes().isNotEmpty()
+                if (hasNextCard) {
+                    composeRule.onNodeWithTag("review_recall_progress")
+                        .assert(hasText("第 2 /", substring = true))
+                    composeRule.onNodeWithTag("review_recall_exit").performScrollTo().performClick()
+                }
+                composeRule.onNodeWithTag("destination_GlobalReview").assertIsDisplayed()
+            }
+        } finally {
+            if (previousFontScale.isBlank() || previousFontScale == "null") {
+                shell("settings delete system font_scale")
+            } else {
+                shell("settings put system font_scale $previousFontScale")
+            }
+            previousWindowOverride?.let { shell("wm size $it") } ?: shell("wm size reset")
+            database.openHelper.writableDatabase.execSQL(
+                "DELETE FROM lexemes WHERE id = ?",
+                arrayOf(lexemeId),
+            )
             composeRule.waitForIdle()
         }
     }
