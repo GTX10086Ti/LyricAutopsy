@@ -42,6 +42,7 @@ class LrcImportUiTest {
         composeRule.onNodeWithTag("lrc_parse_error").assertIsDisplayed()
         composeRule.onNodeWithText("第 2 行：时间戳秒数超出范围（00–59）", substring = true)
             .assertIsDisplayed()
+        composeRule.onNodeWithTag("reselect_lrc_file").assertIsDisplayed()
     }
 
     @Test

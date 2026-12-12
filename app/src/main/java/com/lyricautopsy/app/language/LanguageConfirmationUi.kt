@@ -4,10 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -18,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.model.SupportedLanguage
+import com.lyricautopsy.app.ui.PrimaryStudyButton
+import com.lyricautopsy.app.ui.StudySectionCard
 import kotlin.math.roundToInt
 
 /**
@@ -35,15 +36,13 @@ fun LanguageConfirmationSection(
     onSelectLanguage: (SupportedLanguage) -> Unit,
     onMixedLanguageChange: (Boolean) -> Unit,
     onConfirmLanguage: () -> Unit,
+    interactionEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("language_confirmation_section"),
+    StudySectionCard(
+        modifier = modifier.testTag("language_confirmation_section"),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
@@ -93,16 +92,17 @@ fun LanguageConfirmationSection(
                 SupportedLanguage.entries.forEach { language ->
                     FilterChip(
                         selected = selectedLanguage == language,
-                        onClick = { onSelectLanguage(language) },
+                        onClick = { if (interactionEnabled) onSelectLanguage(language) },
+                        enabled = interactionEnabled,
                         label = { Text("${language.displayName} ${language.englishName}") },
                         modifier = Modifier.testTag("select_language_${language.tag}"),
                     )
                 }
             }
             if (!confirmed) {
-                Button(
+                PrimaryStudyButton(
                     onClick = onConfirmLanguage,
-                    enabled = selectedLanguage != null,
+                    enabled = interactionEnabled && selectedLanguage != null,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("confirm_language"),
@@ -113,12 +113,17 @@ fun LanguageConfirmationSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .toggleable(
                         value = isMixedLanguage,
-                        onValueChange = onMixedLanguageChange,
+                        enabled = interactionEnabled,
+                        onValueChange = {
+                            if (interactionEnabled) onMixedLanguageChange(it)
+                        },
                     )
                     .testTag("mixed_language_toggle"),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Checkbox(checked = isMixedLanguage, onCheckedChange = null)
                 Text(
@@ -126,11 +131,13 @@ fun LanguageConfirmationSection(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            Text(
-                text = confirmationStatus(selectedLanguage, isMixedLanguage, confirmed),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("language_confirmation_status"),
-            )
+            if (confirmed) {
+                Text(
+                    text = confirmationStatus(selectedLanguage, isMixedLanguage, confirmed),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("language_confirmation_status"),
+                )
+            }
         }
     }
 }
@@ -145,7 +152,7 @@ internal fun detectionSummary(detection: TrackLanguageDetection): String {
 internal fun suggestionPrompt(detection: TrackLanguageDetection): String {
     val language = detection.primaryLanguage
         ?: return "建议：未能确定语言，请手动选择英语或日语后确认。"
-    return "建议：${language.displayName}（置信度 ${(detection.confidence * 100).roundToInt()}%），请确认。"
+    return "建议：${language.displayName}（置信度 ${(detection.confidence * 100).roundToInt()}%）"
 }
 
 internal fun scriptSummary(breakdown: ScriptBreakdown): String =

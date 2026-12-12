@@ -1,10 +1,12 @@
 package com.lyricautopsy.app.audioimport
 
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.test.core.app.ApplicationProvider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
@@ -39,6 +41,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -48,6 +53,78 @@ import org.junit.runner.RunWith
 class AudioImportUiTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun pickerContractsRequestAudioAndTextDocuments() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val audioIntent = OpenAudioDocument().createIntent(context, AudioImportMimeTypes.ACCEPTED.toTypedArray())
+        val lyricsIntent = com.lyricautopsy.app.lyricimport.OpenLrcDocument().createIntent(context, Unit)
+
+        assertEquals("audio/*", audioIntent.type)
+        assertEquals("text/*", lyricsIntent.type)
+        assertArrayEquals(
+            arrayOf("text/plain", "text/x-lrc", "application/x-lrc"),
+            lyricsIntent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES),
+        )
+    }
+
+    @Test
+    fun androidAudioValidationAcceptsDecodableWavAndRejectsFakeAudioBytes() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val validFile = java.io.File.createTempFile("valid-track", ".wav", context.cacheDir)
+        val invalidFile = java.io.File.createTempFile("invalid-track", ".mp3", context.cacheDir)
+        try {
+            validFile.writeBytes(pcmWav(durationMs = 200))
+            invalidFile.writeBytes("this is not audio".toByteArray())
+            val platform = AndroidAudioImportEnvironment(context)
+            val environment = object : AudioImportEnvironment by platform {
+                override fun resolveDisplayName(uriString: String) =
+                    Uri.parse(uriString).lastPathSegment ?: "audio.wav"
+
+                override fun resolveMimeType(uriString: String): String? = null
+
+                override fun persistReadPermission(uriString: String) {
+                    throw SecurityException("local test file is session-only")
+                }
+
+                override fun hasPersistedReadPermission(uriString: String) = false
+            }
+            val factory = AudioImportDraftFactory(environment)
+            val readOnlyGrant = UriGrantSnapshot(hasReadPermission = true, canPersistReadPermission = false)
+
+            val playable = factory.createDraft(Uri.fromFile(validFile).toString(), readOnlyGrant)
+            val invalid = factory.createDraft(Uri.fromFile(invalidFile).toString(), readOnlyGrant)
+
+            assertTrue(playable.canProceedToLyrics)
+            assertTrue(invalid.permissionState is AudioUriPermissionState.Error)
+            assertFalse(invalid.canProceedToLyrics)
+        } finally {
+            validFile.delete()
+            invalidFile.delete()
+        }
+    }
+
+    private fun pcmWav(durationMs: Int): ByteArray {
+        val sampleRate = 8_000
+        val samples = sampleRate * durationMs / 1_000
+        val dataLength = samples
+        return java.nio.ByteBuffer.allocate(44 + dataLength)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray())
+            .putInt(36 + dataLength)
+            .put("WAVEfmt ".toByteArray())
+            .putInt(16)
+            .putShort(1.toShort())
+            .putShort(1.toShort())
+            .putInt(sampleRate)
+            .putInt(sampleRate)
+            .putShort(1.toShort())
+            .putShort(8.toShort())
+            .put("data".toByteArray())
+            .putInt(dataLength)
+            .put(ByteArray(dataLength) { 0x80.toByte() })
+            .array()
+    }
 
     @Test
     fun nextStepIsDisabledBeforeAudioSelection() {
@@ -72,7 +149,7 @@ class AudioImportUiTest {
         composeRule.onNodeWithTag("audio_file_name").assertIsDisplayed()
         composeRule.onNodeWithText("Midnight Static.flac", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("audio_uri_status").assertIsDisplayed()
-        composeRule.onNodeWithText("读取权限已持久保存", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("可持久读取", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("cancel_audio_selection").assertIsDisplayed()
         composeRule.onNodeWithTag("next_import_step").assertIsEnabled()
     }
@@ -87,10 +164,33 @@ class AudioImportUiTest {
             ),
         )
 
-        composeRule.onNodeWithText("此来源不支持持久保存读取权限，仅本次会话可读", substring = true)
+        composeRule.onNodeWithText("仅本次会话可读", substring = true)
             .assertIsDisplayed()
         composeRule.onNodeWithTag("cancel_audio_selection").assertIsDisplayed()
         composeRule.onNodeWithTag("next_import_step").assertIsEnabled()
+    }
+
+    @Test
+    fun audioActionsAreDisabledWhileAnotherImportStepIsInFlight() {
+        composeRule.setContent {
+            MaterialTheme {
+                AudioImportDraftSection(
+                    draft = AudioImportDraft(
+                        uriString = "content://provider/audio/43",
+                        fileName = "Paper Satellites.mp3",
+                        permissionState = AudioUriPermissionState.Persisted,
+                    ),
+                    onSelectAudio = {},
+                    onCancel = {},
+                    onNext = {},
+                    interactionEnabled = false,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("select_audio").assertIsNotEnabled()
+        composeRule.onNodeWithTag("cancel_audio_selection").assertIsNotEnabled()
+        composeRule.onNodeWithTag("next_import_step").assertIsNotEnabled()
     }
 
     @Test

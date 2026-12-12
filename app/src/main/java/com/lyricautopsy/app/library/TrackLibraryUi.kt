@@ -29,12 +29,17 @@ import com.lyricautopsy.app.language.LanguageGate
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.trackbundle.TrackBundle
 import com.lyricautopsy.app.trackbundle.formatTrackDuration
+import com.lyricautopsy.app.ui.PrimaryStudyButton
+import com.lyricautopsy.app.ui.SecondaryStudyButton
+import com.lyricautopsy.app.ui.StudySectionCard
+import com.lyricautopsy.app.ui.TertiaryStudyButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Import progress card. Each of the five states has a distinct label, progress
@@ -45,20 +50,11 @@ fun ImportStatusSection(
     importState: ImportState,
     modifier: Modifier = Modifier,
 ) {
-    val nextAction = importState.nextActionText()
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("import_status_section"),
-    ) {
+    StudySectionCard(modifier = modifier.testTag("import_status_section")) {
         Column(
-            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(
-                text = "导入进度",
-                style = MaterialTheme.typography.titleSmall,
-            )
+            Text("导入进度", style = MaterialTheme.typography.titleSmall)
             Text(
                 text = importState.progressText(),
                 style = MaterialTheme.typography.bodyMedium,
@@ -67,17 +63,15 @@ fun ImportStatusSection(
             Text(
                 text = "当前状态：${importState.stateLabel()}",
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier
-                    .testTag("import_current_state")
+                modifier = Modifier.testTag("import_current_state")
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
-            if (nextAction != null) {
+            importState.nextActionText()?.let { action ->
                 Text(
-                    text = nextAction,
+                    text = action,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier
-                        .testTag("import_failure_next_action")
+                    modifier = Modifier.testTag("import_failure_next_action")
                         .semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
@@ -104,6 +98,7 @@ fun TrackImportPersistenceSection(
     grammarStateSource: GrammarPackStateSource? = null,
     onCancelImport: () -> Unit = {},
     onRetryRelink: () -> Unit = {},
+    onStartAnother: () -> Unit = onReselectFiles,
     onPersistJob: (Job) -> Unit = {},
     cancellationGate: ImportCancellationGate? = null,
     /**
@@ -117,17 +112,22 @@ fun TrackImportPersistenceSection(
     LaunchedEffect(Unit) { repository.refreshLibraryMediaHealth() }
     val library by repository.library.collectAsState(initial = emptyList())
     val isSaving = importState is ImportState.Writing
-    val hasFailed = importState is ImportState.Failure
+    val isEditingBlocked = importState.isImportOperationInFlight()
+    val hasFailed = importState is ImportState.Failure || importState is ImportState.Interrupted
     val failure = importState as? ImportState.Failure
     val languageReady = languageGate?.isConfirmed ?: true
     val scope = rememberCoroutineScope()
+    val saveLock = remember(bundle) { AtomicBoolean(false) }
     val statusText = importState.statusText()
     val fallbackGate = remember { ImportCancellationGate() }
     val gate = cancellationGate ?: fallbackGate
 
     fun performSave(force: Boolean = false) {
         val currentBundle = bundle ?: return
-        if (isSaving || (hasFailed && !force) || !languageReady) return
+        if (isEditingBlocked || importState is ImportState.Success ||
+            importState is ImportState.ActionSuccess ||
+            (hasFailed && !force) || !languageReady || !saveLock.compareAndSet(false, true)
+        ) return
         onImportStateChange(ImportState.Writing)
         val job = scope.launch {
             try {
@@ -143,16 +143,21 @@ fun TrackImportPersistenceSection(
                         )
                     ) {
                         is TrackImportResult.Saved ->
-                            "已保存到本机曲库：${result.externalUuid}"
+                            ImportState.Success("歌曲已保存到本机曲库。", result.trackId)
                         is TrackImportResult.Duplicate ->
-                            "该歌曲已存在，已复用原记录：${result.reason.displayLabel()}。"
+                            ImportState.Success("已找到这首歌曲的本机记录。", result.trackId)
                     }
-                } ?: return@launch
+                } ?: run {
+                    saveLock.set(false)
+                    return@launch
+                }
                 currentCoroutineContext().ensureActive()
-                onImportStateChange(ImportState.Success(message))
+                onImportStateChange(message)
             } catch (cancellation: CancellationException) {
+                saveLock.set(false)
                 throw cancellation
             } catch (exception: RuntimeException) {
+                saveLock.set(false)
                 if (currentCoroutineContext().isActive && !gate.isCancelled) {
                     onImportStateChange(
                         ImportState.Failure(
@@ -172,14 +177,43 @@ fun TrackImportPersistenceSection(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ImportStatusSection(importState = importState)
-        Button(
-            onClick = { performSave() },
-            enabled = bundle != null && !isSaving && !hasFailed && languageReady,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("save_track_to_library"),
-        ) {
-            Text("保存到本机曲库")
+        if (importState is ImportState.Success) {
+            StudySectionCard(
+                modifier = Modifier.testTag("import_success_card"),
+            ) {
+                Text(
+                    text = importState.message,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.testTag("import_success_confirmation"),
+                )
+            }
+        }
+        if (importState is ImportState.Success) {
+            val savedTrack = library.firstOrNull { it.trackId == importState.trackId }
+            PrimaryStudyButton(
+                onClick = { savedTrack?.let(onOpenTrack) },
+                enabled = savedTrack != null,
+                modifier = Modifier.fillMaxWidth().testTag("open_saved_track"),
+            ) { Text("打开歌曲") }
+            SecondaryStudyButton(
+                onClick = {
+                    onImportStateChange(ImportState.Waiting)
+                    onStartAnother()
+                },
+                modifier = Modifier.fillMaxWidth().testTag("import_another_song"),
+            ) { Text("导入另一首") }
+        } else {
+            PrimaryStudyButton(
+                onClick = { performSave() },
+                enabled = bundle != null && !isEditingBlocked && !hasFailed &&
+                    importState !is ImportState.Success &&
+                    importState !is ImportState.ActionSuccess && languageReady,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("save_track_to_library"),
+            ) {
+                Text("保存到本机曲库")
+            }
         }
         if (bundle != null && !languageReady) {
             Text(
@@ -188,7 +222,7 @@ fun TrackImportPersistenceSection(
                 modifier = Modifier.testTag("save_blocked_by_language_reason"),
             )
         }
-        if (statusText != null) {
+        if (statusText != null && importState !is ImportState.Success) {
             Text(
                 text = statusText,
                 style = MaterialTheme.typography.bodyMedium,
@@ -204,7 +238,7 @@ fun TrackImportPersistenceSection(
             }
         }
         if (hasFailed) {
-            TextButton(
+            TertiaryStudyButton(
                 onClick = {
                     onImportStateChange(ImportState.Waiting)
                     onReselectFiles()
@@ -233,12 +267,15 @@ fun TrackImportPersistenceSection(
                 }
             }
         }
-        TrackLibrarySection(
-            items = library,
-            onRelinkTrack = onRelinkTrack,
-            onOpenTrack = onOpenTrack,
-            grammarStateSource = grammarStateSource,
-        )
+        if (importState !is ImportState.Success) {
+            TrackLibrarySection(
+                items = library,
+                onRelinkTrack = onRelinkTrack,
+                onOpenTrack = onOpenTrack,
+                grammarStateSource = grammarStateSource,
+                interactionsEnabled = !isEditingBlocked,
+            )
+        }
     }
 }
 
@@ -249,6 +286,7 @@ fun TrackLibrarySection(
     onOpenTrack: (LibraryTrack) -> Unit = {},
     /** T14.10 per-track state badge; null keeps the pre-state list unchanged. */
     grammarStateSource: GrammarPackStateSource? = null,
+    interactionsEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -323,7 +361,10 @@ fun TrackLibrarySection(
                             }
                             if (!item.mediaHealthState.isHealthy()) {
                                 Button(
-                                    onClick = { onRelinkTrack(item.trackId) },
+                                    onClick = {
+                                        if (interactionsEnabled) onRelinkTrack(item.trackId)
+                                    },
+                                    enabled = interactionsEnabled,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("relink_audio_${item.trackId}"),
@@ -332,7 +373,8 @@ fun TrackLibrarySection(
                                 }
                             }
                             TextButton(
-                                onClick = { onOpenTrack(item) },
+                                onClick = { if (interactionsEnabled) onOpenTrack(item) },
+                                enabled = interactionsEnabled,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("open_track_${item.trackId}"),

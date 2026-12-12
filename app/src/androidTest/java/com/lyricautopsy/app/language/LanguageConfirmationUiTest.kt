@@ -76,8 +76,7 @@ class LanguageConfirmationUiTest {
 
         composeRule.onNodeWithTag("language_confirmation_section").assertIsDisplayed()
         composeRule.onNodeWithText("检测：英语（置信度 100%）").assertIsDisplayed()
-        composeRule.onNodeWithTag("language_confirmation_status")
-            .assert(hasText("语言尚未确认", substring = true))
+        composeRule.onNodeWithTag("language_suggestion").assertIsDisplayed()
 
         composeRule.onNodeWithTag("select_language_en").performClick()
         composeRule.onNodeWithTag("language_confirmation_status")
@@ -117,8 +116,7 @@ class LanguageConfirmationUiTest {
 
         composeRule.onNodeWithTag("language_suggestion")
             .assert(hasText("建议：英语", substring = true))
-        composeRule.onNodeWithTag("language_confirmation_status")
-            .assert(hasText("语言尚未确认", substring = true))
+        composeRule.onNodeWithTag("language_suggestion").assertIsDisplayed()
 
         composeRule.onNodeWithTag("confirm_language").assertIsEnabled().performClick()
         composeRule.waitForIdle()
@@ -128,6 +126,27 @@ class LanguageConfirmationUiTest {
             .assert(hasText("已确认语言：英语（en）", substring = true))
         composeRule.onNodeWithTag("language_suggestion").assertDoesNotExist()
         composeRule.onNodeWithTag("confirm_language").assertDoesNotExist()
+    }
+
+    @Test
+    fun languageControlsAreDisabledWhileImportIsWriting() {
+        composeRule.setContent {
+            MaterialTheme {
+                LanguageConfirmationSection(
+                    detection = LanguageDetector.detect(listOf("Hello world")),
+                    selectedLanguage = SupportedLanguage.ENGLISH,
+                    isMixedLanguage = false,
+                    confirmed = true,
+                    onSelectLanguage = {},
+                    onMixedLanguageChange = {},
+                    onConfirmLanguage = {},
+                    interactionEnabled = false,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("select_language_en").assertIsNotEnabled()
+        composeRule.onNodeWithTag("mixed_language_toggle").assertIsNotEnabled()
     }
 
     @Test
@@ -149,8 +168,7 @@ class LanguageConfirmationUiTest {
 
         composeRule.onNodeWithText("检测：未能确定语言", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("language_manual_required").assertIsDisplayed()
-        composeRule.onNodeWithTag("language_confirmation_status")
-            .assert(hasText("语言尚未确认", substring = true))
+        composeRule.onNodeWithTag("language_confirmation_status").assertDoesNotExist()
         // Nothing is selected, so the confirm action stays disabled.
         composeRule.onNodeWithTag("confirm_language").assertIsNotEnabled()
     }

@@ -7,13 +7,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.lyricautopsy.app.ui.StudySectionCard
+import com.lyricautopsy.app.ui.TertiaryStudyButton
 
 /**
  * Preview-only LRC section. Rows are plain formatted strings supplied by the
@@ -25,6 +26,8 @@ fun LrcImportSection(
     fileName: String?,
     previewRows: List<String>,
     errorMessage: String?,
+    onReselectLyrics: () -> Unit = {},
+    interactionEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -36,7 +39,7 @@ fun LrcImportSection(
             style = MaterialTheme.typography.titleMedium,
         )
         when {
-            errorMessage != null -> Card(modifier = Modifier.fillMaxWidth()) {
+            errorMessage != null -> StudySectionCard {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -52,10 +55,15 @@ fun LrcImportSection(
                         text = "请重新选择 LRC 文件；失败不会写入任何数据。",
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    TertiaryStudyButton(
+                        onClick = onReselectLyrics,
+                        enabled = interactionEnabled,
+                        modifier = Modifier.fillMaxWidth().testTag("reselect_lrc_file"),
+                    ) { Text("重新选择 LRC") }
                 }
             }
 
-            previewRows.isNotEmpty() -> Card(modifier = Modifier.fillMaxWidth()) {
+            previewRows.isNotEmpty() -> StudySectionCard {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),

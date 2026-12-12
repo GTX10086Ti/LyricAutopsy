@@ -26,18 +26,24 @@ class ImportStateTest {
     }
 
     @Test
-    fun `all five states are visible and distinguishable`() {
+    fun `all import pipeline states are visible and distinguishable`() {
         val states = listOf(
             ImportState.Waiting,
+            ImportState.ValidatingAudio,
+            ImportState.AudioChosen,
             ImportState.Parsing,
+            ImportState.LyricsParsed,
+            ImportState.LanguageConfirmed,
             ImportState.Writing,
+            ImportState.Interrupted,
+            ImportState.ActionSuccess("操作完成"),
             ImportState.Success("已保存"),
             ImportState.Failure(ImportStage.WRITING, "写库失败"),
         )
 
-        assertEquals(5, states.map { it.stateTag() }.toSet().size)
-        assertEquals(5, states.map { it.stateLabel() }.toSet().size)
-        assertEquals(5, states.map { it.progressText() }.toSet().size)
+        assertEquals(states.size, states.map { it.stateTag() }.toSet().size)
+        assertEquals(states.size, states.map { it.stateLabel() }.toSet().size)
+        assertEquals(states.size, states.map { it.progressText() }.toSet().size)
 
         assertEquals("import_state_waiting", ImportState.Waiting.stateTag())
         assertEquals("import_state_parsing", ImportState.Parsing.stateTag())
@@ -56,12 +62,17 @@ class ImportStateTest {
     }
 
     @Test
-    fun `cancellation is offered in waiting parsing and writing only`() {
+    fun `cancellation is offered before completion`() {
         assertTrue(ImportState.Waiting.canCancel())
+        assertTrue(ImportState.ValidatingAudio.canCancel())
+        assertTrue(ImportState.AudioChosen.canCancel())
         assertTrue(ImportState.Parsing.canCancel())
+        assertTrue(ImportState.LyricsParsed.canCancel())
+        assertTrue(ImportState.LanguageConfirmed.canCancel())
         assertTrue(ImportState.Writing.canCancel())
         assertFalse(ImportState.Success("ok").canCancel())
         assertFalse(ImportState.Failure(ImportStage.WRITING, "x").canCancel())
+        assertFalse(ImportState.Interrupted.canCancel())
     }
 
     @Test
@@ -86,5 +97,12 @@ class ImportStateTest {
         val failure = ImportState.Failure(ImportStage.PARSING, "格式错误")
         assertEquals(ImportRecoveryAction.RESELECT_FILES, failure.recovery)
         assertTrue(failure.nextActionText()!!.contains("重新选择文件"))
+    }
+
+    @Test
+    fun `saved writing state restores as recoverable interruption and stale preview steps return to audio`() {
+        assertEquals(ImportState.Interrupted, ImportStateSaver.restore(listOf("writing")))
+        assertEquals(ImportState.AudioChosen, ImportStateSaver.restore(listOf("lyrics_parsed")))
+        assertEquals(ImportState.AudioChosen, ImportStateSaver.restore(listOf("language_confirmed")))
     }
 }

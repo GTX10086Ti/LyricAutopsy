@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -126,26 +127,65 @@ class TrackLibraryUiTest {
         composeRule.onNodeWithTag("save_track_to_library").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) { repository.persistCount == 1 }
 
-        composeRule.onNodeWithTag("track_import_status").assertIsDisplayed()
-        composeRule.onNodeWithText("已保存到本机曲库", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("import_success_confirmation").assertIsDisplayed()
+        composeRule.onNodeWithTag("track_import_status").assertIsNotDisplayed()
+        composeRule.onNodeWithTag("open_saved_track").assertIsEnabled()
+        composeRule.onNodeWithTag("track_library_section").assertDoesNotExist()
+        composeRule.onNodeWithTag("import_another_song").performClick()
+        composeRule.onNodeWithTag("library_track_1").assertIsDisplayed()
         composeRule.onNodeWithText("标题：Midnight Static").assertIsDisplayed()
         composeRule.onNodeWithText("歌手：Paper Satellites").assertIsDisplayed()
         composeRule.onNodeWithText("时长：3:45").assertIsDisplayed()
         composeRule.onNodeWithText("语言：未知（待检测）").assertIsDisplayed()
+        assertEquals(1, repository.itemCount)
     }
 
     @Test
     fun duplicateSaveIsExplicitAndDoesNotAddAnotherCard() {
         val repository = FakeTrackImportRepository()
         repository.duplicateNext = true
+        repository.seedExistingTrack(libraryTrack(1L, MediaHealthState.HEALTHY))
         setPersistenceContent(repository)
 
         composeRule.onNodeWithTag("save_track_to_library").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) { repository.persistCount == 1 }
 
-        composeRule.onNodeWithText("该歌曲已存在，已复用原记录：来源指纹相同（媒体 URI + 歌词）。")
-            .assertIsDisplayed()
-        composeRule.onNodeWithTag("track_library_empty").assertIsDisplayed()
+        composeRule.onNodeWithText("已找到这首歌曲的本机记录。").assertIsDisplayed()
+        composeRule.onNodeWithTag("track_import_status").assertIsNotDisplayed()
+        composeRule.onNodeWithTag("open_saved_track").assertIsEnabled()
+        composeRule.onNodeWithTag("import_another_song").performClick()
+        composeRule.onNodeWithTag("library_track_1").assertIsDisplayed()
+        assertEquals(1, repository.itemCount)
+        composeRule.onNodeWithTag("library_track_2").assertDoesNotExist()
+    }
+
+    @Test
+    fun saveIsBlockedWhileAudioOrLyricsAreChanging() {
+        val repository = FakeTrackImportRepository()
+        val state = mutableStateOf<ImportState>(ImportState.Waiting)
+        composeRule.setContent {
+            MaterialTheme {
+                TrackImportPersistenceSection(
+                    bundle = sampleBundle(),
+                    repository = repository,
+                    importState = state.value,
+                    onImportStateChange = { state.value = it },
+                    onReselectFiles = {},
+                    languageGate = com.lyricautopsy.app.language.LanguageGate(
+                        com.lyricautopsy.app.model.SupportedLanguage.ENGLISH,
+                        isMixedLanguage = false,
+                        confirmed = true,
+                    ),
+                )
+            }
+        }
+
+        listOf(ImportState.ValidatingAudio, ImportState.Parsing, ImportState.Writing).forEach { busy ->
+            state.value = busy
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("save_track_to_library").assertIsNotEnabled().performClick()
+        }
+        assertEquals(0, repository.persistCount)
     }
 
     @Test
@@ -268,6 +308,11 @@ class TrackLibraryUiTest {
 
     private class FakeTrackImportRepository : TrackImportRepository {
         private val items = MutableStateFlow<List<LibraryTrack>>(emptyList())
+        val itemCount: Int get() = items.value.size
+
+        fun seedExistingTrack(track: LibraryTrack) {
+            items.value = listOf(track)
+        }
         override val library: Flow<List<LibraryTrack>> = items.asStateFlow()
         var persistCount = 0
             private set
