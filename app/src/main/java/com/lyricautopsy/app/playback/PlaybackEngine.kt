@@ -35,6 +35,8 @@ interface PlaybackEngine {
 
     fun positionMs(): Long
 
+    fun durationMs(): Long = 0L
+
     fun isPlaying(): Boolean
 
     fun setVolume(volume: Float)

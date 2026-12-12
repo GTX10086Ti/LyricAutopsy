@@ -62,6 +62,12 @@ interface PlaybackController {
 
     fun mainPositionMs(): Long
 
+    /** Duration of the prepared main song, or zero while unknown. */
+    fun mainDurationMs(): Long = 0L
+
+    /** Seek the full song without changing whether it is playing. */
+    fun seekMain(positionMs: Long) = Unit
+
     fun previewPositionMs(): Long?
 
     fun isMainPlaying(): Boolean

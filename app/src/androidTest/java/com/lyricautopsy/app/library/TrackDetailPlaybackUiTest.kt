@@ -3,6 +3,8 @@ package com.lyricautopsy.app.library
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -10,6 +12,8 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.data.LyricLineContext
@@ -156,6 +160,36 @@ class TrackDetailPlaybackUiTest {
 
         assertEquals(1, controller.playTrackCalls)
         assertEquals("content://media/t05-track", controller.lastPlayedUri)
+    }
+
+    @Test
+    fun transportSeeksAndManualReadingCanRejoinTheLivePlaybackLine() {
+        controller.duration = 8_000L
+        setDetailContent()
+
+        composeRule.onNodeWithTag("main_play_pause").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("follow_playback").assertIsOn()
+        controller.position = 3_500L
+        composeRule.waitUntil(3_000) {
+            composeRule.onNodeWithTag("current_lyric_text").fetchSemanticsNode().config
+                .toString().contains("Second line")
+        }
+
+        composeRule.onNodeWithTag("line_next").performClick()
+        composeRule.onNodeWithTag("follow_playback").assertIsOff()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
+        composeRule.onNodeWithTag("playback_seek").performTouchInput { swipeRight() }
+        assertTrue(controller.seekCalls > 0)
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
+
+        controller.position = 6_000L
+        composeRule.onNodeWithTag("follow_playback").performClick()
+        composeRule.waitUntil(3_000) {
+            composeRule.onNodeWithTag("current_lyric_text").fetchSemanticsNode().config
+                .toString().contains("Third line")
+        }
+        composeRule.onNodeWithTag("playback_elapsed").assertTextContains("00:06")
     }
 
     @Test
@@ -365,6 +399,9 @@ class TrackDetailPlaybackUiTest {
         var lastRetryUri: String? = null
         var retryPreviewCalls = 0
             private set
+        var position = 0L
+        var duration = 8_000L
+        var seekCalls = 0
 
         fun resetCalls() {
             stopPreviewCalls = 0
@@ -419,7 +456,19 @@ class TrackDetailPlaybackUiTest {
             state.value = PlaybackState.Idle
         }
 
-        override fun mainPositionMs(): Long = 0L
+        override fun mainPositionMs(): Long = position
+
+        override fun mainDurationMs(): Long = duration
+
+        override fun seekMain(positionMs: Long) {
+            seekCalls += 1
+            position = positionMs
+            state.value = if (state.value is PlaybackState.PlayingMain) {
+                PlaybackState.PlayingMain(7L, positionMs)
+            } else {
+                PlaybackState.MainPaused(7L, positionMs)
+            }
+        }
 
         override fun previewPositionMs(): Long? = null
 

@@ -170,6 +170,26 @@ class DefaultPlaybackCoordinator(
 
     override fun mainPositionMs(): Long = mainEngine?.positionMs() ?: 0L
 
+    override fun mainDurationMs(): Long = mainEngine?.durationMs() ?: 0L
+
+    override fun seekMain(positionMs: Long) {
+        val engine = mainEngine ?: return
+        if (!mainPrepared || policy.state is PlaybackState.Previewing) return
+        val target = positionMs.coerceAtLeast(0L).let { requested ->
+            val duration = engine.durationMs()
+            if (duration > 0L) requested.coerceAtMost(duration) else requested
+        }
+        engine.seekTo(target)
+        lastMainPositionMs = target
+        when (val current = policy.state) {
+            is PlaybackState.PlayingMain -> policy.onMainPlayed(current.trackId, target)
+            is PlaybackState.MainPaused -> policy.onMainPaused(current.trackId, target)
+            is PlaybackState.MainPausedForPreview -> Unit
+            else -> Unit
+        }
+        publish()
+    }
+
     override fun previewPositionMs(): Long? = previewEngine?.positionMs()
 
     override fun isMainPlaying(): Boolean = mainEngine?.isPlaying() == true
