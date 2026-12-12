@@ -3,6 +3,7 @@ package com.lyricautopsy.app.library
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -11,10 +12,11 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.data.LyricLineContext
 import com.lyricautopsy.app.data.LyricLineDataSource
@@ -59,6 +61,7 @@ class TrackDetailPlaybackUiTest {
         assertEquals(3_000L, call.endMs)
         assertEquals(1L, call.lineId)
         assertEquals(false, call.loop)
+        scrollToLyricAction("preview_status")
         composeRule.onNodeWithTag("preview_status")
             .assertTextContains("预览中：单句", substring = true)
     }
@@ -77,6 +80,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.waitForIdle()
 
         assertEquals(true, controller.previewCalls.last().loop)
+        scrollToLyricAction("preview_status")
         composeRule.onNodeWithTag("preview_status")
             .assertTextContains("预览中：循环", substring = true)
     }
@@ -89,6 +93,7 @@ class TrackDetailPlaybackUiTest {
             ),
         )
 
+        scrollToLyricAction("play_line_1")
         composeRule.onNodeWithTag("play_line_1").assertIsNotEnabled()
         composeRule.onNodeWithTag("loop_line_1").assertIsNotEnabled()
         composeRule.onNodeWithTag("line_play_unavailable_1", useUnmergedTree = true)
@@ -163,12 +168,31 @@ class TrackDetailPlaybackUiTest {
     }
 
     @Test
+    fun controlsDoNotPauseOrSeekAnotherTracksMainPlayback() {
+        controller.position = 4_000L
+        controller.state.value = PlaybackState.PlayingMain(trackId = 99L, positionMs = 4_000L)
+        setDetailContent()
+
+        composeRule.onNodeWithTag("playback_seek").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("播放整曲").performClick()
+
+        assertEquals(1, controller.playTrackCalls)
+        assertEquals("content://media/t05-track", controller.lastPlayedUri)
+        assertEquals(PlaybackState.PlayingMain(trackId = 7L, positionMs = 0L), controller.state.value)
+    }
+
+    @Test
     fun transportSeeksAndManualReadingCanRejoinTheLivePlaybackLine() {
         controller.duration = 8_000L
         setDetailContent()
 
+        composeRule.onNodeWithTag("playback_seek").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("播放整曲").assertIsDisplayed()
         composeRule.onNodeWithTag("main_play_pause").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("playback_seek").assertIsDisplayed()
+            .assertIsEnabled()
+        composeRule.onNodeWithContentDescription("暂停整曲").assertIsDisplayed()
         composeRule.onNodeWithTag("follow_playback").assertIsOn()
         controller.position = 3_500L
         composeRule.waitUntil(3_000) {
@@ -176,20 +200,32 @@ class TrackDetailPlaybackUiTest {
                 .toString().contains("Second line")
         }
 
-        composeRule.onNodeWithTag("line_next").performClick()
+        // Move the reading cursor away from the live playback sentence. Rejoining
+        // must choose by timestamp, not leave this manual selection in place.
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_1"))
+        composeRule.onNodeWithTag("lyric_line_1").performClick()
         composeRule.onNodeWithTag("follow_playback").assertIsOff()
-        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
-        composeRule.onNodeWithTag("playback_seek").performTouchInput { swipeRight() }
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("playback_seek"))
+        composeRule.onNodeWithTag("main_play_pause").performClick()
+        composeRule.onNodeWithTag("main_play_state").assertTextContains("已暂停", substring = true)
+        composeRule.onNodeWithTag("playback_seek")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(7_000f) }
         assertTrue(controller.seekCalls > 0)
-        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
+        composeRule.onNodeWithTag("playback_elapsed").assertTextContains("00:07")
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
+        composeRule.onNodeWithTag("main_play_pause").performClick()
+        composeRule.onNodeWithContentDescription("暂停整曲").assertIsDisplayed()
 
-        controller.position = 6_000L
+        controller.position = 3_500L
         composeRule.onNodeWithTag("follow_playback").performClick()
         composeRule.waitUntil(3_000) {
             composeRule.onNodeWithTag("current_lyric_text").fetchSemanticsNode().config
-                .toString().contains("Third line")
+                .toString().contains("Second line")
         }
-        composeRule.onNodeWithTag("playback_elapsed").assertTextContains("00:06")
+        composeRule.onNodeWithTag("playback_elapsed").assertTextContains("00:03")
     }
 
     @Test
@@ -235,12 +271,15 @@ class TrackDetailPlaybackUiTest {
         mediaSource.value = null
         setDetailContent()
 
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("main_play_pause"))
         composeRule.onNodeWithTag("main_play_pause").assertIsNotEnabled()
-        composeRule.onNodeWithTag("play_line_1").assertIsNotEnabled()
         composeRule.onNodeWithTag("main_play_unavailable", useUnmergedTree = true)
             .assertTextContains("音频不可用", substring = true)
         composeRule.onNodeWithTag("track_media_health")
             .assertTextContains("未关联音频", substring = true)
+        scrollToLyricAction("play_line_1")
+        composeRule.onNodeWithTag("play_line_1").assertIsNotEnabled()
     }
 
     @Test
@@ -395,6 +434,7 @@ class TrackDetailPlaybackUiTest {
         var releaseCalls = 0
         var playTrackCalls = 0
         var lastPlayedUri: String? = null
+        private var currentTrackId: Long? = null
         var retryMainCalls = 0
         var lastRetryUri: String? = null
         var retryPreviewCalls = 0
@@ -415,7 +455,9 @@ class TrackDetailPlaybackUiTest {
         override fun playTrack(trackId: Long, uri: String) {
             playTrackCalls += 1
             lastPlayedUri = uri
-            state.value = PlaybackState.PlayingMain(trackId, 0L)
+            if (currentTrackId != trackId) position = 0L
+            currentTrackId = trackId
+            state.value = PlaybackState.PlayingMain(trackId, position)
         }
 
         override fun retryMain(uri: String) {
@@ -429,7 +471,7 @@ class TrackDetailPlaybackUiTest {
         }
 
         override fun pauseMain() {
-            state.value = PlaybackState.MainPaused(7L, 0L)
+            state.value = PlaybackState.MainPaused(currentTrackId ?: 7L, position)
         }
 
         override fun previewLine(
@@ -446,7 +488,11 @@ class TrackDetailPlaybackUiTest {
 
         override fun stopPreview() {
             stopPreviewCalls += 1
-            state.value = PlaybackState.Idle
+            if (state.value is PlaybackState.Previewing ||
+                (state.value as? PlaybackState.Error)?.stage == PlaybackStage.PREVIEW
+            ) {
+                state.value = PlaybackState.Idle
+            }
         }
 
         override fun restoreMainIfAppropriate() = Unit
@@ -463,10 +509,16 @@ class TrackDetailPlaybackUiTest {
         override fun seekMain(positionMs: Long) {
             seekCalls += 1
             position = positionMs
+            val trackId = when (val current = state.value) {
+                is PlaybackState.PlayingMain -> current.trackId
+                is PlaybackState.MainPaused -> current.trackId
+                is PlaybackState.MainPausedForPreview -> current.trackId
+                else -> currentTrackId ?: 7L
+            }
             state.value = if (state.value is PlaybackState.PlayingMain) {
-                PlaybackState.PlayingMain(7L, positionMs)
+                PlaybackState.PlayingMain(trackId, positionMs)
             } else {
-                PlaybackState.MainPaused(7L, positionMs)
+                PlaybackState.MainPaused(trackId, positionMs)
             }
         }
 

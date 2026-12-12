@@ -155,16 +155,16 @@ For each ticket, verify user-visible behavior through the existing Compose or de
 
 ## Ticket 11 — Follow whole-song playback or read independently
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 01
 - **What to build:** Let a learner see and control whole-song playback while deciding whether the current lyric should follow the audio.
 
 ### Acceptance criteria
 
-- [ ] Whole-song playback exposes accessible play and pause, elapsed and total time, and a working seek bar. Playing, paused, unavailable, and retryable errors have plain-language feedback.
-- [ ] Following is enabled on entry. Playback and seeking update the current lyric from its timestamp while following is enabled.
-- [ ] Selecting a line with the row, previous, or next changes the reading position and turns off following while preserving playback position and state. Re-enabling following immediately returns to the lyric at the playback position. Seeking changes audio position while a manual reading selection stays in place when following is off.
-- [ ] Existing lyric or context audio actions still work. Tests cover normal playback, seeking, manual selection, rejoining playback, and unavailable audio.
+- [x] Whole-song playback exposes accessible play and pause, elapsed and total time, and a working seek bar. Playing, paused, unavailable, and retryable errors have plain-language feedback.
+- [x] Following is enabled on entry. Playback and seeking update the current lyric from its timestamp while following is enabled.
+- [x] Selecting a line with the row, previous, or next changes the reading position and turns off following while preserving playback position and state. Re-enabling following immediately returns to the lyric at the playback position. Seeking changes audio position while a manual reading selection stays in place when following is off.
+- [x] Existing lyric or context audio actions still work. Tests cover normal playback, seeking, manual selection, rejoining playback, and unavailable audio.
 
 ---
 

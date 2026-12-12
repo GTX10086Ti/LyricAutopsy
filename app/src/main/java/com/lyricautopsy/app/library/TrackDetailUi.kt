@@ -30,6 +30,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -316,6 +317,75 @@ fun TrackDetailScreen(
     val audioBlocked = health == MediaHealthState.STALE_PERMISSION ||
         health == MediaHealthState.ERROR
     val canPlayAudio = playback != null && audioUri != null && !audioBlocked
+    val canSeekCurrentTrack = canPlayAudio && playbackState.mainTrackIdOrNull() == track.trackId
+    var followPlayback by rememberSaveable(track.trackId) { mutableStateOf(true) }
+    var playbackPositionMs by remember(track.trackId) {
+        mutableStateOf(
+            if (playbackState.mainTrackIdOrNull() == track.trackId) {
+                playback?.mainPositionMs() ?: 0L
+            } else {
+                0L
+            },
+        )
+    }
+    var playbackDurationMs by remember(track.trackId) {
+        mutableStateOf(
+            if (playbackState.mainTrackIdOrNull() == track.trackId) {
+                (playback?.mainDurationMs() ?: 0L).takeIf { it > 0L }
+                    ?: track.trackDurationMs ?: 0L
+            } else {
+                track.trackDurationMs ?: 0L
+            },
+        )
+    }
+    fun selectLineAtPlaybackPosition(positionMs: Long) {
+        val availableLines = contexts ?: return
+        if (availableLines.isEmpty()) return
+        selectedIndex = availableLines.indexOfLast {
+            it.current.startTimeMs <= positionMs
+        }.coerceAtLeast(0)
+    }
+    fun refreshTransportPosition(positionMs: Long) {
+        playbackPositionMs = positionMs.coerceAtLeast(0L)
+        playbackDurationMs = (playback?.mainDurationMs() ?: 0L).takeIf { it > 0L }
+            ?: track.trackDurationMs ?: 0L
+        if (followPlayback) selectLineAtPlaybackPosition(playbackPositionMs)
+    }
+    fun togglePlaybackFollowing() {
+        followPlayback = !followPlayback
+        if (followPlayback && playbackState.mainTrackIdOrNull() == track.trackId) {
+            refreshTransportPosition(playback?.mainPositionMs() ?: playbackPositionMs)
+        }
+    }
+    fun seekPlayback(positionMs: Long) {
+        if (!canSeekCurrentTrack) return
+        playback?.seekMain(positionMs)
+        refreshTransportPosition(positionMs)
+    }
+    LaunchedEffect(track.trackId, playbackState, followPlayback, contexts, playback) {
+        while (true) {
+            val isPositionForCurrentTrack = playbackState.mainTrackIdOrNull() == track.trackId
+            val position = if (isPositionForCurrentTrack) {
+                playback?.mainPositionMs() ?: 0L
+            } else {
+                0L
+            }
+            playbackPositionMs = position
+            playbackDurationMs = if (isPositionForCurrentTrack) {
+                (playback?.mainDurationMs() ?: 0L).takeIf { it > 0L }
+                    ?: track.trackDurationMs ?: 0L
+            } else {
+                track.trackDurationMs ?: 0L
+            }
+            if (followPlayback &&
+                (playbackState as? PlaybackState.PlayingMain)?.trackId == track.trackId
+            ) {
+                selectLineAtPlaybackPosition(position)
+            }
+            if ((playbackState as? PlaybackState.PlayingMain)?.trackId != track.trackId) break
+            kotlinx.coroutines.delay(250)
+        }
+    }
 
     // Extraction is idempotent, so opening the song is a sufficient trigger and
     // songs imported before this feature get lexemes on their next visit.
@@ -599,6 +669,12 @@ fun TrackDetailScreen(
                                     audioUri = audioUri,
                                     playback = playback,
                                     state = playbackState,
+                                    followPlayback = followPlayback,
+                                    positionMs = playbackPositionMs,
+                                    durationMs = playbackDurationMs,
+                                    seekEnabled = canSeekCurrentTrack,
+                                    onToggleFollow = ::togglePlaybackFollowing,
+                                    onSeek = ::seekPlayback,
                                 )
                                 if (packMissing != null) {
                                     Text(
@@ -644,6 +720,12 @@ fun TrackDetailScreen(
                         audioUri = audioUri,
                         playback = playback,
                         state = playbackState,
+                        followPlayback = followPlayback,
+                        positionMs = playbackPositionMs,
+                        durationMs = playbackDurationMs,
+                        seekEnabled = canSeekCurrentTrack,
+                        onToggleFollow = ::togglePlaybackFollowing,
+                        onSeek = ::seekPlayback,
                     )
                     TrackDetailModeSwitch(
                         lexemeMode = false,
@@ -670,6 +752,7 @@ fun TrackDetailScreen(
                 // (The prototype's "collapse the context card" control does not
                 // exist yet, so selection change and page exit stand in for it.)
                 onSelectIndex = { index ->
+                    followPlayback = false
                     if (index != selectedIndex) {
                         playback?.stopPreview()
                         selectedIndex = index
@@ -1953,13 +2036,19 @@ private fun TrackPlaybackBar(
     audioUri: String?,
     playback: PlaybackController?,
     state: PlaybackState,
+    followPlayback: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    seekEnabled: Boolean,
+    onToggleFollow: () -> Unit,
+    onSeek: (Long) -> Unit,
 ) {
     val blocked = health == MediaHealthState.STALE_PERMISSION ||
         health == MediaHealthState.ERROR
     val parked = state as? PlaybackState.MainPausedForPreview
     val mainLabel = when {
-        state is PlaybackState.PlayingMain -> "暂停整曲"
-        parked != null && parked.wasPlaying -> "恢复全曲"
+        state is PlaybackState.PlayingMain && state.trackId == track.trackId -> "暂停整曲"
+        parked?.trackId == track.trackId && parked.wasPlaying -> "恢复全曲"
         else -> "播放整曲"
     }
     Card(
@@ -1979,26 +2068,57 @@ private fun TrackPlaybackBar(
                 TextButton(
                     onClick = {
                         when {
-                            state is PlaybackState.PlayingMain -> playback?.pauseMain()
-                            parked != null && parked.wasPlaying ->
+                            state is PlaybackState.PlayingMain && state.trackId == track.trackId ->
+                                playback?.pauseMain()
+                            parked?.trackId == track.trackId && parked.wasPlaying ->
                                 playback?.restoreMainIfAppropriate()
                             audioUri != null ->
                                 playback?.playTrack(track.trackId, audioUri)
                         }
                     },
                     enabled = playback != null && audioUri != null && !blocked,
-                    modifier = Modifier.testTag("main_play_pause"),
+                    modifier = Modifier
+                        .testTag("main_play_pause")
+                        .semantics { contentDescription = mainLabel },
                 ) {
-                    Text(mainLabel)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(if (mainLabel == "暂停整曲") "Ⅱ" else "▶")
+                        Text(mainLabel)
+                    }
                 }
                 Text(
-                    text = mainStateLabel(state),
+                    text = if (audioUri == null || blocked) "音频不可用" else mainStateLabel(state),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier
                         .testTag("main_play_state")
                         .semantics { liveRegion = LiveRegionMode.Polite },
                 )
+                androidx.compose.material3.TextButton(
+                    onClick = onToggleFollow,
+                    modifier = Modifier
+                        .testTag("follow_playback")
+                        .semantics { this[androidx.compose.ui.semantics.SemanticsProperties.ToggleableState] =
+                            if (followPlayback) androidx.compose.ui.state.ToggleableState.On
+                            else androidx.compose.ui.state.ToggleableState.Off },
+                ) { Text(if (followPlayback) "跟随播放：开" else "跟随播放：关") }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(formatPlaybackTime(positionMs), modifier = Modifier.testTag("playback_elapsed"))
+                Text(formatPlaybackTime(durationMs), modifier = Modifier.testTag("playback_duration"))
+            }
+            Slider(
+                value = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat(),
+                onValueChange = { onSeek(it.toLong()) },
+                enabled = seekEnabled && durationMs > 0L,
+                valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("playback_seek")
+                    .semantics { contentDescription = "播放进度" },
+            )
             Text(
                 text = "音频状态：${health?.let(::mediaHealthLabel) ?: "未关联音频"}",
                 style = MaterialTheme.typography.bodySmall,
@@ -2609,6 +2729,18 @@ private fun mainStateLabel(state: PlaybackState): String = when (state) {
         "全曲：已暂停（${formatLyricTime(state.resumePositionMs)}）"
     is PlaybackState.Previewing -> "全曲：已暂停（预览中）"
     is PlaybackState.Error -> "全曲：播放出错"
+}
+
+private fun PlaybackState.mainTrackIdOrNull(): Long? = when (this) {
+    is PlaybackState.PlayingMain -> trackId
+    is PlaybackState.MainPaused -> trackId
+    is PlaybackState.MainPausedForPreview -> trackId
+    else -> null
+}
+
+private fun formatPlaybackTime(positionMs: Long): String {
+    val totalSeconds = (positionMs.coerceAtLeast(0L) / 1_000L)
+    return "%02d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
 }
 
 private fun previewStatusLabel(state: PlaybackState): String {
