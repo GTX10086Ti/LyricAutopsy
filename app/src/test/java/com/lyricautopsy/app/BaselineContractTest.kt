@@ -3,6 +3,7 @@ package com.lyricautopsy.app
 import com.lyricautopsy.app.baseline.LocalBaselineContentProvider
 import com.lyricautopsy.app.model.SupportedLanguage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -21,8 +22,10 @@ class BaselineContractTest {
     fun `baseline content stays local for both destinations`() {
         PrimaryDestination.entries.forEach { destination ->
             val summary = contentProvider.summary(destination)
-            assertTrue(summary.contains(destination.label))
             assertTrue(summary.contains("本地"))
+            assertFalse(summary.contains("后续将"))
         }
+        assertTrue(contentProvider.summary(PrimaryDestination.SongLearning).contains("导入歌曲"))
+        assertTrue(contentProvider.summary(PrimaryDestination.GlobalReview).contains("复习已收藏"))
     }
 }

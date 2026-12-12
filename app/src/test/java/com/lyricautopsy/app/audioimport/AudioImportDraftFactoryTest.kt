@@ -65,6 +65,25 @@ class AudioImportDraftFactoryTest {
     }
 
     @Test
+    fun `display name resolution rejects uri values and unknown filename fallback`() {
+        assertEquals(
+            "Harbor Lights.flac",
+            AudioImportDraftFactory(FakeEnvironment(displayName = "Harbor Lights.flac"))
+                .resolveDisplayName("content://provider/audio/8129"),
+        )
+        assertEquals(
+            null,
+            AudioImportDraftFactory(FakeEnvironment(displayName = "未知文件名"))
+                .resolveDisplayName("content://provider/audio/8129"),
+        )
+        assertEquals(
+            null,
+            AudioImportDraftFactory(FakeEnvironment(displayName = "content://provider/audio/8129"))
+                .resolveDisplayName("content://provider/audio/8129"),
+        )
+    }
+
+    @Test
     fun `exposes not-persistable state instead of silently failing`() {
         val environment = FakeEnvironment(persistError = "provider does not support persistence")
         val factory = AudioImportDraftFactory(environment)

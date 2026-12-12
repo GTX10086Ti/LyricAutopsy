@@ -31,6 +31,8 @@ class LrcParserTest {
         assertEquals(1, result.skippedEmptyLines)
         assertTrue(result.lines.all { it.lineLanguage == null })
         assertTrue(result.lines.all { it.endTimeMs == null })
+        assertEquals("Midnight Static", result.title)
+        assertEquals("Northbound", result.artist)
     }
 
     @Test

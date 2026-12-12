@@ -37,6 +37,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -110,7 +111,11 @@ fun TrackImportPersistenceSection(
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(Unit) { repository.refreshLibraryMediaHealth() }
-    val library by repository.library.collectAsState(initial = emptyList())
+    val libraryFlow = remember(repository) {
+        repository.library.map { tracks -> tracks as List<LibraryTrack>? }
+    }
+    val library by libraryFlow
+        .collectAsState(initial = null)
     val isSaving = importState is ImportState.Writing
     val isEditingBlocked = importState.isImportOperationInFlight()
     val hasFailed = importState is ImportState.Failure || importState is ImportState.Interrupted
@@ -189,7 +194,7 @@ fun TrackImportPersistenceSection(
             }
         }
         if (importState is ImportState.Success) {
-            val savedTrack = library.firstOrNull { it.trackId == importState.trackId }
+            val savedTrack = library?.firstOrNull { it.trackId == importState.trackId }
             PrimaryStudyButton(
                 onClick = { savedTrack?.let(onOpenTrack) },
                 enabled = savedTrack != null,
@@ -269,7 +274,8 @@ fun TrackImportPersistenceSection(
         }
         if (importState !is ImportState.Success) {
             TrackLibrarySection(
-                items = library,
+                items = library.orEmpty(),
+                isLoading = library == null,
                 onRelinkTrack = onRelinkTrack,
                 onOpenTrack = onOpenTrack,
                 grammarStateSource = grammarStateSource,
@@ -282,6 +288,7 @@ fun TrackImportPersistenceSection(
 @Composable
 fun TrackLibrarySection(
     items: List<LibraryTrack>,
+    isLoading: Boolean = false,
     onRelinkTrack: (Long) -> Unit = {},
     onOpenTrack: (LibraryTrack) -> Unit = {},
     /** T14.10 per-track state badge; null keeps the pre-state list unchanged. */
@@ -302,9 +309,15 @@ fun TrackLibrarySection(
                 text = "本机曲库",
                 style = MaterialTheme.typography.titleMedium,
             )
-            if (items.isEmpty()) {
+            if (isLoading) {
                 Text(
-                    text = "曲库暂无歌曲；导入并保存后会出现在这里。",
+                    text = "正在读取本机曲库…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("track_library_loading"),
+                )
+            } else if (items.isEmpty()) {
+                Text(
+                    text = "曲库暂无歌曲。导入并保存歌曲后，可从这里打开并逐句学习。",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.testTag("track_library_empty"),
                 )
@@ -320,11 +333,11 @@ fun TrackLibrarySection(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = "标题：${item.title ?: "未知标题"}",
+                                text = SongDisplayName.title(item.title),
                                 style = MaterialTheme.typography.bodyLarge,
                             )
                             Text(
-                                text = "歌手：${item.artist ?: "未知歌手"}",
+                                text = "歌手：${SongDisplayName.artist(item.artist)}",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             Text(
@@ -336,20 +349,6 @@ fun TrackLibrarySection(
                                     if (item.isMixedLanguage) "（混合语言）" else "",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
-                            Text(
-                                text = "外部 ID：${item.externalUuid}",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            Text(
-                                text = "来源指纹：${item.sourceFingerprint.take(12)}…（媒体 URI + 歌词）",
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.testTag("library_fingerprint_${item.trackId}"),
-                            )
-                            Text(
-                                text = "媒体：${item.mediaHealthState.healthLabel()}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.testTag("library_media_health_${item.trackId}"),
-                            )
                             if (grammarStateSource != null) {
                                 // Per-track state, derived by the source (never a
                                 // query inside this composable). One badge per
@@ -360,6 +359,12 @@ fun TrackLibrarySection(
                                 )
                             }
                             if (!item.mediaHealthState.isHealthy()) {
+                                Text(
+                                    text = "无法读取这首歌的音频。重新选择音频文件以恢复播放。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("library_media_unavailable_${item.trackId}"),
+                                )
                                 Button(
                                     onClick = {
                                         if (interactionsEnabled) onRelinkTrack(item.trackId)
@@ -417,15 +422,6 @@ private fun String?.languageLabel(): String {
     if (this == null) return "未知（待检测）"
     val language = SupportedLanguage.fromTag(this)
     return if (language == null) this else "${language.displayName}（$this）"
-}
-
-private fun String?.healthLabel(): String = when (this) {
-    MediaHealthState.HEALTHY.storageKey -> "健康"
-    MediaHealthState.STALE_PERMISSION.storageKey -> "读取权限已失效，需重新关联"
-    MediaHealthState.NOT_PERSISTABLE.storageKey -> "无法持久保存读取权限"
-    MediaHealthState.ERROR.storageKey -> "不可用（错误）"
-    MediaHealthState.PENDING.storageKey -> "检查中"
-    else -> "未知"
 }
 
 private fun String?.isHealthy(): Boolean = this == MediaHealthState.HEALTHY.storageKey

@@ -5,6 +5,7 @@ import com.lyricautopsy.app.search.SearchResultKind.LYRIC_LINE
 import com.lyricautopsy.app.search.SearchResultKind.NOTE
 import com.lyricautopsy.app.search.SearchResultKind.TAG
 import com.lyricautopsy.app.search.SearchResultKind.TRACK
+import com.lyricautopsy.app.library.SongDisplayName
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
@@ -74,8 +75,8 @@ class SearchRepositoryImpl @Inject constructor(
                                 queryKey,
                                 SearchResult(
                                     kind = TRACK,
-                                    title = hit.title?.takeIf(String::isNotBlank) ?: "未知歌曲",
-                                    detail = hit.artist?.takeIf(String::isNotBlank) ?: "艺人未标注",
+                                    title = SongDisplayName.title(hit.title),
+                                    detail = SongDisplayName.artist(hit.artist),
                                     trackId = hit.trackId,
                                 ),
                                 listOfNotNull(hit.title, hit.artist),
@@ -83,7 +84,7 @@ class SearchRepositoryImpl @Inject constructor(
                         )
                     }
                     lines.forEach { hit ->
-                        val song = hit.trackTitle?.takeIf(String::isNotBlank) ?: "未知歌曲"
+                        val song = SongDisplayName.title(hit.trackTitle)
                         add(
                             score(
                                 queryKey,

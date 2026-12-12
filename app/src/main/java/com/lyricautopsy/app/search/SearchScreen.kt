@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,6 +39,11 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.Flow
+import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.library.SongDisplayName
+import com.lyricautopsy.app.search.SearchResultKind.LYRIC_LINE
+import com.lyricautopsy.app.search.SearchResultKind.TRACK
 
 /**
  * What the search field is showing right now.
@@ -71,10 +77,13 @@ fun SearchScreen(
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
     showHeader: Boolean = true,
+    library: Flow<List<LibraryTrack>>? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var retryToken by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf<SearchScreenState>(SearchScreenState.Loading) }
+    val libraryTracks = library?.collectAsState(initial = emptyList())?.value.orEmpty()
+    val tracksById = remember(libraryTracks) { libraryTracks.associateBy { it.trackId } }
     // One search run per (repository, query, retry) triple: typing and
     // recomposition never re-open the library query. Each emission carries its
     // query, so a stale emission for an older query renders as Loading instead
@@ -181,7 +190,15 @@ fun SearchScreen(
                 }
             }
             else -> {
-                val results = (current as SearchScreenState.Results).results
+                val results = (current as SearchScreenState.Results).results.map { result ->
+                    val track = tracksById[result.trackId] ?: return@map result
+                    val title = SongDisplayName.title(track.title)
+                    when (result.kind) {
+                        TRACK -> result.copy(title = title, detail = SongDisplayName.artist(track.artist))
+                        LYRIC_LINE -> result.copy(detail = "$title · 歌词")
+                        else -> result
+                    }
+                }
                 if (results.isEmpty()) {
                     Text(
                         text = "没有匹配结果。",

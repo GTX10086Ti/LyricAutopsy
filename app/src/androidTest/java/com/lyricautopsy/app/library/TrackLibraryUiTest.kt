@@ -47,6 +47,25 @@ class TrackLibraryUiTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun legacyTitleUsesResolvedAudioDisplayName() {
+        val legacyTrack = LibraryTrack(
+            trackId = 27L,
+            externalUuid = "external-27",
+            title = null,
+            artist = null,
+            durationMs = 80_000L,
+            primaryLanguage = "en",
+            sourceFingerprint = "fingerprint-27",
+        ).copy(title = "Harbor Lights")
+        composeRule.setContent {
+            MaterialTheme { TrackLibrarySection(items = listOf(legacyTrack)) }
+        }
+
+        composeRule.onNodeWithText("Harbor Lights").assertIsDisplayed()
+        composeRule.onNodeWithText("歌手：未知歌手").assertIsDisplayed()
+    }
+
+    @Test
     fun libraryShowsTitleArtistDurationAndExplicitUnknownLanguage() {
         composeRule.setContent {
             MaterialTheme {
@@ -67,11 +86,13 @@ class TrackLibraryUiTest {
         }
 
         composeRule.onNodeWithTag("track_library_section").assertIsDisplayed()
-        composeRule.onNodeWithText("标题：Midnight Static").assertIsDisplayed()
+        composeRule.onNodeWithText("Midnight Static").assertIsDisplayed()
         composeRule.onNodeWithText("歌手：Paper Satellites").assertIsDisplayed()
         composeRule.onNodeWithText("时长：3:45").assertIsDisplayed()
         composeRule.onNodeWithText("语言：未知（待检测）").assertIsDisplayed()
-        composeRule.onNodeWithText("外部 ID：external-1").assertIsDisplayed()
+        composeRule.onNodeWithText("external-1").assertDoesNotExist()
+        composeRule.onNodeWithText("fingerprint-1").assertDoesNotExist()
+        composeRule.onNodeWithTag("library_media_health_1").assertDoesNotExist()
     }
 
     @Test
@@ -89,10 +110,9 @@ class TrackLibraryUiTest {
             }
         }
 
-        composeRule.onNodeWithTag("library_media_health_1").assertIsDisplayed()
-        composeRule.onNodeWithText("媒体：健康").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_media_unavailable_1").assertDoesNotExist()
         composeRule.onNodeWithTag("relink_audio_1").assertIsNotDisplayed()
-        composeRule.onNodeWithText("媒体：读取权限已失效，需重新关联").assertIsDisplayed()
+        composeRule.onNodeWithText("无法读取这首歌的音频。重新选择音频文件以恢复播放。").assertIsDisplayed()
         composeRule.onNodeWithTag("relink_audio_2").assertIsDisplayed().performClick()
 
         assertEquals(2L, relinkedTrackId)
@@ -120,6 +140,46 @@ class TrackLibraryUiTest {
     }
 
     @Test
+    fun libraryDistinguishesInitialLoadingFromAnEmptyLibrary() {
+        composeRule.setContent {
+            MaterialTheme {
+                TrackLibrarySection(items = emptyList(), isLoading = true)
+            }
+        }
+
+        composeRule.onNodeWithTag("track_library_loading").assertIsDisplayed()
+        composeRule.onNodeWithTag("track_library_empty").assertDoesNotExist()
+    }
+
+    @Test
+    fun unavailableLegacySongUsesApprovedFallbackLabelsWithoutShowingLocator() {
+        composeRule.setContent {
+            MaterialTheme {
+                TrackLibrarySection(
+                    items = listOf(
+                        LibraryTrack(
+                            trackId = 19L,
+                            externalUuid = "private-id",
+                            title = null,
+                            artist = " ",
+                            durationMs = 125_000L,
+                            primaryLanguage = "en",
+                            sourceFingerprint = "private-fingerprint",
+                            mediaHealthState = MediaHealthState.STALE_PERMISSION.storageKey,
+                        ),
+                    ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("未命名歌曲").assertIsDisplayed()
+        composeRule.onNodeWithText("歌手：未知歌手").assertIsDisplayed()
+        composeRule.onNodeWithText("private-id").assertDoesNotExist()
+        composeRule.onNodeWithText("private-fingerprint").assertDoesNotExist()
+        composeRule.onNodeWithTag("relink_audio_19").assertIsDisplayed()
+    }
+
+    @Test
     fun savedBundleAppearsInLibrary() {
         val repository = FakeTrackImportRepository()
         setPersistenceContent(repository)
@@ -133,7 +193,7 @@ class TrackLibraryUiTest {
         composeRule.onNodeWithTag("track_library_section").assertDoesNotExist()
         composeRule.onNodeWithTag("import_another_song").performClick()
         composeRule.onNodeWithTag("library_track_1").assertIsDisplayed()
-        composeRule.onNodeWithText("标题：Midnight Static").assertIsDisplayed()
+        composeRule.onNodeWithText("Midnight Static").assertIsDisplayed()
         composeRule.onNodeWithText("歌手：Paper Satellites").assertIsDisplayed()
         composeRule.onNodeWithText("时长：3:45").assertIsDisplayed()
         composeRule.onNodeWithText("语言：未知（待检测）").assertIsDisplayed()

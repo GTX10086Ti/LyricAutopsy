@@ -2,6 +2,7 @@ package com.lyricautopsy.app.trackbundle
 
 import com.lyricautopsy.app.audioimport.AudioImportDraft
 import com.lyricautopsy.app.lyricimport.LrcParseResult
+import com.lyricautopsy.app.library.SongDisplayName
 import javax.inject.Inject
 
 /** Common Track Importer contract: read and combine only, never persist. */
@@ -28,7 +29,10 @@ class TrackBundleImporter @Inject constructor(
 
         return TrackBundle(
             draftId = "track-bundle-$fingerprint",
-            metadata = metadata,
+            metadata = metadata.copy(
+                title = SongDisplayName.titleOrNull(metadata.title, lrcResult.title, audioDraft.fileName),
+                artist = SongDisplayName.artistOrNull(metadata.artist, lrcResult.artist),
+            ),
             mediaLocator = TrackMediaLocator.from(audioDraft),
             lyrics = TrackLyrics(
                 fileName = lrcFileName,

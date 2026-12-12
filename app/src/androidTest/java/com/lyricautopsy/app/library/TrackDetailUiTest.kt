@@ -72,8 +72,8 @@ class TrackDetailUiTest {
             identity = TrackDetailIdentity(trackId = 7L),
         )
 
-        composeRule.onNodeWithTag("track_detail_song_title").assertTextEquals("未知歌曲")
-        composeRule.onNodeWithTag("track_detail_artist").assertTextEquals("歌手：未知艺人")
+        composeRule.onNodeWithTag("track_detail_song_title").assertTextEquals("未命名歌曲")
+        composeRule.onNodeWithTag("track_detail_artist").assertTextEquals("歌手：未知歌手")
     }
 
     @Test

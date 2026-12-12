@@ -16,6 +16,8 @@ import com.lyricautopsy.app.trackbundle.TrackBundle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -26,6 +28,21 @@ class TrackImportRepositoryImpl @Inject constructor(
     private val audioImportEnvironment: AudioImportEnvironment,
 ) : TrackImportRepository {
     override val library: Flow<List<LibraryTrack>> = dataSource.observeLibrary()
+        .map { tracks ->
+            tracks.map { track ->
+                if (!track.title.isNullOrBlank()) track else {
+                    val fileName = track.audioLocator?.let { locator ->
+                        try {
+                            SongDisplayName.audioFileNameOrNull(audioImportEnvironment.resolveDisplayName(locator))
+                        } catch (_: RuntimeException) {
+                            null
+                        }
+                    }
+                    track.copy(title = SongDisplayName.titleOrNull(track.title, audioFileName = fileName))
+                }
+            }
+        }
+        .flowOn(Dispatchers.IO)
 
     override suspend fun persist(
         bundle: TrackBundle,

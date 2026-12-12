@@ -28,7 +28,7 @@ class AndroidAudioImportEnvironment @Inject constructor(
             } else {
                 null
             }
-        } ?: uri.lastPathSegment?.takeIf { it.isNotBlank() } ?: "未知文件名"
+        } ?: "未知文件名"
     }
 
     override fun resolveMimeType(uriString: String): String? =

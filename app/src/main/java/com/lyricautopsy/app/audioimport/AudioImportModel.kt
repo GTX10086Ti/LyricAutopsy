@@ -1,6 +1,7 @@
 package com.lyricautopsy.app.audioimport
 
 import javax.inject.Inject
+import com.lyricautopsy.app.library.SongDisplayName
 
 /** MIME types offered to SAF. MP3, FLAC and other common local audio files stay local-only. */
 object AudioImportMimeTypes {
@@ -66,12 +67,14 @@ interface AudioImportEnvironment {
 class AudioImportDraftFactory @Inject constructor(
     private val environment: AudioImportEnvironment,
 ) {
+    fun resolveDisplayName(uriString: String): String? = try {
+        SongDisplayName.audioFileNameOrNull(environment.resolveDisplayName(uriString))
+    } catch (_: RuntimeException) {
+        null
+    }
+
     fun createDraft(uriString: String, grant: UriGrantSnapshot): AudioImportDraft {
-        val displayName = try {
-            environment.resolveDisplayName(uriString)
-        } catch (_: RuntimeException) {
-            "未知文件名"
-        }
+        val displayName = resolveDisplayName(uriString) ?: "未知文件名"
 
         val mimeType = try {
             environment.resolveMimeType(uriString)

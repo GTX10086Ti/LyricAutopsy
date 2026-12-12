@@ -151,8 +151,8 @@ data class TrackDetailIdentity(
     /** Track-level language; a line without its own language falls back to it. */
     val primaryLanguage: String? = null,
 ) {
-    val displayTitle: String get() = title?.takeIf { it.isNotBlank() } ?: "未知歌曲"
-    val displayArtist: String get() = artist?.takeIf { it.isNotBlank() } ?: "未知艺人"
+    val displayTitle: String get() = SongDisplayName.title(title)
+    val displayArtist: String get() = SongDisplayName.artist(artist)
 }
 
 /**

@@ -7,8 +7,8 @@ import javax.inject.Inject
 class LocalBaselineContentProvider @Inject constructor() : BaselineContentProvider {
     override fun summary(destination: PrimaryDestination): String = when (destination) {
         PrimaryDestination.SongLearning ->
-            "学歌：本地优先。后续将在此查看本地歌曲、歌词时间轴与词条。"
+            "学歌：从本地曲库导入歌曲，浏览歌词并学习词条。"
         PrimaryDestination.GlobalReview ->
-            "背词：本地优先。后续将在此按语言进行全局复习。"
+            "背词：在本地复习已收藏的词条，并查看它们在歌曲中的出现位置。"
     }
 }
