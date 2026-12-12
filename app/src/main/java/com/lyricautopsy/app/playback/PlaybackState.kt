@@ -8,7 +8,17 @@ data class PreviewRequest(
     val startMs: Long,
     val endMs: Long,
     val loop: Boolean,
+    val purpose: PlaybackPurpose = PlaybackPurpose.LYRIC_PREVIEW,
 )
+
+/** Why a clipped player owns audio; completion policy depends on this intent. */
+enum class PlaybackPurpose {
+    /** Existing one-shot lyric preview, which may resume an interrupted song. */
+    LYRIC_PREVIEW,
+
+    /** User-controlled practice, which always leaves the song parked on end. */
+    PRACTICE,
+}
 
 /** Live main-player facts read by [PreviewPolicy] at decision time. */
 data class MainPlaybackInfo(
@@ -58,6 +68,7 @@ sealed interface PlaybackState {
         val loop: Boolean,
         val startMs: Long,
         val endMs: Long,
+        val purpose: PlaybackPurpose = PlaybackPurpose.LYRIC_PREVIEW,
     ) : PlaybackState
 
     /**

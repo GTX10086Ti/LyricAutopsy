@@ -66,6 +66,11 @@ class TrackDetailReachabilityShellTest {
     fun lastLineAndNavigationControlsAreReachableAtOneAndOnePointThreeScale() {
         hiltRule.inject()
         val previousFontScale = shell("settings get system font_scale").trim()
+        val previousNightMode = Regex("Night mode:\\s*(yes|no|auto)")
+            .find(shell("cmd uimode night"))
+            ?.groupValues
+            ?.get(1)
+            ?: "auto"
         val previousWindow = shell("wm size").trim()
         val previousWindowOverride = Regex("(?m)^Override size:\\s*(\\d+x\\d+)\\s*$")
             .find(previousWindow)
@@ -84,8 +89,10 @@ class TrackDetailReachabilityShellTest {
                     configuration.screenHeightDp in 580..680
             }
 
-            listOf("1.0", "1.3").forEach { scale ->
+            listOf("1.0" to "no", "1.0" to "yes", "1.3" to "no", "1.3" to "yes")
+                .forEach { (scale, nightMode) ->
                 shell("settings put system font_scale $scale")
+                shell("cmd uimode night $nightMode")
                 composeRule.waitUntil(timeoutMillis = 10_000) {
                     kotlin.math.abs(
                         composeRule.activity.resources.configuration.fontScale - scale.toFloat(),
@@ -111,6 +118,30 @@ class TrackDetailReachabilityShellTest {
                     .performScrollToNode(hasTestTag("lyric_line_40"))
                 composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
                 composeRule.onNodeWithTag("lyric_line_40").assertIsDisplayed().performClick()
+                composeRule.onNodeWithTag("lyric_study_body")
+                    .performScrollToNode(hasTestTag("play_line_40"))
+                composeRule.onNodeWithTag("play_line_40").assertIsDisplayed()
+                composeRule.onNodeWithTag("loop_line_40").assertIsDisplayed()
+                composeRule.onNodeWithTag("lyric_study_body")
+                    .performScrollToNode(hasTestTag("practice_expand_40"))
+                composeRule.onNodeWithTag("practice_expand_40").performClick()
+                composeRule.onNodeWithTag("lyric_study_body")
+                    .performScrollToNode(hasTestTag("practice_editor_40"))
+                composeRule.onNodeWithTag("practice_editor_40").assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_range_slider").assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_audition").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_loop").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_start_time")
+                    .performScrollTo()
+                    .assertTextEquals("● 起点 0:39.000")
+                composeRule.onNodeWithTag("practice_end_time")
+                    .performScrollTo()
+                    .assertTextEquals("终点 0:40.000")
+                composeRule.onNodeWithTag("practice_end_time").performClick()
+                composeRule.onNodeWithTag("practice_end_time").assertTextEquals("● 终点 0:40.000")
+                composeRule.onNodeWithTag("practice_expand_40").performClick()
+                composeRule.onNodeWithTag("lyric_study_body")
+                    .performScrollToNode(hasTestTag("current_lyric_text"))
                 val finalLineText =
                     "Silver lanterns gather while distant rivers remember the quiet moon"
                 composeRule.onNodeWithTag("current_lyric_text").assertTextEquals(finalLineText)
@@ -175,6 +206,7 @@ class TrackDetailReachabilityShellTest {
             } else {
                 shell("settings put system font_scale $previousFontScale")
             }
+            shell("cmd uimode night $previousNightMode")
             previousWindowOverride?.let { shell("wm size $it") } ?: shell("wm size reset")
             composeRule.waitForIdle()
             val testSongLexemeIds = runBlocking {

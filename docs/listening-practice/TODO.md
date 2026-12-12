@@ -12,16 +12,16 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 01 — Open a practice card and audition a selection
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Let a learner expand 精听 under a lyric line in song detail, narrow the selection with the compact slider and compare it with the original line. First isolate the existing preview completion rules so ordinary previews and practice can share the player safely.
 
 ### Acceptance criteria
-- [ ] Selecting a lyric line exposes 原句, 单句循环 and 精听. The compact editor opens below it with the normalized line range, start focused, two operable handles, endpoint times and duration. The surrounding lyrics remain scrollable.
-- [ ] Drag either handle and press 试听. Playback uses the selected interval once, with an inclusive start and exclusive end. 循环 repeats that interval until stopped. 原句 plays the full line once at normal speed and 单句循环 repeats the full line. Both preserve the selection and lyric highlighting.
-- [ ] Opening the editor leaves a playing song running. The first practice request pauses it once. Subsequent requests keep that position. Practice ends quietly and explicit resume returns there. Ordinary one-shot preview completion still behaves as before (P09).
-- [ ] Only one card plays. Stopping, switching lines, closing, leaving the foreground or losing audio cancels old playback and late callbacks. A different line starts with its own range. Closing discards the draft. Rotation restores the draft silently.
-- [ ] An unavailable range leaves the line readable with a reason. Playback tests distinguish practice from an ordinary preview of the same interval and confirm that the song follower stays at its own position.
+- [x] Selecting a lyric line exposes 原句, 单句循环 and 精听. The compact editor opens below it with the normalized line range, start focused, two operable handles, endpoint times and duration. The surrounding lyrics remain scrollable.
+- [x] Drag either handle and press 试听. Playback uses the selected interval once, with an inclusive start and exclusive end. 循环 repeats that interval until stopped. 原句 plays the full line once at normal speed and 单句循环 repeats the full line. Both preserve the selection and lyric highlighting.
+- [x] Opening the editor leaves a playing song running. The first practice request pauses it once. Subsequent requests keep that position. Practice ends quietly and explicit resume returns there. Ordinary one-shot preview completion still behaves as before (P09).
+- [x] Only one card plays. Stopping, switching lines, closing, leaving the foreground or losing audio cancels old playback and late callbacks. A different line starts with its own range. Closing discards the draft. Rotation restores the draft silently.
+- [x] An unavailable range leaves the line readable with a reason. Playback tests distinguish practice from an ordinary preview of the same interval and confirm that the song follower stays at its own position.
 
 ---
 
