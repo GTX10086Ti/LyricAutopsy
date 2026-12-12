@@ -83,10 +83,10 @@ class TrackBundleImporterTest {
         val bundle = TrackBundleImporter(reader).createBundle(audioDraft(), "lrc", lrcResult())
 
         assertEquals(
-            setOf(TrackMetadataField.TITLE, TrackMetadataField.ARTIST, TrackMetadataField.DURATION),
+            setOf(TrackMetadataField.ARTIST, TrackMetadataField.DURATION),
             bundle.missingFields,
         )
-        assertEquals("缺失字段：标题、歌手、时长", bundle.toSummary().missingFields)
+        assertEquals("缺失字段：歌手、时长", bundle.toSummary().missingFields)
     }
 
     @Test
@@ -96,11 +96,37 @@ class TrackBundleImporterTest {
         val bundle = TrackBundleImporter(reader).createBundle(audioDraft(), "lrc", lrcResult())
 
         assertEquals(
-            setOf(TrackMetadataField.TITLE, TrackMetadataField.ARTIST, TrackMetadataField.DURATION),
+            setOf(TrackMetadataField.ARTIST, TrackMetadataField.DURATION),
             bundle.missingFields,
         )
         assertTrue(bundle.metadata.readError!!.contains("文件已移动"))
-        assertTrue(bundle.toSummary().metadataError!!.contains("文件已移动"))
+        assertEquals("部分音频信息无法读取；歌曲仍可保存。", bundle.toSummary().metadataError)
+    }
+
+    @Test
+    fun `LRC title and artist fill only missing audio metadata and beat the audio filename for title`() {
+        val reader = FakeAudioMetadataReader(
+            AudioMetadataReadOutcome.Success(AudioMetadata.from(null, "   ", 225_000L)),
+        )
+        val taggedLyrics = lrcResult().copy(title = "LRC Song", artist = "LRC Artist")
+
+        val bundle = TrackBundleImporter(reader).createBundle(audioDraft(), "Different file.lrc", taggedLyrics)
+
+        assertEquals("LRC Song", bundle.title)
+        assertEquals("LRC Artist", bundle.artist)
+        assertTrue(bundle.missingFields.isEmpty())
+    }
+
+    @Test
+    fun `audio filename supplies title when audio and LRC title are missing`() {
+        val reader = FakeAudioMetadataReader(
+            AudioMetadataReadOutcome.Success(AudioMetadata.from("  ", null, 225_000L)),
+        )
+
+        val bundle = TrackBundleImporter(reader).createBundle(audioDraft(), "Lyrics.lrc", lrcResult())
+
+        assertEquals("Midnight Static", bundle.title)
+        assertNull(bundle.artist)
     }
 
     @Test

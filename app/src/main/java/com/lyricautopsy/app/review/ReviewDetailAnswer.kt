@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.Familiarity
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserOverrideField
+import com.lyricautopsy.app.library.SongDisplayName
 import com.lyricautopsy.app.library.GrammarHintState
 import com.lyricautopsy.app.library.LexemeCardActions
 import com.lyricautopsy.app.library.LexemeHighlightSpan
@@ -275,7 +276,7 @@ private fun ReviewDetailContextCard(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "歌曲：${context.trackTitle ?: "未命名"} · 第 ${context.lineOrder} 句",
+                text = "歌曲：${SongDisplayName.title(context.trackTitle)} · 第 ${context.lineOrder} 句",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("review_context_track"),

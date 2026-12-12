@@ -29,6 +29,9 @@ data class LibraryTrack(
     val sourceFingerprint: String,
     @ColumnInfo(name = "healthState")
     val mediaHealthState: String? = null,
+    /** Transient URI for resolving a legacy file name; never persisted on tracks. */
+    @ColumnInfo(name = "audioLocator")
+    val audioLocator: String? = null,
 )
 
 enum class TrackPersistDuplicateReason {
@@ -91,6 +94,9 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
             "(SELECT media_sources.healthState FROM media_sources " +
             "WHERE media_sources.trackId = tracks.id " +
             "ORDER BY media_sources.id ASC LIMIT 1) AS healthState " +
+            ",(SELECT media_sources.locator FROM media_sources " +
+            "WHERE media_sources.trackId = tracks.id " +
+            "ORDER BY media_sources.id ASC LIMIT 1) AS audioLocator " +
             "FROM tracks ORDER BY tracks.createdAt DESC, tracks.id DESC",
     )
     override fun observeLibrary(): Flow<List<LibraryTrack>>

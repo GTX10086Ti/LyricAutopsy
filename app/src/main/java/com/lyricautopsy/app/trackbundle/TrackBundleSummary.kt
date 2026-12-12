@@ -26,7 +26,7 @@ fun TrackBundleSummarySection(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Track Bundle 摘要",
+                text = "导入摘要",
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
@@ -54,21 +54,16 @@ fun TrackBundleSummarySection(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("track_bundle_missing"),
             )
-            Text(
-                text = "草稿 ID：${summary.draftId}",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("track_bundle_draft_id"),
-            )
             if (summary.metadataError != null) {
                 Text(
-                    text = summary.metadataError,
+                    text = "部分音频信息无法读取；歌曲仍可保存。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("track_bundle_metadata_error"),
                 )
             }
             Text(
-                text = "仅生成本地导入草稿，不会写入数据库",
+                text = "歌曲信息已准备好，可以保存到本机曲库。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
             )

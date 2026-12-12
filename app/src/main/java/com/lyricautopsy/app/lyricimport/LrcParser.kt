@@ -57,6 +57,8 @@ object LrcParser {
 
         val parsedLines = mutableListOf<ParsedLyricLine>()
         var skippedEmptyLines = 0
+        var title: String? = null
+        var artist: String? = null
 
         lines.forEachIndexed { index, originalLine ->
             val lineNumber = index + 1
@@ -86,7 +88,14 @@ object LrcParser {
 
                 if (OFFSET_TAG.matchEntire(content) != null) continue
 
-                if (METADATA_TAG.matchEntire(content) != null) continue
+                val metadata = METADATA_TAG.matchEntire(content)
+                if (metadata != null) {
+                    when (content.substringBefore(':').lowercase()) {
+                        "ti" -> title = metadata.groupValues[1].trim().takeIf(String::isNotEmpty) ?: title
+                        "ar" -> artist = metadata.groupValues[1].trim().takeIf(String::isNotEmpty) ?: artist
+                    }
+                    continue
+                }
 
                 when (val parsed = parseTimestamp(content)) {
                     is TimestampParse.Valid -> timestamps += parsed.startTimeMs
@@ -158,6 +167,8 @@ object LrcParser {
                 lines = parsedLines.toList(),
                 globalOffsetMs = globalOffsetMs,
                 skippedEmptyLines = skippedEmptyLines,
+                title = title,
+                artist = artist,
             ),
         )
     }

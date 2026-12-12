@@ -1,5 +1,6 @@
 package com.lyricautopsy.app.trackbundle
 
+import com.lyricautopsy.app.library.SongDisplayName
 import java.io.Serializable
 
 /** Small Saveable-friendly view of the bundle for the import summary UI. */
@@ -31,8 +32,8 @@ private fun TrackMetadataField.displayLabel(): String = when (this) {
 }
 
 fun TrackBundle.toSummary(): TrackBundleSummary = TrackBundleSummary(
-    title = "标题：${metadata.title ?: "未知标题"}",
-    artist = "歌手：${metadata.artist ?: "未知歌手"}",
+    title = "标题：${SongDisplayName.title(metadata.title)}",
+    artist = "歌手：${SongDisplayName.artist(metadata.artist)}",
     duration = "时长：${formatTrackDuration(metadata.durationMs)}",
     lyricLines = "歌词行数：$lyricLineCount 行",
     missingFields = if (missingFields.isEmpty()) {
@@ -41,5 +42,5 @@ fun TrackBundle.toSummary(): TrackBundleSummary = TrackBundleSummary(
         "缺失字段：${missingFields.joinToString("、") { it.displayLabel() }}"
     },
     draftId = draftId,
-    metadataError = metadata.readError,
+    metadataError = metadata.readError?.let { "部分音频信息无法读取；歌曲仍可保存。" },
 )

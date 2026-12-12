@@ -39,6 +39,56 @@ import java.util.UUID
 
 class TrackImportRepositoryImplTest {
     @Test
+    fun `legacy untitled library song resolves DISPLAY_NAME without storing it`() = runBlocking {
+        val dataSource = FakeTrackLibraryDataSource()
+        val locator = "content://provider/audio/8129"
+        val track = LibraryTrack(
+            trackId = 1L,
+            externalUuid = "legacy",
+            title = null,
+            artist = null,
+            durationMs = 90_000L,
+            primaryLanguage = "en",
+            sourceFingerprint = "fingerprint",
+            audioLocator = locator,
+        )
+        dataSource.emitLibrary(listOf(track))
+        val environment = FakeAudioImportEnvironment(displayNames = mapOf(locator to "Harbor Lights.flac"))
+
+        val resolved = TrackImportRepositoryImpl(dataSource, environment).library.first().single()
+
+        assertEquals("Harbor Lights", resolved.title)
+        assertNull(track.title)
+        assertEquals(listOf(locator), environment.displayNameQueries)
+    }
+
+    @Test
+    fun `library does not query display name when saved title already exists`() = runBlocking {
+        val dataSource = FakeTrackLibraryDataSource()
+        dataSource.emitLibrary(
+            listOf(
+                LibraryTrack(
+                    trackId = 1L,
+                    externalUuid = "known",
+                    title = "Known song",
+                    artist = null,
+                    durationMs = 90_000L,
+                    primaryLanguage = "en",
+                    sourceFingerprint = "fingerprint",
+                    audioLocator = "content://provider/audio/8129",
+                ),
+            ),
+        )
+        val environment = FakeAudioImportEnvironment()
+
+        val resolved = TrackImportRepositoryImpl(dataSource, environment).library.first().single()
+
+        assertEquals("Known song", resolved.title)
+        assertEquals("Known song", resolved.title)
+        assertTrue(environment.displayNameQueries.isEmpty())
+    }
+
+    @Test
     fun `persist writes track media source and both identities`() = runBlocking {
         val dataSource = FakeTrackLibraryDataSource()
         val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
@@ -370,6 +420,10 @@ class TrackImportRepositoryImplTest {
         var mediaSourceUpdates = 0
             private set
 
+        fun emitLibrary(tracks: List<LibraryTrack>) {
+            library.value = tracks
+        }
+
         override suspend fun findByExternalUuid(externalUuid: String): TrackEntity? =
             tracks.firstOrNull { it.externalUuid == externalUuid }
 
@@ -453,9 +507,13 @@ class TrackImportRepositoryImplTest {
 
     private class FakeAudioImportEnvironment(
         val persistedUris: MutableSet<String> = mutableSetOf(),
+        private val displayNames: Map<String, String> = emptyMap(),
     ) : AudioImportEnvironment {
-        override fun resolveDisplayName(uriString: String): String =
-            uriString.substringAfterLast('/')
+        val displayNameQueries = mutableListOf<String>()
+        override fun resolveDisplayName(uriString: String): String {
+            displayNameQueries += uriString
+            return displayNames[uriString] ?: uriString.substringAfterLast('/')
+        }
 
         override fun persistReadPermission(uriString: String) {
             persistedUris += uriString

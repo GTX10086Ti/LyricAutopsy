@@ -20,7 +20,7 @@ class TrackBundleSummaryUiTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun summaryShowsMetadataLyricCountAndStableDraftId() {
+    fun summaryShowsLearnerFacingMetadataWithoutInternalBundleIdentifiers() {
         setSummary(sampleBundle().toSummary())
 
         composeRule.onNodeWithTag("track_bundle_summary").assertIsDisplayed()
@@ -30,8 +30,9 @@ class TrackBundleSummaryUiTest {
         composeRule.onNodeWithText("时长：3:45", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("歌词行数：2 行", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("缺失字段：无", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("track_bundle_draft_id").assertIsDisplayed()
-        composeRule.onNodeWithText("不会写入数据库", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("track_bundle_draft_id").assertDoesNotExist()
+        composeRule.onNodeWithText("track-bundle-").assertDoesNotExist()
+        composeRule.onNodeWithText("导入摘要").assertIsDisplayed()
         composeRule.onNodeWithTag("track_bundle_metadata_error").assertDoesNotExist()
     }
 
@@ -48,12 +49,30 @@ class TrackBundleSummaryUiTest {
 
         setSummary(bundle.toSummary())
 
-        composeRule.onNodeWithText("标题：未知标题", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("标题：未命名歌曲", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("歌手：未知歌手", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("时长：未知时长", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("缺失字段：标题、歌手、时长", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("track_bundle_metadata_error").assertIsDisplayed()
-        composeRule.onNodeWithText("无法读取音频元数据：文件已移动", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("部分音频信息无法读取；歌曲仍可保存。", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("文件已移动", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun summaryUsesUntitledSongAndUnknownArtistForUnrecoverableLegacyMetadata() {
+        val bundle = sampleBundle().copy(
+            metadata = AudioMetadata(null, null, 225_000L),
+            mediaLocator = TrackMediaLocator(
+                "content://provider/random/324918",
+                AudioUriPermissionState.Persisted,
+            ),
+        )
+
+        setSummary(bundle.toSummary())
+
+        composeRule.onNodeWithText("标题：未命名歌曲").assertIsDisplayed()
+        composeRule.onNodeWithText("歌手：未知歌手").assertIsDisplayed()
+        composeRule.onNodeWithText("324918").assertDoesNotExist()
     }
 
     private fun setSummary(summary: TrackBundleSummary) {

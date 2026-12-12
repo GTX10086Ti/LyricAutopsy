@@ -212,15 +212,17 @@ fun SongLearningScreen(
         relinkTrackId = null
         if (result == null || trackId == null) return@rememberLauncherForActivityResult
         lastRelinkTrackId = trackId
-        val draft = audioImportDraftFactory.createDraft(
-            uriString = result.uriString,
-            grant = UriGrantSnapshot(
-                hasReadPermission = result.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0,
-                canPersistReadPermission =
-                    result.intentFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0,
-            ),
-        )
         scope.launch {
+            val draft = withContext(Dispatchers.IO) {
+                audioImportDraftFactory.createDraft(
+                    uriString = result.uriString,
+                    grant = UriGrantSnapshot(
+                        hasReadPermission = result.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0,
+                        canPersistReadPermission =
+                            result.intentFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0,
+                    ),
+                )
+            }
             importState = when (
                 val outcome = trackImportRepository.relinkMedia(trackId, draft)
             ) {
@@ -266,7 +268,7 @@ fun SongLearningScreen(
                     is LrcLoadOutcome.Success -> {
                         val audioDraft = currentAudioDraft()
                         if (audioDraft == null || !audioDraft.canProceedToLyrics) {
-                            val reason = "音频草稿不可用，无法生成 Track Bundle。"
+                            val reason = "所选音频暂不可用，请重新选择音频文件后再导入。"
                             savedLrcFileName = outcome.fileName
                             savedLrcPreviewRows = outcome.result.lines.map { it.previewRow() }
                             savedLrcError = reason

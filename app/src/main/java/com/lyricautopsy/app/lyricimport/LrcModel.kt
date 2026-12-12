@@ -29,6 +29,8 @@ data class LrcParseResult(
     val lines: List<ParsedLyricLine>,
     val globalOffsetMs: Long = 0L,
     val skippedEmptyLines: Int = 0,
+    val title: String? = null,
+    val artist: String? = null,
 )
 
 data class LrcParseFailure(

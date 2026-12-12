@@ -28,10 +28,13 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.library.SongDisplayName
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 
 /**
@@ -71,6 +74,7 @@ fun ReviewHomeScreen(
     onFocusedDestinationChanged: (Boolean) -> Unit = {},
     showTitle: Boolean = true,
     notices: List<ReviewNotice> = emptyList(),
+    library: Flow<List<LibraryTrack>>? = null,
 ) {
     // The instant the "due" count is computed at. Held per home visit rather than
     // per process: a `dueAt` can pass while the home stays composed, and a Flow
@@ -193,7 +197,7 @@ fun ReviewHomeScreen(
     val detailLanguageTag = detailLexemeId?.let { id ->
         loadedEntries?.firstOrNull { it.lexemeId == id }?.languageTag
     } ?: current?.queue?.languageTag.orEmpty()
-    val contextsFlow: Flow<List<ReviewLexemeContext>> = remember(
+    val rawContextsFlow: Flow<List<ReviewLexemeContext>> = remember(
         repository,
         detailLexemeId,
         detailLanguageTag,
@@ -207,6 +211,17 @@ fun ReviewHomeScreen(
                 ?: flowOf(emptyList())
         } else {
             flowOf(emptyList())
+        }
+    }
+    val contextsFlow: Flow<List<ReviewLexemeContext>> = remember(rawContextsFlow, library) {
+        if (library == null) rawContextsFlow else combine(rawContextsFlow, library) { rows, tracks ->
+            val byId = tracks.associateBy { it.trackId }
+            rows.map { row ->
+                val track = byId[row.trackId]
+                row.copy(
+                    trackTitle = SongDisplayName.title(track?.title ?: row.trackTitle),
+                )
+            }
         }
     }
 

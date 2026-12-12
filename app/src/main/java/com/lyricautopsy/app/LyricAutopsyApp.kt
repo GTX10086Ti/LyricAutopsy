@@ -179,7 +179,7 @@ fun LyricAutopsyApp(
         ) {
             return@LaunchedEffect
         }
-        val libraryTrack = source.observeLibrary().first().firstOrNull {
+        val libraryTrack = trackImportRepository.library.first().firstOrNull {
             it.trackId == selected.trackId
         } ?: return@LaunchedEffect
         if (openTrack == selected) {
@@ -496,6 +496,7 @@ fun LyricAutopsyApp(
                     onOpenResult = { result -> openSearchResult(result) },
                     onBack = { searchOpen = false },
                     showHeader = false,
+                    library = trackImportRepository.library,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize()
@@ -765,6 +766,7 @@ private fun DestinationScreen(
                 onFocusedDestinationChanged = onReviewSessionFocused,
                 showTitle = false,
                 notices = reviewNotices,
+                library = trackImportRepository.library,
             )
         }
     }

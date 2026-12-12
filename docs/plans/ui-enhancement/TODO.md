@@ -124,16 +124,16 @@ For each ticket, verify user-visible behavior through the existing Compose or de
 
 ## Ticket 09 — Recognize songs and reconnect unavailable audio
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 08
 - **What to build:** Show consistent song names and useful library states so a learner can recognize a song throughout the app and repair broken audio access.
 
 ### Acceptance criteria
 
-- [ ] The library, import or bundle summary, song detail, search, and review resolve song titles and artists consistently. Existing names take precedence. When the corresponding field is missing, use an available audio filename or LRC title tag for the title and an available LRC artist tag for the artist.
-- [ ] New LRC imports can use available metadata through the existing save flow. Legacy songs with unavailable metadata display the approved untitled-song and unknown-artist labels without a backfill or schema change.
-- [ ] A healthy library card shows title, artist, duration, and language. Unavailable audio shows a learner-facing explanation and an action to reconnect it through the existing permission flow.
-- [ ] The library distinguishes loading from empty. Its home copy describes current actions. Primary cards and summaries keep diagnostic identifiers and implementation jargon out of learner-facing copy.
+- [x] The library, import or bundle summary, song detail, search, and review resolve song titles and artists consistently. Existing names take precedence. When the corresponding field is missing, use an available audio filename or LRC title tag for the title and an available LRC artist tag for the artist.
+- [x] New LRC imports can use available metadata through the existing save flow. Legacy songs with unavailable metadata display the approved untitled-song and unknown-artist labels without a backfill or schema change.
+- [x] A healthy library card shows title, artist, duration, and language. Unavailable audio shows a learner-facing explanation and an action to reconnect it through the existing permission flow.
+- [x] The library distinguishes loading from empty. Its home copy describes current actions. Primary cards and summaries keep diagnostic identifiers and implementation jargon out of learner-facing copy.
 
 ---
 

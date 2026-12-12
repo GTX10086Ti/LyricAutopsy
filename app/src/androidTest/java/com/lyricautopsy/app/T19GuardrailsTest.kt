@@ -105,7 +105,7 @@ class T19GuardrailsTest {
         composeRule.onNodeWithText("语法提示已就绪").assertIsDisplayed()
         composeRule.onNodeWithText("语法提示已过期（歌词已变化）").assertIsDisplayed()
         // A missing/unreadable audio source states its recovery step.
-        composeRule.onNodeWithText("媒体：读取权限已失效，需重新关联").assertIsDisplayed()
+        composeRule.onNodeWithText("无法读取这首歌的音频。重新选择音频文件以恢复播放。").assertIsDisplayed()
         composeRule.onNodeWithTag("relink_audio_2")
             .assertIsDisplayed()
             .assert(hasClickAction())
