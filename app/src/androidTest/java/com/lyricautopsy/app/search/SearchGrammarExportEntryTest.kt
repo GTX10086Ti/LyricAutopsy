@@ -97,6 +97,11 @@ class SearchGrammarExportEntryTest {
             .assertTextEquals(LYRICS)
         composeRule.onNodeWithTag("track_detail_overflow").performClick()
         composeRule.onNodeWithTag("menu_export_grammar").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            runCatching {
+                composeRule.onNodeWithTag("grammar_pack_export").assertIsEnabled()
+            }.isSuccess
+        }
         composeRule.onNodeWithTag("grammar_pack_export")
             .assertIsDisplayed()
             .assertIsEnabled()

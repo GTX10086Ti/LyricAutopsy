@@ -2,6 +2,7 @@ package com.lyricautopsy.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -170,7 +172,7 @@ fun LyricAutopsyApp(
     // Resolve the persisted song identity before enabling its Grammar Pack
     // export. The effect is keyed by the complete deep link and canceled when
     // another song or lyric anchor is opened.
-    LaunchedEffect(openTrack, trackLibraryDataSource) {
+    LaunchedEffect(openTrack, trackLibraryDataSource, trackImportRepository) {
         val selected = openTrack
         val source = trackLibraryDataSource
         if (selected.trackId == 0L ||
@@ -179,7 +181,12 @@ fun LyricAutopsyApp(
         ) {
             return@LaunchedEffect
         }
+        // Prefer the enriched import projection (which can recover legacy file
+        // names), then fall back to the local track source used by search and
+        // detail when these collaborators are supplied independently.
         val libraryTrack = trackImportRepository.library.first().firstOrNull {
+            it.trackId == selected.trackId
+        } ?: source.observeLibrary().first().firstOrNull {
             it.trackId == selected.trackId
         } ?: return@LaunchedEffect
         if (openTrack == selected) {
@@ -473,11 +480,27 @@ fun LyricAutopsyApp(
             }
         },
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .padding(innerPadding)
                 .fillMaxSize(),
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (searchOpen) {
+                            Modifier
+                                .clearAndSetSemantics {}
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    layout(placeable.width, placeable.height) {}
+                                }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
             val message = unavailableMessage
             if (!searchOpen && !reviewSessionFocused && !detailOpen && message != null) {
                 StatusNotice(
@@ -490,19 +513,7 @@ fun LyricAutopsyApp(
                 StatusNotice(backfillMessage, "lexeme_backfill_status")
                 StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
             }
-            if (searchOpen && searchRepository != null) {
-                SearchScreen(
-                    repository = searchRepository,
-                    onOpenResult = { result -> openSearchResult(result) },
-                    onBack = { searchOpen = false },
-                    showHeader = false,
-                    library = trackImportRepository.library,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .padding(24.dp),
-                )
-            } else if (detailOpen && detailDataSource != null) {
+            if (detailOpen && detailDataSource != null) {
                 TrackDetailScreen(
                     track = openTrack,
                     lyricLineDataSource = detailDataSource,
@@ -583,6 +594,18 @@ fun LyricAutopsyApp(
                         .weight(1f)
                         .fillMaxSize()
                         .padding(24.dp),
+                )
+            }
+            }
+            if (searchOpen && searchRepository != null) {
+                SearchScreen(
+                    repository = searchRepository,
+                    onOpenResult = { result -> openSearchResult(result) },
+                    onBack = { searchOpen = false },
+                    showHeader = false,
+                    library = trackImportRepository.library,
+                    modifier = Modifier
+                        .fillMaxSize(),
                 )
             }
         }

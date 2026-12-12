@@ -170,15 +170,15 @@ For each ticket, verify user-visible behavior through the existing Compose or de
 
 ## Ticket 12 — Search in a focused full-page view
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Tickets 03 and 09
 - **What to build:** Let a learner open search, refine a query, and return to the previous page without losing their place.
 
 ### Acceptance criteria
 
-- [ ] Search occupies the page body without bottom navigation, backup tools, or the underlying page content. Closing it restores the underlying screen.
-- [ ] The field has a labeled clear action and a working Search IME action. Results use the shared song display-name policy. The no-results state offers a useful next step.
-- [ ] Results and actions are reachable at 1.0× and 1.3× font scale. UI tests cover the shell, query, clear, results, and empty states.
+- [x] Search occupies the page body without bottom navigation, backup tools, or the underlying page content. Closing it restores the underlying screen.
+- [x] The field has a labeled clear action and a working Search IME action. Results use the shared song display-name policy. The no-results state offers a useful next step.
+- [x] Results and actions are reachable at 1.0× and 1.3× font scale. UI tests cover the shell, query, clear, results, and empty states.
 
 ---
 

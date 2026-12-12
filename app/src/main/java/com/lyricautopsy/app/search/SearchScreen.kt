@@ -7,6 +7,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Card
@@ -27,7 +33,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -104,12 +113,25 @@ fun SearchScreen(
             .collect { results -> state = SearchScreenState.Results(query, results) }
     }
     val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val stored = state
+    val current = when (stored) {
+        is SearchScreenState.Results ->
+            stored.takeIf { it.query == query } ?: SearchScreenState.Loading
+        is SearchScreenState.Failure ->
+            stored.takeIf { it.query == query } ?: SearchScreenState.Loading
+        SearchScreenState.Loading -> SearchScreenState.Loading
+    }
+    val hasResults = current is SearchScreenState.Results && current.results.isNotEmpty()
 
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .then(if (hasResults) Modifier else Modifier.verticalScroll(rememberScrollState()))
+            .testTag("search_content")
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -142,21 +164,31 @@ fun SearchScreen(
             label = { Text("搜索本机曲库") },
             placeholder = { Text("搜索 linger / 残る / 标签") },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    IconButton(
+                        onClick = {
+                            query = ""
+                            focusRequester.requestFocus()
+                        },
+                        modifier = Modifier.testTag("search_clear"),
+                    ) {
+                        Text("×", modifier = Modifier.semantics {
+                            contentDescription = "清空搜索"
+                        })
+                    }
+                }
+            } else {
+                null
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focusRequester)
                 .testTag("search_query"),
         )
 
-        // A stored state from an older query is not this query's answer yet.
-        val stored = state
-        val current = when (stored) {
-            is SearchScreenState.Results ->
-                stored.takeIf { it.query == query } ?: SearchScreenState.Loading
-            is SearchScreenState.Failure ->
-                stored.takeIf { it.query == query } ?: SearchScreenState.Loading
-            SearchScreenState.Loading -> SearchScreenState.Loading
-        }
         when {
             query.isBlank() -> Text(
                 text = "输入关键词开始搜索。搜索范围包含用户笔记和标签。",
@@ -201,7 +233,7 @@ fun SearchScreen(
                 }
                 if (results.isEmpty()) {
                     Text(
-                        text = "没有匹配结果。",
+                        text = "没有匹配结果。试试更短的关键词，或搜索歌词中的原词。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier

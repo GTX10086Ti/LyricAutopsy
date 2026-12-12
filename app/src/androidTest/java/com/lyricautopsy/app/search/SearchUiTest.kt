@@ -10,8 +10,10 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.search.SearchResultKind.LEXEME
@@ -107,9 +109,27 @@ class SearchUiTest {
         composeRule.onNodeWithTag("search_query").performTextInput("not-in-library")
 
         composeRule.onNodeWithTag("search_empty")
-            .assert(hasText("没有匹配结果。"))
+            .assert(hasText("没有匹配结果。试试更短的关键词，或搜索歌词中的原词。"))
             .assertIsDisplayed()
         composeRule.onNodeWithTag("search_results").assertDoesNotExist()
+    }
+
+    @Test
+    fun clearActionEmptiesQueryAndImeSearchSubmitsCurrentQuery() {
+        val repository = FakeSearchRepository(results())
+        setContent(repository)
+
+        composeRule.onNodeWithTag("search_query").performTextInput("linger")
+        composeRule.onNodeWithTag("search_query").performImeAction()
+        composeRule.waitUntil {
+            composeRule.onAllNodesWithTag("search_results").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("linger", repository.lastQuery)
+
+        composeRule.onNodeWithContentDescription("清空搜索").assertIsDisplayed().performClick()
+
+        composeRule.onNodeWithTag("search_query").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_hint").assertIsDisplayed()
     }
 
     @Test
