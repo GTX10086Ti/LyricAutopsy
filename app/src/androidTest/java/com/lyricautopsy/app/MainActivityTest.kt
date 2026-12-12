@@ -15,13 +15,17 @@ import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertNotEquals
@@ -33,6 +37,7 @@ import com.lyricautopsy.app.data.LyricAutopsyDatabase
 import com.lyricautopsy.app.data.ReviewEventDao
 import com.lyricautopsy.app.data.ReviewStateDao
 import com.lyricautopsy.app.data.ReviewStateEntity
+import com.lyricautopsy.app.data.TrackEntity
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.UninstallModules
@@ -240,6 +245,82 @@ class MainActivityTest {
 
         composeRule.activity.onBackPressedDispatcher.onBackPressed()
         composeRule.onNodeWithTag("search_query").assertIsNotDisplayed()
+    }
+
+    @Test
+    fun searchControlsAndEmptyStateStayReachableAtNormalAndLargeFontScale() {
+        hiltRule.inject()
+        val previousFontScale = shell("settings get system font_scale").trim()
+        val previousWindow = shell("wm size").trim()
+        val previousWindowOverride = Regex("(?m)^Override size:\\s*(\\d+x\\d+)\\s*$")
+            .find(previousWindow)?.groupValues?.get(1)
+        val suffix = UUID.randomUUID().toString()
+        val trackId = runBlocking {
+            database.trackDao().insertTrack(
+                TrackEntity(
+                    externalUuid = "search-ticket12-$suffix",
+                    title = "Ticket12 Search Hit",
+                    artist = "Test artist",
+                    durationMs = null,
+                    primaryLanguage = "en",
+                    sourceFingerprint = "search-ticket12-$suffix",
+                    createdAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+        try {
+            shell("wm size 360x640")
+            listOf("1.0", "1.3").forEach { scale ->
+                shell("settings put system font_scale $scale")
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    kotlin.math.abs(
+                        composeRule.activity.resources.configuration.fontScale - scale.toFloat(),
+                    ) < 0.01f
+                }
+                composeRule.onNodeWithTag("song_learning_scroll_container")
+                    .performSemanticsAction(SemanticsActions.ScrollBy) { action -> action(0f, 60f) }
+                val pagePosition = composeRule.onNodeWithTag("audio_import_title")
+                    .fetchSemanticsNode().boundsInRoot
+                composeRule.onNodeWithTag("open_search").performClick()
+                composeRule.onNodeWithTag("search_query").assertIsDisplayed()
+                    .performTextInput("no-search-result-${scale}")
+                composeRule.onNodeWithTag("search_empty").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("search_back").performClick()
+                composeRule.onNodeWithTag("audio_import_title").assertIsDisplayed()
+                assertEquals(
+                    pagePosition,
+                    composeRule.onNodeWithTag("audio_import_title").fetchSemanticsNode().boundsInRoot,
+                )
+
+                composeRule.onNodeWithTag("open_search").performClick()
+                composeRule.onNodeWithTag("search_query").assertIsDisplayed()
+                    .performTextInput("Ticket12")
+                composeRule.onNodeWithTag("search_query").performImeAction()
+                composeRule.waitUntil(timeoutMillis = 5_000) {
+                    composeRule.onAllNodesWithTag("search_open_track_$trackId")
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("search_results")
+                    .performScrollToNode(hasTestTag("search_open_track_$trackId"))
+                composeRule.onNodeWithTag("search_open_track_$trackId")
+                    .performScrollTo().assertIsDisplayed().performClick()
+                composeRule.waitUntil(timeoutMillis = 5_000) {
+                    composeRule.onAllNodesWithTag("track_detail_song_title")
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("track_detail_song_title").assertTextEquals("Ticket12 Search Hit")
+                composeRule.activity.onBackPressedDispatcher.onBackPressed()
+                composeRule.onNodeWithTag("audio_import_title").assertIsDisplayed()
+            }
+        } finally {
+            if (previousFontScale.isBlank() || previousFontScale == "null") {
+                shell("settings delete system font_scale")
+            } else {
+                shell("settings put system font_scale $previousFontScale")
+            }
+            previousWindowOverride?.let { shell("wm size $it") } ?: shell("wm size reset")
+            composeRule.waitForIdle()
+        }
     }
 
     @Test
