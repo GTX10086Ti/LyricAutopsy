@@ -1859,6 +1859,117 @@ class TrackDetailPlaybackUiTest {
         assertEquals(12_800L, controller.previewCalls.last().endMs)
     }
 
+    /** Ticket 13: production default recovers from rawText; no injected source. */
+    private fun setDetailContentWithRecoveredLrc(lines: List<LyricLineEntity>) {
+        controller.duration = 18_000L
+        practicePrefsStore.setLayout(PracticeLayout.WORDS)
+        composeRule.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = identity(),
+                    lyricLineDataSource = FakeLyricLineDataSource(lines),
+                    onBack = {},
+                    mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
+                    playback = controller,
+                    practicePreferencesStore = practicePrefsStore,
+                    practiceWaveformLoader = defaultWaveformLoader,
+                )
+            }
+        }
+    }
+
+    private fun enhancedLrcLines() = listOf(
+        line(order = 1, text = "First line", start = 1_000L, end = 3_000L),
+        line(order = 2, text = "Neighbor line", start = 3_000L, end = 5_000L),
+        line(order = 3, text = "go go home", start = 12_000L, end = 14_000L).copy(
+            rawText = "[00:12.00]<00:12.00>go <00:12.35>go <00:12.80>home",
+            rawStartTimeMs = 12_000L,
+            inlineTimingMs = "12000,12350,12800",
+        ),
+    )
+
+    private fun openRecoveredWords() {
+        scrollToLyricAction("lyric_line_3")
+        composeRule.onNodeWithTag("lyric_line_3").performClick()
+        composeRule.waitForIdle()
+        scrollToLyricAction("practice_expand_3")
+        composeRule.onNodeWithTag("practice_expand_3").performClick()
+        composeRule.onNodeWithTag("practice_words").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun existingEnhancedLrcSongRecoversSecondGoWithoutReimport() {
+        setDetailContentWithRecoveredLrc(enhancedLrcLines())
+        openRecoveredWords()
+        composeRule.onNodeWithTag("practice_word_1").assertTextContains("go", substring = true)
+
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_350L, controller.previewCalls.last().startMs)
+        assertEquals(12_800L, controller.previewCalls.last().endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+
+        controller.resetCalls()
+        composeRule.onNodeWithTag("original_line_3").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_000L, controller.previewCalls.last().startMs)
+        assertEquals(14_000L, controller.previewCalls.last().endMs)
+    }
+
+    @Test
+    fun recoveredWordSurvivesReopenAndManualAdjustment() {
+        val restorationTester = StateRestorationTester(composeRule)
+        controller.duration = 18_000L
+        practicePrefsStore.setLayout(PracticeLayout.WORDS)
+        restorationTester.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = identity(),
+                    lyricLineDataSource = FakeLyricLineDataSource(enhancedLrcLines()),
+                    onBack = {},
+                    mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
+                    playback = controller,
+                    practicePreferencesStore = practicePrefsStore,
+                    practiceWaveformLoader = defaultWaveformLoader,
+                )
+            }
+        }
+        openRecoveredWords()
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_350L, controller.previewCalls.last().startMs)
+        assertEquals(12_800L, controller.previewCalls.last().endMs)
+
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_plus").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:13.000", substring = true)
+
+        val callsBeforeRestore = controller.previewCalls.size
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+        assertEquals("reopen starts no audio", callsBeforeRestore, controller.previewCalls.size)
+        scrollToLyricAction("practice_editor_3")
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:13.000", substring = true)
+
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals("re-tapping restores the source word, not the manual edit",
+            12_350L, controller.previewCalls.last().startMs)
+        assertEquals(12_800L, controller.previewCalls.last().endMs)
+
+        controller.resetCalls()
+        composeRule.onNodeWithTag("original_line_3").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_000L, controller.previewCalls.last().startMs)
+        assertEquals(14_000L, controller.previewCalls.last().endMs)
+    }
+
     @Test
     fun manualEditEndsTheGestureAndRestartsAnActiveLoopOnTheNewRange() {
         openWordsOnRememberLine()

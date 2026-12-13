@@ -23,6 +23,19 @@ data class ParsedLyricLine(
     val endTimeMs: Long? = null,
     val timingSource: LrcTimingSource = LrcTimingSource.RAW,
     val inlineTimingMs: List<Long> = emptyList(),
+    /**
+     * Text between consecutive inline tags, with UTF-16 offsets into [text].
+     * A bare [inlineTimingMs] list cannot identify a repeated word; these
+     * ranges can. Null means no reliable enhanced-LRC mapping exists.
+     */
+    val inlineTextRanges: List<LrcInlineTextRange>? = null,
+)
+
+data class LrcInlineTextRange(
+    val utf16Start: Int,
+    val utf16End: Int,
+    val text: String,
+    val timeMs: Long,
 )
 
 data class LrcParseResult(

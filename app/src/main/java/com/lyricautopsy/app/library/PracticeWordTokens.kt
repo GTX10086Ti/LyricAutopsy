@@ -46,8 +46,9 @@ data class PracticeWordTiming(
 }
 
 /**
- * The seam a future importer (Tickets 13/16) feeds. It stays empty until a
- * trustworthy text-to-time mapping exists; word selection never guesses times.
+ * The seam importers feed. [PracticeWordTimingSource.Empty] keeps legacy songs
+ * editable; [EnhancedLrcWordTimingSource] supplies recovered inline timings.
+ * Word selection never guesses times from token order or equal division.
  */
 fun interface PracticeWordTimingSource {
     fun timingsFor(line: LyricLineEntity): List<PracticeWordTiming>

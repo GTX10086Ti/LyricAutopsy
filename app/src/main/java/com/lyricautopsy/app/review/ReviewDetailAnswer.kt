@@ -75,7 +75,7 @@ internal fun ReviewDetailAnswer(
     practiceClipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
     /** Ticket 12 seam: validated word timings for this answer's song. */
     practiceWordTimingSource: com.lyricautopsy.app.library.PracticeWordTimingSource =
-        com.lyricautopsy.app.library.PracticeWordTimingSource.Empty,
+        com.lyricautopsy.app.library.EnhancedLrcWordTimingSource,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
 ) {

@@ -200,15 +200,15 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 13 — Recover reliable Enhanced LRC word timing
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 12
 - **What to build:** Make trustworthy inline timestamps usable from Words on newly imported and existing songs, while keeping older or incomplete lyrics editable.
 
 ### Acceptance criteria
-- [ ] Import the repeated “go go home” fixture from the research. Selecting the second “go” requests 12.350–12.800 s. Verify offsets, original spelling and UTF-16 positions, including a supplementary character and translated text (P04).
-- [ ] Recover a mapping for an existing song only when source and displayed original agree. Preserve lyric identities, normalized line ranges, occurrences and existing study data without requiring reimport.
-- [ ] Timestamps without reliable text boundaries, mismatched originals and partially timed lines expose only supported intervals. Untimed portions retain manual selection. No word timing is fabricated from token order or equal divisions (P05).
-- [ ] Reopen a song, audition a timed occurrence, adjust it and select it again. The source word interval and full-line playback remain intact (P03).
+- [x] Import the repeated “go go home” fixture from the research. Selecting the second “go” requests 12.350–12.800 s. Verify offsets, original spelling and UTF-16 positions, including a supplementary character and translated text (P04).
+- [x] Recover a mapping for an existing song only when source and displayed original agree. Preserve lyric identities, normalized line ranges, occurrences and existing study data without requiring reimport.
+- [x] Timestamps without reliable text boundaries, mismatched originals and partially timed lines expose only supported intervals. Untimed portions retain manual selection. No word timing is fabricated from token order or equal divisions (P05).
+- [x] Reopen a song, audition a timed occurrence, adjust it and select it again. The source word interval and full-line playback remain intact (P03).
 
 ---
 

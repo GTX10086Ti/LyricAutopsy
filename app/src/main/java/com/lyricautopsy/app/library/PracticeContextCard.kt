@@ -132,7 +132,7 @@ internal data class PracticeHost(
     /** Ticket 11 seam: deterministic/failing waveform source for tests. */
     val waveformLoader: PracticeWaveformLoader? = null,
     /** Ticket 12: validated word timings; empty until a reliable mapping exists. */
-    val wordTimingSource: PracticeWordTimingSource = PracticeWordTimingSource.Empty,
+    val wordTimingSource: PracticeWordTimingSource = EnhancedLrcWordTimingSource,
     val lineLexemes: List<LineLexeme> = emptyList(),
 )
 
@@ -211,7 +211,7 @@ internal fun PracticeContextCard(
     previewingThisLine: Boolean = false,
     originalLinePlayTag: String? = null,
     waveformLoader: PracticeWaveformLoader? = null,
-    wordTimingSource: PracticeWordTimingSource = PracticeWordTimingSource.Empty,
+    wordTimingSource: PracticeWordTimingSource = EnhancedLrcWordTimingSource,
     lineLexemes: List<LineLexeme> = emptyList(),
 ) {
     val preferences by preferenceStore.preferences.collectAsState()

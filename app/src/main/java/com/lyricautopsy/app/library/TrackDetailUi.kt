@@ -328,7 +328,7 @@ fun TrackDetailScreen(
     /** Ticket 11 seam: tests inject a deterministic/failing peak source. */
     practiceWaveformLoader: PracticeWaveformLoader? = null,
     /** Ticket 12 seam: validated word timings for the Words layout. */
-    practiceWordTimingSource: PracticeWordTimingSource = PracticeWordTimingSource.Empty,
+    practiceWordTimingSource: PracticeWordTimingSource = EnhancedLrcWordTimingSource,
     /**
      * Ticket 10 seam: the current recording's duration. A relink refreshes
      * this flow without touching saved clip times; null falls back to the
