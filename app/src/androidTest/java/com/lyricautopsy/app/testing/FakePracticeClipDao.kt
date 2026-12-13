@@ -30,6 +30,12 @@ class FakePracticeClipDao : PracticeClipDao {
         return id
     }
 
+    override suspend fun renameById(clipId: Long, name: String) {
+        rows.value = rows.value.map { clip ->
+            if (clip.id == clipId) clip.copy(name = name) else clip
+        }
+    }
+
     override suspend fun deleteById(clipId: Long) {
         rows.value = rows.value.filterNot { it.id == clipId }
     }

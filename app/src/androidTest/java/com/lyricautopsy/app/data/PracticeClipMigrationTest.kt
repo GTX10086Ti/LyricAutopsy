@@ -33,6 +33,7 @@ class PracticeClipMigrationTest {
         legacy.version = 11
         legacy.close()
 
+        var firstClipId = 0L
         val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
             .addMigrations(
                 LyricAutopsyMigrations.MIGRATION_11_12,
@@ -94,8 +95,10 @@ class PracticeClipMigrationTest {
                     createdAt = 2_000L,
                 )
                 val dao = migrated.practiceClipDao()
-                dao.insert(first)
+                firstClipId = dao.insert(first)
                 dao.insert(second)
+                // Ticket 10: renaming touches only the name column.
+                dao.renameById(firstClipId, "renamed remember")
                 assertEquals(
                     listOf("clip-uuid-2", "clip-uuid-1"),
                     dao.observeTrackClips(TRACK_ID).first().map { it.externalUuid },
@@ -119,6 +122,7 @@ class PracticeClipMigrationTest {
                 val clips = reopened.practiceClipDao().observeTrackClips(TRACK_ID).first()
                 assertEquals(2, clips.size)
                 val remember = clips.single { it.externalUuid == "clip-uuid-1" }
+                assertEquals("renamed remember", remember.name)
                 assertEquals(2L, remember.lyricLineId)
                 assertEquals(90L, remember.occurrenceId)
                 assertEquals("name", remember.selectedText)
@@ -133,6 +137,17 @@ class PracticeClipMigrationTest {
                     reopened.trackDao().observeLyricLines(TRACK_ID).first()
                         .map { it.normalizedText },
                 )
+
+                // Removing one clip leaves the other row, the song and its
+                // learning content exactly as they were.
+                val dao = reopened.practiceClipDao()
+                dao.deleteById(firstClipId)
+                val survivor = dao.observeTrackClips(TRACK_ID).first().single()
+                assertEquals("clip-uuid-2", survivor.externalUuid)
+                assertEquals("cross line", survivor.name)
+                assertEquals(2_900L, survivor.startMs)
+                assertEquals(7_300L, survivor.endMs)
+                assertEquals(2, reopened.trackDao().observeLyricLines(TRACK_ID).first().size)
             }
         } finally {
             reopened.close()

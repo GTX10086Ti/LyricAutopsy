@@ -2,6 +2,7 @@ package com.lyricautopsy.app.library
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -31,7 +32,6 @@ import com.lyricautopsy.app.playback.PreviewRequest
 import com.lyricautopsy.app.testing.FakePracticeClipDao
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -56,12 +56,31 @@ class PracticeClipUiDeviceTest {
         clipLine(1, "First line", 1_000L, 3_000L),
         clipLine(2, "Neighbor line", 5_000L, 6_000L),
         clipLine(3, "Remember your name", 7_200L, 10_800L),
+        clipLine(4, "Remember your name", 12_000L, 15_000L),
     )
+    // Ticket 10 seams: the recording's health and duration can change, and the
+    // relink action is injected so no SAF picker is needed in an app-shell test.
+    private val mediaSource: MutableStateFlow<MediaSourceEntity?> =
+        MutableStateFlow(healthyClipSource())
+    private val audioDuration = MutableStateFlow<Long?>(18_000L)
+    private val relinkFeedback = MutableStateFlow<String?>(null)
+    private var relinkHandler: (() -> Unit)? = null
 
     @Before
     fun setUp() {
         playback.duration = 18_000L
     }
+
+    private fun healthyClipSource() = MediaSourceEntity(
+        mediaSourceId = 1L,
+        trackId = 7L,
+        sourceKind = MediaSourceKind.LOCAL_FILE.storageKey,
+        locator = "content://clip-test/original",
+        healthState = MediaHealthState.HEALTHY.storageKey,
+        permissionState = "GRANTED",
+        permissionDetail = null,
+        createdAt = 0L,
+    )
 
     @Test
     fun saveCancelListAuditionReopenAndOriginalLineStayIndependent() {
@@ -140,6 +159,156 @@ class PracticeClipUiDeviceTest {
     }
 
     @Test
+    fun renameAndDeleteOneOfSeveralRepeatedChorusClipsKeepTheRestIntact() {
+        setContent()
+        selectLine(4)
+        openEditor(4)
+        saveNamedClip("chorus A", "7.945", "8.625")
+        saveNamedClip("chorus B", "8.700", "9.400")
+        saveNamedClip("chorus C", "9.500", "10.200")
+        assertEquals(3, clips.all.size)
+        val beforeRename = clips.all.single { it.name == "chorus B" }
+        val bId = beforeRename.id
+        val cId = clips.all.single { it.name == "chorus C" }.id
+
+        openClipList()
+        composeRule.onNodeWithTag("practice_clip_manage_$bId").performClick()
+        composeRule.onNodeWithTag("practice_clip_rename_$bId").performClick()
+        composeRule.onNodeWithTag("practice_clip_rename_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_clip_rename_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_clip_rename_input").performTextInput("second vowel")
+        composeRule.onNodeWithTag("practice_clip_rename_confirm").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_clip_manage_$cId").performClick()
+        composeRule.onNodeWithTag("practice_clip_delete_$cId").performClick()
+        composeRule.waitForIdle()
+
+        // Reopen the clip list: the two remaining rows keep their own identity,
+        // range, repeated-chorus lyric and song association.
+        composeRule.onNodeWithTag("practice_clips_back").performClick()
+        composeRule.waitForIdle()
+        openClipList()
+        composeRule.onNodeWithText("共 2 个练习片段").assertIsDisplayed()
+        composeRule.onNodeWithText("second vowel").assertIsDisplayed()
+        assertEquals(
+            2,
+            composeRule.onAllNodesWithTag("practice_clip_name").fetchSemanticsNodes().size,
+        )
+        val remaining = clips.all.sortedBy { it.name }
+        assertEquals(listOf("chorus A", "second vowel"), remaining.map { it.name })
+        val renamed = remaining.first { it.name == "second vowel" }
+        assertEquals(beforeRename.id, renamed.id)
+        assertEquals(4L, renamed.lyricLineId)
+        assertEquals(beforeRename.startMs, renamed.startMs)
+        assertEquals(beforeRename.endMs, renamed.endMs)
+        assertEquals(7L, remaining.first().trackId)
+        assertEquals("Remember your name", remaining.first().contextText)
+        assertTrue(clips.all.none { it.id == cId })
+    }
+
+    @Test
+    fun missingAudioExplainsWhyAndKeepsBrowsingRenameRemoveAndRelinkAvailable() {
+        setContent()
+        selectLine(3)
+        openEditor(3)
+        saveNamedClip("remember", "7.945", "8.625")
+        val clipId = clips.all.single().id
+        var relinkTaps = 0
+        relinkHandler = { relinkTaps += 1 }
+        mediaSource.value = null
+
+        openClipList()
+        composeRule.onNodeWithTag("practice_clips_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_clips_audio_unavailable").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_clips_relink").performClick()
+        assertEquals(1, relinkTaps)
+
+        // Management and audition explanation remain usable with no audio.
+        composeRule.onNodeWithTag("practice_clip_manage_$clipId").performClick()
+        composeRule.onNodeWithTag("practice_clip_rename_$clipId").performClick()
+        composeRule.onNodeWithTag("practice_clip_rename_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_clip_rename_input").performTextInput("still readable")
+        composeRule.onNodeWithTag("practice_clip_rename_confirm").performClick()
+        composeRule.waitForIdle()
+        assertEquals("still readable", clips.all.single().name)
+        assertEquals(1, clips.all.size)
+        composeRule.onNodeWithTag("practice_clips_screen").assertIsDisplayed()
+    }
+
+    @Test
+    fun unplayableRelinkFeedbackDoesNotDiscardSavedWork() {
+        setContent()
+        selectLine(3)
+        openEditor(3)
+        saveNamedClip("remember", "7.945", "8.625")
+        relinkFeedback.value = "所选音频无法播放，原有片段保持不变。"
+        openClipList()
+        composeRule.onNodeWithTag("practice_clips_relink_feedback")
+            .assertTextContains("无法播放", substring = true)
+        assertEquals(1, clips.all.size)
+        assertEquals(7_945L, clips.all.single().startMs)
+        composeRule.onNodeWithTag("practice_clip_name").assertIsDisplayed()
+    }
+
+    @Test
+    fun playableRelinkRefreshesDurationStopsStaleAudioAndKeepsRanges() {
+        setContent()
+        selectLine(3)
+        openEditor(3)
+        saveNamedClip("remember", "7.945", "8.625")
+        val clipId = clips.all.single().id
+        openClipList()
+        composeRule.onNodeWithTag("practice_clip_audition_$clipId").performClick()
+        assertTrue(playback.state.value is com.lyricautopsy.app.playback.PlaybackState.Previewing)
+
+        relinkHandler = {
+            // New URI/name/fingerprint: only the source changes; the learner's
+            // clip and its times are untouched while stale audio is stopped.
+            mediaSource.value = healthyClipSource().copy(
+                mediaSourceId = 2L,
+                locator = "content://clip-test/replacement",
+            )
+            audioDuration.value = 18_000L
+        }
+        composeRule.onNodeWithTag("practice_clips_relink").performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.lyricautopsy.app.playback.PlaybackState.Idle, playback.state.value)
+        assertEquals(7_945L, clips.all.single().startMs)
+        assertEquals(8_625L, clips.all.single().endMs)
+        assertEquals("remember", clips.all.single().name)
+    }
+
+    @Test
+    fun shorterReplacementExplainsOutOfBoundsClipAndRestoreMakesItPlayableAgain() {
+        setContent(includeDurationFlow = true)
+        selectLine(3)
+        openEditor(3)
+        saveNamedClip("remember", "7.945", "8.625")
+        val clipId = clips.all.single().id
+        audioDuration.value = 4_000L
+        openClipList()
+        composeRule.onNodeWithTag("practice_clip_out_of_bounds_$clipId")
+            .assertTextContains("超出", substring = true)
+        composeRule.onNodeWithTag("practice_clip_audition_$clipId").performClick()
+        assertEquals(
+            com.lyricautopsy.app.playback.PlaybackState.Idle,
+            playback.state.value,
+        )
+        // A new selection is still available through 练这一段.
+        composeRule.onNodeWithTag("practice_clip_reopen_$clipId").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_editor_3").assertIsDisplayed()
+
+        // Restoring the original recording makes the preserved interval play again.
+        audioDuration.value = 18_000L
+        openClipList()
+        composeRule.onNodeWithTag("practice_clip_out_of_bounds_$clipId").assertIsNotDisplayed()
+        composeRule.onNodeWithTag("practice_clip_audition_$clipId").performClick()
+        assertEquals(7_945L, playback.requests.last().startMs)
+        assertEquals(8_625L, playback.requests.last().endMs)
+    }
+
+    @Test
     fun crossLineClipAndRefinementAreListedNewestFirst() {
         setContent()
         selectLine(3)
@@ -196,7 +365,7 @@ class PracticeClipUiDeviceTest {
         composeRule.onNodeWithTag("lyric_line_text_2").assertIsDisplayed()
     }
 
-    private fun setContent() {
+    private fun setContent(includeDurationFlow: Boolean = false) {
         composeRule.setContent {
             MaterialTheme {
                 TrackDetailScreen(
@@ -207,12 +376,32 @@ class PracticeClipUiDeviceTest {
                     ),
                     lyricLineDataSource = ClipLineDataSource(lines),
                     onBack = {},
-                    mediaSourceDataSource = ClipMediaSourceDataSource(),
+                    mediaSourceDataSource = ClipMediaSourceDataSource(mediaSource),
                     playback = playback,
                     practiceClipDao = clips,
+                    practiceAudioDurationFlow = if (includeDurationFlow) audioDuration else null,
+                    onRelinkAudio = { relinkHandler?.invoke() },
+                    relinkFeedback = relinkFeedback,
                 )
             }
         }
+        composeRule.waitForIdle()
+    }
+
+    /** Saves a third-line clip through the naming sheet, as a learner would. */
+    private fun saveNamedClip(name: String, start: String, end: String) {
+        setEndpoint("practice_start_time_input", start)
+        setEndpoint("practice_end_time_input", end)
+        composeRule.onNodeWithTag("practice_save").performClick()
+        composeRule.onNodeWithTag("practice_save_name").performTextClearance()
+        composeRule.onNodeWithTag("practice_save_name").performTextInput(name)
+        composeRule.onNodeWithTag("practice_save_confirm").performClick()
+        composeRule.waitForIdle()
+    }
+
+    private fun openClipList() {
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_practice_clips").performClick()
         composeRule.waitForIdle()
     }
 
@@ -272,19 +461,10 @@ class PracticeClipUiDeviceTest {
             }
     }
 
-    private class ClipMediaSourceDataSource : TrackMediaSourceDataSource {
-        override fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?> = flowOf(
-            MediaSourceEntity(
-                mediaSourceId = 1L,
-                trackId = trackId,
-                sourceKind = MediaSourceKind.LOCAL_FILE.storageKey,
-                locator = "content://clip-test",
-                healthState = MediaHealthState.HEALTHY.storageKey,
-                permissionState = "GRANTED",
-                permissionDetail = null,
-                createdAt = 0L,
-            ),
-        )
+    private class ClipMediaSourceDataSource(
+        private val source: MutableStateFlow<MediaSourceEntity?>,
+    ) : TrackMediaSourceDataSource {
+        override fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?> = source
     }
 
     private class FakeClipPlayback : PlaybackController {

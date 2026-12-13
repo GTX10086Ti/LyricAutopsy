@@ -10,6 +10,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -19,12 +21,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -149,7 +153,63 @@ internal fun PracticeClipSaveDialog(
     }
 }
 
-/** The storyboard's 练习片段 screen, scoped to the current song. */
+/**
+ * Ticket 10: a rename sheet edits only the clip's name. The caller writes the
+ * new name through the DAO; cancelling leaves the row untouched.
+ */
+@Composable
+internal fun PracticeClipRenameDialog(
+    initialName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by rememberSaveable(initialName) { mutableStateOf(initialName) }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.testTag("practice_clip_rename_dialog"),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("重命名练习片段", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    label = { Text("片段名称") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("practice_clip_rename_input"),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("practice_clip_rename_cancel"),
+                    ) { Text("取消") }
+                    FilledTonalButton(
+                        onClick = { onConfirm(name) },
+                        enabled = name.isNotBlank(),
+                        modifier = Modifier.testTag("practice_clip_rename_confirm"),
+                    ) { Text("确定") }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The storyboard's 练习片段 screen, scoped to the current song.
+ *
+ * Ticket 10: browsing and management do not depend on playable audio. The
+ * caller supplies an explanation for a missing/shorter recording and a relink
+ * action; each row can be renamed or removed without touching the song.
+ */
 @Composable
 internal fun PracticeClipListDialog(
     title: String,
@@ -157,7 +217,15 @@ internal fun PracticeClipListDialog(
     onDismiss: () -> Unit,
     onAudition: (PracticeClipEntity) -> Unit,
     onReopen: (PracticeClipEntity) -> Unit,
+    audioUnavailableReason: String? = null,
+    relinkFeedback: String? = null,
+    onRelinkAudio: (() -> Unit)? = null,
+    clipIssue: (PracticeClipEntity) -> String? = { null },
+    onRename: (PracticeClipEntity, String) -> Unit = { _, _ -> },
+    onDelete: (PracticeClipEntity) -> Unit = {},
 ) {
+    var renamingClip by remember { mutableStateOf<PracticeClipEntity?>(null) }
+    var menuClipId by remember { mutableStateOf<Long?>(null) }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -192,6 +260,32 @@ internal fun PracticeClipListDialog(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (audioUnavailableReason != null) {
+                    Text(
+                        text = audioUnavailableReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .testTag("practice_clips_audio_unavailable")
+                            .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
+                    )
+                }
+                if (onRelinkAudio != null) {
+                    TextButton(
+                        onClick = onRelinkAudio,
+                        modifier = Modifier.testTag("practice_clips_relink"),
+                    ) { Text("重新关联音频") }
+                }
+                if (relinkFeedback != null) {
+                    Text(
+                        text = relinkFeedback,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .testTag("practice_clips_relink_feedback")
+                            .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
+                    )
+                }
                 if (clips.isEmpty()) {
                     Text(
                         text = "还没有片段。选好一段，点「保存」即可在这里复练。",
@@ -200,6 +294,7 @@ internal fun PracticeClipListDialog(
                     )
                 }
                 clips.forEach { clip ->
+                    val issue = clipIssue(clip)
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -207,7 +302,7 @@ internal fun PracticeClipListDialog(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 TextButton(
-                                    onClick = { onAudition(clip) },
+                                    onClick = { if (issue == null) onAudition(clip) },
                                     modifier = Modifier
                                         .heightIn(min = 40.dp)
                                         .testTag("practice_clip_audition_${clip.id}")
@@ -226,6 +321,31 @@ internal fun PracticeClipListDialog(
                                             formatPracticeClipDuration(clip.endMs - clip.startMs),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { menuClipId = clip.id },
+                                    modifier = Modifier.testTag("practice_clip_manage_${clip.id}"),
+                                ) { Text("管理") }
+                                DropdownMenu(
+                                    expanded = menuClipId == clip.id,
+                                    onDismissRequest = { menuClipId = null },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("重命名") },
+                                        onClick = {
+                                            menuClipId = null
+                                            renamingClip = clip
+                                        },
+                                        modifier = Modifier.testTag("practice_clip_rename_${clip.id}"),
+                                    )
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            menuClipId = null
+                                            onDelete(clip)
+                                        },
+                                        text = { Text("删除") },
+                                        modifier = Modifier.testTag("practice_clip_delete_${clip.id}"),
                                     )
                                 }
                             }
@@ -249,10 +369,28 @@ internal fun PracticeClipListDialog(
                                     modifier = Modifier.testTag("practice_clip_reopen_${clip.id}"),
                                 ) { Text("练这一段") }
                             }
+                            if (clipIssue(clip) != null) {
+                                Text(
+                                    text = clipIssue(clip)!!,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("practice_clip_out_of_bounds_${clip.id}"),
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+    renamingClip?.let { clip ->
+        PracticeClipRenameDialog(
+            initialName = clip.name,
+            onDismiss = { renamingClip = null },
+            onConfirm = { newName ->
+                renamingClip = null
+                if (newName.isNotBlank()) onRename(clip, newName.trim())
+            },
+        )
     }
 }
