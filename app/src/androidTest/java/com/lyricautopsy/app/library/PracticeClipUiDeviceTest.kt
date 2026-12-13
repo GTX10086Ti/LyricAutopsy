@@ -445,6 +445,68 @@ class PracticeClipUiDeviceTest {
         assertEquals(10_800L, playback.requests.last().endMs)
     }
 
+    /** Ticket 13: the production default recovers timings from rawText alone. */
+    private fun setContentWithRecoveredLrc(rows: List<LyricLineEntity>) {
+        composeRule.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = TrackDetailIdentity(
+                        trackId = 7L,
+                        title = "Midnight Static",
+                        artist = "Paper Satellites",
+                    ),
+                    lyricLineDataSource = ClipLineDataSource(rows),
+                    onBack = {},
+                    mediaSourceDataSource = ClipMediaSourceDataSource(mediaSource),
+                    playback = playback,
+                    practiceClipDao = clips,
+                    practiceWaveformLoader = null,
+                    practicePreferencesStore = prefsStore,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun recoveredEnhancedLrcWordSavesAndReopensWithoutChangingFullLinePlayback() {
+        prefsStore.setLayout(PracticeLayout.WORDS)
+        val fixture = clipLine(3, "go go home", 12_000L, 14_000L).copy(
+            rawText = "[00:12.00]<00:12.00>go <00:12.35>go <00:12.80>home",
+            rawStartTimeMs = 12_000L,
+            inlineTimingMs = "12000,12350,12800",
+        )
+        setContentWithRecoveredLrc(listOf(fixture))
+        selectLine(3)
+        openEditor(3)
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_word_1"))
+        playback.requests.clear()
+        composeRule.onNodeWithTag("practice_word_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_350L, playback.requests.last().startMs)
+        assertEquals(12_800L, playback.requests.last().endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, playback.requests.last().purpose)
+
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_save"))
+        composeRule.onNodeWithTag("practice_save").performClick()
+        composeRule.onNodeWithTag("practice_save_confirm").performClick()
+        composeRule.waitForIdle()
+        val saved = clips.all.single()
+        assertEquals(12_350L, saved.startMs)
+        assertEquals(12_800L, saved.endMs)
+        assertEquals(3, saved.utf16Start)
+        assertEquals(5, saved.utf16End)
+
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("original_line_3"))
+        composeRule.onNodeWithTag("original_line_3").performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_000L, playback.requests.last().startMs)
+        assertEquals(14_000L, playback.requests.last().endMs)
+    }
+
     private class GatedWaveformLoader : PracticeWaveformLoader {
         val calls = mutableListOf<String>()
         val cancelled = mutableListOf<String>()

@@ -79,7 +79,7 @@ fun ReviewHomeScreen(
     practiceClipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
     /** Ticket 12 seam: validated word timings for the revealed answer. */
     practiceWordTimingSource: com.lyricautopsy.app.library.PracticeWordTimingSource =
-        com.lyricautopsy.app.library.PracticeWordTimingSource.Empty,
+        com.lyricautopsy.app.library.EnhancedLrcWordTimingSource,
     onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
     onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
     onFocusedDestinationChanged: (Boolean) -> Unit = {},
