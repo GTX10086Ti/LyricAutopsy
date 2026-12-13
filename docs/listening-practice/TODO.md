@@ -228,16 +228,16 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 15 — Preview a local annotation file without writing
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 01
 - **What to build:** Choose a local timing JSON file in 外部标注 for one song. Inspect matches, audition each proposed passage and omit unwanted rows before saving anything.
 
 ### Acceptance criteria
-- [ ] Reject malformed documents, unsupported versions, empty segment lists and settings files with a useful explanation. In a valid envelope, keep usable rows visible alongside row-specific reasons for rejection (P13).
-- [ ] Check one-based original lyric numbers, nonempty exact excerpts with case preserved, absolute integer endpoints, a minimum 50 ms range, known track bounds and the optional Boolean estimate flag. Flag repeats within the file.
-- [ ] Show line, text, times, duration and external source. Mark estimates clearly. An omitted estimate flag conveys no verification. For repeated text, allow a specific match or a line-level clip without silently selecting the first occurrence.
-- [ ] Audition a valid or estimated row, switch rows and omit individual suggestions. Only one preview plays and the interrupted song stays parked. Cancelling the picker or preview and reopening leaves lyrics, clips and study data untouched.
-- [ ] Exercise read-only preview and cancellation with a mixed fixture. The preview works before a learner has ever copied a prompt or created a clip.
+- [x] Reject malformed documents, unsupported versions, empty segment lists and settings files with a useful explanation. In a valid envelope, keep usable rows visible alongside row-specific reasons for rejection (P13).
+- [x] Check one-based original lyric numbers, nonempty exact excerpts with case preserved, absolute integer endpoints, a minimum 50 ms range, known track bounds and the optional Boolean estimate flag. Flag repeats within the file.
+- [x] Show line, text, times, duration and external source. Mark estimates clearly. An omitted estimate flag conveys no verification. For repeated text, allow a specific match or a line-level clip without silently selecting the first occurrence.
+- [x] Audition a valid or estimated row, switch rows and omit individual suggestions. Only one preview plays and the interrupted song stays parked. Cancelling the picker or preview and reopening leaves lyrics, clips and study data untouched.
+- [x] Exercise read-only preview and cancellation with a mixed fixture. The preview works before a learner has ever copied a prompt or created a clip.
 
 ---
 

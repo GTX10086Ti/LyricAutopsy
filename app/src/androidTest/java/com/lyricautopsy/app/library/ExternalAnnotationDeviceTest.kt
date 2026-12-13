@@ -175,6 +175,49 @@ class ExternalAnnotationDeviceTest {
         }
     }
 
+    @Test
+    fun previewScreenOpenCancelAndReopenWritesNoRoomOrPreferences() {
+        hiltRule.inject()
+        val fixture = seedTrack()
+        try {
+            openSong(fixture.trackId)
+            val countsBefore = protectedCounts()
+            val prefsBefore = targetContext
+                .getSharedPreferences("listening_practice_preferences", Context.MODE_PRIVATE)
+                .all.toMap()
+
+            repeat(2) {
+                composeRule.onNodeWithTag("track_detail_overflow").performClick()
+                composeRule.onNodeWithTag("menu_external_annotation").performClick()
+                composeRule.onNodeWithTag("external_import_section").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("external_pick_file").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("external_preview_close").performScrollTo().performClick()
+                assertTrue(
+                    composeRule.onAllNodesWithTag("external_annotation_dialog")
+                        .fetchSemanticsNodes().isEmpty(),
+                )
+            }
+            composeRule.onNodeWithTag("track_detail_back").performClick()
+
+            assertEquals(countsBefore, protectedCounts())
+            assertEquals(prefsBefore, targetContext
+                .getSharedPreferences("listening_practice_preferences", Context.MODE_PRIVATE)
+                .all.toMap())
+        } finally {
+            cleanup(fixture)
+        }
+    }
+
+    private fun protectedCounts(): List<Long> = listOf(
+        "tracks", "lyric_lines", "occurrences", "lexemes", "practice_clips",
+        "review_states", "review_events", "user_lexeme_content", "tags",
+    ).map { table ->
+        database.openHelper.readableDatabase
+            .query("SELECT COUNT(*) FROM $table", emptyArray()).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else -1L
+            }
+    }
+
     private fun assertNoForbiddenData(text: String) {
         listOf("content://", "localPath", "录音路径", "private_note", "我的笔记", "rating", "熟悉度", "review")
             .forEach { assertFalse("$it leaked into clipboard", text.contains(it, ignoreCase = true)) }

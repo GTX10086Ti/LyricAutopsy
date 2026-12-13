@@ -1,5 +1,8 @@
 package com.lyricautopsy.app.library
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,10 +20,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -29,12 +34,41 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.lyricautopsy.app.data.LineLexeme
 import com.lyricautopsy.app.data.LyricLineEntity
+import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackPurpose
+import com.lyricautopsy.app.playback.PreviewRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** What the local document picker handed back to the preview. */
+sealed interface ExternalAnnotationFileRead {
+    data class Text(val json: String) : ExternalAnnotationFileRead
+    data object Cancelled : ExternalAnnotationFileRead
+    data class Unreadable(val reason: String) : ExternalAnnotationFileRead
+}
+
+/**
+ * The only way the preview obtains a file. Production supplies a SAF picker;
+ * device tests supply the same mixed fixture without opening a system dialog.
+ */
+fun interface ExternalAnnotationDocumentSource {
+    fun pick(onResult: (ExternalAnnotationFileRead) -> Unit)
+}
+
+/** A learner's explicit choice for a passage whose text repeats in its line. */
+internal sealed interface ExternalMatchChoice {
+    data class Occurrence(val matchIndex: Int) : ExternalMatchChoice
+    data object LineLevel : ExternalMatchChoice
+}
 
 /**
  * Ticket 14 / storyboard `external()`: scope selection, repeated-context target
  * chips, a read-only prompt preview and the two explicit copy buttons.
  *
- * The dialog is an overlay over the song detail; it never writes library data.
+ * Ticket 15 adds the second card: choose a local annotation JSON, inspect every
+ * proposed passage, audition or omit it. Nothing here writes library data; a
+ * confirmed apply belongs to a later ticket.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,9 +77,13 @@ internal fun ExternalAnnotationDialog(
     lines: List<LyricLineEntity>,
     lexemes: List<LineLexeme>,
     clipboard: ExternalPromptClipboard? = null,
+    documentSource: ExternalAnnotationDocumentSource? = null,
+    playback: PlaybackController? = null,
+    audioUri: String? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val fileScope = rememberCoroutineScope()
     val fallbackClipboard = remember(context) { AndroidExternalPromptClipboard(context) }
     val sink = clipboard ?: fallbackClipboard
 
@@ -74,6 +112,104 @@ internal fun ExternalAnnotationDialog(
             targets = selectedTargets,
             includeLyrics = true,
         )
+    }
+
+    val orderedLines = remember(lines) { lines.sortedBy { it.lineOrder } }
+    var parseResult by remember { mutableStateOf<ExternalAnnotationParse?>(null) }
+    var fileStatus by remember { mutableStateOf("") }
+    var omitted by remember { mutableStateOf(emptySet<Int>()) }
+    var matchChoices by remember { mutableStateOf(emptyMap<Int, ExternalMatchChoice>()) }
+    var auditioningRow by remember { mutableStateOf<Int?>(null) }
+    var pendingCallback by remember { mutableStateOf<((ExternalAnnotationFileRead) -> Unit)?>(null) }
+
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val callback = pendingCallback
+        pendingCallback = null
+        if (uri == null) {
+            callback?.invoke(ExternalAnnotationFileRead.Cancelled)
+            return@rememberLauncherForActivityResult
+        }
+        fileScope.launch {
+            val read = withContext(Dispatchers.IO) {
+                try {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: error("无法打开所选文件")
+                    ExternalAnnotationFileRead.Text(stream.use(::readExternalAnnotationText))
+                } catch (exception: Exception) {
+                    ExternalAnnotationFileRead.Unreadable(
+                        "无法读取所选文件：${exception.message ?: "请重试"}",
+                    )
+                }
+            }
+            callback?.invoke(read)
+        }
+    }
+    val platformSource = remember(launcher) {
+        ExternalAnnotationDocumentSource { callback ->
+            pendingCallback = callback
+            launcher.launch(arrayOf("application/json", "application/*+json", "text/plain"))
+        }
+    }
+    val picker = documentSource ?: platformSource
+
+    fun handleRead(read: ExternalAnnotationFileRead) {
+        when (read) {
+            is ExternalAnnotationFileRead.Cancelled ->
+                fileStatus = "已取消选择；歌词、片段与学习数据未改动。"
+            is ExternalAnnotationFileRead.Unreadable -> fileStatus = read.reason
+            is ExternalAnnotationFileRead.Text -> {
+                parseResult = ExternalAnnotationFileParser.parse(
+                    text = read.json,
+                    lines = orderedLines,
+                    durationMs = song.durationMs,
+                )
+                omitted = emptySet()
+                matchChoices = emptyMap()
+                auditioningRow = null
+                fileStatus = when (parseResult) {
+                    is ExternalAnnotationParse.Rejected -> "标注文件无法预览。"
+                    else -> ""
+                }
+            }
+        }
+    }
+
+    fun audition(row: ExternalAnnotationRow) {
+        val uri = audioUri
+        val start = row.startMs
+        val end = row.endMs
+        if (!row.usable || uri == null || start == null || end == null || playback == null) {
+            fileStatus = "此条无法试听：录音或有效时间范围不可用。"
+            return
+        }
+        val lineId = orderedLines.getOrNull(row.line?.minus(1) ?: -1)?.lyricLineId ?: 0L
+        // One request at a time: stop the previous preview before starting this
+        // row. PRACTICE playback parks the interrupted song; nothing resumes it.
+        playback.stopPreview()
+        auditioningRow = row.index
+        playback.previewLine(
+            PreviewRequest(
+                trackId = track.trackId,
+                lineId = lineId,
+                uri = uri,
+                startMs = start,
+                endMs = end,
+                loop = false,
+                purpose = PlaybackPurpose.PRACTICE,
+            ),
+        )
+    }
+
+    fun omit(row: ExternalAnnotationRow) {
+        omitted = omitted + row.index
+        if (auditioningRow == row.index) {
+            playback?.stopPreview()
+            auditioningRow = null
+        }
+    }
+
+    DisposableEffect(playback) {
+        onDispose { playback?.stopPreview() }
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -202,6 +338,145 @@ internal fun ExternalAnnotationDialog(
                         modifier = Modifier.testTag("external_copy_with_lyrics"),
                     ) { Text("连同歌词复制") }
                 }
+
+                Text("导入标注（只读预览）", style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.testTag("external_import_section"))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { picker.pick(::handleRead) },
+                        modifier = Modifier.testTag("external_pick_file"),
+                    ) { Text("选择 JSON") }
+                }
+                Text(
+                    text = "文件只在本地读取；预览、试听与跳过都不保存任何内容。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (fileStatus.isNotEmpty()) {
+                    Text(
+                        text = fileStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("external_file_status"),
+                    )
+                }
+                val rejection = parseResult as? ExternalAnnotationParse.Rejected
+                if (rejection != null) {
+                    Text(
+                        text = rejection.reason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("external_file_error"),
+                    )
+                }
+                val rows = (parseResult as? ExternalAnnotationParse.Preview)?.rows.orEmpty()
+                if (rows.isNotEmpty()) {
+                    Text(
+                        text = "待预览 · ${rows.size - omitted.size} 段（已跳过 ${omitted.size}）",
+                        modifier = Modifier.testTag("external_pending_count"),
+                    )
+                }
+                rows.forEach { row ->
+                    val isOmitted = row.index in omitted
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("external_row_${row.index}"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "第 ${row.line ?: "?"} 句 · ${row.text ?: "无有效节选"}",
+                                modifier = Modifier.testTag("external_row_text_${row.index}"),
+                            )
+                            Text(
+                                text = if (row.startMs != null && row.endMs != null) {
+                                    "${formatEditorTime(row.startMs)} – ${formatEditorTime(row.endMs)} · " +
+                                        "%.3fs".format(java.util.Locale.ROOT, (row.durationMs ?: 0L) / 1000.0)
+                                } else {
+                                    "时间不可用"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.testTag("external_row_time_${row.index}"),
+                            )
+                            Text(
+                                text = "${row.sourceLabel} · ${row.verificationLabel}",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.testTag("external_row_source_${row.index}"),
+                            )
+                            row.issues.forEach { issue ->
+                                Text(
+                                    text = "不可添加：$issue",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("external_row_issue_${row.index}"),
+                                )
+                            }
+                            if (row.repeatedTextInLine) {
+                                Text(
+                                    text = "本句有多处相同文本；请选择具体出现，或保留整句片段。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.testTag("external_row_repeat_${row.index}"),
+                                )
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    row.matches.forEachIndexed { ordinal, match ->
+                                        FilterChip(
+                                            selected = matchChoices[row.index] ==
+                                                ExternalMatchChoice.Occurrence(ordinal),
+                                            onClick = {
+                                                matchChoices = matchChoices + (
+                                                    row.index to ExternalMatchChoice.Occurrence(ordinal)
+                                                )
+                                            },
+                                            label = { Text(match.label) },
+                                            modifier = Modifier.testTag(
+                                                "external_row_match_${row.index}_$ordinal",
+                                            ),
+                                        )
+                                    }
+                                    FilterChip(
+                                        selected = matchChoices[row.index] ==
+                                            ExternalMatchChoice.LineLevel,
+                                        onClick = {
+                                            matchChoices = matchChoices +
+                                                (row.index to ExternalMatchChoice.LineLevel)
+                                        },
+                                        label = { Text("整句（不绑定词语）") },
+                                        modifier = Modifier.testTag("external_row_match_line_${row.index}"),
+                                    )
+                                }
+                            }
+                            if (isOmitted) {
+                                Text(
+                                    text = "已跳过此条 · 未保存",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.testTag("external_row_omitted_${row.index}"),
+                                )
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { audition(row) },
+                                        enabled = row.usable && audioUri != null,
+                                        modifier = Modifier.testTag("external_row_audition_${row.index}"),
+                                    ) { Text(if (auditioningRow == row.index) "试听中" else "试听标注") }
+                                    TextButton(
+                                        onClick = { omit(row) },
+                                        modifier = Modifier.testTag("external_row_omit_${row.index}"),
+                                    ) { Text("跳过此条") }
+                                }
+                            }
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("external_preview_close"),
+                ) { Text("返回歌曲（不保存）") }
             }
         }
     }
