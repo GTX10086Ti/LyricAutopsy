@@ -1698,6 +1698,308 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_settings_dialog").assertIsDisplayed()
     }
 
+    // ---- Ticket 12: word selection ---------------------------------------
+
+    private fun rememberNameTimings() = listOf(
+        PracticeWordTiming(0, 8, 7_945L, 8_625L, source = "增强 LRC"),
+        PracticeWordTiming(9, 13, 8_625L, 9_150L, source = "增强 LRC"),
+        PracticeWordTiming(14, 18, 9_150L, 9_680L, source = "增强 LRC"),
+    )
+
+    private fun wordOccurrence(
+        occurrenceId: Long,
+        lineOrder: Int,
+        surface: String,
+        lineText: String,
+        utf16Start: Int = lineText.indexOf(surface),
+    ) = LineLexeme(
+        occurrenceId = occurrenceId,
+        lexemeId = occurrenceId,
+        lyricLineId = lineOrder.toLong(),
+        lineOrder = lineOrder,
+        language = "en",
+        surface = surface,
+        utf16Start = utf16Start,
+        utf16End = utf16Start + surface.length,
+        normalizedForm = surface,
+        displayForm = surface,
+        partOfSpeech = null,
+        ipa = null,
+        reading = null,
+        baseMeaning = null,
+        meaningSource = null,
+        contextualMeaning = null,
+        provenance = null,
+        lineText = lineText,
+        lineStartMs = 7_200L,
+        lineEndMs = 10_800L,
+    )
+
+    private fun openWordsOnRememberLine(
+        wordTimings: List<PracticeWordTiming> = rememberNameTimings(),
+        lexemes: List<LineLexeme> = emptyList(),
+        text: String = "remember your name",
+    ) {
+        controller.duration = 18_000L
+        practicePrefsStore.setLayout(PracticeLayout.WORDS)
+        setDetailContent(
+            lines = listOf(
+                line(order = 1, text = "First line", start = 1_000L, end = 3_000L),
+                line(order = 2, text = "Second line", start = 3_000L, end = 5_500L),
+                line(order = 3, text = text, start = 7_200L, end = 10_800L),
+            ),
+            lexemes = lexemes,
+            wordTimings = wordTimings,
+        )
+        scrollToLyricAction("lyric_line_3")
+        composeRule.onNodeWithTag("lyric_line_3").performClick()
+        composeRule.waitForIdle()
+        scrollToLyricAction("practice_expand_3")
+        composeRule.onNodeWithTag("practice_expand_3").performClick()
+        composeRule.onNodeWithTag("practice_editor_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_words").performScrollTo().assertIsDisplayed()
+    }
+
+    private fun chooseLayout(layoutKey: String) {
+        composeRule.onNodeWithTag("practice_layout_selector").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_layout_option_$layoutKey").performClick()
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun wordSelectorChipsComeFromTheOriginalLineAndBothSelectorsOfferWords() {
+        openWordsOnRememberLine()
+        composeRule.onNodeWithTag("practice_word_0").assertTextContains("remember", substring = true)
+        composeRule.onNodeWithTag("practice_word_1").assertTextContains("your", substring = true)
+        composeRule.onNodeWithTag("practice_word_2").assertTextContains("name", substring = true)
+        composeRule.onNodeWithTag("practice_words_hint")
+            .assertTextContains("点词选段", substring = true)
+        composeRule.onNodeWithTag("practice_layout_selector")
+            .assertTextContains("逐词拼选", substring = true)
+        composeRule.onNodeWithTag("practice_settings_entry_editor")
+            .performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_settings_layout_selector")
+            .assertTextContains("逐词拼选", substring = true)
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
+    }
+
+    @Test
+    fun firstTapAuditionsAUnitAndTwoTapsInEitherOrderSelectTheWholePhrase() {
+        openWordsOnRememberLine()
+        controller.resetCalls()
+
+        composeRule.onNodeWithTag("practice_word_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(7_945L, controller.previewCalls.last().startMs)
+        assertEquals(8_625L, controller.previewCalls.last().endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+        assertEquals(false, controller.previewCalls.last().loop)
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.625", substring = true)
+
+        composeRule.onNodeWithTag("practice_word_2").performClick()
+        composeRule.waitForIdle()
+        assertEquals(7_945L, controller.previewCalls.last().startMs)
+        assertEquals(9_680L, controller.previewCalls.last().endMs)
+        composeRule.onNodeWithTag("practice_words_hint")
+            .assertTextContains("再点另一词可连选", substring = true)
+
+        composeRule.onNodeWithTag("practice_word_2").performClick()
+        composeRule.onNodeWithTag("practice_word_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(7_945L, controller.previewCalls.last().startMs)
+        assertEquals(9_680L, controller.previewCalls.last().endMs)
+    }
+
+    @Test
+    fun tappingTheSameUnitTwiceCompletesOneUnitAndTheNextTapStartsOver() {
+        openWordsOnRememberLine()
+        controller.resetCalls()
+
+        composeRule.onNodeWithTag("practice_word_1").performClick()
+        composeRule.onNodeWithTag("practice_word_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(8_625L, controller.previewCalls.last().startMs)
+        assertEquals(9_150L, controller.previewCalls.last().endMs)
+        composeRule.onNodeWithTag("practice_words_hint")
+            .assertTextContains("再点另一词", substring = true)
+
+        composeRule.onNodeWithTag("practice_word_2").performClick()
+        composeRule.waitForIdle()
+        assertEquals(9_150L, controller.previewCalls.last().startMs)
+        assertEquals(9_680L, controller.previewCalls.last().endMs)
+    }
+
+    @Test
+    fun secondGoIsSelectedByPositionNotByItsText() {
+        val text = "go go home"
+        val occurrences = listOf(
+            wordOccurrence(1L, 3, "go", text, utf16Start = 0),
+            wordOccurrence(2L, 3, "go", text, utf16Start = 3),
+        )
+        openWordsOnRememberLine(
+            wordTimings = listOf(PracticeWordTiming(3, 5, 12_350L, 12_800L, source = "增强 LRC")),
+            lexemes = occurrences,
+            text = text,
+        )
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_0").assertTextContains("go", substring = true)
+        composeRule.onNodeWithTag("practice_word_1").assertTextContains("go", substring = true)
+
+        composeRule.onNodeWithTag("practice_word_0").performClick()
+        composeRule.waitForIdle()
+        val beforeUntimed = controller.previewCalls.size
+        composeRule.onNodeWithTag("practice_word_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(beforeUntimed, controller.previewCalls.size)
+        composeRule.onNodeWithTag("practice_words_manual_notice").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("practice_word_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_350L, controller.previewCalls.last().startMs)
+        assertEquals(12_800L, controller.previewCalls.last().endMs)
+    }
+
+    @Test
+    fun manualEditEndsTheGestureAndRestartsAnActiveLoopOnTheNewRange() {
+        openWordsOnRememberLine()
+        composeRule.onNodeWithTag("practice_word_0").performClick()
+        composeRule.onNodeWithTag("practice_loop").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(controller.previewCalls.last().loop)
+        val callsBeforeEdit = controller.previewCalls.size
+
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_plus").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(callsBeforeEdit + 1, controller.previewCalls.size)
+        assertEquals(7_945L, controller.previewCalls.last().startMs)
+        assertEquals(8_825L, controller.previewCalls.last().endMs)
+        assertTrue(controller.previewCalls.last().loop)
+
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_2").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, controller.previewCalls.size)
+        assertEquals(9_150L, controller.previewCalls.last().startMs)
+        assertEquals(9_680L, controller.previewCalls.last().endMs)
+    }
+
+    @Test
+    fun switchingLayoutsKeepsTheManuallyEditedRangeUntilANewWordTap() {
+        openWordsOnRememberLine()
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(8_625L, controller.previewCalls.last().endMs)
+
+        // Exercise every ordered pair of the three selectors.
+        val sequence = listOf("compact", "waveform", "words", "waveform", "compact", "words")
+        sequence.forEach { key ->
+            chooseLayout(key)
+            composeRule.onNodeWithTag("practice_start_time_input")
+                .assertTextContains("00:07.945", substring = true)
+            composeRule.onNodeWithTag("practice_end_time_input")
+                .assertTextContains("00:08.625", substring = true)
+        }
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_plus").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.825", substring = true)
+
+        listOf("compact", "waveform", "words").forEach { key ->
+            chooseLayout(key)
+            composeRule.onNodeWithTag("practice_start_time_input")
+                .assertTextContains("00:07.945", substring = true)
+            composeRule.onNodeWithTag("practice_end_time_input")
+                .assertTextContains("00:08.825", substring = true)
+        }
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(7_945L, controller.previewCalls.last().startMs)
+        assertEquals(8_625L, controller.previewCalls.last().endMs)
+        assertEquals(PracticeLayout.WORDS, practicePrefsStore.preferences.value.layout)
+    }
+
+    @Test
+    fun untimedTextKeepsTheCurrentRangeAndInvitesManualAdjustment() {
+        openWordsOnRememberLine(wordTimings = emptyList())
+        val before = controller.previewCalls.size
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:07.200", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:10.800", substring = true)
+
+        composeRule.onNodeWithTag("practice_word_2").performClick()
+        composeRule.waitForIdle()
+        assertEquals(before, controller.previewCalls.size)
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:07.200", substring = true)
+        composeRule.onNodeWithTag("practice_words_manual_notice").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_words_hint").assertTextContains("手动", substring = true)
+    }
+
+    @Test
+    fun phraseOnlyTimingUsesItsActualBoundsAndCandidatesCanBeAuditioned() {
+        val phraseTimings = listOf(
+            PracticeWordTiming(0, 18, 7_945L, 8_625L, true, "估计", "a"),
+            PracticeWordTiming(0, 18, 7_900L, 8_700L, true, "估计", "b"),
+        )
+        openWordsOnRememberLine(wordTimings = phraseTimings)
+        val phraseIndex = 3
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_$phraseIndex").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(7_945L, controller.previewCalls.last().startMs)
+        assertEquals(8_625L, controller.previewCalls.last().endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+
+        composeRule.onNodeWithTag("practice_word_candidate_0").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(7_900L, controller.previewCalls.last().startMs)
+        assertEquals(8_700L, controller.previewCalls.last().endMs)
+        assertEquals(PlaybackPurpose.AUDITION, controller.previewCalls.last().purpose)
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.625", substring = true)
+    }
+
+    @Test
+    fun wordSelectionSurvivesStateRestorationWithoutStartingAudio() {
+        val restorationTester = StateRestorationTester(composeRule)
+        controller.duration = 18_000L
+        practicePrefsStore.setLayout(PracticeLayout.WORDS)
+        restorationTester.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = identity().copy(trackDurationMs = 18_000L),
+                    lyricLineDataSource = FakeLyricLineDataSource(
+                        listOf(line(order = 3, text = "remember your name", start = 7_200L, end = 10_800L)),
+                    ),
+                    onBack = {},
+                    mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
+                    playback = controller,
+                    practicePreferencesStore = practicePrefsStore,
+                    practiceWaveformLoader = defaultWaveformLoader,
+                    practiceWordTimingSource = PracticeWordTimingSource { rememberNameTimings() },
+                )
+            }
+        }
+        scrollToLyricAction("practice_expand_3")
+        composeRule.onNodeWithTag("practice_expand_3").performClick()
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(8_625L, controller.previewCalls.last().endMs)
+
+        val callsBeforeRestore = controller.previewCalls.size
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+        assertEquals("restoring the draft starts no audio", callsBeforeRestore, controller.previewCalls.size)
+        scrollToLyricAction("practice_editor_3")
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:07.945", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:08.625", substring = true)
+        composeRule.onNodeWithTag("practice_words_hint")
+            .assertTextContains("再选一个词，或再次点选结束", substring = true)
+    }
+
     private fun endpointMs(tag: String) = composeRule.onNodeWithTag(tag)
         .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current.toLong()
 
@@ -1859,6 +2161,8 @@ class TrackDetailPlaybackUiTest {
         audition: BoundaryAuditionScheduler? = null,
         onRelinkAudio: (() -> Unit)? = null,
         loader: PracticeWaveformLoader? = null,
+        lexemes: List<LineLexeme> = emptyList(),
+        wordTimings: List<PracticeWordTiming> = emptyList(),
     ) {
         composeRule.setContent {
             MaterialTheme {
@@ -1872,6 +2176,8 @@ class TrackDetailPlaybackUiTest {
                     boundaryAuditionScheduler = audition,
                     onRelinkAudio = onRelinkAudio,
                     practiceWaveformLoader = loader ?: defaultWaveformLoader,
+                    lexemeDataSource = FakeLexemeDataSource(lexemes),
+                    practiceWordTimingSource = PracticeWordTimingSource { wordTimings },
                 )
             }
         }

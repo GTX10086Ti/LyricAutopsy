@@ -1,0 +1,348 @@
+package com.lyricautopsy.app.library
+
+import com.lyricautopsy.app.data.LyricLineEntity
+import java.io.Serializable
+
+/** Storyboard VariantC wording, kept in one place for chips and tests. */
+internal const val PRACTICE_WORD_HINT_START = "点词选段 · 再点另一词可连选"
+internal const val PRACTICE_WORD_HINT_NEXT = "再选一个词，或再次点选结束"
+internal const val PRACTICE_WORD_HINT_MANUAL = "未找到时间，请手动设定 A/B"
+internal const val PRACTICE_WORD_HINT_ESTIMATE = "时间为估计"
+
+/**
+ * Ticket 12: an 出现位置 addressed by its UTF-16 range in the original lyric
+ * line. Text is used only to check that the source still agrees with the
+ * displayed original; the position, not the string, identifies the occurrence,
+ * so a repeated "go" keeps its own identity.
+ */
+data class PracticeWordOccurrence(
+    val occurrenceId: Long?,
+    val utf16Start: Int,
+    val utf16End: Int,
+    val surface: String,
+) : Serializable {
+    companion object {
+        private const val serialVersionUID: Long = 1L
+    }
+}
+
+/**
+ * A timed excerpt with recoverable text boundaries. A bare list of timestamps
+ * cannot produce one of these; only validated annotations or a reliably mapped
+ * enhanced-LRC source may. [candidateId] separates competing alternatives.
+ */
+data class PracticeWordTiming(
+    val utf16Start: Int,
+    val utf16End: Int,
+    val startMs: Long,
+    val endMs: Long,
+    val estimated: Boolean = false,
+    val source: String = "",
+    val candidateId: String = "",
+) : Serializable {
+    companion object {
+        private const val serialVersionUID: Long = 1L
+    }
+}
+
+/**
+ * The seam a future importer (Tickets 13/16) feeds. It stays empty until a
+ * trustworthy text-to-time mapping exists; word selection never guesses times.
+ */
+fun interface PracticeWordTimingSource {
+    fun timingsFor(line: LyricLineEntity): List<PracticeWordTiming>
+
+    companion object {
+        val Empty: PracticeWordTimingSource = PracticeWordTimingSource { emptyList() }
+    }
+}
+
+data class PracticeWordCandidate(
+    val id: String,
+    val startMs: Long,
+    val endMs: Long,
+    val estimated: Boolean,
+    val source: String,
+) : Serializable {
+    companion object {
+        private const val serialVersionUID: Long = 1L
+    }
+}
+
+/** One selectable chip cut from the original lyric text, never a translation. */
+data class PracticeWordToken(
+    val text: String,
+    val utf16Start: Int,
+    val utf16End: Int,
+    val occurrenceId: Long? = null,
+    val startMs: Long? = null,
+    val endMs: Long? = null,
+    val estimated: Boolean = false,
+    val source: String = "",
+    val candidates: List<PracticeWordCandidate> = emptyList(),
+) : Serializable {
+    val timed: Boolean get() = startMs != null && endMs != null
+
+    companion object {
+        private const val serialVersionUID: Long = 1L
+    }
+}
+
+data class PracticeTokenization(
+    val tokens: List<PracticeWordToken>,
+    /** A timing overlapped a token without giving it a complete boundary. */
+    val partialEvidence: Boolean,
+    val hasUntimedText: Boolean,
+) : Serializable {
+    companion object {
+        private const val serialVersionUID: Long = 1L
+    }
+}
+
+/** The learner's text selection, kept with the shared draft across layouts. */
+data class PracticeWordSelection(
+    val utf16Start: Int,
+    val utf16End: Int,
+    val text: String,
+    val startMs: Long?,
+    val endMs: Long?,
+    val estimated: Boolean = false,
+    val source: String = "",
+    val occurrenceId: Long? = null,
+    /** A manual boundary edit after the tap: no tap is pending any more. */
+    val rangeOverridden: Boolean = false,
+) : Serializable {
+    val timed: Boolean get() = startMs != null && endMs != null
+
+    companion object {
+        private const val serialVersionUID: Long = 1L
+    }
+}
+
+/** [anchorTokenIndex] -1 means no unfinished second tap. */
+data class PracticeWordGesture(
+    val anchorTokenIndex: Int = -1,
+    val selection: PracticeWordSelection? = null,
+) : Serializable {
+    fun afterManualEdit(): PracticeWordGesture = copy(
+        anchorTokenIndex = -1,
+        selection = selection?.copy(rangeOverridden = true),
+    )
+
+    fun clearAnchor(): PracticeWordGesture = copy(anchorTokenIndex = -1)
+
+    companion object {
+        private const val serialVersionUID: Long = 1L
+    }
+}
+
+data class PracticeWordTapResult(
+    val gesture: PracticeWordGesture,
+    /** null keeps the current audio range: untimed text never invents a time. */
+    val startMs: Long?,
+    val endMs: Long?,
+    val audition: Boolean,
+    val hint: String,
+)
+
+private data class Span(val start: Int, val end: Int) : Comparable<Span> {
+    override fun compareTo(other: Span): Int =
+        compareValuesBy(this, other, { it.start }, { it.end })
+}
+
+/**
+ * Builds chips from the displayed original line.
+ *
+ * Position is the identity: whitespace runs, occurrence spans and the gaps
+ * between them (unlisted particles) are all addressed by UTF-16 offsets. A
+ * source form that disagrees with the displayed original is dropped, so a
+ * mismatch can never silently bind a timing to a different word.
+ */
+internal fun tokenizePracticeWords(
+    lineText: String,
+    occurrences: List<PracticeWordOccurrence> = emptyList(),
+    timings: List<PracticeWordTiming> = emptyList(),
+): PracticeTokenization {
+    val validOccurrences = occurrences.filter { occurrence ->
+        occurrence.utf16Start in lineText.indices &&
+            occurrence.utf16End in (occurrence.utf16Start + 1)..lineText.length &&
+            (occurrence.surface.isBlank() ||
+                lineText.substring(occurrence.utf16Start, occurrence.utf16End) == occurrence.surface)
+    }
+    val wordSpans = Regex("\\S+").findAll(lineText).map { Span(it.range.first, it.range.last + 1) }.toList()
+    val occurrenceSpans = validOccurrences.map { Span(it.utf16Start, it.utf16End) }
+    val baseSpans = buildList {
+        addAll(wordSpans)
+        addAll(occurrenceSpans)
+        if (wordSpans.isEmpty()) {
+            // Unspaced scripts: keep the characters between known occurrences
+            // selectable so particles skipped by a pack remain practiceable.
+            if (occurrenceSpans.isEmpty()) {
+                var offset = 0
+                while (offset < lineText.length) {
+                    val next = lineText.offsetByCodePoints(offset, 1)
+                    add(Span(offset, next))
+                    offset = next
+                }
+            } else {
+                var cursor = 0
+                occurrenceSpans.sorted().forEach { span ->
+                    val gap = lineText.substring(cursor, span.start).trim()
+                    if (gap.isNotEmpty()) {
+                        val start = cursor + lineText.substring(cursor, span.start).indexOf(gap.first())
+                        add(Span(start, start + gap.length))
+                    }
+                    cursor = span.end
+                }
+                val tail = lineText.substring(cursor).trim()
+                if (tail.isNotEmpty()) {
+                    val start = cursor + lineText.substring(cursor).indexOf(tail.first())
+                    add(Span(start, start + tail.length))
+                }
+            }
+        }
+    }.distinct().sorted()
+
+    val tokens = baseSpans.map { span ->
+        val exact = timings.filter { it.utf16Start == span.start && it.utf16End == span.end }
+        val primary = exact.firstOrNull()
+        val occurrence = validOccurrences.firstOrNull {
+            it.utf16Start == span.start && it.utf16End == span.end
+        }
+        PracticeWordToken(
+            text = lineText.substring(span.start, span.end),
+            utf16Start = span.start,
+            utf16End = span.end,
+            occurrenceId = occurrence?.occurrenceId,
+            startMs = primary?.startMs,
+            endMs = primary?.endMs,
+            estimated = primary?.estimated ?: false,
+            source = primary?.source.orEmpty(),
+            candidates = exact.drop(1).map {
+                PracticeWordCandidate(
+                    id = it.candidateId,
+                    startMs = it.startMs,
+                    endMs = it.endMs,
+                    estimated = it.estimated,
+                    source = it.source,
+                )
+            },
+        )
+    }.toMutableList()
+
+    var partialEvidence = false
+    timings.forEach { timing ->
+        val covered = baseSpans.filter {
+            it.start >= timing.utf16Start && it.end <= timing.utf16End
+        }
+        val exactSpan = covered.firstOrNull {
+            it.start == timing.utf16Start && it.end == timing.utf16End
+        }
+        if (exactSpan == null && covered.isEmpty()) {
+            val overlaps = baseSpans.any {
+                it.start < timing.utf16End && it.end > timing.utf16Start
+            }
+            if (overlaps) partialEvidence = true
+            return@forEach
+        }
+        if (covered.size <= 1) return@forEach
+        // A phrase with only phrase-level timing: expose its real bounds as one
+        // additional chip and leave the individual words untimed.
+        val first = covered.first()
+        val last = covered.last()
+        if (first.start == timing.utf16Start && last.end == timing.utf16End) {
+            tokens += PracticeWordToken(
+                text = lineText.substring(timing.utf16Start, timing.utf16End),
+                utf16Start = timing.utf16Start,
+                utf16End = timing.utf16End,
+                occurrenceId = validOccurrences.firstOrNull {
+                    it.utf16Start == timing.utf16Start && it.utf16End == timing.utf16End
+                }?.occurrenceId,
+                startMs = timing.startMs,
+                endMs = timing.endMs,
+                estimated = timing.estimated,
+                source = timing.source,
+                candidates = timings.filter {
+                    it !== timing && it.utf16Start == timing.utf16Start &&
+                        it.utf16End == timing.utf16End && it.candidateId != timing.candidateId
+                }.map {
+                    PracticeWordCandidate(it.candidateId, it.startMs, it.endMs, it.estimated, it.source)
+                },
+            )
+        }
+    }
+
+    return PracticeTokenization(
+        tokens = tokens,
+        partialEvidence = partialEvidence,
+        hasUntimedText = tokens.any { !it.timed },
+    )
+}
+
+/**
+ * One tracer-bullet transition of the two-tap gesture. The same pure function
+ * drives the song editor, the lexeme card and a revealed review answer.
+ */
+fun applyPracticeWordTap(
+    gesture: PracticeWordGesture,
+    tokenIndex: Int,
+    tokens: List<PracticeWordToken>,
+    lineText: String,
+): PracticeWordTapResult {
+    if (tokenIndex !in tokens.indices) {
+        return PracticeWordTapResult(gesture, null, null, false, "点选原句中的词")
+    }
+    val anchor = gesture.anchorTokenIndex.takeIf { it in tokens.indices }
+    if (anchor == null) {
+        val token = tokens[tokenIndex]
+        val selection = PracticeWordSelection(
+            utf16Start = token.utf16Start,
+            utf16End = token.utf16End,
+            text = token.text,
+            startMs = token.startMs,
+            endMs = token.endMs,
+            estimated = token.estimated,
+            source = token.source,
+            occurrenceId = token.occurrenceId,
+        )
+        val hint = when {
+            !selection.timed -> "$PRACTICE_WORD_HINT_NEXT · $PRACTICE_WORD_HINT_MANUAL"
+            selection.estimated -> "$PRACTICE_WORD_HINT_NEXT · $PRACTICE_WORD_HINT_ESTIMATE"
+            else -> PRACTICE_WORD_HINT_NEXT
+        }
+        return PracticeWordTapResult(
+            gesture = PracticeWordGesture(tokenIndex, selection),
+            startMs = token.startMs,
+            endMs = token.endMs,
+            audition = token.timed,
+            hint = hint,
+        )
+    }
+    val first = tokens[minOf(anchor, tokenIndex)]
+    val last = tokens[maxOf(anchor, tokenIndex)]
+    val from = minOf(first.utf16Start, last.utf16Start)
+    val to = maxOf(first.utf16End, last.utf16End)
+    val safeTo = to.coerceAtMost(lineText.length)
+    val selection = PracticeWordSelection(
+        utf16Start = from,
+        utf16End = safeTo,
+        text = lineText.substring(from, safeTo),
+        startMs = first.startMs,
+        endMs = last.endMs,
+        estimated = first.estimated || last.estimated,
+        source = if (first.source == last.source) first.source else "",
+        occurrenceId = if (first.occurrenceId == last.occurrenceId) first.occurrenceId else null,
+    )
+    val hint = when {
+        !selection.timed -> "$PRACTICE_WORD_HINT_START · $PRACTICE_WORD_HINT_MANUAL"
+        selection.estimated -> "$PRACTICE_WORD_HINT_START · $PRACTICE_WORD_HINT_ESTIMATE"
+        else -> PRACTICE_WORD_HINT_START
+    }
+    return PracticeWordTapResult(
+        gesture = PracticeWordGesture(-1, selection),
+        startMs = selection.startMs,
+        endMs = selection.endMs,
+        audition = selection.timed,
+        hint = hint,
+    )
+}
