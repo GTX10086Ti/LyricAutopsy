@@ -116,7 +116,6 @@ import com.lyricautopsy.app.data.LyricLineContext
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
-import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_SONG
 import com.lyricautopsy.app.data.PracticeClipDao
@@ -423,7 +422,6 @@ fun TrackDetailScreen(
     var revealSelectedContextOnLyricsOpen by rememberSaveable(deepLinkKey) {
         mutableStateOf(false)
     }
-    var showRawTiming by rememberSaveable(track.trackId) { mutableStateOf(false) }
     // A search result pointing at a line wins only on the first emission, so a
     // later lyric re-import can never yank the learner's current line away.
     var initialLineApplied by rememberSaveable(deepLinkKey) { mutableStateOf(false) }
@@ -1362,8 +1360,6 @@ fun TrackDetailScreen(
                     }
                 },
                 trackDurationMs = practiceDurationMs,
-                showRawTiming = showRawTiming,
-                onToggleRawTiming = { showRawTiming = it },
                 canPlayAudio = canPlayAudio,
                 playbackState = playbackState,
                 practiceLineId = practiceLineId,
@@ -3077,8 +3073,6 @@ private fun LyricLineBrowser(
     onSelectIndex: (Int) -> Unit,
     onPreviewLine: (Int) -> Unit,
     trackDurationMs: Long?,
-    showRawTiming: Boolean,
-    onToggleRawTiming: (Boolean) -> Unit,
     canPlayAudio: Boolean,
     playbackState: PlaybackState,
     practiceLineId: Long,
@@ -3208,9 +3202,6 @@ private fun LyricLineBrowser(
                             lineCount = contexts.size,
                             onPrevious = { selectAndShowContext(selectedIndex - 1) },
                             onNext = { selectAndShowContext(selectedIndex + 1) },
-                            trackDurationMs = trackDurationMs,
-                            showRawTiming = showRawTiming,
-                            onToggleRawTiming = onToggleRawTiming,
                             lineLexemes = lineLexemes,
                         )
                     }
@@ -3235,7 +3226,6 @@ private fun LyricLineBrowser(
                             lineIndex = index,
                             lineCount = contexts.size,
                             selected = index == selectedIndex,
-                            showRawTiming = showRawTiming,
                             // A row tap selects in place; only the card's
                             // arrows move the reading position up to the card.
                             onClick = { onSelectIndex(index) },
@@ -3345,12 +3335,8 @@ private fun LyricContextCard(
     lineCount: Int,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
-    trackDurationMs: Long?,
-    showRawTiming: Boolean,
-    onToggleRawTiming: (Boolean) -> Unit,
     lineLexemes: List<LineLexeme> = emptyList(),
 ) {
-    val layers = remember(context.current) { LyricTimingLayers.from(context.current) }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -3360,20 +3346,6 @@ private fun LyricContextCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudyChoiceChip(
-                    label = "规范化时间",
-                    selected = !showRawTiming,
-                    onClick = { onToggleRawTiming(false) },
-                    modifier = Modifier.testTag("toggle_normalized_timing"),
-                )
-                StudyChoiceChip(
-                    label = "原始时间",
-                    selected = showRawTiming,
-                    onClick = { onToggleRawTiming(true) },
-                    modifier = Modifier.testTag("toggle_raw_timing"),
-                )
-            }
             LyricContextLine(
                 label = "上一句",
                 text = context.previous?.normalizedText ?: "（无上一句）",
@@ -3409,12 +3381,6 @@ private fun LyricContextCard(
                 label = "下一句",
                 text = context.next?.normalizedText ?: "（无下一句）",
                 tagPrefix = "next",
-            )
-            TimingLayerDetails(
-                context = context,
-                layers = layers,
-                trackDurationMs = trackDurationMs,
-                showRawTiming = showRawTiming,
             )
         }
     }
@@ -3554,92 +3520,12 @@ private fun LyricContextLine(
 }
 
 @Composable
-private fun TimingLayerDetails(
-    context: LyricLineContext,
-    layers: LyricTimingLayers,
-    trackDurationMs: Long?,
-    showRawTiming: Boolean,
-) {
-    val line = context.current
-    val source = layers.normalized.source
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = if (showRawTiming) "时间层：原始时间" else "时间层：规范化时间",
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.testTag("timing_layer_label"),
-        )
-        if (showRawTiming) {
-            Text(
-                text = "原始开始：${formatLyricTime(layers.raw.startTimeMs)}",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("raw_start_time"),
-            )
-            Text(
-                text = layers.raw.endTimeMs
-                    ?.let { "原始结束：${formatLyricTime(it)}" }
-                    ?: "原始结束：无原始结束时间",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("raw_end_time"),
-            )
-        } else {
-            Text(
-                text = "规范化开始：${formatLyricTime(layers.normalized.startTimeMs)}",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("normalized_start_time"),
-            )
-            Text(
-                text = "规范化结束：${formatLyricTime(layers.normalized.endTimeMs)}",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("normalized_end_time"),
-            )
-        }
-        Text(
-            text = "结束时间来源：${source.presentation().label}",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.testTag(source.presentation().testTag),
-        )
-        if (source == LyricTimingSource.DERIVED) {
-            // A derived end can come from the next line, the track duration or
-            // the line's own start; say which one.
-            Text(
-                text = "推导依据：" + endTimeBasis(
-                    rawEndTimeMs = layers.raw.endTimeMs,
-                    normalizedEndTimeMs = layers.normalized.endTimeMs,
-                    nextStartTimeMs = context.next?.startTimeMs,
-                    trackDurationMs = trackDurationMs,
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("timing_derivation_basis"),
-            )
-        }
-        Text(
-            text = if (layers.hasWordTiming) {
-                "逐词时间：${layers.wordTimingSegmentCount} 段（只读，未改写原始时间）"
-            } else {
-                "逐词时间：无"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.testTag("word_timing_summary"),
-        )
-        if (line.validityState == LyricLineValidityState.INVALID_TIMING.storageKey) {
-            Text(
-                text = "时间轴无效：请检查该行的原始 LRC 时间戳",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("invalid_timing_warning"),
-            )
-        }
-    }
-}
-
-@Composable
 private fun LyricLineRow(
     context: LyricLineContext,
     trackDurationMs: Long?,
     lineIndex: Int,
     lineCount: Int,
     selected: Boolean,
-    showRawTiming: Boolean,
     onClick: () -> Unit,
     previewEnabled: Boolean,
     previewing: Boolean,
@@ -3698,9 +3584,9 @@ private fun LyricLineRow(
 ) {
     val line = context.current
     val layers = remember(line) { LyricTimingLayers.from(line) }
-    val startTimeText = formatLyricTime(
-        if (showRawTiming) layers.raw.startTimeMs else layers.normalized.startTimeMs,
-    )
+    // The reading list always speaks the normalized clock the editor and
+    // playback use, so a row time never disagrees with the selected range.
+    val startTimeText = formatLyricTime(layers.normalized.startTimeMs)
     val invalidTiming = line.validityState == LyricLineValidityState.INVALID_TIMING.storageKey
     val actionsEnabled = previewEnabled || previewing
 

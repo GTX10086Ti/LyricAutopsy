@@ -15,11 +15,13 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -161,8 +163,15 @@ class TrackDetailReachabilityShellTest {
                     .performScrollToNode(hasTestTag("original_line_40"))
                 composeRule.onNodeWithTag("original_line_40").assertIsDisplayed()
                 composeRule.onNodeWithTag("single_line_loop_40").assertIsDisplayed()
+                // The floating 回到顶部 control owns the bottom-right corner. A
+                // row's actions can sit behind it at some scroll offsets, so the
+                // final row is scrolled up to the list end — where the reserved
+                // bottom room keeps its actions clear — before they are tapped.
                 composeRule.onNodeWithTag("lyric_study_body")
                     .performScrollToNode(hasTestTag("practice_expand_40"))
+                composeRule.onNodeWithTag("lyric_study_body")
+                    .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 1_000f) }
+                composeRule.onNodeWithTag("practice_expand_40").assertIsDisplayed()
                 composeRule.onNodeWithTag("practice_expand_40").performClick()
                 composeRule.onNodeWithTag("lyric_study_body")
                     .performScrollToNode(hasTestTag("practice_editor_40"))
