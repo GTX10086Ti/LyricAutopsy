@@ -404,6 +404,75 @@ class DefaultPlaybackCoordinatorTest {
         assertEquals(0f, factory.preview?.appliedVolume)
     }
 
+    @Test
+    fun previewFromAnotherSongLabelsTheMainPlayerWithItsRealTrack() {
+        val policy = PreviewPolicy()
+        val subject = DefaultPlaybackCoordinator(factory, policy)
+
+        subject.playTrack(TRACK, URI)
+        factory.main.position = 20_000L
+        subject.previewLine(OTHER_TRACK, OTHER_URI, LINE_1, 1_000L, 3_000L, loop = false)
+
+        // The preview request is for another song, but the parked main player
+        // still holds TRACK and was playing when the preview began.
+        assertEquals(MainSnapshot(TRACK, 20_000L, wasPlaying = true), policy.snapshot)
+
+        subject.stopPreview()
+        subject.restoreMainIfAppropriate()
+
+        assertTrue(subject.isMainPlaying())
+        assertEquals(20_000L, factory.main.position)
+        assertEquals(PlaybackState.PlayingMain(TRACK, 20_000L), subject.state.value)
+    }
+
+    @Test
+    fun previewingAnotherSongThenTheMainSongKeepsThePlayingSnapshotForRestore() {
+        val policy = PreviewPolicy()
+        val subject = DefaultPlaybackCoordinator(factory, policy)
+
+        subject.playTrack(TRACK, URI)
+        factory.main.position = 20_000L
+        // A review answer first practises a context from a different song.
+        subject.previewLine(OTHER_TRACK, OTHER_URI, LINE_1, 1_000L, 3_000L, loop = false)
+        // Then the learner practises a context from the song actually loaded
+        // in the main player; keepPrevious must still hold for TRACK.
+        subject.previewLine(TRACK, URI, LINE_2, 3_000L, 5_000L, loop = false)
+
+        assertEquals(MainSnapshot(TRACK, 20_000L, wasPlaying = true), policy.snapshot)
+        subject.stopPreview()
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 20_000L, wasPlaying = true),
+            subject.state.value,
+        )
+
+        subject.restoreMainIfAppropriate()
+
+        assertTrue(subject.isMainPlaying())
+        assertEquals(20_000L, factory.main.position)
+        assertEquals(PlaybackState.PlayingMain(TRACK, 20_000L), subject.state.value)
+    }
+
+    @Test
+    fun previewFromAnotherSongKeepsAPausedMainParkedWithoutResume() {
+        val policy = PreviewPolicy()
+        val subject = DefaultPlaybackCoordinator(factory, policy)
+
+        subject.playTrack(TRACK, URI)
+        factory.main.position = 9_000L
+        subject.pauseMain()
+        subject.previewLine(OTHER_TRACK, OTHER_URI, LINE_1, 1_000L, 3_000L, loop = false)
+
+        assertEquals(MainSnapshot(TRACK, 9_000L, wasPlaying = false), policy.snapshot)
+        subject.stopPreview()
+        subject.restoreMainIfAppropriate()
+
+        assertFalse(subject.isMainPlaying())
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 9_000L, wasPlaying = false),
+            subject.state.value,
+        )
+    }
+
     private class RecordingEngineFactory : PlaybackEngineFactory {
         lateinit var main: FakeEngine
         var preview: FakeEngine? = null

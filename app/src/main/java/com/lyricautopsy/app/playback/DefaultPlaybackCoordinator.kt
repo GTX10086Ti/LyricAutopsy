@@ -159,7 +159,14 @@ class DefaultPlaybackCoordinator(
             return
         }
         val main = if (mainPrepared) {
-            mainEngine?.let { MainPlaybackInfo(request.trackId, it.positionMs(), it.isPlaying()) }
+            // Label the main player with the song it actually holds, not the
+            // preview request's song: a review answer can practise a context
+            // from a different track, and the policy's keepPrevious decision
+            // depends on this identity to preserve the parked "was playing"
+            // state of the interrupted song.
+            mainEngine?.let {
+                MainPlaybackInfo(mainTrackId ?: request.trackId, it.positionMs(), it.isPlaying())
+            }
         } else {
             null
         }
