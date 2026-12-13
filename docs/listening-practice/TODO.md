@@ -71,15 +71,15 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 04 — Configure practice steps across the app
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 02
 - **What to build:** Offer 精听设置 from the editor and song actions. Share preferences across songs and learning contexts, starting with independent drag and nudge steps.
 
 ### Acceptance criteria
-- [ ] Both entries open the same settings and return to the original reading position and active draft. Opening or dismissing settings never starts playback.
-- [ ] Drag choices are 200, 500, 1000 and 2000 ms. Nudge choices are 50, 100, 200 and 500 ms. Changing either updates the relevant gesture or button labels immediately and independently (P06).
-- [ ] A different song and a restarted app use the chosen values. Reset restores 1000 ms drag and 200 ms nudge while preserving the current endpoints and any saved work.
-- [ ] The compact editor works without exposing unfinished layout options. Further layouts can join the same preference and selection flow independently. An untouched preference allows Waveform to become the initial default when available (P01).
+- [x] Both entries open the same settings and return to the original reading position and active draft. Opening or dismissing settings never starts playback.
+- [x] Drag choices are 200, 500, 1000 and 2000 ms. Nudge choices are 50, 100, 200 and 500 ms. Changing either updates the relevant gesture or button labels immediately and independently (P06).
+- [x] A different song and a restarted app use the chosen values. Reset restores 1000 ms drag and 200 ms nudge while preserving the current endpoints and any saved work.
+- [x] The compact editor works without exposing unfinished layout options. Further layouts can join the same preference and selection flow independently. An untouched preference allows Waveform to become the initial default when available (P01).
 
 ---
 

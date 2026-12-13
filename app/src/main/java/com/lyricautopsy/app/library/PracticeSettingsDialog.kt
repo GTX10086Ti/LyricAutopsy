@@ -1,0 +1,201 @@
+package com.lyricautopsy.app.library
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+
+private fun formatStepSeconds(ms: Long): String = when {
+    ms % 1_000L == 0L -> "${ms / 1_000L} 秒"
+    ms % 100L == 0L -> "0.${ms / 100L} 秒"
+    else -> "0.0${ms / 10L} 秒"
+}
+
+/** Short label used on the inline nudge buttons, e.g. `0.05s` or `1s`. */
+internal fun formatPracticeStep(ms: Long): String = when {
+    ms % 1_000L == 0L -> "${ms / 1_000L}s"
+    ms % 100L == 0L -> "0.${ms / 100L}s"
+    else -> "0.0${ms / 10L}s"
+}
+
+/**
+ * The shared 精听设置 surface, reachable from the expanded editor and from the
+ * song actions. Cards and labels follow the storyboard's settings() markup.
+ * Playback/repeat preferences belong to later tickets and are not exposed here.
+ */
+@Composable
+internal fun PracticeSettingsDialog(
+    preferences: PracticePreferences,
+    onChangeDragStep: (Long) -> Unit,
+    onChangeNudgeStep: (Long) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("practice_settings_dialog"),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "精听设置",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("practice_settings_close"),
+                    ) { Text("关闭") }
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "选区调节",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        StepChoices(
+                            label = "拖动步长",
+                            values = PracticePreferences.DRAG_STEP_CHOICES,
+                            selected = preferences.dragStepMs,
+                            tagPrefix = "practice_settings_drag_",
+                            onSelect = onChangeDragStep,
+                        )
+                        StepChoices(
+                            label = "按钮步长",
+                            values = PracticePreferences.NUDGE_STEP_CHOICES,
+                            selected = preferences.nudgeStepMs,
+                            tagPrefix = "practice_settings_fine_",
+                            onSelect = onChangeNudgeStep,
+                        )
+                        Text(
+                            text = "以调整前的时间为基准，保留毫秒部分。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "全局偏好",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            TextButton(
+                                onClick = onReset,
+                                modifier = Modifier.testTag("practice_settings_reset"),
+                            ) { Text("恢复默认") }
+                        }
+                        Text(
+                            text = "修改即时生效，并对其他歌曲和重启后的应用同样生效。重置只恢复步长，不改动片段与当前选区。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("practice_settings_done"),
+                ) { Text("回到精听") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepChoices(
+    label: String,
+    values: List<Long>,
+    selected: Long,
+    tagPrefix: String,
+    onSelect: (Long) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            values.forEach { value ->
+                FilterChip(
+                    selected = value == selected,
+                    onClick = { onSelect(value) },
+                    label = {
+                        Text(
+                            formatStepSeconds(value),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("$tagPrefix$value"),
+                )
+            }
+        }
+    }
+}
