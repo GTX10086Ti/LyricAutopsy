@@ -4,11 +4,11 @@
 
 ## How to work this list
 
-A ticket is available when its status is `ready-for-agent` and every blocker is `done`. Initially **01** and **14** are available. Take one ticket at a time in the shared checkout. Choose the lowest available number, verify each criterion, mark it complete and set the ticket to `done` in the same commit as the implementation.
+A ticket is available when its status is `ready-for-agent` and every blocker is `done`. The [follow-up specification](../plans/listening-practice/spec.md) covers Tickets 18–23. Tickets **18–21** have no blockers. Take one ticket at a time in the shared checkout. Choose the lowest available number, verify each criterion, mark it complete and set the ticket to `done` in the same commit as the implementation.
 
 Walkthrough IDs refer to the [acceptance table](SPEC.md#acceptance-walkthroughs). Each ticket covers the behavior it introduces. When two paths meet, the later ticket exercises them together. Use the existing app shell and observable playback requests. Test time-dependent behavior with a controlled clock, persisted changes with a populated library, and actual playback with Media3 on a device. Record any audible truncation or gaps on FLAC and variable-bitrate MP3 separately from the requested times.
 
-Apply **P14** to every new control. Check both themes, a narrow screen, standard and 1.3× text, spoken labels and actions, scrolling and keyboard reachability where applicable. Run **P01–P14** together once all 18 tickets are complete. Treat **03.1** as a distinct ticket ordered between **03** and **04**.
+Apply **P14** to every new control. Check both themes, a narrow screen, standard and 1.3× text, spoken labels and actions, scrolling and keyboard reachability where applicable. Treat **03.1** as a distinct ticket ordered between **03** and **04**. The original P01–P14 results are recorded below. Run **P01–P20** together after Tickets 18–23 are complete and record the new results separately.
 
 ## Ticket 01 — Open a practice card and audition a selection
 
@@ -269,9 +269,90 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ---
 
+## Ticket 18 — Select a lyric line in place and return to the top on demand
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Let learners select a lyric line without losing their reading position in 学歌 → 逐句. Offer a floating 回到顶部 button for returning to the song controls.
+
+### Acceptance criteria
+- [ ] In the app shell, tap line 30 and check that it remains visible and selected before any test scroll. Repeat the tap and select a neighboring line. Only the selected row shows actions. Selection starts no audio and preserves existing preview, practice and playback-follow cleanup (P15).
+- [ ] Show the accessible 回到顶部 button at the bottom right only while the list can scroll backward. Tapping it reveals the song controls above the updated context card, hides the button and preserves selection without seeking or starting playback (P15).
+- [ ] Verify the last row and playback actions remain reachable with enlarged text and the keyboard open. Returning from a lexeme occurrence still reveals the intended context and expanding 精听 still reveals the editor (P14, P15).
+
+---
+
+## Ticket 19 — Keep the lyric context card focused on reading
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Show neighboring lyric lines, the current line, its lexemes and navigation controls without timing diagnostics. This supersedes the timing-details requirement in Ticket 03.1.
+
+### Acceptance criteria
+- [ ] Inspect the card in the app shell. It ends after the next lyric line. Remove raw and normalized switches, layer labels, start and end details, derivation and word timing summaries. Verify first and last line navigation and lexeme visibility (P16).
+- [ ] Retain normalized row times and actionable invalid-time explanations beside affected controls. Unplayable lines remain readable (P05, P16).
+- [ ] Replace tests expecting visible diagnostics. Verify original-line preview still requests the normalized interval, timed words remain selectable and A/B editing preserves source timing data (P03, P04, P16).
+
+---
+
+## Ticket 20 — Align recording peaks and show detail for the visible passage
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Show sounds from either channel at the correct point on the song clock, with enough detail to edit a short passage even late in a long recording.
+
+### Acceptance criteria
+- [ ] Decode real mono and stereo recordings using the output sample rate, channel count, encoding and native byte order. Combine absolute channel maxima once per frame into 10 ms peaks, retaining the final partial interval. Cover frame and interval boundaries in JVM tests (P18).
+- [ ] Decode four-second fixtures with impulses at 1 s and 3 s on Android. Include left-only and right-only signals. Verify both peaks within one 10 ms interval before display rounding and check their positions against the playhead in line and full-song views (P18).
+- [ ] Slice the visible interval before taking the maximum per display column. Check a short late passage, surrounding context, cross-line selection and a frozen window during drag. Peaks and handles share the same clock (P07, P18).
+- [ ] Recover missing duration from decoded frames and sample rate. Accept genuine silence. Empty output or unusable duration produces an explanation and usable manual controls without claiming a waveform is visible (P05, P18).
+
+---
+
+## Ticket 21 — Keep editing while a slow waveform finishes
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Let learners start practicing immediately and see the waveform appear automatically when a slow decode succeeds.
+
+### Acceptance criteria
+- [ ] Use a controlled loader to keep a progressing decode active beyond 2.5 seconds. Indicate continued loading and keep dragging, precise entry, audition and saving usable with playable audio (P17).
+- [ ] Adjust an endpoint while waiting. Release the delayed result and verify peaks appear without reopening the editor, shifting controls, changing focus, resetting the draft or interrupting playback (P17).
+- [ ] Switch layouts and return. Keep the edited range and respect the active layout. A late result cannot replace another layout or recording. Verify a failed or stalled decoder releases resources, explains the fallback and preserves the layout preference (P02, P05, P17).
+
+---
+
+## Ticket 22 — Share waveform preparation across contexts and protect recording changes
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 21
+- **What to build:** Prepare the current recording once in the background and reuse it across lyric lines, lexeme occurrences and revealed review answers. Show only the recording belonging to the chosen context.
+
+### Acceptance criteria
+- [ ] With Waveform preferred, begin when the current song has a playable source. With another preference, wait for explicit demand. Switching lines or layouts during preparation preserves useful work. Verify the eventual waveform appears for the active passage (P17, P19).
+- [ ] Use a device trace to verify the same recording can be reopened in a lexeme context and review without restarting a full decode. Choose a different song in review and verify its distinct peaks while the main player stays parked (P09, P10, P19).
+- [ ] Refresh recording identity on every successful relink, including the same URI and duration. Use available size and modification metadata to detect changes. Replace a recording with a distinct impulse pattern during loading and after completion. Cancel superseded work and reject late results (P20).
+- [ ] Recheck access before reuse. Revoking permission hides stale peaks and explains unavailable audio. Saved clip names, associations and ranges survive both revocation and relinking (P11, P20).
+
+---
+
+## Ticket 23 — Reuse local waveform peaks after restart and recover from cache loss
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 20, Ticket 22
+- **What to build:** Reopen an accessible recording offline with its saved waveform after a process restart. Rebuild disposable peaks automatically when the local cache is missing or unusable.
+
+### Acceptance criteria
+- [ ] Store complete 10 ms unsigned 16-bit peak envelopes in bounded, private, evictable storage. Validate recording identity, revision, format version, duration, interval width, count, length and integrity. Keep decoded audio and peaks out of library backups and exports (P19).
+- [ ] Record device timings to first visible peaks on cold open, line switch, lexeme context, review and offline process restart. Confirm by media trace that a valid cache avoids full decoding and the reopened passage matches the original peaks (P18, P19).
+- [ ] Exercise eviction, truncation, corrupt data, incompatible versions and interrupted writes. Publish only complete entries atomically. Rebuild invalid entries without losing clips or preferences. A failed write leaves the in-memory waveform usable (P19).
+- [ ] Relink during a pending write and restart after replacing audio at the same URI and duration. Reject stale writes and reads. Verify the replacement pattern and ensure revoked access cannot expose cached peaks (P20).
+
+---
+
 ## P01–P14 joint regression
 
-All 18 tickets are `done`. The final pass required by "How to work this list" ran the whole instrumented suite in one go, not ticket by ticket.
+All 18 original tickets through Ticket 17 were `done` at this checkpoint. The final pass ran the whole instrumented suite together.
 
 **Result (2026-12-13, MuMu 127.0.0.1:16384, `V2241A`, Android 15):**
 
