@@ -1,5 +1,7 @@
 package com.lyricautopsy.app.library
 
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
@@ -31,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.data.LyricLineContext
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.LyricLineEntity
@@ -61,6 +64,10 @@ class TrackDetailPlaybackUiTest {
 
     private val controller = FakePlaybackController()
     private val mediaSource = MutableStateFlow<MediaSourceEntity?>(healthySource())
+    private val practicePrefs: SharedPreferences = InstrumentationRegistry
+        .getInstrumentation().targetContext
+        .getSharedPreferences("practice_prefs_test_${System.nanoTime()}", Context.MODE_PRIVATE)
+    private val practicePrefsStore = SharedPreferencesPracticePreferencesStore(practicePrefs)
 
     @Test
     fun previewUsesTheNormalizedLineRange() {
@@ -1014,9 +1021,176 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("main_retry").assertDoesNotExist()
     }
 
+    @Test
+    fun settingsFromEditorAndSongActionsKeepTheDraftAndStaySilent() {
+        controller.playTrack(trackId = 7L, uri = "content://media/t05-track")
+        controller.position = 1_750L
+        setDetailContent(identity = identity().copy(trackDurationMs = 8_000L))
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_start_time").performClick()
+        composeRule.onNodeWithTag("practice_minus").performClick()
+        val startBefore = endpointMs("practice_start_time")
+        val endBefore = endpointMs("practice_end_time")
+        assertEquals(800L, startBefore)
+        assertEquals(3_000L, endBefore)
+        controller.resetCalls()
+
+        openEditorSettings()
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
+        composeRule.onNodeWithTag("practice_settings_dialog").assertDoesNotExist()
+        assertEquals(startBefore, endpointMs("practice_start_time"))
+        assertEquals(endBefore, endpointMs("practice_end_time"))
+        assertEquals(1_750L, controller.mainPositionMs())
+        assertEquals(0, controller.previewCalls.size)
+
+        openSongActionSettings()
+        composeRule.onNodeWithTag("practice_settings_close").performClick()
+        composeRule.onNodeWithTag("practice_settings_dialog").assertDoesNotExist()
+        assertEquals(startBefore, endpointMs("practice_start_time"))
+        assertEquals(endBefore, endpointMs("practice_end_time"))
+        assertEquals(1_750L, controller.mainPositionMs())
+        assertEquals(0, controller.previewCalls.size)
+    }
+
+    @Test
+    fun dragAndNudgeStepsChangeIndependentlyAndImmediately() {
+        setDetailContent(
+            lines = listOf(line(order = 1, text = "Timed passage", start = 12_450L, end = 14_450L)),
+            identity = identity().copy(trackDurationMs = 40_000L),
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_editor_1").performScrollTo()
+        composeRule.onNodeWithTag("practice_minus").assertTextContains("−0.2s")
+        assertEquals(1_000L, practicePrefsStore.preferences.value.dragStepMs)
+        assertEquals(200L, practicePrefsStore.preferences.value.nudgeStepMs)
+
+        openEditorSettings()
+        composeRule.onNodeWithTag("practice_settings_drag_2000").performClick()
+        assertEquals(2_000L, practicePrefsStore.preferences.value.dragStepMs)
+        assertEquals(200L, practicePrefsStore.preferences.value.nudgeStepMs)
+        composeRule.onNodeWithTag("practice_settings_fine_50").performClick()
+        assertEquals(2_000L, practicePrefsStore.preferences.value.dragStepMs)
+        assertEquals(50L, practicePrefsStore.preferences.value.nudgeStepMs)
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
+
+        composeRule.onNodeWithTag("practice_minus").assertTextContains("−0.05s")
+        composeRule.onNodeWithTag("practice_plus").assertTextContains("+0.05s")
+        composeRule.onNodeWithTag("practice_plus").assertContentDescriptionEquals("起点加 0.05 秒")
+        composeRule.onNodeWithTag("practice_plus").performClick()
+        assertEquals(12_500L, endpointMs("practice_start_time"))
+
+        // 900 ms is less than one 2 000 ms drag step: the gesture stays silent.
+        dragStartByMs(startHandleMs = 12_500L, deltaMs = 900L, windowStartMs = 11_350L, windowSpanMs = 4_200L)
+        assertEquals(12_500L, endpointMs("practice_start_time"))
+
+        // Changing only the drag step leaves the nudge preference and label alone.
+        openSongActionSettings()
+        composeRule.onNodeWithTag("practice_settings_drag_200").performClick()
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
+        assertEquals(200L, practicePrefsStore.preferences.value.dragStepMs)
+        assertEquals(50L, practicePrefsStore.preferences.value.nudgeStepMs)
+        composeRule.onNodeWithTag("practice_minus").assertTextContains("−0.05s")
+
+        dragStartByMs(startHandleMs = 12_500L, deltaMs = 800L, windowStartMs = 11_350L, windowSpanMs = 4_200L)
+        assertEquals(13_300L, endpointMs("practice_start_time"))
+    }
+
+    @Test
+    fun stepsPersistAcrossRestartAndOtherSongAndResetKeepsTheCurrentRange() {
+        val currentIdentity = mutableStateOf(identity().copy(trackDurationMs = 8_000L))
+        val currentStore = mutableStateOf<PracticePreferencesStore>(practicePrefsStore)
+        val dataSource = FakeLyricLineDataSource(threeLines())
+        composeRule.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = currentIdentity.value,
+                    lyricLineDataSource = dataSource,
+                    onBack = {},
+                    mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
+                    playback = controller,
+                    practicePreferencesStore = currentStore.value,
+                )
+            }
+        }
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        openEditorSettings()
+        composeRule.onNodeWithTag("practice_settings_drag_2000").performClick()
+        composeRule.onNodeWithTag("practice_settings_fine_500").performClick()
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
+
+        // A fresh store reading the same SharedPreferences plus a different
+        // song models a restarted app opening another track.
+        val restartedStore = SharedPreferencesPracticePreferencesStore(practicePrefs)
+        composeRule.runOnIdle {
+            currentStore.value = restartedStore
+            currentIdentity.value = identity().copy(
+                trackId = 8L,
+                title = "Another song",
+                trackDurationMs = 8_000L,
+            )
+        }
+        composeRule.waitForIdle()
+        assertEquals(2_000L, restartedStore.preferences.value.dragStepMs)
+        assertEquals(500L, restartedStore.preferences.value.nudgeStepMs)
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_plus").assertTextContains("+0.5s")
+
+        composeRule.onNodeWithTag("practice_start_time_input").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_start_time_input").performTextInput("1.234")
+        composeRule.onNodeWithTag("practice_start_time_input").performImeAction()
+        assertEquals(1_234L, endpointMs("practice_start_time"))
+
+        openEditorSettings()
+        composeRule.onNodeWithTag("practice_settings_reset").performClick()
+        assertEquals(1_000L, restartedStore.preferences.value.dragStepMs)
+        assertEquals(200L, restartedStore.preferences.value.nudgeStepMs)
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
+        assertEquals(1_234L, endpointMs("practice_start_time"))
+        assertEquals(3_000L, endpointMs("practice_end_time"))
+        composeRule.onNodeWithTag("practice_minus").assertTextContains("−0.2s")
+        assertEquals(0, controller.previewCalls.size)
+    }
+
+    private fun openEditorSettings() {
+        composeRule.onNodeWithTag("practice_settings_entry_editor")
+            .performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_settings_dialog").assertIsDisplayed()
+    }
+
+    private fun openSongActionSettings() {
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_practice_settings").performClick()
+        composeRule.onNodeWithTag("practice_settings_dialog").assertIsDisplayed()
+    }
+
+    private fun endpointMs(tag: String) = composeRule.onNodeWithTag(tag)
+        .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current.toLong()
+
+    private fun dragStartByMs(startHandleMs: Long, deltaMs: Long, windowStartMs: Long, windowSpanMs: Long) {
+        val slider = composeRule.onNodeWithTag("practice_range_slider")
+        slider.performScrollTo().assertIsDisplayed()
+        composeRule.waitForIdle()
+        val width = slider.fetchSemanticsNode().size.width.toFloat()
+        val handleX = (startHandleMs - windowStartMs).toFloat() / windowSpanMs * width
+        slider.performTouchInput {
+            swipe(
+                start = Offset(handleX, centerY),
+                end = Offset(handleX + deltaMs.toFloat() / windowSpanMs * width, centerY),
+                durationMillis = 500,
+            )
+        }
+        composeRule.waitForIdle()
+    }
+
     private fun setDetailContent(
         lines: List<LyricLineEntity> = threeLines(),
         identity: TrackDetailIdentity = identity(),
+        store: PracticePreferencesStore = practicePrefsStore,
     ) {
         composeRule.setContent {
             MaterialTheme {
@@ -1026,6 +1200,7 @@ class TrackDetailPlaybackUiTest {
                     onBack = {},
                     mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
                     playback = controller,
+                    practicePreferencesStore = store,
                 )
             }
         }

@@ -293,6 +293,8 @@ fun TrackDetailScreen(
     onToggleGrammarHintHidden: (GrammarHintView) -> Unit = {},
     /** T15: explicit removal of the song's whole pack (hints disappear). */
     onDeleteGrammarPack: () -> Unit = {},
+    /** Ticket 04 seam: injected by tests; production uses the app's SharedPreferences store. */
+    practicePreferencesStore: PracticePreferencesStore? = null,
     modifier: Modifier = Modifier,
     statusContent: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -356,6 +358,12 @@ fun TrackDetailScreen(
     var showGrammarExport by remember(track.trackId) { mutableStateOf(false) }
     var showAnkiExport by remember(track.trackId) { mutableStateOf(false) }
     var showUserTransfer by remember(track.trackId) { mutableStateOf(false) }
+    // Ticket 04: one global store for every song and learning context. The
+    // dialog is an overlay, so opening or dismissing it never touches the draft
+    // or the reading position and never asks the controller to play anything.
+    val preferenceStore = rememberPracticePreferencesStore(practicePreferencesStore)
+    val practicePreferences by preferenceStore.preferences.collectAsState()
+    var showPracticeSettings by remember(track.trackId) { mutableStateOf(false) }
 
     val mediaSourceFlow = remember(track.trackId, mediaSourceDataSource) {
         mediaSourceDataSource?.observeMediaSource(track.trackId) ?: flowOf(null)
@@ -581,6 +589,7 @@ fun TrackDetailScreen(
             hasUserContentTransfer = userContentRepository != null,
             onTransferUserContent = { showUserTransfer = true },
             hasAnkiCsvExport = interopExportSource != null,
+            onOpenPracticeSettings = { showPracticeSettings = true },
             onBack = {
                 playback?.stopPreview()
                 playback?.release()
@@ -648,6 +657,15 @@ fun TrackDetailScreen(
                     }
                 }
             }
+        }
+        if (showPracticeSettings) {
+            PracticeSettingsDialog(
+                preferences = practicePreferences,
+                onChangeDragStep = { preferenceStore.setDragStepMs(it) },
+                onChangeNudgeStep = { preferenceStore.setNudgeStepMs(it) },
+                onReset = { preferenceStore.reset() },
+                onDismiss = { showPracticeSettings = false },
+            )
         }
         val packMissing = extractionResult as? LexemeExtractionResult.LanguagePackNotInstalled
         val lines = contexts
@@ -883,6 +901,9 @@ fun TrackDetailScreen(
                 practiceMarkError = practiceMarkError,
                 practiceDraftSyncVersion = practiceDraftSyncVersion,
                 practiceDraftSyncEndpoint = practiceDraftSyncEndpoint,
+                dragStepMs = practicePreferences.dragStepMs,
+                nudgeStepMs = practicePreferences.nudgeStepMs,
+                onOpenPracticeSettings = { showPracticeSettings = true },
                 onMarkPracticeEndpoint = { endEndpoint ->
                     // Read the coordinator's live absolute clock only while this
                     // exact song owns main playback. Preview clocks never mark a range.
@@ -2155,6 +2176,7 @@ private fun TrackDetailHeader(
     hasAnkiCsvExport: Boolean,
     hasUserContentTransfer: Boolean,
     onTransferUserContent: () -> Unit,
+    onOpenPracticeSettings: () -> Unit,
     onBack: () -> Unit,
 ) {
     Column(
@@ -2199,6 +2221,14 @@ private fun TrackDetailHeader(
                 expanded = exportMenuExpanded,
                 onDismissRequest = { onExportMenuExpandedChange(false) },
             ) {
+                DropdownMenuItem(
+                    text = { Text("精听设置") },
+                    onClick = {
+                        onExportMenuExpandedChange(false)
+                        onOpenPracticeSettings()
+                    },
+                    modifier = Modifier.testTag("menu_practice_settings"),
+                )
                 if (hasUserContentTransfer) {
                     DropdownMenuItem(
                         text = { Text("移转本曲用户内容") },
@@ -2413,6 +2443,9 @@ private fun LyricLineBrowser(
     practiceMarkError: String,
     practiceDraftSyncVersion: Long,
     practiceDraftSyncEndpoint: Boolean?,
+    dragStepMs: Long,
+    nudgeStepMs: Long,
+    onOpenPracticeSettings: () -> Unit,
     onMarkPracticeEndpoint: (Boolean) -> Unit,
     onPracticeFocusEnd: (Boolean) -> Unit,
     onOpenPractice: (LyricLineEntity) -> Unit,
@@ -2539,6 +2572,9 @@ private fun LyricLineBrowser(
                         practiceMarkError = practiceMarkError,
                         practiceDraftSyncVersion = practiceDraftSyncVersion,
                         practiceDraftSyncEndpoint = practiceDraftSyncEndpoint,
+                        dragStepMs = dragStepMs,
+                        nudgeStepMs = nudgeStepMs,
+                        onOpenPracticeSettings = onOpenPracticeSettings,
                         onMarkPracticeEndpoint = onMarkPracticeEndpoint,
                         onPracticeFocusEnd = onPracticeFocusEnd,
                         practiceAvailable = canPlayAudio &&
@@ -2879,6 +2915,9 @@ private fun LyricLineRow(
     practiceMarkError: String,
     practiceDraftSyncVersion: Long,
     practiceDraftSyncEndpoint: Boolean?,
+    dragStepMs: Long,
+    nudgeStepMs: Long,
+    onOpenPracticeSettings: () -> Unit,
     onMarkPracticeEndpoint: (Boolean) -> Unit,
     onPracticeFocusEnd: (Boolean) -> Unit,
     practiceAvailable: Boolean,
@@ -3122,6 +3161,9 @@ private fun LyricLineRow(
                             fullRange = practiceFullRange,
                             draftSyncVersion = practiceDraftSyncVersion,
                             draftSyncEndpoint = practiceDraftSyncEndpoint,
+                            dragStepMs = dragStepMs,
+                            nudgeStepMs = nudgeStepMs,
+                            onOpenSettings = onOpenPracticeSettings,
                             enabled = practiceAvailable,
                             onFocusEndChange = onPracticeFocusEnd,
                             onRangeChange = onPracticeRangeChange,
@@ -3251,6 +3293,9 @@ private fun PracticeCompactEditor(
     fullRange: Boolean,
     draftSyncVersion: Long,
     draftSyncEndpoint: Boolean?,
+    dragStepMs: Long,
+    nudgeStepMs: Long,
+    onOpenSettings: () -> Unit,
     enabled: Boolean,
     onFocusEndChange: (Boolean) -> Unit,
     onRangeChange: (Long, Long) -> Unit,
@@ -3262,6 +3307,13 @@ private fun PracticeCompactEditor(
     trackDurationMs: Long?,
     timingUnavailable: Boolean,
 ) {
+    val nudgeStepText = formatPracticeStep(nudgeStepMs)
+    val nudgeStepSeconds = when {
+        nudgeStepMs % 1_000L == 0L -> "${nudgeStepMs / 1_000L} 秒"
+        nudgeStepMs % 100L == 0L -> "0.${nudgeStepMs / 100L} 秒"
+        else -> "0.0${nudgeStepMs / 10L} 秒"
+    }
+
     val timing = LyricTimingLayers.from(line).normalized
     val max = trackDurationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
     val rangeAvailable = max >= 50L
@@ -3303,11 +3355,11 @@ private fun PracticeCompactEditor(
     fun nudge(direction: Long) {
         if (!rangeAvailable) return
         if (focusEnd) {
-            val nudged = saturatedAddMs(safeEnd, direction * 200L).coerceIn(safeStart + 50L, max)
+            val nudged = saturatedAddMs(safeEnd, direction * nudgeStepMs).coerceIn(safeStart + 50L, max)
             endDirty = false
             onRangeChange(safeStart, nudged)
         } else {
-            val nudged = saturatedAddMs(safeStart, direction * 200L).coerceIn(0L, safeEnd - 50L)
+            val nudged = saturatedAddMs(safeStart, direction * nudgeStepMs).coerceIn(0L, safeEnd - 50L)
             startDirty = false
             onRangeChange(nudged, safeEnd)
         }
@@ -3431,14 +3483,14 @@ private fun PracticeCompactEditor(
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier.heightIn(min = 40.dp).testTag("practice_minus").semantics {
-                        contentDescription = "${if (focusEnd) "终点" else "起点"}减 0.2 秒"
+                        contentDescription = "${if (focusEnd) "终点" else "起点"}减 $nudgeStepSeconds"
                     },
-                ) { Text("−0.2s", style = MaterialTheme.typography.labelSmall) }
+                ) { Text("−$nudgeStepText", style = MaterialTheme.typography.labelSmall) }
                 Canvas(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
-                        .pointerInput(line.lyricLineId, max) {
+                        .pointerInput(line.lyricLineId, max, dragStepMs) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val window = currentWindow.value
@@ -3464,11 +3516,12 @@ private fun PracticeCompactEditor(
                                 fun moveTo(deltaX: Float) {
                                     if (!rangeAvailable) return
                                     val deltaMs = deltaX * timelineSpan / size.width
-                                    val steps = kotlin.math.round(deltaMs / 1_000f).toLong()
+                                    val step = dragStepMs.toFloat()
+                                    val steps = kotlin.math.round(deltaMs / step).toLong()
                                     val stepDelta = when {
-                                        steps > Long.MAX_VALUE / 1_000L -> Long.MAX_VALUE
-                                        steps < Long.MIN_VALUE / 1_000L -> Long.MIN_VALUE
-                                        else -> steps * 1_000L
+                                        steps > Long.MAX_VALUE / dragStepMs -> Long.MAX_VALUE
+                                        steps < Long.MIN_VALUE / dragStepMs -> Long.MIN_VALUE
+                                        else -> steps * dragStepMs
                                     }
                                     val snapped = saturatedAddMs(originMs, stepDelta)
                                     if (moveEnd) {
@@ -3541,9 +3594,9 @@ private fun PracticeCompactEditor(
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier.heightIn(min = 40.dp).testTag("practice_plus").semantics {
-                        contentDescription = "${if (focusEnd) "终点" else "起点"}加 0.2 秒"
+                        contentDescription = "${if (focusEnd) "终点" else "起点"}加 $nudgeStepSeconds"
                     },
-                ) { Text("+0.2s", style = MaterialTheme.typography.labelSmall) }
+                ) { Text("+$nudgeStepText", style = MaterialTheme.typography.labelSmall) }
             }
             if (inputError.isNotEmpty()) {
                 Text(inputError, color = colors.error, style = MaterialTheme.typography.bodySmall,
@@ -3576,18 +3629,24 @@ private fun PracticeCompactEditor(
                     Text("1× · ${formatPracticeDuration(safeEnd - safeStart)}", style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant, modifier = Modifier.testTag("practice_duration"))
                 }
-                TextButton(
-                    enabled = resetTarget != null,
-                    onClick = {
-                        val target = resetTarget ?: return@TextButton
-                        startDirty = false
-                        endDirty = false
-                        inputError = ""
-                        inputErrorEndpoint = null
-                        focusManager.clearFocus()
-                        onReset(target.first, target.second)
-                    },
-                    modifier = Modifier.testTag("practice_reset")) { PracticeGlyph("reset"); Text("重置") }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("practice_settings_entry_editor"),
+                    ) { Text("精听设置", style = MaterialTheme.typography.labelSmall) }
+                    TextButton(
+                        enabled = resetTarget != null,
+                        onClick = {
+                            val target = resetTarget ?: return@TextButton
+                            startDirty = false
+                            endDirty = false
+                            inputError = ""
+                            inputErrorEndpoint = null
+                            focusManager.clearFocus()
+                            onReset(target.first, target.second)
+                        },
+                        modifier = Modifier.testTag("practice_reset")) { PracticeGlyph("reset"); Text("重置") }
+                }
             }
             if (!rangeAvailable) Text("音频时间太短，无法创建至少 0.050 秒的片段。", color = colors.error)
             else if (!enabled) Text("音频暂不可用，歌词和所选时间仍可查看。", color = colors.error)
