@@ -43,6 +43,7 @@ import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.MediaSourceKind
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PlaybackStage
@@ -51,6 +52,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -179,6 +181,9 @@ class TrackDetailPlaybackUiTest {
 
     @Test
     fun shorterKnownDurationBoundsEditedRangeBeforeMarksAndAudition() {
+        // This walkthrough drives full-song marks by ear: keep edits silent so
+        // an automatic audition cannot take over the song mid-gesture.
+        practicePrefsStore.setAutoAudition(false)
         controller.duration = 0L
         controller.playTrack(trackId = 7L, uri = "content://media/t05-track")
         setDetailContent()
@@ -1156,6 +1161,211 @@ class TrackDetailPlaybackUiTest {
         assertEquals(0, controller.previewCalls.size)
     }
 
+    @Test
+    fun automaticAuditionRequestsTheEditedEdgeAndSkipsFocusOrInvalidEdits() {
+        val audition = BoundaryAuditionScheduler(debounceMs = 0L)
+        setDetailContent(
+            identity = identity().copy(trackDurationMs = 20_000L),
+            audition = audition,
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        controller.resetCalls()
+
+        // Tapping a handle changes focus only: it must never start audio.
+        composeRule.onNodeWithTag("practice_start_time").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, controller.previewCalls.size)
+        assertFalse(audition.hasPending())
+
+        // Invalid direct input keeps the last valid range and stays silent.
+        composeRule.onNodeWithTag("practice_end_time_input").performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextInput("bad")
+        composeRule.onNodeWithTag("practice_end_time_input").performImeAction()
+        composeRule.onNodeWithTag("practice_time_error").assertIsDisplayed()
+        assertEquals(0, controller.previewCalls.size)
+        assertFalse(audition.hasPending())
+
+        // A valid end entry auditions that edge (last 950 ms).
+        composeRule.onNodeWithTag("practice_end_time_input").performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextInput("5.000")
+        composeRule.onNodeWithTag("practice_end_time_input").performImeAction()
+        composeRule.waitUntil(2_000) { controller.previewCalls.isNotEmpty() }
+        val endEdit = controller.previewCalls.last()
+        assertEquals(PlaybackPurpose.AUDITION, endEdit.purpose)
+        assertFalse(endEdit.loop)
+        assertEquals(4_050L, endEdit.startMs)
+        assertEquals(5_000L, endEdit.endMs)
+
+        // A start nudge auditions the first 950 ms of the revised selection.
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_start_time").performClick()
+        composeRule.onNodeWithTag("practice_minus").performClick()
+        composeRule.waitUntil(2_000) { controller.previewCalls.isNotEmpty() }
+        val startEdit = controller.previewCalls.last()
+        assertEquals(PlaybackPurpose.AUDITION, startEdit.purpose)
+        assertEquals(800L, startEdit.startMs)
+        assertEquals(1_750L, startEdit.endMs)
+
+        // A short selection is clipped at its own end, never padded.
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_end_time_input").performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextInput("1.400")
+        composeRule.onNodeWithTag("practice_end_time_input").performImeAction()
+        composeRule.waitUntil(2_000) { controller.previewCalls.isNotEmpty() }
+        val shortEdit = controller.previewCalls.last()
+        assertEquals(800L, shortEdit.startMs)
+        assertEquals(1_400L, shortEdit.endMs)
+    }
+
+    @Test
+    fun dragReleaseAuditionsTheMovedEdgeButAFocusTapAndNoOpDragStaySilent() {
+        controller.duration = 40_000L
+        val audition = BoundaryAuditionScheduler(debounceMs = 0L)
+        setDetailContent(
+            lines = listOf(line(order = 1, text = "Timed passage", start = 12_450L, end = 16_000L)),
+            identity = identity().copy(trackDurationMs = 40_000L),
+            audition = audition,
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_editor_1").performScrollTo()
+        val slider = composeRule.onNodeWithTag("practice_range_slider")
+        slider.performScrollTo().assertIsDisplayed()
+        composeRule.waitForIdle()
+        val sliderWidth = slider.fetchSemanticsNode().size.width.toFloat()
+        val dragStartX = sliderWidth * (1_100f / 5_750f)
+        val dragEndX = sliderWidth * (2_100f / 5_750f)
+
+        // One full step on release auditions the first 950 ms of the selection.
+        slider.performTouchInput {
+            swipe(start = Offset(dragStartX, centerY), end = Offset(dragEndX, centerY), durationMillis = 500)
+        }
+        composeRule.waitForIdle()
+        assertEquals(13_450L, endpointMs("practice_start_time"))
+        composeRule.waitUntil(2_000) { controller.previewCalls.isNotEmpty() }
+        val audited = controller.previewCalls.last()
+        assertEquals(PlaybackPurpose.AUDITION, audited.purpose)
+        assertEquals(13_450L, audited.startMs)
+        assertEquals(14_400L, audited.endMs)
+
+        controller.resetCalls()
+        // A focus tap alone stays silent.
+        slider.performTouchInput {
+            down(1, Offset(dragStartX, centerY))
+            up(1)
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, controller.previewCalls.size)
+        assertFalse(audition.hasPending())
+    }
+
+    @Test
+    fun disablingAutoAuditionCancelsPendingSoundAndPersistsAcrossRestart() {
+        val audition = BoundaryAuditionScheduler(debounceMs = 60_000L)
+        setDetailContent(
+            identity = identity().copy(trackDurationMs = 20_000L),
+            audition = audition,
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        assertTrue(practicePrefsStore.preferences.value.autoAudition)
+
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_plus").performClick()
+        assertTrue(audition.hasPending())
+
+        openEditorSettings()
+        composeRule.onNodeWithTag("practice_settings_auto").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertFalse(practicePrefsStore.preferences.value.autoAudition)
+        assertFalse(audition.hasPending())
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
+
+        composeRule.onNodeWithTag("practice_plus").performClick()
+        composeRule.waitForIdle()
+        assertFalse(audition.hasPending())
+        assertEquals(0, controller.previewCalls.size)
+
+        val restarted = SharedPreferencesPracticePreferencesStore(practicePrefs)
+        assertFalse(restarted.preferences.value.autoAudition)
+        composeRule.runOnIdle { restarted.reset() }
+        assertTrue(
+            SharedPreferencesPracticePreferencesStore(practicePrefs)
+                .preferences.value.autoAudition,
+        )
+    }
+
+    @Test
+    fun stopManualPlaybackAndCardChangeCancelPendingAudition() {
+        val audition = BoundaryAuditionScheduler(debounceMs = 60_000L)
+        setDetailContent(
+            identity = identity().copy(trackDurationMs = 20_000L),
+            audition = audition,
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_audition").performClick()
+        composeRule.waitForIdle()
+        controller.resetCalls()
+
+        // Manual playback cancels a queued automatic audition.
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_plus").performClick()
+        assertTrue(audition.hasPending())
+        composeRule.onNodeWithTag("practice_audition").performClick()
+        composeRule.waitForIdle()
+        assertFalse(audition.hasPending())
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+        controller.resetCalls()
+
+        // Stop cancels the next one.
+        composeRule.onNodeWithTag("practice_plus").performClick()
+        assertTrue(audition.hasPending())
+        composeRule.onNodeWithTag("stop_practice_1").performClick()
+        composeRule.waitForIdle()
+        assertFalse(audition.hasPending())
+
+        // Switching cards cancels the next one too.
+        composeRule.onNodeWithTag("practice_plus").performClick()
+        assertTrue(audition.hasPending())
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_2"))
+        composeRule.onNodeWithTag("lyric_line_2").performClick()
+        composeRule.waitForIdle()
+        assertFalse(audition.hasPending())
+        assertEquals(0, controller.previewCalls.size)
+    }
+
+    @Test
+    fun editingDuringASelectionLoopRestartsTheLoopWithoutABoundaryAudition() {
+        val audition = BoundaryAuditionScheduler(debounceMs = 0L)
+        setDetailContent(
+            identity = identity().copy(trackDurationMs = 20_000L),
+            audition = audition,
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_loop").performClick()
+        composeRule.waitForIdle()
+        controller.resetCalls()
+
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_plus").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, controller.previewCalls.size)
+        val restarted = controller.previewCalls.single()
+        assertEquals(PlaybackPurpose.PRACTICE, restarted.purpose)
+        assertTrue(restarted.loop)
+        assertEquals(1_000L, restarted.startMs)
+        assertEquals(3_200L, restarted.endMs)
+        assertFalse(audition.hasPending())
+    }
+
     private fun openEditorSettings() {
         composeRule.onNodeWithTag("practice_settings_entry_editor")
             .performScrollTo().performClick()
@@ -1191,6 +1401,7 @@ class TrackDetailPlaybackUiTest {
         lines: List<LyricLineEntity> = threeLines(),
         identity: TrackDetailIdentity = identity(),
         store: PracticePreferencesStore = practicePrefsStore,
+        audition: BoundaryAuditionScheduler? = null,
     ) {
         composeRule.setContent {
             MaterialTheme {
@@ -1201,6 +1412,7 @@ class TrackDetailPlaybackUiTest {
                     mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
                     playback = controller,
                     practicePreferencesStore = store,
+                    boundaryAuditionScheduler = audition,
                 )
             }
         }

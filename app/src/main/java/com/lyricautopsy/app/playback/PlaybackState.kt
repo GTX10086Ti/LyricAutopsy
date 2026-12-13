@@ -18,6 +18,12 @@ enum class PlaybackPurpose {
 
     /** User-controlled practice, which always leaves the song parked on end. */
     PRACTICE,
+
+    /**
+     * Automatic audition of the boundary just edited. It is a practice request,
+     * so a natural end parks the song instead of resuming an ordinary preview.
+     */
+    AUDITION,
 }
 
 /** Live main-player facts read by [PreviewPolicy] at decision time. */

@@ -72,6 +72,24 @@ class PreviewPolicyTest {
     }
 
     @Test
+    fun automaticAuditionEndsQuietlyAndLeavesTheSongParked() {
+        policy.startPreview(
+            request(purpose = PlaybackPurpose.AUDITION),
+            MainPlaybackInfo(TRACK, 42_000L, true),
+        )
+
+        assertEquals(
+            listOf(PlaybackCommand.FinishPreview),
+            policy.previewEnded(),
+        )
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = true),
+            policy.state,
+        )
+        assertEquals(listOf(PlaybackCommand.PlayMain(42_000L)), policy.restoreMain())
+    }
+
+    @Test
     fun previewFinishedParksMainWithoutAutoResume() {
         policy.startPreview(request(), MainPlaybackInfo(TRACK, 42_000L, true))
 
