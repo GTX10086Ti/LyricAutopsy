@@ -485,6 +485,36 @@ fun TrackDetailScreen(
         )
     }
     val practiceDurationMs = playbackDurationMs.takeIf { it > 0L } ?: track.trackDurationMs
+    // One host for the lexeme contexts of this song. Opening a context takes
+    // ownership of practice audio from any other card on the screen.
+    var activeContextPracticeKey by rememberSaveable(track.trackId) {
+        mutableStateOf<String?>(null)
+    }
+    val lexemePracticeHost = remember(
+        audioUri,
+        canPlayAudio,
+        playback,
+        preferenceStore,
+        activeContextPracticeKey,
+        practiceDurationMs,
+        playbackState,
+        track.trackId,
+    ) {
+        PracticeHost(
+            uri = audioUri,
+            audioAvailable = canPlayAudio,
+            playback = playback,
+            preferenceStore = preferenceStore,
+            activeKey = activeContextPracticeKey,
+            onRequestOwnership = { key ->
+                stopPracticeAudio()
+                activeContextPracticeKey = key
+            },
+            trackDurationMs = practiceDurationMs,
+            showMarkers = canPlayAudio &&
+                (playbackState as? PlaybackState.PlayingMain)?.trackId == track.trackId,
+        )
+    }
     fun selectLineAtPlaybackPosition(positionMs: Long) {
         val availableLines = contexts ?: return
         if (availableLines.isEmpty()) return
@@ -825,6 +855,8 @@ fun TrackDetailScreen(
                                 }
                             }
                         },
+                        practiceHost = lexemePracticeHost,
+                        practiceTrackId = track.trackId,
                         onBackToLyrics = { occurrence ->
                             val located = contexts?.indexOfFirst {
                                 it.current.lyricLineId == occurrence.lyricLineId
@@ -1263,6 +1295,8 @@ private fun LexemeBrowserSection(
     emptyMessage: String? = null,
     emptyTag: String = "lexemes_all_hidden",
     footerContent: @Composable () -> Unit = {},
+    practiceHost: PracticeHost? = null,
+    practiceTrackId: Long = 0L,
 ) {
     val expandedIndex = lexemes.indexOfFirst { it.lexemeId == expandedLexemeId }
     Column(
@@ -1348,6 +1382,8 @@ private fun LexemeBrowserSection(
                     onToggle = { onToggleExpanded(lexeme.lexemeId) },
                     onPlayLine = onPlayLine,
                     onBackToLyrics = onBackToLyrics,
+                    practiceHost = practiceHost,
+                    practiceTrackId = practiceTrackId,
                 )
             }
             item(key = "lexeme-browser-footer") {
@@ -1782,6 +1818,8 @@ private fun LexemeContextCard(
     onToggle: () -> Unit,
     onPlayLine: (LineLexeme) -> Unit,
     onBackToLyrics: (LineLexeme) -> Unit,
+    practiceHost: PracticeHost? = null,
+    practiceTrackId: Long = 0L,
 ) {
     // Keyed by the stable lexeme id, not the surface form: homographs across
     // languages or scripts can share a normalized form, so the id is the only
@@ -1850,6 +1888,8 @@ private fun LexemeContextCard(
                     grammarState = grammarState,
                     onPlayLine = onPlayLine,
                     onBackToLyrics = onBackToLyrics,
+                    practiceHost = practiceHost,
+                    practiceTrackId = practiceTrackId,
                 )
             }
         }
@@ -1867,6 +1907,8 @@ private fun LexemeContextExpansion(
     grammarState: GrammarPackState = GrammarPackState.NONE,
     onPlayLine: (LineLexeme) -> Unit,
     onBackToLyrics: (LineLexeme) -> Unit,
+    practiceHost: PracticeHost? = null,
+    practiceTrackId: Long = 0L,
 ) {
     // The first occurrence is the representative context; a repeated word keeps
     // its other occurrences' ranges available for the review screen.
@@ -2022,6 +2064,26 @@ private fun LexemeContextExpansion(
             ) {
                 Text("回到歌词")
             }
+        }
+        if (practiceHost != null) {
+            // Ticket 08: the same editor sits under the chosen occurrence's
+            // original line. The occurrence and lyric line identities are only
+            // projected, never rewritten.
+            PracticeContextCard(
+                host = practiceHost,
+                line = practiceLineOf(
+                    trackId = practiceTrackId,
+                    lyricLineId = occurrence.lyricLineId,
+                    lineOrder = occurrence.lineOrder,
+                    language = occurrence.language,
+                    lineText = occurrence.lineText,
+                    startMs = occurrence.lineStartMs,
+                    endMs = occurrence.lineEndMs,
+                ),
+                contextKey = "lexeme_${lexeme.lexemeId}_${occurrence.occurrenceId}",
+                tagPrefix = "lexeme${lexeme.lexemeId}",
+                previewingThisLine = previewing,
+            )
         }
         if (!playable && !previewing) {
             Text(
@@ -3385,7 +3447,7 @@ private fun LyricLineRow(
 }
 
 @Composable
-private fun PracticeLineAction(
+internal fun PracticeLineAction(
     label: String,
     glyph: String,
     onClick: () -> Unit,
@@ -3475,7 +3537,7 @@ private fun PracticeGlyph(
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-private fun PracticeCompactEditor(
+internal fun PracticeCompactEditor(
     line: LyricLineEntity,
     startMs: Long,
     endMs: Long,
@@ -3507,7 +3569,14 @@ private fun PracticeCompactEditor(
     onReset: (Long, Long) -> Unit,
     trackDurationMs: Long?,
     timingUnavailable: Boolean,
+    /**
+     * Optional prefix for test tags when the editor is shared by several cards
+     * on one screen (a reviewed answer can hold several songs). Song detail
+     * keeps the original, unprefixed tags.
+     */
+    tagPrefix: String = "",
 ) {
+    fun editorTag(name: String): String = if (tagPrefix.isEmpty()) name else "${tagPrefix}_$name"
     val nudgeStepText = formatPracticeStep(nudgeStepMs)
     val nudgeStepSeconds = when {
         nudgeStepMs % 1_000L == 0L -> "${nudgeStepMs / 1_000L} 秒"
@@ -3607,14 +3676,14 @@ private fun PracticeCompactEditor(
         }
     }
     Column(
-        modifier = Modifier.fillMaxWidth().testTag("practice_editor_${line.lineOrder}"),
+        modifier = Modifier.fillMaxWidth().testTag(editorTag("practice_editor_${line.lineOrder}")),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
             if (timingUnavailable) Text(
                 "原句时间不可用；请手动设置 A/B 边界。",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.error,
-                modifier = Modifier.testTag("practice_manual_timing_notice"),
+                modifier = Modifier.testTag(editorTag("practice_manual_timing_notice")),
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -3623,8 +3692,10 @@ private fun PracticeCompactEditor(
             ) {
                 PracticeEndpoint(
                     caption = "A  起点", value = displayedStartText, focused = !focusEnd,
-                    error = inputError.isNotEmpty() && inputErrorEndpoint == false, tag = "practice_start_time",
-                    inputTag = "practice_start_time_input", onFocus = { onFocusEndChange(false) },
+                    error = inputError.isNotEmpty() && inputErrorEndpoint == false,
+                    tag = editorTag("practice_start_time"),
+                    inputTag = editorTag("practice_start_time_input"),
+                    onFocus = { onFocusEndChange(false) },
                     modifier = Modifier.weight(1f),
                     timeMs = safeStart, lowerMs = 0L, upperMs = (safeEnd - 50L).coerceAtLeast(0L),
                     onSetProgress = {
@@ -3653,8 +3724,10 @@ private fun PracticeCompactEditor(
                 Spacer(Modifier.width(8.dp))
                 PracticeEndpoint(
                     caption = "B  终点", value = displayedEndText, focused = focusEnd,
-                    error = inputError.isNotEmpty() && inputErrorEndpoint == true, tag = "practice_end_time",
-                    inputTag = "practice_end_time_input", onFocus = { onFocusEndChange(true) },
+                    error = inputError.isNotEmpty() && inputErrorEndpoint == true,
+                    tag = editorTag("practice_end_time"),
+                    inputTag = editorTag("practice_end_time_input"),
+                    onFocus = { onFocusEndChange(true) },
                     modifier = Modifier.weight(1f),
                     timeMs = safeEnd, lowerMs = (safeStart + 50L).coerceAtMost(max), upperMs = max,
                     onSetProgress = {
@@ -3690,7 +3763,7 @@ private fun PracticeCompactEditor(
                     onClick = { nudge(-1L) },
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.heightIn(min = 40.dp).testTag("practice_minus").semantics {
+                    modifier = Modifier.heightIn(min = 40.dp).testTag(editorTag("practice_minus")).semantics {
                         contentDescription = "${if (focusEnd) "终点" else "起点"}减 $nudgeStepSeconds"
                     },
                 ) { Text("−$nudgeStepText", style = MaterialTheme.typography.labelSmall) }
@@ -3783,7 +3856,7 @@ private fun PracticeCompactEditor(
                         .semantics {
                             contentDescription = "时间轴，${if (fullRange && max != Long.MAX_VALUE) "全曲 ${formatEditorTime(0L)}–${formatEditorTime(max)}" else "本句附近 ${formatEditorTime(activeWindow.first.toLong())}–${formatEditorTime(activeWindow.second.toLong())}"}，A 起点 ${formatEditorTime(safeStart)}，B 终点 ${formatEditorTime(safeEnd)}"
                         }
-                        .testTag("practice_range_slider"),
+                        .testTag(editorTag("practice_range_slider")),
                 ) {
                     val trackY = size.height / 2f
                     val window = activeWindow
@@ -3815,14 +3888,14 @@ private fun PracticeCompactEditor(
                     onClick = { nudge(1L) },
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.heightIn(min = 40.dp).testTag("practice_plus").semantics {
+                    modifier = Modifier.heightIn(min = 40.dp).testTag(editorTag("practice_plus")).semantics {
                         contentDescription = "${if (focusEnd) "终点" else "起点"}加 $nudgeStepSeconds"
                     },
                 ) { Text("+$nudgeStepText", style = MaterialTheme.typography.labelSmall) }
             }
             if (inputError.isNotEmpty()) {
                 Text(inputError, color = colors.error, style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("practice_time_error"))
+                    modifier = Modifier.testTag(editorTag("practice_time_error")))
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -3832,16 +3905,17 @@ private fun PracticeCompactEditor(
                     onClick = onPlay, enabled = enabled && safeEnd - safeStart >= 50L,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f).testTag("practice_audition"),
+                    modifier = Modifier.weight(1f).testTag(editorTag("practice_audition")),
                 ) { PracticeGlyph("play", colors.onPrimary); Text("试听") }
                 Button(
                     onClick = onLoop, enabled = enabled && safeEnd - safeStart >= 50L,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.surfaceContainerHighest, contentColor = colors.onSurface),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f).testTag("practice_loop"),
+                    modifier = Modifier.weight(1f).testTag(editorTag("practice_loop")),
                 ) { PracticeGlyph("loop"); Text("循环") }
                 if (playing) SecondaryStudyButton(
-                    onClick = onStop, modifier = Modifier.testTag("stop_practice_${line.lineOrder}"),
+                    onClick = onStop,
+                    modifier = Modifier.testTag(editorTag("stop_practice_${line.lineOrder}")),
                 ) { Text("停止") }
             }
             // Compact keeps the repeat settings inline in its options area.
@@ -3861,7 +3935,7 @@ private fun PracticeCompactEditor(
                                 style = MaterialTheme.typography.labelSmall)
                         },
                         modifier = Modifier.weight(1f)
-                            .testTag("practice_speed_${formatPracticeSpeed(value)}"),
+                            .testTag(editorTag("practice_speed_${formatPracticeSpeed(value)}")),
                     )
                 }
             }
@@ -3881,7 +3955,7 @@ private fun PracticeCompactEditor(
                                 style = MaterialTheme.typography.labelSmall)
                         },
                         modifier = Modifier.weight(1f)
-                            .testTag("practice_count_$value"),
+                            .testTag(editorTag("practice_count_$value")),
                     )
                 }
             }
@@ -3901,7 +3975,7 @@ private fun PracticeCompactEditor(
                                 style = MaterialTheme.typography.labelSmall)
                         },
                         modifier = Modifier.weight(1f)
-                            .testTag("practice_gap_$value"),
+                            .testTag(editorTag("practice_gap_$value")),
                     )
                 }
             }
@@ -3921,12 +3995,14 @@ private fun PracticeCompactEditor(
                     }
                     Text("${formatPracticeSpeed(speed)}× · ${formatPracticeDuration(safeEnd - safeStart)} · $passText$waitText",
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant, modifier = Modifier.testTag("practice_duration"))
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.testTag(editorTag("practice_duration")),
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(
                         onClick = onOpenSettings,
-                        modifier = Modifier.testTag("practice_settings_entry_editor"),
+                        modifier = Modifier.testTag(editorTag("practice_settings_entry_editor")),
                     ) { Text("精听设置", style = MaterialTheme.typography.labelSmall) }
                     TextButton(
                         enabled = resetTarget != null,
@@ -3939,7 +4015,9 @@ private fun PracticeCompactEditor(
                             focusManager.clearFocus()
                             onReset(target.first, target.second)
                         },
-                        modifier = Modifier.testTag("practice_reset")) { PracticeGlyph("reset"); Text("重置") }
+                        modifier = Modifier.testTag(editorTag("practice_reset"))) {
+                        PracticeGlyph("reset"); Text("重置")
+                    }
                 }
             }
             if (!rangeAvailable) Text("音频时间太短，无法创建至少 0.050 秒的片段。", color = colors.error)
@@ -4025,7 +4103,7 @@ private fun PracticeEndpoint(
     }
 }
 
-private fun formatEditorTime(timeMs: Long): String {
+internal fun formatEditorTime(timeMs: Long): String {
     val absolute = timeMs.coerceAtLeast(0L)
     val minutes = absolute / 60_000L
     val seconds = (absolute / 1_000L) % 60L
@@ -4061,15 +4139,15 @@ private fun parsePracticeTime(raw: String): Long? {
 }
 
 /** A line can be clipped only with a usable, non-empty normalized range. */
-private fun isPreviewable(line: LyricLineEntity): Boolean =
+internal fun isPreviewable(line: LyricLineEntity): Boolean =
     line.validityState != LyricLineValidityState.INVALID_TIMING.storageKey &&
         line.endTimeMs > line.startTimeMs
 
-private fun isPracticeRange(line: LyricLineEntity): Boolean =
+internal fun isPracticeRange(line: LyricLineEntity): Boolean =
     isPreviewable(line) && line.endTimeMs - line.startTimeMs >= 50L
 
 /** Returns the single normalized range used by reset text and playback state. */
-private fun practiceResetTarget(
+internal fun practiceResetTarget(
     line: LyricLineEntity,
     trackDurationMs: Long?,
 ): Pair<Long, Long>? {

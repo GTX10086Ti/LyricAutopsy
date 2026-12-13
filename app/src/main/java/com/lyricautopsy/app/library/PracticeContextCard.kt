@@ -1,0 +1,483 @@
+package com.lyricautopsy.app.library
+
+import android.os.SystemClock
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.lyricautopsy.app.data.LyricLineEntity
+import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
+import com.lyricautopsy.app.playback.BoundaryEdit
+import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackPurpose
+import com.lyricautopsy.app.playback.PlaybackState
+import com.lyricautopsy.app.playback.PreviewRequest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/**
+ * Identity-preserving projection used by a context card. Only the fields the
+ * editor reads are filled; the source lyric line and occurrence rows in Room
+ * are never rewritten, and the original lyricLineId/trackId are kept.
+ */
+internal fun practiceLineOf(
+    trackId: Long,
+    lyricLineId: Long,
+    lineOrder: Int,
+    language: String,
+    lineText: String,
+    startMs: Long,
+    endMs: Long,
+): LyricLineEntity = LyricLineEntity(
+    lyricLineId = lyricLineId,
+    trackId = trackId,
+    lineOrder = lineOrder,
+    rawStartTimeMs = startMs,
+    rawEndTimeMs = null,
+    rawLineNumber = lineOrder,
+    rawText = lineText,
+    startTimeMs = startMs,
+    endTimeMs = endMs,
+    timingSource = com.lyricautopsy.app.data.LyricTimingSource.DERIVED.storageKey,
+    normalizedText = lineText,
+    language = language,
+    inlineTimingMs = null,
+    validityState = com.lyricautopsy.app.data.LyricLineValidityState.VALID.storageKey,
+)
+
+/** The screen-owned pieces one practice card needs; one host per screen. */
+internal data class PracticeHost(
+    val uri: String?,
+    val audioAvailable: Boolean,
+    val playback: PlaybackController?,
+    val preferenceStore: PracticePreferencesStore,
+    val activeKey: String?,
+    val onRequestOwnership: (String) -> Unit,
+    val trackDurationMs: Long? = null,
+    val showMarkers: Boolean = false,
+)
+
+@Composable
+internal fun PracticeContextCard(
+    host: PracticeHost,
+    line: LyricLineEntity,
+    contextKey: String,
+    modifier: Modifier = Modifier,
+    tagPrefix: String = "",
+    audition: BoundaryAuditionScheduler? = null,
+    previewingThisLine: Boolean = false,
+    originalLinePlayTag: String? = null,
+) {
+    PracticeContextCard(
+        line = line,
+        contextKey = contextKey,
+        uri = host.uri,
+        audioAvailable = host.audioAvailable,
+        playback = host.playback,
+        preferenceStore = host.preferenceStore,
+        activePracticeKey = host.activeKey,
+        onRequestPracticeOwnership = host.onRequestOwnership,
+        modifier = modifier,
+        tagPrefix = tagPrefix,
+        trackDurationMs = host.trackDurationMs,
+        showPracticeMarkers = host.showMarkers,
+        audition = audition,
+        previewingThisLine = previewingThisLine,
+        originalLinePlayTag = originalLinePlayTag,
+    )
+}
+
+/**
+ * The one practice card used below a song's lexeme context and below each
+ * revealed review context. It owns the draft for that occurrence but never
+ * owns learning state: ratings, familiarity, scheduling and the review queue
+ * are untouched by every action here.
+ *
+ * [line] is an identity-preserving projection of the chosen occurrence's
+ * original lyric line (same lyricLineId, trackId, lineOrder and normalized
+ * text). [contextKey] distinguishes two occurrences that share a lyric line,
+ * so both the draft and the prefixed test tags stay unique.
+ */
+@Composable
+internal fun PracticeContextCard(
+    line: LyricLineEntity,
+    contextKey: String,
+    uri: String?,
+    audioAvailable: Boolean,
+    playback: PlaybackController?,
+    preferenceStore: PracticePreferencesStore,
+    activePracticeKey: String?,
+    onRequestPracticeOwnership: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    tagPrefix: String = "",
+    trackDurationMs: Long? = null,
+    showPracticeMarkers: Boolean = false,
+    audition: BoundaryAuditionScheduler? = null,
+    previewingThisLine: Boolean = false,
+    originalLinePlayTag: String? = null,
+) {
+    val preferences by preferenceStore.preferences.collectAsState()
+    val originalTag = originalLinePlayTag ?: "${tagPrefix}_practice_original"
+    val stateFlow = remember(playback) {
+        playback?.state ?: MutableStateFlow<PlaybackState>(PlaybackState.Idle)
+    }
+    val playbackState by stateFlow.collectAsState()
+    val preview = playbackState as? PlaybackState.Previewing
+    val practicePlaying = preview?.lineId == line.lyricLineId &&
+        preview.purpose in setOf(PlaybackPurpose.PRACTICE, PlaybackPurpose.AUDITION)
+
+    var expanded by rememberSaveable(contextKey) { mutableStateOf(false) }
+    var startMs by rememberSaveable(contextKey) { mutableStateOf(line.startTimeMs) }
+    var endMs by rememberSaveable(contextKey) { mutableStateOf(line.endTimeMs) }
+    var focusEnd by rememberSaveable(contextKey) { mutableStateOf(false) }
+    var fullRange by rememberSaveable(contextKey) { mutableStateOf(false) }
+    var markError by rememberSaveable(contextKey) { mutableStateOf("") }
+    var draftSyncVersion by rememberSaveable(contextKey) { mutableStateOf(0L) }
+    var draftSyncEndpoint by rememberSaveable(contextKey) { mutableStateOf<Boolean?>(null) }
+    var showSettings by remember(contextKey) { mutableStateOf(false) }
+    val scheduler = remember(contextKey, audition) { audition ?: BoundaryAuditionScheduler() }
+    var pending by remember(contextKey) { mutableStateOf<PendingContextAudition?>(null) }
+    val currentOwner by rememberUpdatedState(activePracticeKey)
+
+    val canPlayAudio = playback != null && uri != null && audioAvailable
+    val duration = trackDurationMs?.takeIf { it > 0L }
+    fun cancelAudition() {
+        scheduler.cancel()
+        pending = null
+    }
+    fun stopAudio() {
+        cancelAudition()
+        playback?.stopPreview()
+    }
+
+    LaunchedEffect(activePracticeKey) {
+        if (expanded && activePracticeKey != contextKey) {
+            // One card owns practice audio: switching to another context drops
+            // this card's queue and its open editor without a late restart.
+            stopAudio()
+            expanded = false
+        }
+    }
+    LaunchedEffect(preferences.autoAudition) {
+        if (!preferences.autoAudition) cancelAudition()
+    }
+    LaunchedEffect(pending?.token) {
+        val queued = pending ?: return@LaunchedEffect
+        val waitMs = queued.dueAtMs - SystemClock.elapsedRealtime()
+        if (waitMs > 0L) delay(waitMs)
+        val range = scheduler.consume(queued.token, SystemClock.elapsedRealtime())
+            ?: return@LaunchedEffect
+        if (!expanded || !preferences.autoAudition || !canPlayAudio) return@LaunchedEffect
+        if (currentOwner != contextKey || queued.lineId != line.lyricLineId) return@LaunchedEffect
+        playback?.previewLine(
+            PreviewRequest(
+                trackId = line.trackId,
+                lineId = line.lyricLineId,
+                uri = uri,
+                startMs = range.startMs,
+                endMs = range.endMs,
+                loop = false,
+                purpose = PlaybackPurpose.AUDITION,
+            ),
+        )
+    }
+    DisposableEffect(playback, contextKey) {
+        onDispose {
+            scheduler.cancel()
+            if (currentOwner == contextKey) playback?.stopPreview()
+        }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, playback, contextKey) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                scheduler.cancel()
+                if (currentOwner == contextKey) playback?.stopPreview()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun openPractice() {
+        cancelAudition()
+        // Expanding over an existing preview would hide its only stop action.
+        if (playbackState is PlaybackState.Previewing) stopAudio()
+        onRequestPracticeOwnership(contextKey)
+        val timing = LyricTimingLayers.from(line).normalized
+        val max = duration
+        startMs = if (max != null && max >= 50L) {
+            timing.startTimeMs.coerceIn(0L, max - 50L)
+        } else {
+            timing.startTimeMs
+        }
+        endMs = if (max != null && max >= 50L) {
+            timing.endTimeMs.coerceIn(startMs + 50L, max)
+        } else {
+            timing.endTimeMs
+        }
+        focusEnd = false
+        fullRange = false
+        markError = ""
+        draftSyncEndpoint = null
+        draftSyncVersion += 1L
+        expanded = true
+    }
+    fun closePractice() {
+        stopAudio()
+        expanded = false
+    }
+    fun playLine(loop: Boolean) {
+        cancelAudition()
+        if (!canPlayAudio) return
+        playback?.previewLine(
+            PreviewRequest(
+                trackId = line.trackId,
+                lineId = line.lyricLineId,
+                uri = uri,
+                startMs = line.startTimeMs,
+                endMs = line.endTimeMs,
+                loop = loop,
+                purpose = PlaybackPurpose.PRACTICE,
+                // 原句 stays a normal-speed one-shot; the full-line loop
+                // follows the shared speed, count and gap preferences.
+                speed = if (loop) preferences.speed else 1f,
+                repeatCount = if (loop) preferences.repeatCount else 1,
+                gapMs = if (loop) preferences.gapMs else 0L,
+            ),
+        )
+    }
+    fun playSelection(loop: Boolean) {
+        cancelAudition()
+        if (!canPlayAudio) return
+        val max = duration ?: Long.MAX_VALUE
+        if (max < 50L) return
+        val requestedStart = startMs.coerceIn(0L, max - 50L)
+        val requestedEnd = endMs.coerceIn(requestedStart + 50L, max)
+        startMs = requestedStart
+        endMs = requestedEnd
+        playback?.previewLine(
+            PreviewRequest(
+                trackId = line.trackId,
+                lineId = line.lyricLineId,
+                uri = uri,
+                startMs = requestedStart,
+                endMs = requestedEnd,
+                loop = loop,
+                purpose = PlaybackPurpose.PRACTICE,
+                speed = preferences.speed,
+                repeatCount = preferences.repeatCount,
+                gapMs = preferences.gapMs,
+            ),
+        )
+    }
+
+    fun markEndpoint(isEnd: Boolean) {
+        val main = playbackState as? PlaybackState.PlayingMain
+        if (main?.trackId != line.trackId) return
+        val position = playback?.mainPositionMs() ?: return
+        val known = duration ?: playback?.mainDurationMs()?.takeIf { it > 0L }
+        val boundedStart = known?.takeIf { it >= 50L }
+            ?.let { startMs.coerceIn(0L, it - 50L) } ?: startMs
+        val boundedEnd = known?.takeIf { it >= 50L }
+            ?.let { endMs.coerceIn(boundedStart + 50L, it) } ?: endMs
+        val nextStart = if (isEnd) boundedStart else position
+        val nextEnd = if (isEnd) position else boundedEnd
+        markError = when {
+            position < 0L -> "无法读取当前歌曲的播放位置。"
+            known != null && known < 50L -> "音频时间短于 0.050 秒，无法创建片段。"
+            known != null && position > known -> "标记超出音频时长 ${formatEditorTime(known)}。"
+            nextEnd - nextStart < 50L -> if (isEnd) {
+                "终点需比起点至少晚 0.050 秒。"
+            } else {
+                "起点需比终点至少早 0.050 秒。"
+            }
+            else -> ""
+        }
+        if (markError.isEmpty()) {
+            startMs = nextStart
+            endMs = nextEnd
+            focusEnd = isEnd
+            draftSyncEndpoint = isEnd
+            draftSyncVersion += 1L
+        }
+    }
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TextButton(
+                onClick = { if (previewingThisLine) stopAudio() else playLine(false) },
+                enabled = previewingThisLine || (canPlayAudio && isPreviewable(line)),
+                modifier = Modifier.testTag(originalTag),
+            ) {
+                Text(if (previewingThisLine) "停止试听" else "原句")
+            }
+            TextButton(
+                onClick = { playLine(true) },
+                enabled = canPlayAudio && isPreviewable(line),
+                modifier = Modifier.testTag("${tagPrefix}_practice_loop_line"),
+            ) {
+                Text("单句循环")
+            }
+            FilledTonalButton(
+                onClick = { if (expanded) closePractice() else openPractice() },
+                modifier = Modifier
+                    .testTag("${tagPrefix}_practice_expand")
+                    .semantics {
+                        contentDescription = if (expanded) "精听，已展开" else "精听，已收起"
+                    },
+            ) {
+                Text("精听")
+            }
+        }
+        if (expanded) {
+            if (showPracticeMarkers) {
+                // Marking uses the full song's own clock, never a preview.
+                // The dialog-level wiring lives with the caller: the shared
+                // editor reports a mark through the same callback shape.
+                val canMarkHere = canPlayAudio &&
+                    (playbackState as? PlaybackState.PlayingMain)?.trackId == line.trackId
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PracticeLineAction(
+                        label = "标记起点 A",
+                        glyph = "reset",
+                        enabled = canMarkHere,
+                        onClick = { markEndpoint(false) },
+                        modifier = Modifier.testTag("${tagPrefix}_practice_mark_a"),
+                    )
+                    PracticeLineAction(
+                        label = "标记终点 B",
+                        glyph = "reset",
+                        enabled = canMarkHere,
+                        onClick = { markEndpoint(true) },
+                        modifier = Modifier.testTag("${tagPrefix}_practice_mark_b"),
+                    )
+                }
+                if (markError.isNotEmpty()) {
+                    androidx.compose.material3.Text(
+                        markError,
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.error,
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("${tagPrefix}_practice_mark_error"),
+                    )
+                }
+            }
+            PracticeCompactEditor(
+                line = line,
+                startMs = startMs,
+                endMs = endMs,
+                focusEnd = focusEnd,
+                fullRange = fullRange,
+                draftSyncVersion = draftSyncVersion,
+                draftSyncEndpoint = draftSyncEndpoint,
+                dragStepMs = preferences.dragStepMs,
+                nudgeStepMs = preferences.nudgeStepMs,
+                speed = preferences.speed,
+                repeatCount = preferences.repeatCount,
+                gapMs = preferences.gapMs,
+                onChangeSpeed = preferenceStore::setSpeed,
+                onChangeRepeatCount = preferenceStore::setRepeatCount,
+                onChangeGapMs = preferenceStore::setGapMs,
+                pass = preview?.takeIf { it.purpose == PlaybackPurpose.PRACTICE }?.pass ?: 1,
+                totalPasses = preview?.takeIf { it.purpose == PlaybackPurpose.PRACTICE }
+                    ?.totalPasses ?: preferences.repeatCount,
+                waitingGapMs = preview?.takeIf { it.purpose == PlaybackPurpose.PRACTICE }
+                    ?.gapWaitMs ?: 0L,
+                onOpenSettings = { showSettings = true },
+                enabled = canPlayAudio,
+                onFocusEndChange = { focusEnd = it },
+                onRangeChange = { nextStart, nextEnd ->
+                    startMs = nextStart
+                    endMs = nextEnd
+                    markError = ""
+                },
+                onBoundaryEdit = { isEnd, nextStart, nextEnd ->
+                    val selectionLoop = preview != null &&
+                        preview.purpose == PlaybackPurpose.PRACTICE &&
+                        preview.loop && preview.lineId == line.lyricLineId
+                    if (selectionLoop && canPlayAudio) {
+                        cancelAudition()
+                        playback?.previewLine(
+                            PreviewRequest(
+                                trackId = line.trackId,
+                                lineId = line.lyricLineId,
+                                uri = uri,
+                                startMs = nextStart,
+                                endMs = nextEnd,
+                                loop = true,
+                                purpose = PlaybackPurpose.PRACTICE,
+                                speed = preferences.speed,
+                                repeatCount = preferences.repeatCount,
+                                gapMs = preferences.gapMs,
+                            ),
+                        )
+                    } else if (preferences.autoAudition && canPlayAudio) {
+                        val wait = scheduler.onEdit(
+                            BoundaryEdit(isEnd, nextStart, nextEnd),
+                            SystemClock.elapsedRealtime(),
+                        )
+                        pending = PendingContextAudition(wait.token, wait.dueAtMs, line.lyricLineId)
+                    }
+                },
+                onPlay = { playSelection(false) },
+                onLoop = { playSelection(true) },
+                playing = practicePlaying,
+                onStop = ::stopAudio,
+                onReset = { resetStart, resetEnd ->
+                    stopAudio()
+                    startMs = resetStart
+                    endMs = resetEnd
+                    focusEnd = false
+                    if (fullRange) fullRange = false
+                },
+                trackDurationMs = duration,
+                timingUnavailable = !isPracticeRange(line),
+                tagPrefix = tagPrefix,
+            )
+        }
+    }
+    if (showSettings) {
+        PracticeSettingsDialog(
+            preferences = preferences,
+            onChangeDragStep = preferenceStore::setDragStepMs,
+            onChangeNudgeStep = preferenceStore::setNudgeStepMs,
+            onChangeAutoAudition = preferenceStore::setAutoAudition,
+            onChangeSpeed = preferenceStore::setSpeed,
+            onChangeRepeatCount = preferenceStore::setRepeatCount,
+            onChangeGapMs = preferenceStore::setGapMs,
+            onReset = preferenceStore::reset,
+            onDismiss = { showSettings = false },
+        )
+    }
+}
+
+private data class PendingContextAudition(
+    val token: Long,
+    val dueAtMs: Long,
+    val lineId: Long,
+)

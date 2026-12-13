@@ -41,6 +41,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.lyricautopsy.app.data.LexemeDataSource
+import com.lyricautopsy.app.data.LineLexeme
 import com.lyricautopsy.app.data.LyricLineContext
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.LyricLineEntity
@@ -148,6 +150,30 @@ class TrackDetailPlaybackUiTest {
         assertEquals(PlaybackPurpose.PRACTICE, original.purpose)
         assertEquals(1_000L, original.startMs)
         assertEquals(3_000L, original.endMs)
+    }
+
+    @Test
+    fun lexemeContextOpensTheSameEditorForTheChosenOccurrence() {
+        setLexemeDetailContent()
+        composeRule.onNodeWithTag("lexeme_expanded").assertIsDisplayed()
+        controller.resetCalls()
+
+        composeRule.onNodeWithTag("lexeme11_practice_expand").performClick()
+        composeRule.onNodeWithTag("lexeme11_practice_editor_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("lexeme11_practice_audition").performClick()
+
+        val call = controller.previewCalls.last()
+        assertEquals(7L, call.trackId)
+        assertEquals(2L, call.lineId)
+        assertEquals(3_000L, call.startMs)
+        assertEquals(5_500L, call.endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, call.purpose)
+
+        // Moving to another lexeme context stops the previous card's audio.
+        val stopsBeforeSwitch = controller.stopPreviewCalls
+        composeRule.onNodeWithTag("lexeme_card_12").performClick()
+        assertTrue(controller.stopPreviewCalls > stopsBeforeSwitch)
+        composeRule.onNodeWithTag("lexeme11_practice_editor_2").assertDoesNotExist()
     }
 
     @Test
@@ -1689,6 +1715,52 @@ class TrackDetailPlaybackUiTest {
         }
     }
 
+    private fun setLexemeDetailContent() {
+        composeRule.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = identity().copy(initialLexemeId = 11L),
+                    lyricLineDataSource = FakeLyricLineDataSource(threeLines()),
+                    onBack = {},
+                    mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
+                    playback = controller,
+                    lexemeDataSource = FakeLexemeDataSource(
+                        listOf(lexemeRow(11L, 111L, 2), lexemeRow(12L, 121L, 3)),
+                    ),
+                    sessionShuffleSeed = 1L,
+                    practicePreferencesStore = practicePrefsStore,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun lexemeRow(lexemeId: Long, occurrenceId: Long, lineOrder: Int) = LineLexeme(
+        occurrenceId = occurrenceId,
+        lexemeId = lexemeId,
+        lyricLineId = lineOrder.toLong(),
+        lineOrder = lineOrder,
+        language = "en",
+        surface = "line",
+        utf16Start = 0,
+        utf16End = 4,
+        normalizedForm = "line$lexemeId",
+        displayForm = "line",
+        partOfSpeech = "noun",
+        ipa = "/laɪn/",
+        reading = null,
+        baseMeaning = "行",
+        meaningSource = "DICTIONARY",
+        contextualMeaning = null,
+        provenance = null,
+        lineText = when (lineOrder) {
+            2 -> "Second line"
+            else -> "Third line"
+        },
+        lineStartMs = if (lineOrder == 2) 3_000L else 5_500L,
+        lineEndMs = if (lineOrder == 2) 5_500L else 8_000L,
+    )
+
     /** 360 dp window at 1.3× text: the stop action must still be reachable. */
     private fun setDetailContentAtNarrowLargeText() {
         composeRule.setContent {
@@ -1794,7 +1866,18 @@ class TrackDetailPlaybackUiTest {
             }
     }
 
+    private class FakeLexemeDataSource(
+        rows: List<LineLexeme>,
+    ) : LexemeDataSource {
+        private val flow = MutableStateFlow(rows)
+        override fun observeLineLexemes(lyricLineId: Long): Flow<List<LineLexeme>> =
+            flow.map { rows -> rows.filter { it.lyricLineId == lyricLineId } }
+        override fun observeTrackLexemes(trackId: Long): Flow<List<LineLexeme>> = flow
+    }
+
     private class PreviewCall(
+        val trackId: Long = 0L,
+        val uri: String = "",
         val lineId: Long,
         val startMs: Long,
         val endMs: Long,
@@ -1861,17 +1944,27 @@ class TrackDetailPlaybackUiTest {
             endMs: Long,
             loop: Boolean,
         ) {
-            previewCalls += PreviewCall(lineId, startMs, endMs, loop, PlaybackPurpose.LYRIC_PREVIEW)
+            previewCalls += PreviewCall(
+                trackId = trackId,
+                uri = uri,
+                lineId = lineId,
+                startMs = startMs,
+                endMs = endMs,
+                loop = loop,
+                purpose = PlaybackPurpose.LYRIC_PREVIEW,
+            )
             state.value = PlaybackState.Previewing(lineId, loop, startMs, endMs)
         }
 
         override fun previewLine(request: com.lyricautopsy.app.playback.PreviewRequest) {
             previewCalls += PreviewCall(
-                request.lineId,
-                request.startMs,
-                request.endMs,
-                request.loop,
-                request.purpose,
+                trackId = request.trackId,
+                uri = request.uri,
+                lineId = request.lineId,
+                startMs = request.startMs,
+                endMs = request.endMs,
+                loop = request.loop,
+                purpose = request.purpose,
                 request.speed,
                 request.repeatCount,
                 request.gapMs,

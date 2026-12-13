@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.library.SongDisplayName
+import com.lyricautopsy.app.library.PracticePreferencesStore
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import java.util.Locale
@@ -72,6 +73,8 @@ fun ReviewHomeScreen(
     userContentRepository: UserContentRepository? = null,
     mediaSourceDataSource: TrackMediaSourceDataSource? = null,
     playback: PlaybackController? = null,
+    /** Ticket 08: the same preference store song detail uses. */
+    practicePreferencesStore: PracticePreferencesStore? = null,
     onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
     onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
     onFocusedDestinationChanged: (Boolean) -> Unit = {},
@@ -343,6 +346,7 @@ fun ReviewHomeScreen(
                     userContentRepository = userContentRepository,
                     mediaSourceDataSource = mediaSourceDataSource,
                     playback = playback,
+                    practicePreferencesStore = practicePreferencesStore,
                     mixedReview = current.queue.mode == ReviewQueueMode.MIXED,
                     onBackToLyrics = onOpenReviewLyricLine,
                     onOpenGrammarPack = onOpenReviewGrammarPack,
