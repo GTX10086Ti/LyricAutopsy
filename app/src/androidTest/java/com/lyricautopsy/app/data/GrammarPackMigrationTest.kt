@@ -38,7 +38,10 @@ class GrammarPackMigrationTest {
         legacy.close()
 
         val migrated = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
-            .addMigrations(LyricAutopsyMigrations.MIGRATION_11_12)
+            .addMigrations(
+                LyricAutopsyMigrations.MIGRATION_11_12,
+                LyricAutopsyMigrations.MIGRATION_12_13,
+            )
             .build()
         try {
             val db = migrated.openHelper.writableDatabase
@@ -255,8 +258,13 @@ class GrammarPackMigrationTest {
     private companion object {
         const val TRACK_ID = 1L
         const val TRACK_UUID = "44444444-1111-2222-3333-444444444444"
-        /** Generated `app/schemas/.../12.json` identity hash. */
-        const val V12_IDENTITY_HASH = "1ab2116ac778acf8c56772abb5ea543e"
-        val NEW_TABLES = listOf("grammar_packs", "grammar_pack_lines", "grammar_pack_points")
+        /** Generated `app/schemas/.../13.json` identity hash after the clip table. */
+        const val V12_IDENTITY_HASH = "274c26ffa13ceeb8b3a282d787b00497"
+        val NEW_TABLES = listOf(
+            "grammar_packs",
+            "grammar_pack_lines",
+            "grammar_pack_points",
+            "practice_clips",
+        )
     }
 }

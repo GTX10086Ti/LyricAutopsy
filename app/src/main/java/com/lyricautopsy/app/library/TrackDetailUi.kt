@@ -113,6 +113,9 @@ import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.MediaHealthState
+import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_SONG
+import com.lyricautopsy.app.data.PracticeClipDao
+import com.lyricautopsy.app.data.PracticeClipEntity
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserOverrideField
 import com.lyricautopsy.app.grammar.GRAMMAR_PACK_BATCH_SIZE
@@ -313,6 +316,12 @@ fun TrackDetailScreen(
      * a real clock. Production uses the 330 ms / 950 ms defaults.
      */
     boundaryAuditionScheduler: BoundaryAuditionScheduler? = null,
+    /**
+     * Ticket 09 seam: clipping is hidden when no store is supplied, so existing
+     * previews and tests keep their original UI. Production injects the Room
+     * DAO; tests use an in-memory implementation.
+     */
+    practiceClipDao: PracticeClipDao? = null,
     modifier: Modifier = Modifier,
     statusContent: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -383,6 +392,18 @@ fun TrackDetailScreen(
     val practicePreferences by preferenceStore.preferences.collectAsState()
     var showPracticeSettings by remember(track.trackId) { mutableStateOf(false) }
 
+    // Ticket 09: the song's clips are collected once at the screen boundary.
+    // Both the naming sheet's sequence hint and 练习片段 read this same list,
+    // so a refine-and-save always creates a distinct newest-first row.
+    val clipFlow = remember(track.trackId, practiceClipDao) {
+        practiceClipDao?.observeTrackClips(track.trackId) ?: flowOf(emptyList())
+    }
+    val clips by clipFlow.collectAsState(initial = emptyList())
+    var showClipList by remember(track.trackId) { mutableStateOf(false) }
+    var showClipSave by remember(track.trackId) { mutableStateOf(false) }
+    var clipSaveName by remember(track.trackId) { mutableStateOf("") }
+    val clipScope = rememberCoroutineScope()
+
     // Ticket 05: one debouncer for the whole screen. A card change, stop or
     // interruption invalidates the token, so an in-flight wait can never sound.
     val audition = remember(boundaryAuditionScheduler) {
@@ -403,6 +424,59 @@ fun TrackDetailScreen(
         cancelBoundaryAudition()
         showPracticeSettings = true
     }
+
+    fun prepareClipSave() {
+        val line = contexts?.getOrNull(selectedIndex)?.current ?: return
+        val sequence = clips.count { it.lyricLineId == line.lyricLineId } + 1
+        // No selected text on the song line path: the suggestion comes from a
+        // full-line selection or from the line number plus sequence.
+        clipSaveName = suggestPracticeClipName(
+            line = line,
+            startMs = practiceStartMs,
+            endMs = practiceEndMs,
+            selectedText = null,
+            sequence = sequence,
+        )
+        showClipSave = true
+    }
+
+    fun confirmClipSave(name: String) {
+        val dao = practiceClipDao ?: return
+        val line = contexts?.getOrNull(selectedIndex)?.current ?: return
+        showClipSave = false
+        clipScope.launch {
+            dao.insert(
+                buildPracticeClip(
+                    line = line,
+                    name = name,
+                    startMs = practiceStartMs,
+                    endMs = practiceEndMs,
+                    source = PRACTICE_CLIP_SOURCE_SONG,
+                ),
+            )
+        }
+    }
+
+    fun reopenClip(clip: PracticeClipEntity) {
+        showClipList = false
+        cancelBoundaryAudition()
+        stopPracticeAudio()
+        val index = contexts?.indexOfFirst { it.current.lyricLineId == clip.lyricLineId } ?: -1
+        if (index >= 0 && index != selectedIndex) {
+            selectedIndex = index
+        }
+        // Reopen selects the saved interval in the one editor available in this
+        // build; the global layout preference will select the matching editor
+        // once additional layouts land, without changing these times.
+        practiceLineId = clip.lyricLineId
+        practiceStartMs = clip.startMs
+        practiceEndMs = clip.endMs
+        practiceFocusEnd = false
+        practiceFullRange = false
+        practiceMarkError = ""
+        practiceDraftSyncEndpoint = null
+        practiceDraftSyncVersion += 1L
+    }
     LaunchedEffect(practicePreferences.autoAudition) {
         if (!practicePreferences.autoAudition) cancelBoundaryAudition()
     }
@@ -421,6 +495,26 @@ fun TrackDetailScreen(
     val audioBlocked = health == MediaHealthState.STALE_PERMISSION ||
         health == MediaHealthState.ERROR
     val canPlayAudio = playback != null && audioUri != null && !audioBlocked
+
+    fun auditionClip(clip: PracticeClipEntity) {
+        cancelBoundaryAudition()
+        stopPracticeAudio()
+        val uri = audioUri ?: return
+        if (!canPlayAudio) return
+        playback?.previewLine(
+            PreviewRequest(
+                trackId = track.trackId,
+                lineId = clip.lyricLineId,
+                uri = uri,
+                startMs = clip.startMs,
+                endMs = clip.endMs,
+                loop = false,
+                purpose = PlaybackPurpose.AUDITION,
+                speed = practicePreferences.speed,
+            ),
+        )
+    }
+
     var previousAudioUri by remember(track.trackId) { mutableStateOf(audioUri) }
     LaunchedEffect(audioUri, canPlayAudio) {
         cancelBoundaryAudition()
@@ -698,6 +792,8 @@ fun TrackDetailScreen(
             hasUserContentTransfer = userContentRepository != null,
             onTransferUserContent = { showUserTransfer = true },
             hasAnkiCsvExport = interopExportSource != null,
+            hasPracticeClips = practiceClipDao != null,
+            onOpenPracticeClips = { showClipList = true },
             onOpenPracticeSettings = ::openPracticeSettings,
             onBack = {
                 stopPracticeAudio()
@@ -1190,6 +1286,7 @@ fun TrackDetailScreen(
                     cancelBoundaryAudition()
                     stopPracticeAudio()
                 },
+                onPracticeSave = if (practiceClipDao != null) ::prepareClipSave else null,
                 onToggleLoop = { line ->
                     cancelBoundaryAudition()
                     val lineIndex = lineContexts.indexOfFirst {
@@ -1222,6 +1319,28 @@ fun TrackDetailScreen(
             )
         }
         }
+    if (showClipSave && practiceClipDao != null) {
+        PracticeClipSaveDialog(
+            rangeLabel = "片段范围 ${formatEditorTime(practiceStartMs)} – " +
+                "${formatEditorTime(practiceEndMs)} · " +
+                formatPracticeClipDuration(practiceEndMs - practiceStartMs),
+            initialName = clipSaveName,
+            onDismiss = {
+                // Cancelling keeps the draft untouched and writes nothing.
+                showClipSave = false
+            },
+            onConfirm = ::confirmClipSave,
+        )
+    }
+    if (showClipList && practiceClipDao != null) {
+        PracticeClipListDialog(
+            title = track.displayTitle,
+            clips = clips,
+            onDismiss = { showClipList = false },
+            onAudition = ::auditionClip,
+            onReopen = ::reopenClip,
+        )
+    }
 }
 
 @Composable
@@ -2381,6 +2500,8 @@ private fun TrackDetailHeader(
     hasAnkiCsvExport: Boolean,
     hasUserContentTransfer: Boolean,
     onTransferUserContent: () -> Unit,
+    hasPracticeClips: Boolean = false,
+    onOpenPracticeClips: () -> Unit = {},
     onOpenPracticeSettings: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -2434,6 +2555,16 @@ private fun TrackDetailHeader(
                     },
                     modifier = Modifier.testTag("menu_practice_settings"),
                 )
+                if (hasPracticeClips) {
+                    DropdownMenuItem(
+                        text = { Text("练习片段") },
+                        onClick = {
+                            onExportMenuExpandedChange(false)
+                            onOpenPracticeClips()
+                        },
+                        modifier = Modifier.testTag("menu_practice_clips"),
+                    )
+                }
                 if (hasUserContentTransfer) {
                     DropdownMenuItem(
                         text = { Text("移转本曲用户内容") },
@@ -2666,6 +2797,7 @@ private fun LyricLineBrowser(
     onPracticePlayback: (LyricLineEntity, Boolean) -> Unit,
     onPracticeLinePlayback: (LyricLineEntity, Boolean) -> Unit,
     onPracticeStop: () -> Unit,
+    onPracticeSave: (() -> Unit)? = null,
     onToggleLoop: (LyricLineEntity) -> Unit,
     lexemeDataSource: LexemeDataSource? = null,
 ) {
@@ -2809,6 +2941,7 @@ private fun LyricLineBrowser(
                         onPracticePlayback = { loop -> onPracticePlayback(line, loop) },
                         onPracticeLinePlayback = { loop -> onPracticeLinePlayback(line, loop) },
                         onPracticeStop = onPracticeStop,
+                        onPracticeSave = onPracticeSave,
                         practicePass = preview?.takeIf {
                             it.lineId == line.lyricLineId &&
                                 it.purpose == PlaybackPurpose.PRACTICE
@@ -3166,6 +3299,7 @@ private fun LyricLineRow(
     onPracticePlayback: (Boolean) -> Unit,
     onPracticeLinePlayback: (Boolean) -> Unit,
     onPracticeStop: () -> Unit,
+    onPracticeSave: (() -> Unit)? = null,
     practicePass: Int,
     practiceTotalPasses: Int,
     waitingGapMs: Long,
@@ -3423,6 +3557,7 @@ private fun LyricLineRow(
                             onLoop = { onPracticePlayback(true) },
                             playing = practicePlaying,
                             onStop = onPracticeStop,
+                            onSave = onPracticeSave,
                             timingUnavailable = !isPracticeRange(line),
                             onReset = { resetStart, resetEnd ->
                                 onPracticeStop()
@@ -3567,6 +3702,8 @@ internal fun PracticeCompactEditor(
     playing: Boolean,
     onStop: () -> Unit,
     onReset: (Long, Long) -> Unit,
+    /** Ticket 09: null hides 保存 where no clip store is available. */
+    onSave: (() -> Unit)? = null,
     trackDurationMs: Long?,
     timingUnavailable: Boolean,
     /**
@@ -3917,6 +4054,18 @@ internal fun PracticeCompactEditor(
                     onClick = onStop,
                     modifier = Modifier.testTag(editorTag("stop_practice_${line.lineOrder}")),
                 ) { Text("停止") }
+                if (onSave != null) {
+                    Button(
+                        onClick = onSave,
+                        enabled = safeEnd - safeStart >= 50L,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.surfaceContainerHighest,
+                            contentColor = colors.onSurface,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag(editorTag("practice_save")),
+                    ) { Text("保存") }
+                }
             }
             // Compact keeps the repeat settings inline in its options area.
             Row(

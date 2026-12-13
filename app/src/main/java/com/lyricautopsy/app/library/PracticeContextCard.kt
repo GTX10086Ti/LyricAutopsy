@@ -16,6 +16,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -28,6 +29,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lyricautopsy.app.data.LyricLineEntity
+import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_REVIEW
+import com.lyricautopsy.app.data.PracticeClipDao
 import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
 import com.lyricautopsy.app.playback.BoundaryEdit
 import com.lyricautopsy.app.playback.PlaybackController
@@ -36,6 +39,8 @@ import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 
 /**
  * Identity-preserving projection used by a context card. Only the fields the
@@ -65,6 +70,7 @@ internal fun practiceLineOf(
     language = language,
     inlineTimingMs = null,
     validityState = com.lyricautopsy.app.data.LyricLineValidityState.VALID.storageKey,
+    lineKey = LineKey.of(language, lineText, 1),
 )
 
 /** The screen-owned pieces one practice card needs; one host per screen. */
@@ -77,6 +83,13 @@ internal data class PracticeHost(
     val onRequestOwnership: (String) -> Unit,
     val trackDurationMs: Long? = null,
     val showMarkers: Boolean = false,
+    /** Ticket 09: null hides 保存 on this card (e.g. a preview without storage). */
+    val clipDao: PracticeClipDao? = null,
+    val clipSource: String = PRACTICE_CLIP_SOURCE_REVIEW,
+    val clipOccurrenceId: Long? = null,
+    val clipUtf16Start: Int? = null,
+    val clipUtf16End: Int? = null,
+    val clipSelectedText: String? = null,
 )
 
 @Composable
@@ -103,6 +116,12 @@ internal fun PracticeContextCard(
         tagPrefix = tagPrefix,
         trackDurationMs = host.trackDurationMs,
         showPracticeMarkers = host.showMarkers,
+        clipDao = host.clipDao,
+        clipSource = host.clipSource,
+        clipOccurrenceId = host.clipOccurrenceId,
+        clipUtf16Start = host.clipUtf16Start,
+        clipUtf16End = host.clipUtf16End,
+        clipSelectedText = host.clipSelectedText,
         audition = audition,
         previewingThisLine = previewingThisLine,
         originalLinePlayTag = originalLinePlayTag,
@@ -134,6 +153,12 @@ internal fun PracticeContextCard(
     tagPrefix: String = "",
     trackDurationMs: Long? = null,
     showPracticeMarkers: Boolean = false,
+    clipDao: PracticeClipDao? = null,
+    clipSource: String = PRACTICE_CLIP_SOURCE_REVIEW,
+    clipOccurrenceId: Long? = null,
+    clipUtf16Start: Int? = null,
+    clipUtf16End: Int? = null,
+    clipSelectedText: String? = null,
     audition: BoundaryAuditionScheduler? = null,
     previewingThisLine: Boolean = false,
     originalLinePlayTag: String? = null,
@@ -157,6 +182,13 @@ internal fun PracticeContextCard(
     var draftSyncVersion by rememberSaveable(contextKey) { mutableStateOf(0L) }
     var draftSyncEndpoint by rememberSaveable(contextKey) { mutableStateOf<Boolean?>(null) }
     var showSettings by remember(contextKey) { mutableStateOf(false) }
+    var showClipSave by remember(contextKey) { mutableStateOf(false) }
+    var clipSaveName by remember(contextKey) { mutableStateOf("") }
+    val clipScope = rememberCoroutineScope()
+    val clipFlow = remember(contextKey, clipDao) {
+        clipDao?.observeTrackClips(line.trackId) ?: flowOf(emptyList())
+    }
+    val clips by clipFlow.collectAsState(initial = emptyList())
     val scheduler = remember(contextKey, audition) { audition ?: BoundaryAuditionScheduler() }
     var pending by remember(contextKey) { mutableStateOf<PendingContextAudition?>(null) }
     val currentOwner by rememberUpdatedState(activePracticeKey)
@@ -249,6 +281,40 @@ internal fun PracticeContextCard(
         stopAudio()
         expanded = false
     }
+
+    fun prepareClipSave() {
+        clipSaveName = suggestPracticeClipName(
+            line = line,
+            startMs = startMs,
+            endMs = endMs,
+            selectedText = clipSelectedText,
+            sequence = clips.count { it.lyricLineId == line.lyricLineId } + 1,
+        )
+        showClipSave = true
+    }
+
+    fun confirmClipSave(name: String) {
+        val dao = clipDao ?: return
+        showClipSave = false
+        // This writes only the clip table: no rating, familiarity, scheduling
+        // or playback state is touched, so a revealed answer stays pending.
+        clipScope.launch {
+            dao.insert(
+                buildPracticeClip(
+                    line = line,
+                    name = name,
+                    startMs = startMs,
+                    endMs = endMs,
+                    source = clipSource,
+                    occurrenceId = clipOccurrenceId,
+                    utf16Start = clipUtf16Start,
+                    utf16End = clipUtf16End,
+                    selectedText = clipSelectedText,
+                ),
+            )
+        }
+    }
+
     fun playLine(loop: Boolean) {
         cancelAudition()
         if (!canPlayAudio) return
@@ -448,6 +514,7 @@ internal fun PracticeContextCard(
                 onLoop = { playSelection(true) },
                 playing = practicePlaying,
                 onStop = ::stopAudio,
+                onSave = if (clipDao != null) ::prepareClipSave else null,
                 onReset = { resetStart, resetEnd ->
                     stopAudio()
                     startMs = resetStart
@@ -460,6 +527,17 @@ internal fun PracticeContextCard(
                 tagPrefix = tagPrefix,
             )
         }
+    }
+    if (showClipSave && clipDao != null) {
+        PracticeClipSaveDialog(
+            rangeLabel = "片段范围 ${formatEditorTime(startMs)} – " +
+                "${formatEditorTime(endMs)} · " +
+                formatPracticeClipDuration(endMs - startMs),
+            initialName = clipSaveName,
+            tagPrefix = tagPrefix,
+            onDismiss = { showClipSave = false },
+            onConfirm = ::confirmClipSave,
+        )
     }
     if (showSettings) {
         PracticeSettingsDialog(

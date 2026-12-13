@@ -45,6 +45,7 @@ class LineKeyMigrationTest {
             .addMigrations(
                 LyricAutopsyMigrations.MIGRATION_10_11,
                 LyricAutopsyMigrations.MIGRATION_11_12,
+                LyricAutopsyMigrations.MIGRATION_12_13,
             )
             .build()
         try {
@@ -136,6 +137,7 @@ class LineKeyMigrationTest {
             .addMigrations(
                 LyricAutopsyMigrations.MIGRATION_10_11,
                 LyricAutopsyMigrations.MIGRATION_11_12,
+                LyricAutopsyMigrations.MIGRATION_12_13,
             )
             .build()
         try {
