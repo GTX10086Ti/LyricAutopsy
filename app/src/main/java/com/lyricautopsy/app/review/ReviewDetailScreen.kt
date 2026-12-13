@@ -108,6 +108,9 @@ fun ReviewDetailScreen(
     mixedReview: Boolean = false,
     practicePreferencesStore: PracticePreferencesStore? = null,
     practiceClipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
+    /** Ticket 12 seam: validated word timings for the revealed answer. */
+    practiceWordTimingSource: com.lyricautopsy.app.library.PracticeWordTimingSource =
+        com.lyricautopsy.app.library.PracticeWordTimingSource.Empty,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
     notices: List<ReviewNotice> = emptyList(),
@@ -221,6 +224,7 @@ fun ReviewDetailScreen(
             mixedReview = mixedReview,
             practicePreferencesStore = practicePreferencesStore,
             practiceClipDao = practiceClipDao,
+            practiceWordTimingSource = practiceWordTimingSource,
             onBackToLyrics = onBackToLyrics,
             onOpenGrammarPack = onOpenGrammarPack,
         )

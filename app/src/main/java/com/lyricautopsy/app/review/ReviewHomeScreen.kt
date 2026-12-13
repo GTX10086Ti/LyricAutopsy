@@ -77,6 +77,9 @@ fun ReviewHomeScreen(
     practicePreferencesStore: PracticePreferencesStore? = null,
     /** Ticket 09: the shared clip store; saving never submits a rating. */
     practiceClipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
+    /** Ticket 12 seam: validated word timings for the revealed answer. */
+    practiceWordTimingSource: com.lyricautopsy.app.library.PracticeWordTimingSource =
+        com.lyricautopsy.app.library.PracticeWordTimingSource.Empty,
     onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
     onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
     onFocusedDestinationChanged: (Boolean) -> Unit = {},
@@ -350,6 +353,7 @@ fun ReviewHomeScreen(
                     playback = playback,
                     practicePreferencesStore = practicePreferencesStore,
                     practiceClipDao = practiceClipDao,
+                    practiceWordTimingSource = practiceWordTimingSource,
                     mixedReview = current.queue.mode == ReviewQueueMode.MIXED,
                     onBackToLyrics = onOpenReviewLyricLine,
                     onOpenGrammarPack = onOpenReviewGrammarPack,

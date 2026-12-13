@@ -73,6 +73,9 @@ internal fun ReviewDetailAnswer(
     practicePreferencesStore: PracticePreferencesStore? = null,
     /** Ticket 09 seam: saving from a revealed answer writes only clip storage. */
     practiceClipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
+    /** Ticket 12 seam: validated word timings for this answer's song. */
+    practiceWordTimingSource: com.lyricautopsy.app.library.PracticeWordTimingSource =
+        com.lyricautopsy.app.library.PracticeWordTimingSource.Empty,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
 ) {
@@ -231,6 +234,7 @@ internal fun ReviewDetailAnswer(
                     clipUtf16Start = context.utf16Start,
                     clipUtf16End = context.utf16End,
                     clipSelectedText = context.surface,
+                    wordTimingSource = practiceWordTimingSource,
                 ),
                 onBackToLyrics = onBackToLyrics,
                 onOpenGrammarPack = onOpenGrammarPack,

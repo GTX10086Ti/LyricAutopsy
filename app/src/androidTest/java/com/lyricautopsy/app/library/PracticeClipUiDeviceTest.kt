@@ -1,5 +1,7 @@
 package com.lyricautopsy.app.library
 
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_SONG
 import com.lyricautopsy.app.data.LyricLineContext
 import com.lyricautopsy.app.data.LyricLineDataSource
@@ -68,10 +71,14 @@ class PracticeClipUiDeviceTest {
     private val audioDuration = MutableStateFlow<Long?>(18_000L)
     private val relinkFeedback = MutableStateFlow<String?>(null)
     private var relinkHandler: (() -> Unit)? = null
+    private lateinit var prefsStore: SharedPreferencesPracticePreferencesStore
 
     @Before
     fun setUp() {
         playback.duration = 18_000L
+        val prefs: SharedPreferences = InstrumentationRegistry.getInstrumentation().targetContext
+            .getSharedPreferences("practice_clips_${System.nanoTime()}", Context.MODE_PRIVATE)
+        prefsStore = SharedPreferencesPracticePreferencesStore(prefs)
     }
 
     private fun healthyClipSource() = MediaSourceEntity(
@@ -395,6 +402,49 @@ class PracticeClipUiDeviceTest {
             .assertTextContains("振幅波形", substring = true)
     }
 
+    @Test
+    fun wordSelectionSuggestsItsSungTextAndSavesTheExactSelection() {
+        prefsStore.setLayout(PracticeLayout.WORDS)
+        setContent(
+            wordTimings = listOf(
+                PracticeWordTiming(0, 8, 7_945L, 8_625L, source = "增强 LRC"),
+            ),
+        )
+        selectLine(3)
+        openEditor(3)
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_word_0"))
+        composeRule.onNodeWithTag("practice_word_0").performClick()
+        composeRule.waitForIdle()
+        val request = playback.requests.last()
+        assertEquals(7_945L, request.startMs)
+        assertEquals(8_625L, request.endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, request.purpose)
+
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_save"))
+        composeRule.onNodeWithTag("practice_save").performClick()
+        composeRule.onNodeWithTag("practice_save_name").assertTextContains("Remember")
+        composeRule.onNodeWithTag("practice_save_confirm").performClick()
+        composeRule.waitForIdle()
+
+        val saved = clips.all.single()
+        assertEquals("Remember", saved.selectedText)
+        assertEquals(0, saved.utf16Start)
+        assertEquals(8, saved.utf16End)
+        assertEquals(7_945L, saved.startMs)
+        assertEquals(8_625L, saved.endMs)
+        assertEquals(false, saved.estimated)
+        assertEquals(PRACTICE_CLIP_SOURCE_SONG, saved.source)
+
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("original_line_3"))
+        composeRule.onNodeWithTag("original_line_3").performClick()
+        composeRule.waitForIdle()
+        assertEquals(7_200L, playback.requests.last().startMs)
+        assertEquals(10_800L, playback.requests.last().endMs)
+    }
+
     private class GatedWaveformLoader : PracticeWaveformLoader {
         val calls = mutableListOf<String>()
         val cancelled = mutableListOf<String>()
@@ -413,7 +463,11 @@ class PracticeClipUiDeviceTest {
         }
     }
 
-    private fun setContent(includeDurationFlow: Boolean = false, loader: PracticeWaveformLoader? = null) {
+    private fun setContent(
+        includeDurationFlow: Boolean = false,
+        loader: PracticeWaveformLoader? = null,
+        wordTimings: List<PracticeWordTiming> = emptyList(),
+    ) {
         composeRule.setContent {
             MaterialTheme {
                 TrackDetailScreen(
@@ -431,6 +485,8 @@ class PracticeClipUiDeviceTest {
                     onRelinkAudio = { relinkHandler?.invoke() },
                     relinkFeedback = relinkFeedback,
                     practiceWaveformLoader = loader,
+                    practicePreferencesStore = prefsStore,
+                    practiceWordTimingSource = PracticeWordTimingSource { wordTimings },
                 )
             }
         }

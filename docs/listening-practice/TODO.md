@@ -185,16 +185,16 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 12 — Select words and phrases in the sung text
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 04
 - **What to build:** Add 逐词拼选 to both layout selectors. Select a particular word, syllable or contiguous phrase in the original lyric and keep manual adjustment available for any text.
 
 ### Acceptance criteria
-- [ ] The original spelling and character positions identify each occurrence, including the second “go”, an inflected Japanese form and an unlisted particle. Translation text stays outside that selection (P04).
-- [ ] With a timed fixture, the first tap selects and auditions the unit. Tapping “remember” and “name” in either order selects 7.945–9.680 s. Tapping the same unit twice completes one unit. The next tap starts over. A manual edit ends the gesture and an active loop restarts on the new selection.
-- [ ] A phrase with only phrase-level timing uses its actual bounds. Partial or absent evidence keeps the current audio range and invites manual adjustment. Text can suggest a clip name. Estimates are labeled and competing candidates can be auditioned (P05).
-- [ ] Both times, fine adjustment and practice actions remain usable. A choice persists across contexts and restarts. Switching stops audio and retains the shared draft, including focus and text (P01, P02, P14).
-- [ ] Select 7.945–8.625 s, change layouts and extend the end by 200 ms. Returning shows 7.945–8.825 s until a new word tap restores the timed unit. Exercise all available layout pairs and both selectors.
+- [x] The original spelling and character positions identify each occurrence, including the second “go”, an inflected Japanese form and an unlisted particle. Translation text stays outside that selection (P04).
+- [x] With a timed fixture, the first tap selects and auditions the unit. Tapping “remember” and “name” in either order selects 7.945–9.680 s. Tapping the same unit twice completes one unit. The next tap starts over. A manual edit ends the gesture and an active loop restarts on the new selection.
+- [x] A phrase with only phrase-level timing uses its actual bounds. Partial or absent evidence keeps the current audio range and invites manual adjustment. Text can suggest a clip name. Estimates are labeled and competing candidates can be auditioned (P05).
+- [x] Both times, fine adjustment and practice actions remain usable. A choice persists across contexts and restarts. Switching stops audio and retains the shared draft, including focus and text (P01, P02, P14).
+- [x] Select 7.945–8.625 s, change layouts and extend the end by 200 ms. Returning shows 7.945–8.825 s until a new word tap restores the timed unit. Exercise all available layout pairs and both selectors.
 
 ---
 

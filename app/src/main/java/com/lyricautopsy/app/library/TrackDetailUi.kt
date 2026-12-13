@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -325,6 +327,8 @@ fun TrackDetailScreen(
     practiceClipDao: PracticeClipDao? = null,
     /** Ticket 11 seam: tests inject a deterministic/failing peak source. */
     practiceWaveformLoader: PracticeWaveformLoader? = null,
+    /** Ticket 12 seam: validated word timings for the Words layout. */
+    practiceWordTimingSource: PracticeWordTimingSource = PracticeWordTimingSource.Empty,
     /**
      * Ticket 10 seam: the current recording's duration. A relink refreshes
      * this flow without touching saved clip times; null falls back to the
@@ -365,6 +369,34 @@ fun TrackDetailScreen(
     var practiceMarkError by rememberSaveable(track.trackId) { mutableStateOf("") }
     var practiceDraftSyncVersion by rememberSaveable(track.trackId) { mutableStateOf(0L) }
     var practiceDraftSyncEndpoint by rememberSaveable(track.trackId) { mutableStateOf<Boolean?>(null) }
+    // Ticket 12: the word selection is part of the shared draft. It is keyed by
+    // the line so a different song line never inherits another line's chips.
+    var songWordGesture by rememberSaveable(track.trackId, stateSaver = practiceWordGestureSaver) {
+        mutableStateOf(PracticeWordGesture())
+    }
+    var songWordHint by rememberSaveable(track.trackId) {
+        mutableStateOf(PRACTICE_WORD_HINT_START)
+    }
+    val wordLineId = contexts?.getOrNull(selectedIndex)?.current?.lyricLineId
+    val wordLexemeFlow = remember(wordLineId, lexemeDataSource) {
+        if (wordLineId == null) flowOf(emptyList())
+        else lexemeDataSource?.observeLineLexemes(wordLineId) ?: flowOf(emptyList())
+    }
+    val wordLexemes by wordLexemeFlow.collectAsState(initial = emptyList())
+    val songWordTokenization = remember(wordLineId, wordLexemes, practiceWordTimingSource) {
+        val line = contexts?.getOrNull(selectedIndex)?.current
+        if (line == null) {
+            PracticeTokenization(emptyList(), false, false)
+        } else {
+            tokenizePracticeWords(
+                line.normalizedText,
+                wordLexemes.map {
+                    PracticeWordOccurrence(it.occurrenceId, it.utf16Start, it.utf16End, it.surface)
+                },
+                practiceWordTimingSource.timingsFor(line),
+            )
+        }
+    }
     var revealSelectedContextOnLyricsOpen by rememberSaveable(deepLinkKey) {
         mutableStateOf(false)
     }
@@ -453,8 +485,10 @@ fun TrackDetailScreen(
      */
     fun selectPracticeLayout(layout: PracticeLayout) {
         stopPracticeAudio()
+        songWordGesture = songWordGesture.clearAnchor()
         if (layout != practicePreferences.layout) preferenceStore.setLayout(layout)
     }
+
     fun openPracticeSettings() {
         // The settings sheet is a modal interruption: a queued boundary
         // audition must not sound while the learner reads or changes settings.
@@ -465,13 +499,13 @@ fun TrackDetailScreen(
     fun prepareClipSave() {
         val line = contexts?.getOrNull(selectedIndex)?.current ?: return
         val sequence = clips.count { it.lyricLineId == line.lyricLineId } + 1
-        // No selected text on the song line path: the suggestion comes from a
-        // full-line selection or from the line number plus sequence.
+        // A word tap supplies the sung text as the name hint; a free range
+        // still falls back to the full line or line number plus sequence.
         clipSaveName = suggestPracticeClipName(
             line = line,
             startMs = practiceStartMs,
             endMs = practiceEndMs,
-            selectedText = null,
+            selectedText = songWordGesture.selection?.text?.takeIf { it.isNotBlank() },
             sequence = sequence,
         )
         showClipSave = true
@@ -481,6 +515,7 @@ fun TrackDetailScreen(
         val dao = practiceClipDao ?: return
         val line = contexts?.getOrNull(selectedIndex)?.current ?: return
         showClipSave = false
+        val selected = songWordGesture.selection
         clipScope.launch {
             dao.insert(
                 buildPracticeClip(
@@ -489,6 +524,11 @@ fun TrackDetailScreen(
                     startMs = practiceStartMs,
                     endMs = practiceEndMs,
                     source = PRACTICE_CLIP_SOURCE_SONG,
+                    estimated = selected?.estimated ?: false,
+                    occurrenceId = selected?.occurrenceId,
+                    utf16Start = selected?.utf16Start,
+                    utf16End = selected?.utf16End,
+                    selectedText = selected?.text?.takeIf { it.isNotBlank() },
                 ),
             )
         }
@@ -526,6 +566,8 @@ fun TrackDetailScreen(
         practiceMarkError = ""
         practiceDraftSyncEndpoint = null
         practiceDraftSyncVersion += 1L
+        songWordGesture = PracticeWordGesture()
+        songWordHint = PRACTICE_WORD_HINT_START
     }
     LaunchedEffect(practicePreferences.autoAudition) {
         if (!practicePreferences.autoAudition) cancelBoundaryAudition()
@@ -632,6 +674,70 @@ fun TrackDetailScreen(
         )
     }
     val practiceDurationMs = playbackDurationMs.takeIf { it > 0L } ?: track.trackDurationMs
+
+    /** Ticket 12: a word tap auditions the exact unit without guessing times. */
+    fun auditionWordRange(start: Long, end: Long, loop: Boolean) {
+        cancelBoundaryAudition()
+        if (playback == null || audioUri == null || practiceLineId == 0L) return
+        val max = practiceDurationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
+        if (max < 50L) return
+        val safeStart = start.coerceIn(0L, max - 50L)
+        val safeEnd = end.coerceIn(safeStart + 50L, max)
+        practiceStartMs = safeStart
+        practiceEndMs = safeEnd
+        // The endpoint text fields must not keep a stale typed value.
+        practiceDraftSyncEndpoint = null
+        practiceDraftSyncVersion += 1L
+        playback.previewLine(
+            PreviewRequest(
+                trackId = track.trackId,
+                lineId = practiceLineId,
+                uri = audioUri,
+                startMs = safeStart,
+                endMs = safeEnd,
+                loop = loop,
+                purpose = PlaybackPurpose.PRACTICE,
+                speed = practicePreferences.speed,
+                repeatCount = practicePreferences.repeatCount,
+                gapMs = practicePreferences.gapMs,
+            ),
+        )
+    }
+
+    fun auditionWordCandidate(candidate: PracticeWordCandidate) {
+        cancelBoundaryAudition()
+        if (playback == null || audioUri == null || practiceLineId == 0L) return
+        // A competing candidate is only played; the draft range stays put.
+        playback.previewLine(
+            PreviewRequest(
+                trackId = track.trackId,
+                lineId = practiceLineId,
+                uri = audioUri,
+                startMs = candidate.startMs,
+                endMs = candidate.endMs,
+                loop = false,
+                purpose = PlaybackPurpose.AUDITION,
+                speed = practicePreferences.speed,
+                repeatCount = practicePreferences.repeatCount,
+                gapMs = practicePreferences.gapMs,
+            ),
+        )
+    }
+
+    fun onSongWordTapped(index: Int) {
+        val lineText = contexts?.getOrNull(selectedIndex)?.current?.normalizedText.orEmpty()
+        val result = applyPracticeWordTap(songWordGesture, index, songWordTokenization.tokens, lineText)
+        songWordGesture = result.gesture
+        songWordHint = result.hint
+        if (result.startMs != null && result.endMs != null) {
+            val preview = playbackState as? PlaybackState.Previewing
+            val looping = preview?.loop == true &&
+                preview.purpose == PlaybackPurpose.PRACTICE &&
+                preview.lineId == practiceLineId
+            auditionWordRange(result.startMs, result.endMs, looping)
+        }
+    }
+
     // Waveform playhead: the preview controller reports an offset within the
     // clipped range, so add the preview's absolute start. Polling is local to
     // the waveform and never drives lyric following or review scheduling.
@@ -681,9 +787,11 @@ fun TrackDetailScreen(
         recordingDurationMs,
         playbackState,
         track.trackId,
+        practiceWordTimingSource,
     ) {
         PracticeHost(
             uri = audioUri,
+            wordTimingSource = practiceWordTimingSource,
             audioAvailable = canPlayAudio,
             playback = playback,
             preferenceStore = preferenceStore,
@@ -1213,6 +1321,17 @@ fun TrackDetailScreen(
                 waveformPlayheadMs = waveformPlayheadMs,
                 waveformLoader = practiceWaveformLoader,
                 onSelectPracticeLayout = ::selectPracticeLayout,
+                wordTimingSource = practiceWordTimingSource,
+                wordGesture = songWordGesture,
+                wordHint = songWordHint,
+                wordTokenization = songWordTokenization,
+                onWordTap = ::onSongWordTapped,
+                onWordCandidateAudition = ::auditionWordCandidate,
+                onManualWordEdit = { songWordGesture = songWordGesture.afterManualEdit() },
+                onWordReset = {
+                    songWordGesture = PracticeWordGesture()
+                    songWordHint = PRACTICE_WORD_HINT_START
+                },
                 practiceSpeed = practicePreferences.speed,
                 practiceRepeatCount = practicePreferences.repeatCount,
                 practiceGapMs = practicePreferences.gapMs,
@@ -1259,6 +1378,8 @@ fun TrackDetailScreen(
                 onPracticeFocusEnd = { practiceFocusEnd = it },
                 onOpenPractice = { line ->
                     cancelBoundaryAudition()
+                    songWordGesture = PracticeWordGesture()
+                    songWordHint = PRACTICE_WORD_HINT_START
                     // Expanding over an ordinary preview would otherwise hide
                     // its only stop action. Stop a same-line preview first;
                     // full-song playback is left alone.
@@ -2293,7 +2414,13 @@ private fun LexemeContextExpansion(
             // original line. The occurrence and lyric line identities are only
             // projected, never rewritten.
             PracticeContextCard(
-                host = practiceHost,
+                host = practiceHost.copy(
+                    clipOccurrenceId = occurrence.occurrenceId,
+                    clipUtf16Start = occurrence.utf16Start,
+                    clipUtf16End = occurrence.utf16End,
+                    clipSelectedText = occurrence.surface,
+                    lineLexemes = lexeme.occurrences,
+                ),
                 line = practiceLineOf(
                     trackId = practiceTrackId,
                     lyricLineId = occurrence.lyricLineId,
@@ -2918,6 +3045,14 @@ private fun LyricLineBrowser(
     onPracticeSave: (() -> Unit)? = null,
     onToggleLoop: (LyricLineEntity) -> Unit,
     lexemeDataSource: LexemeDataSource? = null,
+    wordTimingSource: PracticeWordTimingSource = PracticeWordTimingSource.Empty,
+    wordGesture: PracticeWordGesture = PracticeWordGesture(),
+    wordHint: String = PRACTICE_WORD_HINT_START,
+    wordTokenization: PracticeTokenization = PracticeTokenization(emptyList(), false, false),
+    onWordTap: (Int) -> Unit = {},
+    onWordCandidateAudition: (PracticeWordCandidate) -> Unit = {},
+    onManualWordEdit: () -> Unit = {},
+    onWordReset: () -> Unit = {},
 ) {
     val selected = contexts?.getOrNull(selectedIndex)
     val selectedLineId = selected?.current?.lyricLineId
@@ -3042,6 +3177,19 @@ private fun LyricLineBrowser(
                         waveformPlayheadMs = waveformPlayheadMs,
                         waveformLoader = waveformLoader,
                         onSelectPracticeLayout = onSelectPracticeLayout,
+                        wordTokens = wordTokenization.tokens,
+                        wordHint = wordHint,
+                        wordPartialEvidence = wordTokenization.partialEvidence,
+                        wordAnchor = wordGesture.anchorTokenIndex,
+                        wordSelected = wordGesture.selection,
+                        wordCandidates = wordTokenization.tokens.firstOrNull {
+                            it.utf16Start == wordGesture.selection?.utf16Start &&
+                                it.utf16End == wordGesture.selection?.utf16End
+                        }?.candidates.orEmpty(),
+                        onWordTap = onWordTap,
+                        onWordCandidateAudition = onWordCandidateAudition,
+                        onManualWordEdit = onManualWordEdit,
+                        onWordReset = onWordReset,
                         practiceSpeed = practiceSpeed,
                         practiceRepeatCount = practiceRepeatCount,
                         practiceGapMs = practiceGapMs,
@@ -3431,6 +3579,16 @@ private fun LyricLineRow(
     practicePass: Int,
     practiceTotalPasses: Int,
     waitingGapMs: Long,
+    wordTokens: List<PracticeWordToken> = emptyList(),
+    wordHint: String = PRACTICE_WORD_HINT_START,
+    wordPartialEvidence: Boolean = false,
+    wordAnchor: Int = -1,
+    wordSelected: PracticeWordSelection? = null,
+    wordCandidates: List<PracticeWordCandidate> = emptyList(),
+    onWordTap: (Int) -> Unit = {},
+    onWordCandidateAudition: (PracticeWordCandidate) -> Unit = {},
+    onManualWordEdit: () -> Unit = {},
+    onWordReset: () -> Unit = {},
 ) {
     val line = context.current
     val layers = remember(line) { LyricTimingLayers.from(line) }
@@ -3686,6 +3844,15 @@ private fun LyricLineRow(
                             onFocusEndChange = onPracticeFocusEnd,
                             onRangeChange = onPracticeRangeChange,
                             onBoundaryEdit = onBoundaryEdit,
+                            wordTokens = wordTokens,
+                            wordHint = wordHint,
+                            wordPartialEvidence = wordPartialEvidence,
+                            wordAnchor = wordAnchor,
+                            wordSelected = wordSelected,
+                            wordCandidates = wordCandidates,
+                            onWordTap = onWordTap,
+                            onWordCandidateAudition = onWordCandidateAudition,
+                            onManualEdit = onManualWordEdit,
                             onPlay = { onPracticePlayback(false) },
                             onLoop = { onPracticePlayback(true) },
                             playing = practicePlaying,
@@ -3696,6 +3863,7 @@ private fun LyricLineRow(
                                 onPracticeStop()
                                 onPracticeRangeChange(resetStart, resetEnd)
                                 onPracticeFocusEnd(false)
+                                onWordReset()
                                 if (practiceFullRange) onTogglePracticeFullRange()
                             },
                             trackDurationMs = trackDurationMs,
@@ -3804,7 +3972,7 @@ private fun PracticeGlyph(
 }
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 internal fun PracticeCompactEditor(
     line: LyricLineEntity,
     startMs: Long,
@@ -3852,6 +4020,17 @@ internal fun PracticeCompactEditor(
     waveformLoader: PracticeWaveformLoader? = null,
     onSelectLayout: ((PracticeLayout) -> Unit)? = null,
     layoutTagPrefix: String = "practice_layout",
+    /** Ticket 12: chips cut from the original lyric line at UTF-16 positions. */
+    wordTokens: List<PracticeWordToken> = emptyList(),
+    wordHint: String = PRACTICE_WORD_HINT_START,
+    wordPartialEvidence: Boolean = false,
+    wordAnchor: Int = -1,
+    wordSelected: PracticeWordSelection? = null,
+    wordCandidates: List<PracticeWordCandidate> = emptyList(),
+    onWordTap: (Int) -> Unit = {},
+    onWordCandidateAudition: (PracticeWordCandidate) -> Unit = {},
+    /** A drag, nudge or typed time ends an unfinished two-tap gesture. */
+    onManualEdit: () -> Unit = {},
 ) {
     fun editorTag(name: String): String = if (tagPrefix.isEmpty()) name else "${tagPrefix}_$name"
     val applicationContext = LocalContext.current.applicationContext
@@ -3937,6 +4116,7 @@ internal fun PracticeCompactEditor(
     val thumbHitRadius = with(LocalDensity.current) { 24.dp.toPx() }
     fun nudge(direction: Long) {
         if (!rangeAvailable) return
+        onManualEdit()
         if (focusEnd) {
             val nudged = saturatedAddMs(safeEnd, direction * nudgeStepMs).coerceIn(safeStart + 50L, max)
             endDirty = false
@@ -3956,10 +4136,12 @@ internal fun PracticeCompactEditor(
     }
     fun commit(whichEnd: Boolean, value: String) {
         if (!rangeAvailable) {
+            onManualEdit()
             inputError = "音频时间短于 0.050 秒，无法创建片段。"
             inputErrorEndpoint = whichEnd
             return
         }
+        onManualEdit()
         val parsed = parsePracticeTime(value)
         val lower = if (whichEnd) safeStart + 50L else 0L
         val upper = if (whichEnd) max else safeEnd - 50L
@@ -4012,14 +4194,91 @@ internal fun PracticeCompactEditor(
                 }
             }
             if (layout == PracticeLayout.WORDS) {
-                // Ticket 11 exposes the layout; Ticket 12 adds occurrence and
-                // phrase tap semantics. The manual editor stays fully usable.
+                // Ticket 12: the chips are exact substrings of the original
+                // line. Translation text and head forms never appear here, and
+                // duplicates are separate chips addressed by position.
                 Text(
-                    text = "原词：${line.normalizedText}",
+                    text = wordHint,
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.testTag(editorTag("practice_words_hint")),
                 )
+                if (wordPartialEvidence || wordTokens.none { it.timed } ||
+                    (wordSelected != null && !wordSelected.timed)
+                ) {
+                    Text(
+                        text = "部分原词没有可靠时间，保留当前 A/B 范围；可直接用下方滑杆微调。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.testTag(editorTag("practice_words_manual_notice")),
+                    )
+                }
+                if (wordTokens.isEmpty()) {
+                    Text(
+                        text = "这一句没有可选原词；仍可手动设定 A/B。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.testTag(editorTag("practice_words_empty")),
+                    )
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().testTag(editorTag("practice_words")),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        wordTokens.forEachIndexed { index, token ->
+                            val active = index == wordAnchor || (
+                                wordAnchor < 0 && wordSelected?.utf16Start == token.utf16Start &&
+                                    wordSelected.utf16End == token.utf16End
+                                )
+                            FilterChip(
+                                selected = active,
+                                onClick = { onWordTap(index) },
+                                label = {
+                                    Column {
+                                        Text(token.text, style = MaterialTheme.typography.bodySmall)
+                                        if (token.timed) {
+                                            Text(
+                                                formatPracticeDuration(token.endMs!! - token.startMs!!) +
+                                                    if (token.estimated) " · 估计" else "",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .testTag("${editorTag("practice_word")}_$index")
+                                    .semantics {
+                                        contentDescription = "选择 ${token.text}" +
+                                            if (token.timed) "，${formatPracticeDuration(token.endMs!! - token.startMs!!)}" else "，时间未标注"
+                                    },
+                            )
+                        }
+                    }
+                }
+                if (wordCandidates.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("候选时间", style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant)
+                        wordCandidates.forEachIndexed { index, candidate ->
+                            TextButton(
+                                onClick = { onWordCandidateAudition(candidate) },
+                                modifier = Modifier.testTag("${editorTag("practice_word_candidate")}_$index"),
+                            ) {
+                                Text(
+                                    "试听 ${formatEditorTime(candidate.startMs)}" +
+                                        if (candidate.estimated) " · 估计" else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
+                    }
+                }
             }
             // The decode is asynchronous. Keep this slot at a fixed height so
             // a late result cannot resize the slider during a drag or nudge.
@@ -4077,6 +4336,7 @@ internal fun PracticeCompactEditor(
                     timeMs = safeStart, lowerMs = 0L, upperMs = (safeEnd - 50L).coerceAtLeast(0L),
                     onSetProgress = {
                         onFocusEndChange(false)
+                        onManualEdit()
                         if (rangeAvailable) {
                             val nextStart = it.coerceIn(0L, safeEnd - 50L)
                             startDirty = false
@@ -4109,6 +4369,7 @@ internal fun PracticeCompactEditor(
                     timeMs = safeEnd, lowerMs = (safeStart + 50L).coerceAtMost(max), upperMs = max,
                     onSetProgress = {
                         onFocusEndChange(true)
+                        onManualEdit()
                         if (rangeAvailable) {
                             val nextEnd = it.coerceIn(safeStart + 50L, max)
                             endDirty = false
@@ -4193,7 +4454,10 @@ internal fun PracticeCompactEditor(
                                             inputError = ""
                                             inputErrorEndpoint = null
                                         }
-                                        if (nextEnd != lastEndMs) dragChanged = true
+                                        if (nextEnd != lastEndMs) {
+                                            if (!dragChanged) onManualEdit()
+                                            dragChanged = true
+                                        }
                                         lastEndMs = nextEnd
                                         onRangeChange(otherBoundMs, nextEnd)
                                     } else {
@@ -4203,7 +4467,10 @@ internal fun PracticeCompactEditor(
                                             inputError = ""
                                             inputErrorEndpoint = null
                                         }
-                                        if (nextStart != lastStartMs) dragChanged = true
+                                        if (nextStart != lastStartMs) {
+                                            if (!dragChanged) onManualEdit()
+                                            dragChanged = true
+                                        }
                                         lastStartMs = nextStart
                                         onRangeChange(nextStart, otherBoundMs)
                                     }

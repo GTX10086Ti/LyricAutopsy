@@ -36,6 +36,8 @@ import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserOverrideField
 import com.lyricautopsy.app.library.PracticeLayout
 import com.lyricautopsy.app.library.PracticePreferencesStore
+import com.lyricautopsy.app.library.PracticeWordTiming
+import com.lyricautopsy.app.library.PracticeWordTimingSource
 import com.lyricautopsy.app.library.SharedPreferencesPracticePreferencesStore
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
@@ -303,9 +305,58 @@ class ReviewPracticeUiTest {
         assertEquals(0, results.size)
     }
 
+    @Test
+    fun wordSelectionOnARevealedAnswerKeepsItsAuditionAndDraftAcrossLayouts() {
+        store.setLayout(PracticeLayout.WORDS)
+        setHome(
+            wordTimings = listOf(
+                PracticeWordTiming(8, 14, 7_945L, 8_625L, source = "增强 LRC"),
+            ),
+        )
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_expand"))
+        composeRule.onNodeWithTag("review302_practice_expand").performClick()
+
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_word_2"))
+        composeRule.onNodeWithTag("review302_practice_word_2").performClick()
+        composeRule.waitForIdle()
+        val request = playback.requests.last()
+        assertEquals(601L, request.lineId)
+        assertEquals(7_945L, request.startMs)
+        assertEquals(8_625L, request.endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, request.purpose)
+        composeRule.onNodeWithTag("review302_practice_words_hint")
+            .assertTextContains("再选一个词，或再次点选结束", substring = true)
+
+        val requestsBeforeSwitch = playback.requests.size
+        val stopsBeforeSwitch = playback.stopCalls
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_layout_selector"))
+        composeRule.onNodeWithTag("review302_practice_layout_selector").performClick()
+        composeRule.onNodeWithTag("review302_practice_layout_option_compact").performClick()
+        composeRule.waitForIdle()
+        assertTrue("layout switch stops the review audition", playback.stopCalls > stopsBeforeSwitch)
+        assertEquals(requestsBeforeSwitch, playback.requests.size)
+        composeRule.onNodeWithTag("review302_practice_start_time_input")
+            .assertTextContains("00:07.945", substring = true)
+        composeRule.onNodeWithTag("review302_practice_end_time_input")
+            .assertTextContains("00:08.625", substring = true)
+
+        composeRule.onNodeWithTag("review302_practice_layout_selector").performClick()
+        composeRule.onNodeWithTag("review302_practice_layout_option_words").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("review302_practice_words_hint")
+            .assertTextContains("再选一个词，或再次点选结束", substring = true)
+        assertEquals(0, results.size)
+    }
+
     private fun setHome(
         narrowAndLargeText: Boolean = false,
         clipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
+        wordTimings: List<PracticeWordTiming> = emptyList(),
     ) {
         val media = FakeMedia(repository.contexts.value)
         composeRule.setContent {
@@ -318,6 +369,7 @@ class ReviewPracticeUiTest {
                         playback = playback,
                         practicePreferencesStore = store,
                         practiceClipDao = clipDao,
+                        practiceWordTimingSource = PracticeWordTimingSource { wordTimings },
                         now = { clock },
                         onFinalResult = { results += it },
                     )

@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.lyricautopsy.app.data.LineLexeme
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_REVIEW
 import com.lyricautopsy.app.data.PracticeClipDao
@@ -75,6 +77,41 @@ internal fun practiceLineOf(
     lineKey = LineKey.of(language, lineText, 1),
 )
 
+/**
+ * Bundle-shaped saver: the two-tap anchor and the text selection survive
+ * rotation and context switches without depending on a QR/Parcelable type.
+ */
+internal val practiceWordGestureSaver = Saver<PracticeWordGesture, List<Any?>>(
+    save = { gesture ->
+        listOf(
+            gesture.anchorTokenIndex,
+            gesture.selection?.utf16Start,
+            gesture.selection?.utf16End,
+            gesture.selection?.text,
+            gesture.selection?.startMs,
+            gesture.selection?.endMs,
+            gesture.selection?.estimated,
+            gesture.selection?.source,
+            gesture.selection?.occurrenceId,
+            gesture.selection?.rangeOverridden,
+        )
+    },
+    restore = { saved ->
+        val selection = if (saved[3] == null) null else PracticeWordSelection(
+            utf16Start = saved[1] as Int,
+            utf16End = saved[2] as Int,
+            text = saved[3] as String,
+            startMs = saved[4] as Long?,
+            endMs = saved[5] as Long?,
+            estimated = saved[6] as Boolean,
+            source = saved[7] as String,
+            occurrenceId = saved[8] as Long?,
+            rangeOverridden = saved[9] as Boolean,
+        )
+        PracticeWordGesture(anchorTokenIndex = saved[0] as Int, selection = selection)
+    },
+)
+
 /** The screen-owned pieces one practice card needs; one host per screen. */
 internal data class PracticeHost(
     val uri: String?,
@@ -94,6 +131,9 @@ internal data class PracticeHost(
     val clipSelectedText: String? = null,
     /** Ticket 11 seam: deterministic/failing waveform source for tests. */
     val waveformLoader: PracticeWaveformLoader? = null,
+    /** Ticket 12: validated word timings; empty until a reliable mapping exists. */
+    val wordTimingSource: PracticeWordTimingSource = PracticeWordTimingSource.Empty,
+    val lineLexemes: List<LineLexeme> = emptyList(),
 )
 
 @Composable
@@ -131,6 +171,8 @@ internal fun PracticeContextCard(
         previewingThisLine = previewingThisLine,
         originalLinePlayTag = originalLinePlayTag,
         waveformLoader = waveformLoader ?: host.waveformLoader,
+        wordTimingSource = host.wordTimingSource,
+        lineLexemes = host.lineLexemes,
     )
 }
 
@@ -169,6 +211,8 @@ internal fun PracticeContextCard(
     previewingThisLine: Boolean = false,
     originalLinePlayTag: String? = null,
     waveformLoader: PracticeWaveformLoader? = null,
+    wordTimingSource: PracticeWordTimingSource = PracticeWordTimingSource.Empty,
+    lineLexemes: List<LineLexeme> = emptyList(),
 ) {
     val preferences by preferenceStore.preferences.collectAsState()
     val originalTag = originalLinePlayTag ?: "${tagPrefix}_practice_original"
@@ -200,6 +244,32 @@ internal fun PracticeContextCard(
     var pending by remember(contextKey) { mutableStateOf<PendingContextAudition?>(null) }
     val currentOwner by rememberUpdatedState(activePracticeKey)
 
+    // Ticket 12: the text selection travels with the draft, not with a layout.
+    var wordGesture by rememberSaveable(contextKey, stateSaver = practiceWordGestureSaver) {
+        mutableStateOf(PracticeWordGesture())
+    }
+    var wordHint by rememberSaveable(contextKey) {
+        mutableStateOf(PRACTICE_WORD_HINT_START)
+    }
+    val wordOccurrences = remember(contextKey, line, lineLexemes, clipOccurrenceId, clipUtf16Start, clipUtf16End) {
+        val fromLexemes = lineLexemes.filter { it.lyricLineId == line.lyricLineId }
+            .map { PracticeWordOccurrence(it.occurrenceId, it.utf16Start, it.utf16End, it.surface) }
+        val fromHost = if (clipUtf16Start != null && clipUtf16End != null) {
+            listOf(PracticeWordOccurrence(clipOccurrenceId, clipUtf16Start, clipUtf16End, clipSelectedText.orEmpty()))
+        } else emptyList()
+        (fromLexemes + fromHost).distinctBy { listOf(it.occurrenceId, it.utf16Start, it.utf16End) }
+    }
+    val tokenization = remember(line.normalizedText, wordOccurrences, wordTimingSource) {
+        tokenizePracticeWords(line.normalizedText, wordOccurrences, wordTimingSource.timingsFor(line))
+    }
+    val wordTokens = tokenization.tokens
+    val wordCandidates = remember(wordTokens, wordGesture) {
+        wordTokens.firstOrNull {
+            it.utf16Start == wordGesture.selection?.utf16Start &&
+                it.utf16End == wordGesture.selection?.utf16End
+        }?.candidates.orEmpty()
+    }
+
     val canPlayAudio = playback != null && uri != null && audioAvailable
     val duration = trackDurationMs?.takeIf { it > 0L }
     fun cancelAudition() {
@@ -210,10 +280,71 @@ internal fun PracticeContextCard(
         cancelAudition()
         playback?.stopPreview()
     }
-    /** Layout changes stop audio and waits but keep every draft field intact. */
+    /** Layout changes stop audio and wait but keep every draft field intact. */
     fun selectPracticeLayout(layout: PracticeLayout) {
         stopAudio()
+        // Only the unfinished second tap is discarded; the text selection and
+        // the exact millisecond range stay with the shared draft.
+        wordGesture = wordGesture.clearAnchor()
         if (layout != preferences.layout) preferenceStore.setLayout(layout)
+    }
+
+    fun auditionWordRange(requestedStart: Long, requestedEnd: Long, loop: Boolean) {
+        cancelAudition()
+        if (!canPlayAudio) return
+        val max = duration ?: Long.MAX_VALUE
+        if (max < 50L) return
+        val safeStart = requestedStart.coerceIn(0L, max - 50L)
+        val safeEnd = requestedEnd.coerceIn(safeStart + 50L, max)
+        startMs = safeStart
+        endMs = safeEnd
+        // Keep the shown endpoint times in step with the tapped unit.
+        draftSyncEndpoint = null
+        draftSyncVersion += 1L
+        playback?.previewLine(
+            PreviewRequest(
+                trackId = line.trackId,
+                lineId = line.lyricLineId,
+                uri = uri,
+                startMs = safeStart,
+                endMs = safeEnd,
+                loop = loop,
+                purpose = PlaybackPurpose.PRACTICE,
+                speed = preferences.speed,
+                repeatCount = preferences.repeatCount,
+                gapMs = preferences.gapMs,
+            ),
+        )
+    }
+
+    fun onWordTapped(index: Int) {
+        val result = applyPracticeWordTap(wordGesture, index, wordTokens, line.normalizedText)
+        wordGesture = result.gesture
+        wordHint = result.hint
+        if (result.startMs != null && result.endMs != null) {
+            val looping = practicePlaying && preview?.loop == true
+            auditionWordRange(result.startMs, result.endMs, looping)
+        }
+    }
+
+    fun auditionWordCandidate(candidate: PracticeWordCandidate) {
+        cancelAudition()
+        if (!canPlayAudio) return
+        // Auditioning an alternative never overwrites the learner's own range.
+        playback?.previewLine(
+            PreviewRequest(
+                trackId = line.trackId,
+                lineId = line.lyricLineId,
+                uri = uri,
+                startMs = candidate.startMs,
+                endMs = candidate.endMs,
+                loop = false,
+                purpose = PlaybackPurpose.AUDITION,
+                speed = preferences.speed,
+                repeatCount = preferences.repeatCount,
+                gapMs = preferences.gapMs,
+            ),
+        )
     }
 
     var waveformPlayheadMs by remember(contextKey) { mutableStateOf<Long?>(null) }
@@ -303,6 +434,8 @@ internal fun PracticeContextCard(
         markError = ""
         draftSyncEndpoint = null
         draftSyncVersion += 1L
+        wordGesture = PracticeWordGesture()
+        wordHint = PRACTICE_WORD_HINT_START
         expanded = true
     }
     fun closePractice() {
@@ -311,11 +444,12 @@ internal fun PracticeContextCard(
     }
 
     fun prepareClipSave() {
+        val selected = wordGesture.selection
         clipSaveName = suggestPracticeClipName(
             line = line,
             startMs = startMs,
             endMs = endMs,
-            selectedText = clipSelectedText,
+            selectedText = selected?.text?.takeIf { it.isNotBlank() } ?: clipSelectedText,
             sequence = clips.count { it.lyricLineId == line.lyricLineId } + 1,
         )
         showClipSave = true
@@ -324,6 +458,7 @@ internal fun PracticeContextCard(
     fun confirmClipSave(name: String) {
         val dao = clipDao ?: return
         showClipSave = false
+        val selected = wordGesture.selection
         // This writes only the clip table: no rating, familiarity, scheduling
         // or playback state is touched, so a revealed answer stays pending.
         clipScope.launch {
@@ -334,10 +469,11 @@ internal fun PracticeContextCard(
                     startMs = startMs,
                     endMs = endMs,
                     source = clipSource,
-                    occurrenceId = clipOccurrenceId,
-                    utf16Start = clipUtf16Start,
-                    utf16End = clipUtf16End,
-                    selectedText = clipSelectedText,
+                    estimated = selected?.estimated ?: false,
+                    occurrenceId = selected?.occurrenceId ?: clipOccurrenceId,
+                    utf16Start = selected?.utf16Start ?: clipUtf16Start,
+                    utf16End = selected?.utf16End ?: clipUtf16End,
+                    selectedText = selected?.text?.takeIf { it.isNotBlank() } ?: clipSelectedText,
                 ),
             )
         }
@@ -516,6 +652,15 @@ internal fun PracticeContextCard(
                     endMs = nextEnd
                     markError = ""
                 },
+                wordTokens = wordTokens,
+                wordHint = wordHint,
+                wordPartialEvidence = tokenization.partialEvidence,
+                wordAnchor = wordGesture.anchorTokenIndex,
+                wordSelected = wordGesture.selection,
+                wordCandidates = wordCandidates,
+                onWordTap = ::onWordTapped,
+                onWordCandidateAudition = ::auditionWordCandidate,
+                onManualEdit = { wordGesture = wordGesture.afterManualEdit() },
                 onBoundaryEdit = { isEnd, nextStart, nextEnd ->
                     val selectionLoop = preview != null &&
                         preview.purpose == PlaybackPurpose.PRACTICE &&
@@ -554,6 +699,8 @@ internal fun PracticeContextCard(
                     startMs = resetStart
                     endMs = resetEnd
                     focusEnd = false
+                    wordGesture = PracticeWordGesture()
+                    wordHint = PRACTICE_WORD_HINT_START
                     if (fullRange) fullRange = false
                 },
                 trackDurationMs = duration,
