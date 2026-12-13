@@ -49,6 +49,7 @@ internal fun formatPracticeStep(ms: Long): String = when {
 @Composable
 internal fun PracticeSettingsDialog(
     preferences: PracticePreferences,
+    onChangeLayout: (PracticeLayout) -> Unit,
     onChangeDragStep: (Long) -> Unit,
     onChangeNudgeStep: (Long) -> Unit,
     onChangeAutoAudition: (Boolean) -> Unit,
@@ -91,6 +92,34 @@ internal fun PracticeSettingsDialog(
                         onClick = onDismiss,
                         modifier = Modifier.testTag("practice_settings_close"),
                     ) { Text("关闭") }
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "练习布局",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(
+                            text = "所有歌曲和复习共用同一选择；切换不会开始播放或保存片段。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        PracticeLayoutSelector(
+                            current = preferences.layout,
+                            onSelect = onChangeLayout,
+                            tagPrefix = "practice_settings_layout",
+                        )
+                    }
                 }
 
                 Card(

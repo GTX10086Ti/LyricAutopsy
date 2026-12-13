@@ -159,6 +159,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
@@ -322,6 +323,8 @@ fun TrackDetailScreen(
      * DAO; tests use an in-memory implementation.
      */
     practiceClipDao: PracticeClipDao? = null,
+    /** Ticket 11 seam: tests inject a deterministic/failing peak source. */
+    practiceWaveformLoader: PracticeWaveformLoader? = null,
     /**
      * Ticket 10 seam: the current recording's duration. A relink refreshes
      * this flow without touching saved clip times; null falls back to the
@@ -441,6 +444,16 @@ fun TrackDetailScreen(
     fun stopPracticeAudio() {
         cancelBoundaryAudition()
         playback?.stopPreview()
+    }
+    /**
+     * Ticket 11: a layout switch stops practice, queued waits and auditions,
+     * then only changes the global preference. The draft, card, focus, text,
+     * extent, speed, repeats and parked song position are all left untouched;
+     * no audio starts and no clip is written.
+     */
+    fun selectPracticeLayout(layout: PracticeLayout) {
+        stopPracticeAudio()
+        if (layout != practicePreferences.layout) preferenceStore.setLayout(layout)
     }
     fun openPracticeSettings() {
         // The settings sheet is a modal interruption: a queued boundary
@@ -619,6 +632,27 @@ fun TrackDetailScreen(
         )
     }
     val practiceDurationMs = playbackDurationMs.takeIf { it > 0L } ?: track.trackDurationMs
+    // Waveform playhead: the preview controller reports an offset within the
+    // clipped range, so add the preview's absolute start. Polling is local to
+    // the waveform and never drives lyric following or review scheduling.
+    var waveformPlayheadMs by remember(track.trackId) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(playbackState) {
+        val preview = playbackState as? PlaybackState.Previewing
+        if (preview == null ||
+            preview.purpose !in setOf(PlaybackPurpose.PRACTICE, PlaybackPurpose.AUDITION)
+        ) {
+            waveformPlayheadMs = null
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            val current = playback?.state?.value as? PlaybackState.Previewing
+            val offset = playback?.previewPositionMs()
+            waveformPlayheadMs = current?.startMs?.let { start ->
+                offset?.let { start + it } ?: start
+            }
+            delay(80L)
+        }
+    }
     // Relinking changes the source-specific duration and any derived visual
     // data (e.g. a waveform). Stop stale audio and invalidate the host so a
     // later decode cannot draw the previous recording's peaks.
@@ -659,6 +693,7 @@ fun TrackDetailScreen(
                 activeContextPracticeKey = key
             },
             trackDurationMs = practiceDurationMs,
+            waveformLoader = practiceWaveformLoader,
             showMarkers = canPlayAudio &&
                 (playbackState as? PlaybackState.PlayingMain)?.trackId == track.trackId,
         )
@@ -920,6 +955,7 @@ fun TrackDetailScreen(
         if (showPracticeSettings) {
             PracticeSettingsDialog(
                 preferences = practicePreferences,
+                onChangeLayout = { selectPracticeLayout(it) },
                 onChangeDragStep = { preferenceStore.setDragStepMs(it) },
                 onChangeNudgeStep = { preferenceStore.setNudgeStepMs(it) },
                 onChangeAutoAudition = { preferenceStore.setAutoAudition(it) },
@@ -1172,6 +1208,11 @@ fun TrackDetailScreen(
                 practiceDraftSyncEndpoint = practiceDraftSyncEndpoint,
                 dragStepMs = practicePreferences.dragStepMs,
                 nudgeStepMs = practicePreferences.nudgeStepMs,
+                practiceLayout = practicePreferences.layout,
+                practiceAudioUri = audioUri,
+                waveformPlayheadMs = waveformPlayheadMs,
+                waveformLoader = practiceWaveformLoader,
+                onSelectPracticeLayout = ::selectPracticeLayout,
                 practiceSpeed = practicePreferences.speed,
                 practiceRepeatCount = practicePreferences.repeatCount,
                 practiceGapMs = practicePreferences.gapMs,
@@ -2853,6 +2894,11 @@ private fun LyricLineBrowser(
     practiceDraftSyncEndpoint: Boolean?,
     dragStepMs: Long,
     nudgeStepMs: Long,
+    practiceLayout: PracticeLayout,
+    practiceAudioUri: String?,
+    waveformPlayheadMs: Long?,
+    waveformLoader: PracticeWaveformLoader?,
+    onSelectPracticeLayout: (PracticeLayout) -> Unit,
     practiceSpeed: Float,
     practiceRepeatCount: Int,
     practiceGapMs: Long,
@@ -2991,6 +3037,11 @@ private fun LyricLineBrowser(
                         practiceDraftSyncEndpoint = practiceDraftSyncEndpoint,
                         dragStepMs = dragStepMs,
                         nudgeStepMs = nudgeStepMs,
+                        practiceLayout = practiceLayout,
+                        practiceAudioUri = practiceAudioUri,
+                        waveformPlayheadMs = waveformPlayheadMs,
+                        waveformLoader = waveformLoader,
+                        onSelectPracticeLayout = onSelectPracticeLayout,
                         practiceSpeed = practiceSpeed,
                         practiceRepeatCount = practiceRepeatCount,
                         practiceGapMs = practiceGapMs,
@@ -3354,6 +3405,11 @@ private fun LyricLineRow(
     practiceDraftSyncEndpoint: Boolean?,
     dragStepMs: Long,
     nudgeStepMs: Long,
+    practiceLayout: PracticeLayout,
+    practiceAudioUri: String?,
+    waveformPlayheadMs: Long?,
+    waveformLoader: PracticeWaveformLoader?,
+    onSelectPracticeLayout: (PracticeLayout) -> Unit,
     practiceSpeed: Float,
     practiceRepeatCount: Int,
     practiceGapMs: Long,
@@ -3611,6 +3667,11 @@ private fun LyricLineRow(
                             draftSyncEndpoint = practiceDraftSyncEndpoint,
                             dragStepMs = dragStepMs,
                             nudgeStepMs = nudgeStepMs,
+                            layout = practiceLayout,
+                            audioUri = practiceAudioUri,
+                            playheadMs = waveformPlayheadMs,
+                            waveformLoader = waveformLoader,
+                            onSelectLayout = onSelectPracticeLayout,
                             speed = practiceSpeed,
                             repeatCount = practiceRepeatCount,
                             gapMs = practiceGapMs,
@@ -3784,8 +3845,51 @@ internal fun PracticeCompactEditor(
      * keeps the original, unprefixed tags.
      */
     tagPrefix: String = "",
+    /** Ticket 11: the globally preferred editor and its local recording. */
+    layout: PracticeLayout = PracticeLayout.COMPACT,
+    audioUri: String? = null,
+    playheadMs: Long? = null,
+    waveformLoader: PracticeWaveformLoader? = null,
+    onSelectLayout: ((PracticeLayout) -> Unit)? = null,
+    layoutTagPrefix: String = "practice_layout",
 ) {
     fun editorTag(name: String): String = if (tagPrefix.isEmpty()) name else "${tagPrefix}_$name"
+    val applicationContext = LocalContext.current.applicationContext
+    val loader = waveformLoader ?: remember(applicationContext) {
+        AndroidPracticeWaveformLoader(applicationContext)
+    }
+    // A source change or a switch away from Waveform cancels the old decode.
+    // The state is keyed by both, so a late result from a relinked recording
+    // can never draw over the new one; the preference itself is untouched.
+    var waveformState by remember(audioUri, layout) {
+        mutableStateOf<PracticeWaveformState>(PracticeWaveformState.Idle)
+    }
+    LaunchedEffect(audioUri, layout) {
+        if (layout != PracticeLayout.WAVEFORM) {
+            waveformState = PracticeWaveformState.Idle
+            return@LaunchedEffect
+        }
+        val source = audioUri
+        if (source == null) {
+            waveformState = PracticeWaveformState.Fallback(
+                waveformFallbackMessage(WaveformFailure.NO_SOURCE),
+            )
+            return@LaunchedEffect
+        }
+        waveformState = PracticeWaveformState.Loading
+        val result = loadPracticeWaveform(loader, source, WAVEFORM_BUCKET_COUNT)
+        if (isActive) {
+            waveformState = when (result) {
+                is PracticeWaveformLoadResult.Ready -> PracticeWaveformState.Ready(
+                    peaks = result.peaks,
+                    durationMs = result.durationMs,
+                )
+                is PracticeWaveformLoadResult.Failed -> PracticeWaveformState.Fallback(
+                    waveformFallbackMessage(result.failure),
+                )
+            }
+        }
+    }
     val nudgeStepText = formatPracticeStep(nudgeStepMs)
     val nudgeStepSeconds = when {
         nudgeStepMs % 1_000L == 0L -> "${nudgeStepMs / 1_000L} 秒"
@@ -3888,6 +3992,70 @@ internal fun PracticeCompactEditor(
         modifier = Modifier.fillMaxWidth().testTag(editorTag("practice_editor_${line.lineOrder}")),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
+            if (onSelectLayout != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        "练习布局",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.testTag(editorTag("practice_layout_heading")),
+                    )
+                    PracticeLayoutSelector(
+                        current = layout,
+                        onSelect = onSelectLayout,
+                        tagPrefix = layoutTagPrefix,
+                    )
+                }
+            }
+            if (layout == PracticeLayout.WORDS) {
+                // Ticket 11 exposes the layout; Ticket 12 adds occurrence and
+                // phrase tap semantics. The manual editor stays fully usable.
+                Text(
+                    text = "原词：${line.normalizedText}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.testTag(editorTag("practice_words_hint")),
+                )
+            }
+            // The decode is asynchronous. Keep this slot at a fixed height so
+            // a late result cannot resize the slider during a drag or nudge.
+            if (layout == PracticeLayout.WAVEFORM) {
+                Box(Modifier.fillMaxWidth().height(22.dp)) {
+                    when (val waveform = waveformState) {
+                        is PracticeWaveformState.Loading -> Text(
+                            "正在从所选录音生成波形…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag(editorTag("practice_waveform_loading")),
+                        )
+                        is PracticeWaveformState.Fallback -> Text(
+                            waveform.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.error,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .testTag(editorTag("practice_waveform_fallback"))
+                                .semantics { contentDescription = waveform.message },
+                        )
+                        is PracticeWaveformState.Ready -> Text(
+                            "已显示所选录音的振幅波形。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag(editorTag("practice_waveform_status")),
+                        )
+                        PracticeWaveformState.Idle -> Unit
+                    }
+                }
+            }
             if (timingUnavailable) Text(
                 "原句时间不可用；请手动设置 A/B 边界。",
                 style = MaterialTheme.typography.bodySmall,
@@ -4063,7 +4231,10 @@ internal fun PracticeCompactEditor(
                             }
                         }
                         .semantics {
-                            contentDescription = "时间轴，${if (fullRange && max != Long.MAX_VALUE) "全曲 ${formatEditorTime(0L)}–${formatEditorTime(max)}" else "本句附近 ${formatEditorTime(activeWindow.first.toLong())}–${formatEditorTime(activeWindow.second.toLong())}"}，A 起点 ${formatEditorTime(safeStart)}，B 终点 ${formatEditorTime(safeEnd)}"
+                            contentDescription = "时间轴，${if (fullRange && max != Long.MAX_VALUE) "全曲 ${formatEditorTime(0L)}–${formatEditorTime(max)}" else "本句附近 ${formatEditorTime(activeWindow.first.toLong())}–${formatEditorTime(activeWindow.second.toLong())}"}，A 起点 ${formatEditorTime(safeStart)}，B 终点 ${formatEditorTime(safeEnd)}" +
+                                if (layout == PracticeLayout.WAVEFORM && playheadMs != null) {
+                                    "，播放头 ${formatEditorTime(playheadMs!!)}"
+                                } else ""
                         }
                         .testTag(editorTag("practice_range_slider")),
                 ) {
@@ -4074,6 +4245,31 @@ internal fun PracticeCompactEditor(
                     val endX = ((safeEnd - window.first) / span * size.width).coerceIn(0f, size.width)
                     val inactive = colors.outlineVariant
                     val accent = colors.primary
+                    // Real amplitude peaks of the chosen recording: surrounding
+                    // audio is muted, the selected passage uses the primary tint.
+                    val readyWave = waveformState as? PracticeWaveformState.Ready
+                    if (layout == PracticeLayout.WAVEFORM && readyWave != null &&
+                        readyWave.durationMs > 0L && readyWave.peaks.isNotEmpty()
+                    ) {
+                        val waveformDuration = readyWave.durationMs.toFloat()
+                        val bucketMs = waveformDuration / readyWave.peaks.size
+                        val stride = (readyWave.peaks.size / 320).coerceAtLeast(1)
+                        for (index in readyWave.peaks.indices step stride) {
+                            val timeMs = index * bucketMs
+                            if (timeMs < window.first || timeMs > window.second) continue
+                            val x = ((timeMs - window.first) / span * size.width)
+                                .coerceIn(0f, size.width)
+                            val halfHeight = readyWave.peaks[index]
+                                .coerceIn(0f, 1f) * size.height * 0.42f
+                            val insideSelection = timeMs >= safeStart && timeMs <= safeEnd
+                            drawLine(
+                                color = if (insideSelection) accent else inactive,
+                                start = Offset(x, trackY - halfHeight),
+                                end = Offset(x, trackY + halfHeight),
+                                strokeWidth = 2.dp.toPx(),
+                            )
+                        }
+                    }
                     drawLine(inactive, Offset(0f, trackY), Offset(size.width, trackY), strokeWidth = 4.dp.toPx())
                     drawLine(accent.copy(alpha = 0.18f), Offset(startX, trackY), Offset(endX, trackY), strokeWidth = 11.dp.toPx())
                     drawLine(accent, Offset(startX, trackY), Offset(endX, trackY), strokeWidth = 5.dp.toPx())
@@ -4092,6 +4288,19 @@ internal fun PracticeCompactEditor(
                     drawCircle(accent.copy(alpha = if (focusEnd) 0.75f else 1f), radius = startRadius, center = startCenter)
                     drawCircle(colors.surface, radius = endRadius + 3.dp.toPx(), center = endCenter)
                     drawCircle(accent.copy(alpha = if (focusEnd) 1f else 0.75f), radius = endRadius, center = endCenter)
+                    val head = playheadMs
+                    if (layout == PracticeLayout.WAVEFORM && head != null &&
+                        head >= window.first && head <= window.second
+                    ) {
+                        val x = ((head - window.first) / span * size.width).coerceIn(0f, size.width)
+                        drawLine(
+                            colors.secondary,
+                            Offset(x, 2.dp.toPx()),
+                            Offset(x, size.height - 2.dp.toPx()),
+                            strokeWidth = 2.dp.toPx(),
+                        )
+                        drawCircle(colors.secondary, radius = 4.dp.toPx(), center = Offset(x, 2.dp.toPx()))
+                    }
                 }
                 OutlinedButton(
                     onClick = { nudge(1L) },

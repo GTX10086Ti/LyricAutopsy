@@ -13,12 +13,12 @@ import kotlinx.coroutines.flow.asStateFlow
  * Global listening-practice preferences shared by every song and learning
  * context. Ticket 04 started with the two step values; ticket 05 adds automatic
  * boundary audition. Ticket 06 adds speed and repeat count; ticket 07 adds the
- * speaking gap. Later tickets add layout to the same store. No layout value is
- * written here, so an
- * untouched preference still lets Waveform be the initial default when that
- * layout becomes available (P01).
+ * speaking gap. Ticket 11 adds the globally persisted editor layout. An
+ * untouched preference still starts on Waveform (P01).
  */
 data class PracticePreferences(
+    /** Spec field `layout`; global across songs, review and app restarts. */
+    val layout: PracticeLayout = DEFAULT_LAYOUT,
     val dragStepMs: Long = DEFAULT_DRAG_STEP_MS,
     val nudgeStepMs: Long = DEFAULT_NUDGE_STEP_MS,
     /** Spec field `auto`: learners can edit quietly by turning this off. */
@@ -31,6 +31,7 @@ data class PracticePreferences(
     val gapMs: Long = DEFAULT_GAP_MS,
 ) {
     companion object {
+        val DEFAULT_LAYOUT: PracticeLayout = PracticeLayout.WAVEFORM
         const val DEFAULT_DRAG_STEP_MS = 1_000L
         const val DEFAULT_NUDGE_STEP_MS = 200L
         const val DEFAULT_AUTO_AUDITION = true
@@ -66,6 +67,7 @@ internal fun formatPracticeGap(gapMs: Long): String = when (gapMs) {
 /** Observable seam: tests change preferences through the UI and read this flow. */
 interface PracticePreferencesStore {
     val preferences: StateFlow<PracticePreferences>
+    fun setLayout(value: PracticeLayout)
     fun setDragStepMs(value: Long)
     fun setNudgeStepMs(value: Long)
     fun setAutoAudition(value: Boolean)
@@ -77,6 +79,7 @@ interface PracticePreferencesStore {
 }
 
 private const val PRACTICE_PREFS_NAME = "listening_practice_preferences"
+private const val KEY_LAYOUT = "layout"
 private const val KEY_DRAG_STEP_MS = "drag"
 private const val KEY_NUDGE_STEP_MS = "fine"
 private const val KEY_AUTO_AUDITION = "auto"
@@ -91,6 +94,11 @@ class SharedPreferencesPracticePreferencesStore(
 
     private val _preferences = MutableStateFlow(readPreferences(prefs))
     override val preferences: StateFlow<PracticePreferences> = _preferences.asStateFlow()
+
+    override fun setLayout(value: PracticeLayout) {
+        prefs.edit().putString(KEY_LAYOUT, encodePracticeLayout(value)).commit()
+        _preferences.value = _preferences.value.copy(layout = value)
+    }
 
     override fun setDragStepMs(value: Long) {
         require(value in PracticePreferences.DRAG_STEP_CHOICES) { "Unsupported drag step $value" }
@@ -129,6 +137,7 @@ class SharedPreferencesPracticePreferencesStore(
 
     override fun reset() {
         prefs.edit()
+            .remove(KEY_LAYOUT)
             .remove(KEY_DRAG_STEP_MS)
             .remove(KEY_NUDGE_STEP_MS)
             .remove(KEY_AUTO_AUDITION)
@@ -145,6 +154,7 @@ class SharedPreferencesPracticePreferencesStore(
             return stored.takeIf { it in allowed } ?: default
         }
         return PracticePreferences(
+            layout = decodePracticeLayout(source.getString(KEY_LAYOUT, null)),
             dragStepMs = read(
                 KEY_DRAG_STEP_MS,
                 PracticePreferences.DRAG_STEP_CHOICES,

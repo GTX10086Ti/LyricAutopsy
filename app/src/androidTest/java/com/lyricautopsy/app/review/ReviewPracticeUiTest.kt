@@ -34,6 +34,7 @@ import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserOverrideField
+import com.lyricautopsy.app.library.PracticeLayout
 import com.lyricautopsy.app.library.PracticePreferencesStore
 import com.lyricautopsy.app.library.SharedPreferencesPracticePreferencesStore
 import com.lyricautopsy.app.playback.PlaybackController
@@ -140,6 +141,34 @@ class ReviewPracticeUiTest {
     }
 
     @Test
+    fun reviewContextUsesTheSharedLayoutAndSwitchingKeepsTheExactDraft() {
+        store.setLayout(PracticeLayout.COMPACT)
+        setHome()
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+        composeRule.onNodeWithTag("review302_practice_expand").performClick()
+
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_layout_selector"))
+        composeRule.onNodeWithTag("review302_practice_layout_selector")
+            .assertTextContains("紧凑滑杆", substring = true)
+        composeRule.onNodeWithTag("review302_practice_end_time").performClick()
+        composeRule.onNodeWithTag("review302_practice_plus").performClick()
+        composeRule.onNodeWithTag("review302_practice_end_time_input")
+            .assertTextContains("00:11.000")
+
+        composeRule.onNodeWithTag("review302_practice_layout_selector").performClick()
+        composeRule.onNodeWithTag("review302_practice_layout_option_waveform").performClick()
+        composeRule.onNodeWithTag("review302_practice_editor_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("review302_practice_start_time_input")
+            .assertTextContains("00:07.200")
+        composeRule.onNodeWithTag("review302_practice_end_time_input")
+            .assertTextContains("00:11.000")
+        assertEquals(PracticeLayout.WAVEFORM, store.preferences.value.layout)
+        assertEquals(0, results.size)
+    }
+
+    @Test
     fun savingFromRevealedAnswerPersistsSelectedTextWithoutSubmittingRating() {
         val clipDao = FakePracticeClipDao()
         setHome(clipDao = clipDao)
@@ -228,7 +257,8 @@ class ReviewPracticeUiTest {
             .performScrollToNode(hasTestTag("review302_practice_speed_0.5"))
         composeRule.onNodeWithTag("review302_practice_speed_0.5").performClick()
         assertEquals(0.5f, store.preferences.value.speed)
-        composeRule.onNodeWithTag("review302_practice_settings_entry_editor").performClick()
+        composeRule.onNodeWithTag("review302_practice_settings_entry_editor")
+            .performScrollTo().performClick()
         composeRule.onNodeWithTag("practice_settings_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("practice_settings_done").performClick()
         assertEquals(0, results.size)
@@ -266,7 +296,7 @@ class ReviewPracticeUiTest {
         composeRule.onNodeWithTag("review_detail")
             .performScrollToNode(hasTestTag("review302_practice_audition"))
         composeRule.onNodeWithTag("review302_practice_audition")
-            .assertIsDisplayed().assertIsEnabled().performClick()
+            .performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         composeRule.onNodeWithTag("review_detail")
             .performScrollToNode(hasTestTag("review302_stop_practice_2"))
         composeRule.onNodeWithTag("review302_stop_practice_2").performClick()

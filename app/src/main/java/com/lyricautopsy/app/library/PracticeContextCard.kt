@@ -37,9 +37,11 @@ import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -90,6 +92,8 @@ internal data class PracticeHost(
     val clipUtf16Start: Int? = null,
     val clipUtf16End: Int? = null,
     val clipSelectedText: String? = null,
+    /** Ticket 11 seam: deterministic/failing waveform source for tests. */
+    val waveformLoader: PracticeWaveformLoader? = null,
 )
 
 @Composable
@@ -102,6 +106,7 @@ internal fun PracticeContextCard(
     audition: BoundaryAuditionScheduler? = null,
     previewingThisLine: Boolean = false,
     originalLinePlayTag: String? = null,
+    waveformLoader: PracticeWaveformLoader? = null,
 ) {
     PracticeContextCard(
         line = line,
@@ -125,6 +130,7 @@ internal fun PracticeContextCard(
         audition = audition,
         previewingThisLine = previewingThisLine,
         originalLinePlayTag = originalLinePlayTag,
+        waveformLoader = waveformLoader ?: host.waveformLoader,
     )
 }
 
@@ -162,6 +168,7 @@ internal fun PracticeContextCard(
     audition: BoundaryAuditionScheduler? = null,
     previewingThisLine: Boolean = false,
     originalLinePlayTag: String? = null,
+    waveformLoader: PracticeWaveformLoader? = null,
 ) {
     val preferences by preferenceStore.preferences.collectAsState()
     val originalTag = originalLinePlayTag ?: "${tagPrefix}_practice_original"
@@ -202,6 +209,27 @@ internal fun PracticeContextCard(
     fun stopAudio() {
         cancelAudition()
         playback?.stopPreview()
+    }
+    /** Layout changes stop audio and waits but keep every draft field intact. */
+    fun selectPracticeLayout(layout: PracticeLayout) {
+        stopAudio()
+        if (layout != preferences.layout) preferenceStore.setLayout(layout)
+    }
+
+    var waveformPlayheadMs by remember(contextKey) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(practicePlaying) {
+        if (!practicePlaying) {
+            waveformPlayheadMs = null
+            return@LaunchedEffect
+        }
+        while (currentCoroutineContext().isActive) {
+            val current = stateFlow.value as? PlaybackState.Previewing
+            val offset = playback?.previewPositionMs()
+            waveformPlayheadMs = current?.startMs?.let { start ->
+                offset?.let { start + it } ?: start
+            }
+            delay(80L)
+        }
     }
 
     LaunchedEffect(activePracticeKey) {
@@ -463,6 +491,12 @@ internal fun PracticeContextCard(
                 draftSyncEndpoint = draftSyncEndpoint,
                 dragStepMs = preferences.dragStepMs,
                 nudgeStepMs = preferences.nudgeStepMs,
+                layout = preferences.layout,
+                audioUri = uri,
+                playheadMs = waveformPlayheadMs,
+                waveformLoader = waveformLoader,
+                onSelectLayout = ::selectPracticeLayout,
+                layoutTagPrefix = "${tagPrefix}_practice_layout",
                 speed = preferences.speed,
                 repeatCount = preferences.repeatCount,
                 gapMs = preferences.gapMs,
@@ -542,6 +576,7 @@ internal fun PracticeContextCard(
     if (showSettings) {
         PracticeSettingsDialog(
             preferences = preferences,
+            onChangeLayout = ::selectPracticeLayout,
             onChangeDragStep = preferenceStore::setDragStepMs,
             onChangeNudgeStep = preferenceStore::setNudgeStepMs,
             onChangeAutoAudition = preferenceStore::setAutoAudition,
