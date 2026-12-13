@@ -331,6 +331,8 @@ fun TrackDetailScreen(
     practiceWordTimingSource: PracticeWordTimingSource = EnhancedLrcWordTimingSource,
     /** Ticket 14 seam: tests can observe copied prompts; production uses the platform clipboard. */
     externalPromptClipboard: ExternalPromptClipboard? = null,
+    /** Ticket 15 seam: tests supply a local JSON fixture; null opens the SAF picker. */
+    externalDocumentSource: ExternalAnnotationDocumentSource? = null,
     /**
      * Ticket 10 seam: the current recording's duration. A relink refreshes
      * this flow without touching saved clip times; null falls back to the
@@ -1023,6 +1025,9 @@ fun TrackDetailScreen(
                 lines = contexts.orEmpty().map { it.current },
                 lexemes = externalLexemes,
                 clipboard = externalPromptClipboard,
+                documentSource = externalDocumentSource,
+                playback = playback,
+                audioUri = audioUri,
                 onDismiss = { showExternalAnnotation = false },
             )
         }
