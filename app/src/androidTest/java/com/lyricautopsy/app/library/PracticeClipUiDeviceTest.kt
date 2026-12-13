@@ -30,9 +30,12 @@ import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
 import com.lyricautopsy.app.testing.FakePracticeClipDao
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -365,7 +368,52 @@ class PracticeClipUiDeviceTest {
         composeRule.onNodeWithTag("lyric_line_text_2").assertIsDisplayed()
     }
 
-    private fun setContent(includeDurationFlow: Boolean = false) {
+    @Test
+    fun relinkCancelsStaleWaveformDecodeAndKeepsTheChosenLayoutAndRange() {
+        val loader = GatedWaveformLoader()
+        setContent(loader = loader)
+        selectLine(3)
+        openEditor(3)
+        composeRule.waitForIdle()
+        assertTrue(loader.calls.contains("content://clip-test/original"))
+
+        mediaSource.value = healthyClipSource().copy(
+            mediaSourceId = 2L,
+            locator = "content://clip-test/replacement",
+        )
+        composeRule.waitForIdle()
+        assertTrue(
+            "stale decode must be discarded on relink",
+            loader.cancelled.contains("content://clip-test/original"),
+        )
+        assertTrue(loader.calls.contains("content://clip-test/replacement"))
+        composeRule.onNodeWithTag("practice_layout_selector")
+            .assertTextContains("波形选段", substring = true)
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:07.200")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:10.800")
+        composeRule.onNodeWithTag("practice_waveform_status")
+            .assertTextContains("振幅波形", substring = true)
+    }
+
+    private class GatedWaveformLoader : PracticeWaveformLoader {
+        val calls = mutableListOf<String>()
+        val cancelled = mutableListOf<String>()
+        private val gates = mutableMapOf<String, CompletableDeferred<Unit>>()
+
+        override suspend fun load(uri: String, bucketCount: Int): PracticeWaveformLoadResult {
+            calls += uri
+            val gate = CompletableDeferred<Unit>()
+            gates[uri] = gate
+            return try {
+                if (uri.contains("original")) gate.await()
+                PracticeWaveformLoadResult.Ready(FloatArray(bucketCount) { 0.5f }, 18_000L)
+            } finally {
+                if (!currentCoroutineContext().isActive) cancelled += uri
+            }
+        }
+    }
+
+    private fun setContent(includeDurationFlow: Boolean = false, loader: PracticeWaveformLoader? = null) {
         composeRule.setContent {
             MaterialTheme {
                 TrackDetailScreen(
@@ -382,6 +430,7 @@ class PracticeClipUiDeviceTest {
                     practiceAudioDurationFlow = if (includeDurationFlow) audioDuration else null,
                     onRelinkAudio = { relinkHandler?.invoke() },
                     relinkFeedback = relinkFeedback,
+                    practiceWaveformLoader = loader,
                 )
             }
         }

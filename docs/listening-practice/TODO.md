@@ -170,16 +170,16 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 11 — Choose the waveform editor and switch layouts
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 04
 - **What to build:** Open a real waveform by default and let learners switch between available editors from the practice heading or 精听设置 → 练习布局.
 
 ### Acceptance criteria
-- [ ] Waveform is the first default. Both selectors show a short description and a check mark for the current layout. Dismissal leaves it unchanged. Explicit choices apply immediately, including across songs, review and restart (P01).
-- [ ] The selected recording supplies amplitude peaks for the visible extent. Two draggable handles, selected audio, surrounding audio and the moving playhead are distinguishable. Time, duration and practice controls remain reachable inline (P14).
-- [ ] The editor stays responsive during decoding. A slow or failed decode explains the fallback and leaves slider, direct entry and playback usable. Relinking discards stale results. A subsequent usable source shows its own waveform without changing the preference (P05, P11).
-- [ ] Switching layouts stops playback, waits and pending auditions, keeps the card open and preserves the exact interval, focus, text, extent, speed, repeat settings and parked position. Only an unfinished tap sequence clears. Switching plays and saves nothing (P02).
-- [ ] Test switching to Compact while looping or waiting. Minus still moves the last focused endpoint. Both selectors include Words as soon as that layout is available.
+- [x] Waveform is the first default. Both selectors show a short description and a check mark for the current layout. Dismissal leaves it unchanged. Explicit choices apply immediately, including across songs, review and restart (P01).
+- [x] The selected recording supplies amplitude peaks for the visible extent. Two draggable handles, selected audio, surrounding audio and the moving playhead are distinguishable. Time, duration and practice controls remain reachable inline (P14).
+- [x] The editor stays responsive during decoding. A slow or failed decode explains the fallback and leaves slider, direct entry and playback usable. Relinking discards stale results. A subsequent usable source shows its own waveform without changing the preference (P05, P11).
+- [x] Switching layouts stops playback, waits and pending auditions, keeps the card open and preserves the exact interval, focus, text, extent, speed, repeat settings and parked position. Only an unfinished tap sequence clears. Switching plays and saves nothing (P02).
+- [x] Test switching to Compact while looping or waiting. Minus still moves the last focused endpoint. Both selectors include Words as soon as that layout is available.
 
 ---
 

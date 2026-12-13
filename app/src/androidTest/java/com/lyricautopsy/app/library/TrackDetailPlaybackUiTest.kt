@@ -76,6 +76,10 @@ class TrackDetailPlaybackUiTest {
 
     private val controller = FakePlaybackController()
     private val mediaSource = MutableStateFlow<MediaSourceEntity?>(healthySource())
+    /** UI tests use fake URIs; never start a real MediaCodec decode on them. */
+    private val defaultWaveformLoader = PracticeWaveformLoader { _, bucketCount ->
+        PracticeWaveformLoadResult.Ready(FloatArray(bucketCount) { 0.25f }, 18_000L)
+    }
     private lateinit var practicePrefs: SharedPreferences
     private lateinit var practicePrefsStore: SharedPreferencesPracticePreferencesStore
 
@@ -664,6 +668,7 @@ class TrackDetailPlaybackUiTest {
                     mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
                     playback = controller,
                     practicePreferencesStore = practicePrefsStore,
+                    practiceWaveformLoader = defaultWaveformLoader,
                 )
             }
         }
@@ -864,6 +869,7 @@ class TrackDetailPlaybackUiTest {
                         mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
                         playback = controller,
                         practicePreferencesStore = practicePrefsStore,
+                        practiceWaveformLoader = defaultWaveformLoader,
                     )
                 }
             }
@@ -1183,6 +1189,7 @@ class TrackDetailPlaybackUiTest {
                     mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
                     playback = controller,
                     practicePreferencesStore = currentStore.value,
+                    practiceWaveformLoader = defaultWaveformLoader,
                 )
             }
         }
@@ -1576,6 +1583,7 @@ class TrackDetailPlaybackUiTest {
                     mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
                     playback = controller,
                     practicePreferencesStore = currentStore.value,
+                    practiceWaveformLoader = defaultWaveformLoader,
                 )
             }
         }
@@ -1709,12 +1717,148 @@ class TrackDetailPlaybackUiTest {
         composeRule.waitForIdle()
     }
 
+    @Test
+    fun waveformIsTheInitialLayoutAndBothSelectorsMarkTheCurrentChoice() {
+        setDetailContent()
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+
+        composeRule.onNodeWithTag("practice_layout_selector")
+            .assertTextContains("波形选段", substring = true)
+        composeRule.onNodeWithTag("practice_layout_selector").performClick()
+        composeRule.onNodeWithTag("practice_layout_option_waveform").assertIsSelected()
+        composeRule.onNodeWithTag("practice_layout_option_waveform")
+            .assertTextContains("✓", substring = true)
+        composeRule.onNodeWithTag("practice_layout_option_compact")
+            .assertTextContains("双端滑杆", substring = true)
+        composeRule.onNodeWithTag("practice_layout_option_words")
+            .assertTextContains("逐词拼选", substring = true)
+        androidx.test.espresso.Espresso.pressBack()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_layout_selector")
+            .assertTextContains("波形选段", substring = true)
+
+        composeRule.onNodeWithTag("practice_layout_selector").performClick()
+        composeRule.onNodeWithTag("practice_layout_option_compact").performClick()
+        composeRule.onNodeWithTag("practice_layout_selector")
+            .assertTextContains("紧凑滑杆", substring = true)
+        composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("practice_settings_entry_editor")
+            .performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_settings_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_settings_layout_selector")
+            .assertTextContains("紧凑滑杆", substring = true)
+        composeRule.onNodeWithTag("practice_settings_layout_selector").performClick()
+        composeRule.onNodeWithTag("practice_settings_layout_option_compact")
+            .assertTextContains("✓", substring = true)
+        composeRule.onNodeWithTag("practice_settings_layout_option_words").performClick()
+        composeRule.onNodeWithTag("practice_settings_layout_selector")
+            .assertTextContains("逐词拼选", substring = true)
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
+        composeRule.onNodeWithTag("practice_layout_selector")
+            .assertTextContains("逐词拼选", substring = true)
+        assertEquals(PracticeLayout.WORDS, practicePrefsStore.preferences.value.layout)
+    }
+
+    @Test
+    fun switchingToCompactWhileLoopingStopsAudioAndKeepsTheExactDraft() {
+        setDetailContent()
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_plus").performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.200")
+        composeRule.onNodeWithTag("practice_speed_0.5").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_count_3").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_gap_1000").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_loop").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(controller.previewCalls.last().loop)
+        val stopsBeforeSwitch = controller.stopPreviewCalls
+        val callsBeforeSwitch = controller.previewCalls.size
+
+        composeRule.onNodeWithTag("practice_layout_selector").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_layout_option_compact").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue("layout switch stops practice audio", controller.stopPreviewCalls > stopsBeforeSwitch)
+        assertEquals("switching starts no audio", callsBeforeSwitch, controller.previewCalls.size)
+        composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.200")
+        composeRule.onNodeWithTag("practice_speed_0.5").assertIsSelected()
+        composeRule.onNodeWithTag("practice_count_3").assertIsSelected()
+        composeRule.onNodeWithTag("practice_gap_1000").assertIsSelected()
+        // Minus still moves the endpoint the learner last focused (B).
+        composeRule.onNodeWithTag("practice_minus").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.000")
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
+        assertEquals(PracticeLayout.COMPACT, practicePrefsStore.preferences.value.layout)
+    }
+
+    @Test
+    fun failedWaveformDecodeExplainsFallbackAndLeavesManualEditingUsable() {
+        val loader = StubWaveformLoader()
+        setDetailContent(loader = loader)
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("practice_waveform_fallback")
+            .assertTextContains("滑杆", substring = true)
+        composeRule.onNodeWithTag("practice_range_slider").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_start_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_start_time_input").performTextInput("1.500")
+        composeRule.onNodeWithTag("practice_start_time_input").performImeAction()
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().performClick()
+        assertEquals(1_500L, controller.previewCalls.last().startMs)
+        assertEquals(3_000L, controller.previewCalls.last().endMs)
+        assertEquals(PracticeLayout.WAVEFORM, practicePrefsStore.preferences.value.layout)
+        assertEquals(listOf("content://media/t05-track"), loader.calls)
+    }
+
+    @Test
+    fun layoutPreferenceSurvivesAStoreRestartAndReset() {
+        practicePrefsStore.setLayout(PracticeLayout.COMPACT)
+        val restarted = SharedPreferencesPracticePreferencesStore(practicePrefs)
+        assertEquals(PracticeLayout.COMPACT, restarted.preferences.value.layout)
+
+        setDetailContent(store = restarted)
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_layout_selector")
+            .assertTextContains("紧凑滑杆", substring = true)
+        composeRule.onNodeWithTag("practice_settings_entry_editor")
+            .performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_settings_reset").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(PracticeLayout.WAVEFORM, restarted.preferences.value.layout)
+        composeRule.onNodeWithTag("practice_settings_layout_selector")
+            .assertTextContains("波形选段", substring = true)
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
+        composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.000")
+    }
+
+    private class StubWaveformLoader(
+        private val result: PracticeWaveformLoadResult =
+            PracticeWaveformLoadResult.Failed(WaveformFailure.DECODE_FAILED),
+        val calls: MutableList<String> = mutableListOf(),
+    ) : PracticeWaveformLoader {
+        override suspend fun load(uri: String, bucketCount: Int): PracticeWaveformLoadResult {
+            calls += uri
+            return result
+        }
+    }
+
     private fun setDetailContent(
         lines: List<LyricLineEntity> = threeLines(),
         identity: TrackDetailIdentity = identity(),
         store: PracticePreferencesStore = practicePrefsStore,
         audition: BoundaryAuditionScheduler? = null,
         onRelinkAudio: (() -> Unit)? = null,
+        loader: PracticeWaveformLoader? = null,
     ) {
         composeRule.setContent {
             MaterialTheme {
@@ -1727,6 +1871,7 @@ class TrackDetailPlaybackUiTest {
                     practicePreferencesStore = store,
                     boundaryAuditionScheduler = audition,
                     onRelinkAudio = onRelinkAudio,
+                    practiceWaveformLoader = loader ?: defaultWaveformLoader,
                 )
             }
         }
@@ -1746,6 +1891,7 @@ class TrackDetailPlaybackUiTest {
                     ),
                     sessionShuffleSeed = 1L,
                     practicePreferencesStore = practicePrefsStore,
+                    practiceWaveformLoader = defaultWaveformLoader,
                 )
             }
         }
@@ -1793,6 +1939,7 @@ class TrackDetailPlaybackUiTest {
                             mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
                             playback = controller,
                             practicePreferencesStore = practicePrefsStore,
+                            practiceWaveformLoader = defaultWaveformLoader,
                         )
                     }
                 }
