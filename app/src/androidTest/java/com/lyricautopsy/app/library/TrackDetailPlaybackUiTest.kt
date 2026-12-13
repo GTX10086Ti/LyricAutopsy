@@ -66,8 +66,8 @@ class TrackDetailPlaybackUiTest {
     fun previewUsesTheNormalizedLineRange() {
         setDetailContent()
 
-        scrollToLyricAction("play_line_1")
-        composeRule.onNodeWithTag("play_line_1").performClick()
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
         composeRule.waitForIdle()
 
         val call = controller.previewCalls.last()
@@ -565,8 +565,8 @@ class TrackDetailPlaybackUiTest {
     @Test
     fun openingPracticeStopsAnOrdinaryPreviewSoItsStopActionIsNotHidden() {
         setDetailContent()
-        scrollToLyricAction("loop_line_1")
-        composeRule.onNodeWithTag("loop_line_1").performClick()
+        scrollToLyricAction("single_line_loop_1")
+        composeRule.onNodeWithTag("single_line_loop_1").performClick()
         composeRule.waitForIdle()
         assertEquals(PlaybackPurpose.LYRIC_PREVIEW, controller.previewCalls.last().purpose)
         controller.resetCalls()
@@ -629,10 +629,10 @@ class TrackDetailPlaybackUiTest {
     fun loopToggleIsAnExplicitModeNotAnIconChange() {
         setDetailContent()
 
-        scrollToLyricAction("loop_line_1")
-        composeRule.onNodeWithTag("loop_line_1").assertTextContains("单句循环")
-        composeRule.onNodeWithTag("loop_line_1").performClick()
-        composeRule.onNodeWithTag("loop_line_1").assertTextContains("单句循环：开")
+        scrollToLyricAction("single_line_loop_1")
+        composeRule.onNodeWithTag("single_line_loop_1").assertTextContains("单句循环")
+        composeRule.onNodeWithTag("single_line_loop_1").performClick()
+        composeRule.onNodeWithTag("single_line_loop_1").assertTextContains("单句循环：开")
         composeRule.waitForIdle()
 
         assertEquals(true, controller.previewCalls.last().loop)
@@ -652,18 +652,131 @@ class TrackDetailPlaybackUiTest {
             ),
         )
 
-        scrollToLyricAction("play_line_1")
-        composeRule.onNodeWithTag("play_line_1").assertIsNotEnabled()
-        composeRule.onNodeWithTag("loop_line_1").assertIsNotEnabled()
+        scrollToLyricAction("lyric_line_1")
+        composeRule.onNodeWithTag("lyric_line_text_1").assertTextEquals("Broken")
+        composeRule.onNodeWithTag("original_line_1").assertIsNotEnabled()
+        composeRule.onNodeWithTag("single_line_loop_1").assertIsNotEnabled()
+        composeRule.onNodeWithTag("line_invalid_timing_1", useUnmergedTree = true)
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("line_play_unavailable_1", useUnmergedTree = true)
             .assertTextContains("时间轴无效，无法播放该句切片", substring = true)
     }
 
     @Test
+    fun unselectedLinesAreReadableNeighborsWithoutPlaybackButtons() {
+        setDetailContent()
+        scrollToLyricAction("lyric_line_2")
+
+        composeRule.onNodeWithTag("lyric_line_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_line_text_2").assertTextEquals("Second line")
+        composeRule.onNodeWithTag("lyric_line_time_2")
+            .assertTextContains("0:03.000", substring = true)
+        composeRule.onNodeWithTag("original_line_2").assertDoesNotExist()
+        composeRule.onNodeWithTag("single_line_loop_2").assertDoesNotExist()
+        composeRule.onNodeWithTag("play_line_2").assertDoesNotExist()
+        composeRule.onNodeWithTag("loop_line_2").assertDoesNotExist()
+        assertEquals(0, controller.previewCalls.size)
+    }
+
+    @Test
+    fun longJapaneseNeighborStaysReadableAndActionsShareOneRow() {
+        val longJapanese =
+            "長い日本語の歌詞を何度も何度も繰り返して歌う練習を続けるために今日も声を揃える"
+        setDetailContent(
+            lines = listOf(
+                line(order = 1, text = longJapanese, start = 1_000L, end = 3_000L),
+                line(order = 2, text = "Second line", start = 3_000L, end = 5_500L),
+                line(order = 3, text = "Third line", start = 5_500L, end = 8_000L),
+            ),
+        )
+
+        // Selecting the neighbor keeps line 1 as a plain, readable neighbor.
+        scrollToLyricAction("lyric_line_2")
+        composeRule.onNodeWithTag("lyric_line_2").performClick()
+        scrollToLyricAction("lyric_line_1")
+        composeRule.onNodeWithTag("lyric_line_text_1").assertTextEquals(longJapanese)
+        composeRule.onNodeWithTag("original_line_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("single_line_loop_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("practice_expand_1").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("lyric_line_1").performClick()
+        composeRule.waitForIdle()
+        val originalY = composeRule.onNodeWithTag("original_line_1")
+            .fetchSemanticsNode().boundsInRoot.center.y
+        val loopY = composeRule.onNodeWithTag("single_line_loop_1")
+            .fetchSemanticsNode().boundsInRoot.center.y
+        val practiceY = composeRule.onNodeWithTag("practice_expand_1")
+            .fetchSemanticsNode().boundsInRoot.center.y
+        val tolerancePx = 24f
+        assertTrue(kotlin.math.abs(originalY - loopY) <= tolerancePx)
+        assertTrue(kotlin.math.abs(loopY - practiceY) <= tolerancePx)
+    }
+
+    @Test
+    fun selectingALineShowsOneActionRowWithoutStartingAudio() {
+        setDetailContent()
+        scrollToLyricAction("lyric_line_3")
+        composeRule.onNodeWithTag("lyric_line_3").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, controller.previewCalls.size)
+        composeRule.onNodeWithTag("lyric_line_3").assertIsSelected()
+        composeRule.onNodeWithTag("original_line_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("single_line_loop_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_expand_3")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("精听，已收起")
+        composeRule.onNodeWithTag("practice_editor_3").assertDoesNotExist()
+        composeRule.onNodeWithTag("original_line_1").assertDoesNotExist()
+    }
+
+    @Test
+    fun practiceExpandsBelowTheSameRowAndCollapseKeepsTheSelection() {
+        setDetailContent()
+        scrollToLyricAction("lyric_line_2")
+        composeRule.onNodeWithTag("lyric_line_2").performClick()
+        composeRule.onNodeWithTag("practice_expand_2").performClick()
+
+        composeRule.onNodeWithTag("practice_editor_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("original_line_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("single_line_loop_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_expand_2")
+            .assertContentDescriptionEquals("精听，已展开")
+
+        composeRule.onNodeWithTag("practice_expand_2").performClick()
+        composeRule.onNodeWithTag("practice_editor_2").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_line_2").assertIsSelected()
+        composeRule.onNodeWithTag("practice_expand_2")
+            .assertContentDescriptionEquals("精听，已收起")
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
+    }
+
+    @Test
+    fun selectingAnotherLineStopsPracticeAndMovesTheActions() {
+        setDetailContent()
+        scrollToLyricAction("lyric_line_2")
+        composeRule.onNodeWithTag("lyric_line_2").performClick()
+        composeRule.onNodeWithTag("practice_expand_2").performClick()
+        composeRule.onNodeWithTag("practice_audition").performClick()
+        composeRule.waitForIdle()
+        controller.resetCalls()
+
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_3"))
+        composeRule.onNodeWithTag("lyric_line_3").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(controller.stopPreviewCalls >= 1)
+        composeRule.onNodeWithTag("practice_editor_2").assertDoesNotExist()
+        composeRule.onNodeWithTag("original_line_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("original_line_2").assertDoesNotExist()
+    }
+
+    @Test
     fun selectingAnotherLineStopsThePreview() {
         setDetailContent()
-        scrollToLyricAction("play_line_1")
-        composeRule.onNodeWithTag("play_line_1").performClick()
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
         composeRule.waitForIdle()
         controller.resetCalls()
 
@@ -691,8 +804,8 @@ class TrackDetailPlaybackUiTest {
                 }
             }
         }
-        scrollToLyricAction("play_line_1")
-        composeRule.onNodeWithTag("play_line_1").performClick()
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
         composeRule.waitForIdle()
         controller.resetCalls()
 
@@ -796,8 +909,9 @@ class TrackDetailPlaybackUiTest {
             composeRule.onNodeWithTag("playback_elapsed").fetchSemanticsNode().config
                 .toString().contains("00:30")
         }
-        scrollToLyricAction("play_line_2")
-        composeRule.onNodeWithTag("play_line_2").performClick()
+        scrollToLyricAction("lyric_line_2")
+        composeRule.onNodeWithTag("lyric_line_2").performClick()
+        composeRule.onNodeWithTag("original_line_2").performClick()
         scrollToLyricAction("playback_seek")
 
         composeRule.onNodeWithTag("playback_elapsed").assertTextContains("00:30")
@@ -814,8 +928,8 @@ class TrackDetailPlaybackUiTest {
             ),
         )
 
-        scrollToLyricAction("play_line_1")
-        composeRule.onNodeWithTag("play_line_1").performClick()
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
         composeRule.waitForIdle()
 
         // The clip must come from the normalized layer, never the raw LRC stamp.
@@ -825,20 +939,22 @@ class TrackDetailPlaybackUiTest {
     }
 
     @Test
-    fun previewingANonSelectedLineMakesItTheCurrentLine() {
+    fun previewingAnotherLineMakesItTheCurrentLine() {
         setDetailContent()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
 
-        // The context card is tall, so the second row's buttons may start below
-        // the fold; scroll it in before clicking.
-        scrollToLyricAction("play_line_2")
-        composeRule.onNodeWithTag("play_line_2").performClick()
+        // The neighbor is only a tappable line until it is selected; its
+        // storyboard action row appears after selection.
+        scrollToLyricAction("lyric_line_2")
+        composeRule.onNodeWithTag("lyric_line_2").performClick()
+        composeRule.onNodeWithTag("original_line_2").performClick()
         composeRule.waitForIdle()
 
         assertEquals(2L, controller.previewCalls.last().lineId)
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
-        // Selecting the line must not stop the preview that was just started.
-        assertEquals(0, controller.stopPreviewCalls)
+        // Selecting line 2 stops any previous line's audio, then 原句 starts
+        // this line's preview; the selection itself must not cancel it.
+        assertTrue(controller.stopPreviewCalls >= 1)
         scrollToLyricAction("preview_status")
         composeRule.onNodeWithTag("preview_status")
             .assertTextContains("预览中", substring = true)
@@ -856,8 +972,8 @@ class TrackDetailPlaybackUiTest {
             .assertTextContains("音频不可用", substring = true)
         composeRule.onNodeWithTag("track_media_health")
             .assertTextContains("未关联音频", substring = true)
-        scrollToLyricAction("play_line_1")
-        composeRule.onNodeWithTag("play_line_1").assertIsNotEnabled()
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").assertIsNotEnabled()
     }
 
     @Test

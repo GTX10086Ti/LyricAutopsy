@@ -56,16 +56,16 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 03.1 — Simplify lyric browsing and align the practice actions
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 03
 - **What to build:** Match the [storyboard](STORYBOARD.html)'s neighboring lines and selected card in song detail. Keep surrounding lyrics easy to scan and show one action row on the selected line, whether practice is open or closed.
 
 ### Acceptance criteria
-- [ ] Unselected lines show the original lyric and a muted, right-aligned start time. Long lyrics wrap without covering the time. Omit individual card outlines and repeated playback buttons. Keep timing sources and raw and normalized times accessible in the existing timing details.
-- [ ] Tapping a line selects it without starting audio. Only the selected line shows a rounded card with its line number, total count, timestamp, lyric and one horizontal row of icon-and-text actions in this order — 原句, 单句循环, 精听. Use lightweight playback actions and a softly tinted 精听 pill with a chevron. Avoid large outlined buttons and a second row for 精听.
-- [ ] 精听 expands the editor below the same action row. The chevron and accessible expanded state follow the card. Collapsing leaves the line selected and preserves the reading position. Selecting another line moves the actions there and stops the previous preview or practice.
-- [ ] Verify through the app shell and playback requests that 原句 and 单句循环 still use the complete normalized line, stop remains reachable, and unavailable audio or timing leaves the lyric readable with a reason. Preserve manual reading and whole-song following.
-- [ ] Compare collapsed and expanded screenshots with the storyboard on a 360 dp-wide screen in both themes at 1.0× and 1.3× text. Check long Japanese lyrics, all three actions on one row, accessible names and states, touch targets and vertical scrolling (P14).
+- [x] Unselected lines show the original lyric and a muted, right-aligned start time. Long lyrics wrap without covering the time. Omit individual card outlines and repeated playback buttons. Keep timing sources and raw and normalized times accessible in the existing timing details.
+- [x] Tapping a line selects it without starting audio. Only the selected line shows a rounded card with its line number, total count, timestamp, lyric and one horizontal row of icon-and-text actions in this order — 原句, 单句循环, 精听. Use lightweight playback actions and a softly tinted 精听 pill with a chevron. Avoid large outlined buttons and a second row for 精听.
+- [x] 精听 expands the editor below the same action row. The chevron and accessible expanded state follow the card. Collapsing leaves the line selected and preserves the reading position. Selecting another line moves the actions there and stops the previous preview or practice.
+- [x] Verify through the app shell and playback requests that 原句 and 单句循环 still use the complete normalized line, stop remains reachable, and unavailable audio or timing leaves the lyric readable with a reason. Preserve manual reading and whole-song following.
+- [x] Compare collapsed and expanded screenshots with the storyboard on a 360 dp-wide screen in both themes at 1.0× and 1.3× text. Check long Japanese lyrics, all three actions on one row, accessible names and states, touch targets and vertical scrolling (P14).
 
 ---
 
