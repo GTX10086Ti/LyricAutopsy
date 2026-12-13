@@ -284,14 +284,14 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 19 — Keep the lyric context card focused on reading
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Show neighboring lyric lines, the current line, its lexemes and navigation controls without timing diagnostics. This supersedes the timing-details requirement in Ticket 03.1.
 
 ### Acceptance criteria
-- [ ] Inspect the card in the app shell. It ends after the next lyric line. Remove raw and normalized switches, layer labels, start and end details, derivation and word timing summaries. Verify first and last line navigation and lexeme visibility (P16).
-- [ ] Retain normalized row times and actionable invalid-time explanations beside affected controls. Unplayable lines remain readable (P05, P16).
-- [ ] Replace tests expecting visible diagnostics. Verify original-line preview still requests the normalized interval, timed words remain selectable and A/B editing preserves source timing data (P03, P04, P16).
+- [x] Inspect the card in the app shell. It ends after the next lyric line. Remove raw and normalized switches, layer labels, start and end details, derivation and word timing summaries. Verify first and last line navigation and lexeme visibility (P16).
+- [x] Retain normalized row times and actionable invalid-time explanations beside affected controls. Unplayable lines remain readable (P05, P16).
+- [x] Replace tests expecting visible diagnostics. Verify original-line preview still requests the normalized interval, timed words remain selectable and A/B editing preserves source timing data (P03, P04, P16).
 
 ---
 
