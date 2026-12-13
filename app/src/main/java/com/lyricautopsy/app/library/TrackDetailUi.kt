@@ -745,6 +745,7 @@ fun TrackDetailScreen(
                 onChangeAutoAudition = { preferenceStore.setAutoAudition(it) },
                 onChangeSpeed = { preferenceStore.setSpeed(it) },
                 onChangeRepeatCount = { preferenceStore.setRepeatCount(it) },
+                onChangeGapMs = { preferenceStore.setGapMs(it) },
                 onReset = { preferenceStore.reset() },
                 onDismiss = { showPracticeSettings = false },
             )
@@ -989,8 +990,10 @@ fun TrackDetailScreen(
                 nudgeStepMs = practicePreferences.nudgeStepMs,
                 practiceSpeed = practicePreferences.speed,
                 practiceRepeatCount = practicePreferences.repeatCount,
+                practiceGapMs = practicePreferences.gapMs,
                 onChangePracticeSpeed = { preferenceStore.setSpeed(it) },
                 onChangePracticeRepeatCount = { preferenceStore.setRepeatCount(it) },
+                onChangePracticeGapMs = { preferenceStore.setGapMs(it) },
                 onOpenPracticeSettings = ::openPracticeSettings,
                 onMarkPracticeEndpoint = { endEndpoint ->
                     // Read the coordinator's live absolute clock only while this
@@ -1091,6 +1094,7 @@ fun TrackDetailScreen(
                                 purpose = PlaybackPurpose.PRACTICE,
                                 speed = practicePreferences.speed,
                                 repeatCount = practicePreferences.repeatCount,
+                                gapMs = practicePreferences.gapMs,
                             ),
                         )
                     } else if (practicePreferences.autoAudition && canPlayAudio &&
@@ -1123,6 +1127,7 @@ fun TrackDetailScreen(
                                     purpose = PlaybackPurpose.PRACTICE,
                                     speed = practicePreferences.speed,
                                     repeatCount = practicePreferences.repeatCount,
+                                    gapMs = practicePreferences.gapMs,
                                 ),
                             )
                         }
@@ -1144,6 +1149,7 @@ fun TrackDetailScreen(
                                 // full-line loop follows the chosen speed/count.
                                 speed = if (loop) practicePreferences.speed else 1f,
                                 repeatCount = if (loop) practicePreferences.repeatCount else 1,
+                                gapMs = if (loop) practicePreferences.gapMs else 0L,
                             ),
                         )
                     }
@@ -2584,8 +2590,10 @@ private fun LyricLineBrowser(
     nudgeStepMs: Long,
     practiceSpeed: Float,
     practiceRepeatCount: Int,
+    practiceGapMs: Long,
     onChangePracticeSpeed: (Float) -> Unit,
     onChangePracticeRepeatCount: (Int) -> Unit,
+    onChangePracticeGapMs: (Long) -> Unit,
     onOpenPracticeSettings: () -> Unit,
     onMarkPracticeEndpoint: (Boolean) -> Unit,
     onPracticeFocusEnd: (Boolean) -> Unit,
@@ -2719,8 +2727,10 @@ private fun LyricLineBrowser(
                         nudgeStepMs = nudgeStepMs,
                         practiceSpeed = practiceSpeed,
                         practiceRepeatCount = practiceRepeatCount,
+                        practiceGapMs = practiceGapMs,
                         onChangePracticeSpeed = onChangePracticeSpeed,
                         onChangePracticeRepeatCount = onChangePracticeRepeatCount,
+                        onChangePracticeGapMs = onChangePracticeGapMs,
                         onOpenPracticeSettings = onOpenPracticeSettings,
                         onMarkPracticeEndpoint = onMarkPracticeEndpoint,
                         onPracticeFocusEnd = onPracticeFocusEnd,
@@ -2745,6 +2755,10 @@ private fun LyricLineBrowser(
                             it.lineId == line.lyricLineId &&
                                 it.purpose == PlaybackPurpose.PRACTICE
                         }?.totalPasses ?: practiceRepeatCount,
+                        waitingGapMs = preview?.takeIf {
+                            it.lineId == line.lyricLineId &&
+                                it.purpose == PlaybackPurpose.PRACTICE
+                        }?.gapWaitMs ?: 0L,
                     )
                 }
             }
@@ -3075,8 +3089,10 @@ private fun LyricLineRow(
     nudgeStepMs: Long,
     practiceSpeed: Float,
     practiceRepeatCount: Int,
+    practiceGapMs: Long,
     onChangePracticeSpeed: (Float) -> Unit,
     onChangePracticeRepeatCount: (Int) -> Unit,
+    onChangePracticeGapMs: (Long) -> Unit,
     onOpenPracticeSettings: () -> Unit,
     onMarkPracticeEndpoint: (Boolean) -> Unit,
     onPracticeFocusEnd: (Boolean) -> Unit,
@@ -3090,6 +3106,7 @@ private fun LyricLineRow(
     onPracticeStop: () -> Unit,
     practicePass: Int,
     practiceTotalPasses: Int,
+    waitingGapMs: Long,
 ) {
     val line = context.current
     val layers = remember(line) { LyricTimingLayers.from(line) }
@@ -3328,10 +3345,13 @@ private fun LyricLineRow(
                             nudgeStepMs = nudgeStepMs,
                             speed = practiceSpeed,
                             repeatCount = practiceRepeatCount,
+                            gapMs = practiceGapMs,
                             onChangeSpeed = onChangePracticeSpeed,
                             onChangeRepeatCount = onChangePracticeRepeatCount,
+                            onChangeGapMs = onChangePracticeGapMs,
                             pass = practicePass,
                             totalPasses = practiceTotalPasses,
+                            waitingGapMs = waitingGapMs,
                             onOpenSettings = onOpenPracticeSettings,
                             enabled = practiceAvailable,
                             onFocusEndChange = onPracticeFocusEnd,
@@ -3467,10 +3487,13 @@ private fun PracticeCompactEditor(
     nudgeStepMs: Long,
     speed: Float,
     repeatCount: Int,
+    gapMs: Long,
     onChangeSpeed: (Float) -> Unit,
     onChangeRepeatCount: (Int) -> Unit,
+    onChangeGapMs: (Long) -> Unit,
     pass: Int,
     totalPasses: Int,
+    waitingGapMs: Long,
     onOpenSettings: () -> Unit,
     enabled: Boolean,
     onFocusEndChange: (Boolean) -> Unit,
@@ -3862,6 +3885,26 @@ private fun PracticeCompactEditor(
                     )
                 }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("留白", style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant)
+                PracticePreferences.GAP_CHOICES.forEach { value ->
+                    FilterChip(
+                        selected = value == gapMs,
+                        onClick = { onChangeGapMs(value) },
+                        label = {
+                            Text(formatPracticeGap(value),
+                                style = MaterialTheme.typography.labelSmall)
+                        },
+                        modifier = Modifier.weight(1f)
+                            .testTag("practice_gap_$value"),
+                    )
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -3871,7 +3914,12 @@ private fun PracticeCompactEditor(
                     } else {
                         "$pass / $totalPasses 次"
                     }
-                    Text("${formatPracticeSpeed(speed)}× · ${formatPracticeDuration(safeEnd - safeStart)} · $passText",
+                    val waitText = if (waitingGapMs > 0L) {
+                        " · 跟读留白 ${formatPracticeDuration(waitingGapMs)}"
+                    } else {
+                        ""
+                    }
+                    Text("${formatPracticeSpeed(speed)}× · ${formatPracticeDuration(safeEnd - safeStart)} · $passText$waitText",
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant, modifier = Modifier.testTag("practice_duration"))
                 }
@@ -4094,6 +4142,9 @@ private fun formatPlaybackTime(positionMs: Long): String {
 private fun previewStatusLabel(state: PlaybackState): String {
     val previewing = state as? PlaybackState.Previewing ?: return "未在预览"
     val range = "${formatLyricTime(previewing.startMs)} → ${formatLyricTime(previewing.endMs)}"
+    if (previewing.waiting) {
+        return "跟读留白 ${formatPracticeDuration(previewing.gapWaitMs)}：请重复本句（$range）"
+    }
     return if (previewing.loop) "预览中：循环（$range）" else "预览中：单句（$range）"
 }
 

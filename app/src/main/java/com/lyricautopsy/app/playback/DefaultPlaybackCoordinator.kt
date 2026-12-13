@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class DefaultPlaybackCoordinator(
     private val engineFactory: PlaybackEngineFactory,
     private val policy: PreviewPolicy = PreviewPolicy(),
+    private val gapScheduler: PracticeGapScheduler = NoOpPracticeGapScheduler,
 ) : PlaybackController {
     private val _state = MutableStateFlow<PlaybackState>(PlaybackState.Idle)
     override val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -204,13 +205,13 @@ class DefaultPlaybackCoordinator(
         engine.seekTo(target)
         lastMainPositionMs = target
         when (policy.state) {
-            is PlaybackState.PlayingMain -> policy.onMainPlayed(currentTrackId, target)
+            is PlaybackState.PlayingMain ->
+                applyCommands(policy.onMainPlayed(currentTrackId, target))
             is PlaybackState.MainPaused,
             is PlaybackState.MainPausedForPreview,
-            -> policy.onMainPaused(currentTrackId, target)
-            else -> Unit
+            -> applyCommands(policy.onMainPaused(currentTrackId, target))
+            else -> publish()
         }
-        publish()
     }
 
     override fun previewPositionMs(): Long? = previewEngine?.positionMs()
@@ -257,6 +258,13 @@ class DefaultPlaybackCoordinator(
                 it.seekTo(0L)
                 it.play()
             }
+            is PlaybackCommand.SchedulePracticeGap -> {
+                previewEngine?.pause()
+                gapScheduler.schedule(command.waitMs) {
+                    applyCommands(policy.gapElapsed(command.token))
+                }
+            }
+            PlaybackCommand.CancelPracticeGap -> gapScheduler.cancel()
             PlaybackCommand.FinishPreview -> releasePreviewEngine()
             PlaybackCommand.ReleasePlayers -> {
                 releasePreviewEngine()
