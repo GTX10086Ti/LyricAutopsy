@@ -4,13 +4,19 @@ Implementation specification · Android · Local playback
 
 [Research](RESEARCH.md) · [Interactive storyboard](STORYBOARD.html) · [Implementation tickets](TODO.md)
 
+[Follow-up specification for lyric navigation and waveform caching](../plans/listening-practice/spec.md) covers stories 46–55 and acceptance scenarios P15–P20.
+
 ## Problem Statement
+
+Selecting a lyric line far down a song takes the learner away from the passage. Timing diagnostics crowd the context card, and a waveform can disappear before the learner sees it or show peaks at the wrong time.
 
 A learner may need to hear a single consonant, a fast phrase or the way two lyric lines run together. Looping a complete line makes the learner wait through words they already know. Shortening the lyric line itself would then cut off the context they need during ordinary listening and review.
 
 The right control depends on the task. A waveform helps find a sound by ear, a compact slider leaves room for adjacent lyrics, and selecting words is faster when timing is available. A learner who switches between these approaches should keep the exact passage they were working on.
 
 ## Solution
+
+Keep the selected line in view. Offer **回到顶部** for a deliberate return to the song controls. Keep the context card focused on lyrics and lexemes. Prepare the recording's waveform once in the background and reuse the relevant portion wherever the learner practices.
 
 Expand **精听** directly beneath a lyric line in song detail or a revealed review answer. Start with the full line. Let the learner choose **波形选段**, **紧凑滑杆** or **逐词拼选** from the editor or global practice settings. All three edit the same range. Remember the choice across songs, review and app restarts.
 
@@ -75,7 +81,26 @@ The learner can play the selection once, loop it, slow it down, leave time to re
 44. As a learner, I want mismatches and duplicates explained before import, so that I can correct a file without losing manual work.
 45. As a learner, I want imported passages available in the word selector and clip list, so that I can practice them immediately.
 
+### Reading and revisiting a passage
+
+46. As a learner, I want to select a lyric line in place, so that I can continue reading the verse.
+47. As a learner, I want to return to the song controls in one tap, so that I can reach them from a late chorus.
+48. As a learner, I want the context card to emphasize lyrics and lexemes, so that I can compare adjacent lines easily.
+49. As a learner, I want invalid timing to remain clear, so that I understand why a line cannot play.
+50. As a learner, I want to edit while the waveform loads, so that I can start practicing immediately.
+51. As a learner, I want the waveform to appear when ready, so that I can use it without reopening the editor.
+52. As a learner, I want the waveform to follow the visible passage, so that I can inspect short sounds and transitions.
+53. As a learner, I want stereo peaks aligned with the song clock, so that I can locate sounds in either channel.
+54. As a learner, I want to reuse the waveform across lines, review and restarts, so that I avoid waiting repeatedly.
+55. As a learner, I want a replacement recording to show its own waveform, so that I can check my saved clips against it.
+
 ## Implementation Decisions
+
+### Selecting a lyric line in 学歌 → 逐句
+
+- A row tap updates selection, inline actions and the context card without scrolling to the card. Preserve existing playback and editor cleanup. Keep explicit navigation from a lexeme occurrence and the reveal of an expanded practice editor independent.
+- Show a floating **回到顶部** button at the bottom right while the list can scroll backward. Return to the song controls above the card and preserve selection. Hide it at the top. Keep the last row, playback controls and keyboard actions reachable.
+- Keep the previous, current and next lyric lines, current lexemes and navigation arrows. Remove timing mode chips, layer labels, start/end details, derivation and word timing summaries from the card. Keep normalized row times, actionable invalid-time warnings, source data and precision editing in 精听.
 
 ### One editor in the existing learning flow
 
@@ -102,7 +127,8 @@ The learner can play the selection once, loop it, slow it down, leave time to re
 
 ### Waveform and word selection
 
-- Derive waveform peaks from the selected recording off the UI thread. Limit decoding and drawing to useful detail for the displayed range. A slow or unavailable waveform leaves the slider, time entry and playback usable. Cancel stale work on a source change. A waveform is disposable and can be rebuilt.
+- Prepare the selected recording once off the UI thread. Share in-flight work and a rebuildable local peak cache across lyric lines, lexeme contexts, review and restarts. After 2.5 seconds keep showing progress while decoding continues. Allow late success without disturbing editing or playback. Explain failures and keep manual controls usable.
+- Combine channels per audio frame into 10 ms peaks. Slice the visible interval before reducing peaks to display width. Use the same clock for peaks, handles and playhead. Invalidate on relink and reject results from superseded recordings. See the [waveform contract](../plans/listening-practice/spec.md#recording-waveform) for storage, recovery and alignment.
 - Word selection uses the original lyric line, including the form as sung. A **lexeme** can span songs. An **occurrence** addresses a particular text range in a particular lyric line. Match text by position, including duplicate words, using the same UTF-16 coordinates as lyric highlighting. Keep translations outside these coordinates.
 - Use timed text from validated imported annotations and from enhanced LRC when the original text-to-time mapping can be recovered reliably. A legacy list of timestamps alone cannot identify text ranges. Reconstruct only when the displayed original and source agree. Leave existing lyrics and line identities intact.
 - A first tap on a timed unit selects and auditions it. A second tap selects from the earlier unit's start through the later unit's end, in either tap order. A second tap on the same unit completes a single-unit selection. The next tap starts afresh. Manual boundary edits end the tap sequence. During a loop, restart the loop on the new selection.
@@ -204,6 +230,12 @@ Drive the feature primarily through the existing Android app shell. Select a son
 | P12 | Export settings, change values and import the export. Try a storyboard export without layout, a timing file, invalid preferences and a cancelled picker. | A valid transfer restores all supplied preferences. Legacy settings preserve the chosen layout. Failed or cancelled operations change nothing. |
 | P13 | Copy both prompt variants. Preview an annotation file containing estimated, repeated, conflicting, malformed and valid rows. Omit a row, cancel, retry, confirm and reimport. | Only 连同歌词复制 includes full lyrics. Preview is read-only. Confirmed valid additions appear in the clip list and unambiguous text matches become selectable in Words. Reimport creates no duplicates and preserves manual clips. |
 | P14 | Use both themes, standard and 1.3× fonts, a narrow device, screen-reader controls and an open keyboard across all three layouts. | Both endpoints, focused state, layout selector, preview, stop and save are discernible and reachable. Vertical scrolling remains available around the horizontal editor. |
+| P15 | Select a distant lyric line, then tap 回到顶部. | The selected row stays visible until the explicit return. Song controls appear, the button hides and the card reflects the selected line. |
+| P16 | Read the card, navigate neighbors, inspect an invalid line and open 精听 on a valid line. | Timing diagnostics are absent. Lexemes, navigation, invalid-line guidance and editable A/B times remain available. |
+| P17 | Edit a range during a decode lasting over 2.5 seconds. Switch layouts and return. | Editing and playback remain usable. Peaks appear automatically without moving the range or focus. |
+| P18 | Inspect known sounds in real mono and stereo recordings in line and full-song views. | Early and late sounds in either channel align with the song clock and remain visible at the appropriate scale. |
+| P19 | Change lines, open the same recording in review, restart offline, then evict or corrupt its cache. | A valid cache avoids another decode. Missing or damaged data rebuilds without losing clips or settings. |
+| P20 | Relink during preparation, including a replacement with the same URI and duration. Revoke access separately. | Only the current accessible recording supplies peaks. Saved ranges survive and unavailable audio is explained. |
 
 ### Existing coverage to extend
 
