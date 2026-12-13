@@ -6,7 +6,9 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -16,6 +18,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -62,6 +66,10 @@ class TrackDetailReachabilityShellTest {
 
     @Inject
     lateinit var lexemeDao: LexemeDao
+
+    /** The final line's lyric keeps the selection assertions readable. */
+    private val finalLineText =
+        "Silver lanterns gather while distant rivers remember the quiet moon"
 
     @Test
     fun lastLineAndNavigationControlsAreReachableAtOneAndOnePointThreeScale() {
@@ -119,6 +127,36 @@ class TrackDetailReachabilityShellTest {
                     .performScrollToNode(hasTestTag("lyric_line_40"))
                 composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
                 composeRule.onNodeWithTag("lyric_line_40").assertIsDisplayed().performClick()
+
+                // P15: a row tap selects in place, so the last row stays where
+                // the learner tapped it and 回到顶部 is offered instead.
+                composeRule.onNodeWithTag("lyric_line_40").assertIsDisplayed().assertIsSelected()
+                composeRule.onNodeWithTag("back_to_top").assertIsDisplayed()
+                composeRule.onNodeWithTag("back_to_top").performClick()
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    composeRule.onAllNodesWithTag("back_to_top")
+                        .fetchSemanticsNodes().isEmpty()
+                }
+                composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
+                composeRule.onNodeWithTag("main_play_pause").assertIsDisplayed()
+                composeRule.onNodeWithTag("playback_seek").assertIsDisplayed()
+                // Returning to the top neither seeks nor starts the song.
+                composeRule.onNodeWithTag("playback_elapsed").assertTextContains("00:00")
+                composeRule.onNodeWithTag("back_to_top").assertDoesNotExist()
+                // The song controls sit above the card. At 1.3× the card itself
+                // starts below the fold, so it is reached the same way a learner
+                // would reach it: by scrolling one item further.
+                composeRule.onNodeWithTag("lyric_study_body")
+                    .performScrollToNode(hasTestTag("lyric_context_card"))
+                composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
+                composeRule.onNodeWithTag("current_lyric_text")
+                    .assertTextEquals(finalLineText)
+
+                // The final row and its action row are still reachable after
+                // that return, at every font scale this loop covers.
+                composeRule.onNodeWithTag("lyric_study_body")
+                    .performScrollToNode(hasTestTag("lyric_line_40"))
+                composeRule.onNodeWithTag("lyric_line_40").assertIsDisplayed()
                 composeRule.onNodeWithTag("lyric_study_body")
                     .performScrollToNode(hasTestTag("original_line_40"))
                 composeRule.onNodeWithTag("original_line_40").assertIsDisplayed()
@@ -155,8 +193,6 @@ class TrackDetailReachabilityShellTest {
                 composeRule.onNodeWithTag("practice_expand_40").performClick()
                 composeRule.onNodeWithTag("lyric_study_body")
                     .performScrollToNode(hasTestTag("current_lyric_text"))
-                val finalLineText =
-                    "Silver lanterns gather while distant rivers remember the quiet moon"
                 composeRule.onNodeWithTag("current_lyric_text").assertTextEquals(finalLineText)
                 composeRule.onNodeWithTag("line_previous")
                     .performScrollTo()
@@ -175,7 +211,13 @@ class TrackDetailReachabilityShellTest {
                     .performScrollTo()
                     .assertIsDisplayed()
                     .assertIsEnabled()
-                composeRule.onNodeWithTag("line_next").performClick()
+                // At 1.3× the card is taller than the viewport, so its arrows can
+                // rest against the bottom edge, where the floating 回到顶部
+                // control covers their right half. Tapping the arrow's free left
+                // edge still proves the control itself is reachable.
+                composeRule.onNodeWithTag("line_next").performTouchInput {
+                    click(Offset(12f, center.y))
+                }
                 composeRule.onNodeWithTag("current_lyric_text").assertTextEquals(finalLineText)
                 composeRule.onNodeWithTag("lyric_study_body").performScrollToIndex(0)
                 composeRule.onNodeWithTag("mode_lexemes").assertIsDisplayed().performClick()

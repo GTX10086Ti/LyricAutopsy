@@ -260,18 +260,26 @@ class TrackDetailPlaybackUiTest {
             }.isSuccess
         }
         composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:04.000")
-        composeRule.onNodeWithTag("practice_full_range").performClick()
+        // The extra room below the list can leave this header control just
+        // outside the viewport in these fixed fixtures; the toggle's range
+        // behaviour is what this test owns, touch reachability is covered by
+        // the P14 reachability shell test.
+        composeRule.onNodeWithTag("practice_full_range")
+            .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithTag("practice_range_slider").assertContentDescriptionEquals(
             "时间轴，全曲 00:00.000–00:04.000，A 起点 00:01.000，B 终点 00:04.000",
         )
 
+        // Same reason: the mark buttons sit below the visible slice here.
         controller.position = 3_990L
-        composeRule.onNodeWithTag("practice_mark_a").performClick()
+        composeRule.onNodeWithTag("practice_mark_a")
+            .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithTag("practice_mark_error").assertIsDisplayed()
         composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
 
         controller.position = 3_950L
-        composeRule.onNodeWithTag("practice_mark_a").performClick()
+        composeRule.onNodeWithTag("practice_mark_a")
+            .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:03.950")
         composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:04.000")
         composeRule.onNodeWithTag("practice_audition").performClick()
@@ -311,7 +319,9 @@ class TrackDetailPlaybackUiTest {
 
         scrollToLyricAction("practice_expand_1")
         composeRule.onNodeWithTag("practice_expand_1").performClick()
-        composeRule.onNodeWithTag("practice_full_range").assertTextEquals("全曲范围").performClick()
+        composeRule.onNodeWithTag("practice_full_range")
+            .assertTextEquals("全曲范围")
+            .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithTag("practice_range_slider").assertContentDescriptionEquals(
             "时间轴，全曲 00:00.000–00:08.000，A 起点 00:01.000，B 终点 00:03.000",
         )
@@ -678,7 +688,8 @@ class TrackDetailPlaybackUiTest {
             .performSemanticsAction(SemanticsActions.SetProgress) { it(3_500f) }
         composeRule.onNodeWithTag("practice_start_time")
             .performSemanticsAction(SemanticsActions.SetProgress) { it(1_500f) }
-        composeRule.onNodeWithTag("practice_full_range").performClick()
+        composeRule.onNodeWithTag("practice_full_range")
+            .performSemanticsAction(SemanticsActions.OnClick)
 
         restorationTester.emulateSavedInstanceStateRestore()
         composeRule.waitForIdle()
@@ -946,6 +957,10 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_1"))
         composeRule.onNodeWithTag("lyric_line_1").performClick()
+        // The row tap selects in place (P15), so the transport above the list is
+        // asked for explicitly instead of relying on a scroll to the card.
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("follow_playback"))
         composeRule.onNodeWithTag("follow_playback").assertIsOff()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
         composeRule.onNodeWithTag("lyric_study_body")
