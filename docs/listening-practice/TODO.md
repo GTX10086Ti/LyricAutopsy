@@ -243,15 +243,15 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 16 — Apply annotations to clips and word selection
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 09, Ticket 12, Ticket 15
 - **What to build:** Confirm selected rows once, preserve existing manual work and use the resulting clips immediately from the song list and Words.
 
 ### Acceptance criteria
-- [ ] Preview identifies duplicates within a file and against saved work by song, line, matched text or occurrence and interval. A conflicting timing remains an auditionable alternative that requires explicit inclusion. Existing manual clips stay intact.
-- [ ] Confirm once to add only included, valid, distinct segments in one transaction. Show counts for added, omitted, duplicate and rejected rows. An injected write failure leaves both the list and selectable timing unchanged (P13).
-- [ ] Imported clips display source and estimate status, audition and reopen after restart. Unambiguous or explicitly matched text becomes selectable in Words. Unresolved line-level clips remain usable without a false word match.
-- [ ] Reimport the same file and verify no duplicates. Different timings remain selectable alternatives. The original lyric timeline, prior clips, review records and ordinary full-line playback survive the round trip (P03, P13).
+- [x] Preview identifies duplicates within a file and against saved work by song, line, matched text or occurrence and interval. A conflicting timing remains an auditionable alternative that requires explicit inclusion. Existing manual clips stay intact.
+- [x] Confirm once to add only included, valid, distinct segments in one transaction. Show counts for added, omitted, duplicate and rejected rows. An injected write failure leaves both the list and selectable timing unchanged (P13).
+- [x] Imported clips display source and estimate status, audition and reopen after restart. Unambiguous or explicitly matched text becomes selectable in Words. Unresolved line-level clips remain usable without a false word match.
+- [x] Reimport the same file and verify no duplicates. Different timings remain selectable alternatives. The original lyric timeline, prior clips, review records and ordinary full-line playback survive the round trip (P03, P13).
 
 ---
 
