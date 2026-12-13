@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -45,6 +46,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.InputChip
@@ -59,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1266,8 +1269,7 @@ fun TrackDetailScreen(
             LyricLineBrowser(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .testTag("lyric_study_body"),
+                    .weight(1f),
                 contexts = lines,
                 lexemeDataSource = lexemeDataSource,
                 // A shrinking line list can leave the saved index past the end.
@@ -3135,9 +3137,19 @@ private fun LyricLineBrowser(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val practiceImePadding = if (practiceLineId != 0L) Modifier.imePadding() else Modifier
+    // Only the context card's arrows move the reading position to the card. A
+    // row tap selects in place, so the learner keeps the passage they were
+    // reading and returns on demand with 回到顶部.
     val selectAndShowContext: (Int) -> Unit = { index ->
         onSelectIndex(index)
         scope.launch { listState.animateScrollToItem(1) }
+    }
+    // Cheap recomposition: the control only appears once something sits above
+    // the viewport, and hides again at the top.
+    val canScrollBack by remember(listState) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        }
     }
     LaunchedEffect(contexts, revealSelectedContextOnOpen) {
         if (revealSelectedContextOnOpen && !contexts.isNullOrEmpty()) {
@@ -3154,149 +3166,173 @@ private fun LyricLineBrowser(
             listState.scrollToItem(3 + index, scrollOffset = actionOffset)
         }
     }
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxSize().then(practiceImePadding),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item(key = "lyric_study_controls") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                headerContent()
+    // The keyboard lifts the whole reading area, so the floating control keeps
+    // the same bottom-right place above it instead of drifting over the text.
+    Box(modifier = modifier.fillMaxSize().then(practiceImePadding)) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("lyric_study_body"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            // Room below the final row keeps its action row clear of the floating
+            // return control, and of the keyboard when the practice editor is open.
+            contentPadding = PaddingValues(bottom = 72.dp),
+        ) {
+            item(key = "lyric_study_controls") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    headerContent()
+                }
+            }
+            when {
+                contexts == null -> item {
+                    Text(
+                        text = "正在加载歌词…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("lyric_lines_loading"),
+                    )
+                }
+                contexts.isEmpty() -> item {
+                    Text(
+                        text = "该歌曲没有歌词行；重新导入带 LRC 的歌曲后可逐句浏览。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("lyric_lines_empty"),
+                    )
+                }
+                else -> {
+                    val current = requireNotNull(selected)
+                    item(key = "lyric_context") {
+                        LyricContextCard(
+                            context = current,
+                            lineIndex = selectedIndex,
+                            lineCount = contexts.size,
+                            onPrevious = { selectAndShowContext(selectedIndex - 1) },
+                            onNext = { selectAndShowContext(selectedIndex + 1) },
+                            trackDurationMs = trackDurationMs,
+                            showRawTiming = showRawTiming,
+                            onToggleRawTiming = onToggleRawTiming,
+                            lineLexemes = lineLexemes,
+                        )
+                    }
+                    item(key = "lyric_line_list_title") {
+                        Text(
+                            text = "全部歌词（点击任意一句设为当前句）",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.testTag("lyric_line_list_title"),
+                        )
+                    }
+                    itemsIndexed(
+                        items = contexts,
+                        key = { _, context -> context.current.lyricLineId },
+                    ) { index, context ->
+                        val line = context.current
+                        val preview = playbackState as? PlaybackState.Previewing
+                        val previewing = preview?.lineId == line.lyricLineId &&
+                            preview.purpose == PlaybackPurpose.LYRIC_PREVIEW
+                        LyricLineRow(
+                            context = context,
+                            trackDurationMs = trackDurationMs,
+                            lineIndex = index,
+                            lineCount = contexts.size,
+                            selected = index == selectedIndex,
+                            showRawTiming = showRawTiming,
+                            // A row tap selects in place; only the card's
+                            // arrows move the reading position up to the card.
+                            onClick = { onSelectIndex(index) },
+                            previewEnabled = canPlayAudio && isPreviewable(line),
+                            previewing = previewing,
+                            practicePlaying = preview?.lineId == line.lyricLineId &&
+                                (preview.purpose == PlaybackPurpose.PRACTICE ||
+                                    preview.purpose == PlaybackPurpose.AUDITION),
+                            loopEnabled = preview?.let {
+                                it.lineId == line.lyricLineId &&
+                                    it.loop &&
+                                    it.startMs == line.startTimeMs &&
+                                    it.endMs == line.endTimeMs
+                            } == true,
+                            onPreview = { onPreviewLine(index) },
+                            onToggleLoop = { onToggleLoop(line) },
+                            practiceExpanded = practiceLineId == line.lyricLineId,
+                            practiceStartMs = practiceStartMs,
+                            practiceEndMs = practiceEndMs,
+                            practiceFocusEnd = practiceFocusEnd,
+                            practiceFullRange = practiceFullRange,
+                            onTogglePracticeFullRange = onTogglePracticeFullRange,
+                            showPracticeMarkers = showPracticeMarkers,
+                            practiceMarkError = practiceMarkError,
+                            practiceDraftSyncVersion = practiceDraftSyncVersion,
+                            practiceDraftSyncEndpoint = practiceDraftSyncEndpoint,
+                            dragStepMs = dragStepMs,
+                            nudgeStepMs = nudgeStepMs,
+                            practiceLayout = practiceLayout,
+                            practiceAudioUri = practiceAudioUri,
+                            waveformPlayheadMs = waveformPlayheadMs,
+                            waveformLoader = waveformLoader,
+                            onSelectPracticeLayout = onSelectPracticeLayout,
+                            wordTokens = wordTokenization.tokens,
+                            wordHint = wordHint,
+                            wordPartialEvidence = wordTokenization.partialEvidence,
+                            wordAnchor = wordGesture.anchorTokenIndex,
+                            wordSelected = wordGesture.selection,
+                            wordCandidates = wordTokenization.tokens.firstOrNull {
+                                it.utf16Start == wordGesture.selection?.utf16Start &&
+                                    it.utf16End == wordGesture.selection?.utf16End
+                            }?.candidates.orEmpty(),
+                            onWordTap = onWordTap,
+                            onWordCandidateAudition = onWordCandidateAudition,
+                            onManualWordEdit = onManualWordEdit,
+                            onWordReset = onWordReset,
+                            practiceSpeed = practiceSpeed,
+                            practiceRepeatCount = practiceRepeatCount,
+                            practiceGapMs = practiceGapMs,
+                            onChangePracticeSpeed = onChangePracticeSpeed,
+                            onChangePracticeRepeatCount = onChangePracticeRepeatCount,
+                            onChangePracticeGapMs = onChangePracticeGapMs,
+                            onOpenPracticeSettings = onOpenPracticeSettings,
+                            onMarkPracticeEndpoint = onMarkPracticeEndpoint,
+                            onPracticeFocusEnd = onPracticeFocusEnd,
+                            practiceAvailable = canPlayAudio &&
+                                (isPracticeRange(line) || (trackDurationMs ?: 0L) >= 50L) &&
+                                ((trackDurationMs ?: 0L) < 1L || (trackDurationMs ?: 0L) >= 50L),
+                            onOpenPractice = {
+                                if (index != selectedIndex) onSelectIndex(index)
+                                onOpenPractice(line)
+                            },
+                            onClosePractice = onClosePractice,
+                            onPracticeRangeChange = onPracticeRangeChange,
+                            onBoundaryEdit = onBoundaryEdit,
+                            onPracticePlayback = { loop -> onPracticePlayback(line, loop) },
+                            onPracticeLinePlayback = { loop -> onPracticeLinePlayback(line, loop) },
+                            onPracticeStop = onPracticeStop,
+                            onPracticeSave = onPracticeSave,
+                            practicePass = preview?.takeIf {
+                                it.lineId == line.lyricLineId &&
+                                    it.purpose == PlaybackPurpose.PRACTICE
+                            }?.pass ?: 1,
+                            practiceTotalPasses = preview?.takeIf {
+                                it.lineId == line.lyricLineId &&
+                                    it.purpose == PlaybackPurpose.PRACTICE
+                            }?.totalPasses ?: practiceRepeatCount,
+                            waitingGapMs = preview?.takeIf {
+                                it.lineId == line.lyricLineId &&
+                                    it.purpose == PlaybackPurpose.PRACTICE
+                            }?.gapWaitMs ?: 0L,
+                        )
+                    }
+                }
             }
         }
-        when {
-            contexts == null -> item {
-                Text(
-                    text = "正在加载歌词…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.testTag("lyric_lines_loading"),
-                )
-            }
-            contexts.isEmpty() -> item {
-                Text(
-                    text = "该歌曲没有歌词行；重新导入带 LRC 的歌曲后可逐句浏览。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.testTag("lyric_lines_empty"),
-                )
-            }
-            else -> {
-                val current = requireNotNull(selected)
-                item(key = "lyric_context") {
-                    LyricContextCard(
-                        context = current,
-                        lineIndex = selectedIndex,
-                        lineCount = contexts.size,
-                        onPrevious = { selectAndShowContext(selectedIndex - 1) },
-                        onNext = { selectAndShowContext(selectedIndex + 1) },
-                        trackDurationMs = trackDurationMs,
-                        showRawTiming = showRawTiming,
-                        onToggleRawTiming = onToggleRawTiming,
-                        lineLexemes = lineLexemes,
-                    )
-                }
-                item(key = "lyric_line_list_title") {
-                    Text(
-                        text = "全部歌词（点击任意一句设为当前句）",
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.testTag("lyric_line_list_title"),
-                    )
-                }
-                itemsIndexed(
-                    items = contexts,
-                    key = { _, context -> context.current.lyricLineId },
-                ) { index, context ->
-                    val line = context.current
-                    val preview = playbackState as? PlaybackState.Previewing
-                    val previewing = preview?.lineId == line.lyricLineId &&
-                        preview.purpose == PlaybackPurpose.LYRIC_PREVIEW
-                    LyricLineRow(
-                        context = context,
-                        trackDurationMs = trackDurationMs,
-                        lineIndex = index,
-                        lineCount = contexts.size,
-                        selected = index == selectedIndex,
-                        showRawTiming = showRawTiming,
-                        onClick = { selectAndShowContext(index) },
-                        previewEnabled = canPlayAudio && isPreviewable(line),
-                        previewing = previewing,
-                        practicePlaying = preview?.lineId == line.lyricLineId &&
-                            (preview.purpose == PlaybackPurpose.PRACTICE ||
-                                preview.purpose == PlaybackPurpose.AUDITION),
-                        loopEnabled = preview?.let {
-                            it.lineId == line.lyricLineId &&
-                                it.loop &&
-                                it.startMs == line.startTimeMs &&
-                                it.endMs == line.endTimeMs
-                        } == true,
-                        onPreview = { onPreviewLine(index) },
-                        onToggleLoop = { onToggleLoop(line) },
-                        practiceExpanded = practiceLineId == line.lyricLineId,
-                        practiceStartMs = practiceStartMs,
-                        practiceEndMs = practiceEndMs,
-                        practiceFocusEnd = practiceFocusEnd,
-                        practiceFullRange = practiceFullRange,
-                        onTogglePracticeFullRange = onTogglePracticeFullRange,
-                        showPracticeMarkers = showPracticeMarkers,
-                        practiceMarkError = practiceMarkError,
-                        practiceDraftSyncVersion = practiceDraftSyncVersion,
-                        practiceDraftSyncEndpoint = practiceDraftSyncEndpoint,
-                        dragStepMs = dragStepMs,
-                        nudgeStepMs = nudgeStepMs,
-                        practiceLayout = practiceLayout,
-                        practiceAudioUri = practiceAudioUri,
-                        waveformPlayheadMs = waveformPlayheadMs,
-                        waveformLoader = waveformLoader,
-                        onSelectPracticeLayout = onSelectPracticeLayout,
-                        wordTokens = wordTokenization.tokens,
-                        wordHint = wordHint,
-                        wordPartialEvidence = wordTokenization.partialEvidence,
-                        wordAnchor = wordGesture.anchorTokenIndex,
-                        wordSelected = wordGesture.selection,
-                        wordCandidates = wordTokenization.tokens.firstOrNull {
-                            it.utf16Start == wordGesture.selection?.utf16Start &&
-                                it.utf16End == wordGesture.selection?.utf16End
-                        }?.candidates.orEmpty(),
-                        onWordTap = onWordTap,
-                        onWordCandidateAudition = onWordCandidateAudition,
-                        onManualWordEdit = onManualWordEdit,
-                        onWordReset = onWordReset,
-                        practiceSpeed = practiceSpeed,
-                        practiceRepeatCount = practiceRepeatCount,
-                        practiceGapMs = practiceGapMs,
-                        onChangePracticeSpeed = onChangePracticeSpeed,
-                        onChangePracticeRepeatCount = onChangePracticeRepeatCount,
-                        onChangePracticeGapMs = onChangePracticeGapMs,
-                        onOpenPracticeSettings = onOpenPracticeSettings,
-                        onMarkPracticeEndpoint = onMarkPracticeEndpoint,
-                        onPracticeFocusEnd = onPracticeFocusEnd,
-                        practiceAvailable = canPlayAudio &&
-                            (isPracticeRange(line) || (trackDurationMs ?: 0L) >= 50L) &&
-                            ((trackDurationMs ?: 0L) < 1L || (trackDurationMs ?: 0L) >= 50L),
-                        onOpenPractice = {
-                            if (index != selectedIndex) onSelectIndex(index)
-                            onOpenPractice(line)
-                        },
-                        onClosePractice = onClosePractice,
-                        onPracticeRangeChange = onPracticeRangeChange,
-                        onBoundaryEdit = onBoundaryEdit,
-                        onPracticePlayback = { loop -> onPracticePlayback(line, loop) },
-                        onPracticeLinePlayback = { loop -> onPracticeLinePlayback(line, loop) },
-                        onPracticeStop = onPracticeStop,
-                        onPracticeSave = onPracticeSave,
-                        practicePass = preview?.takeIf {
-                            it.lineId == line.lyricLineId &&
-                                it.purpose == PlaybackPurpose.PRACTICE
-                        }?.pass ?: 1,
-                        practiceTotalPasses = preview?.takeIf {
-                            it.lineId == line.lyricLineId &&
-                                it.purpose == PlaybackPurpose.PRACTICE
-                        }?.totalPasses ?: practiceRepeatCount,
-                        waitingGapMs = preview?.takeIf {
-                            it.lineId == line.lyricLineId &&
-                                it.purpose == PlaybackPurpose.PRACTICE
-                        }?.gapWaitMs ?: 0L,
-                    )
-                }
+        // A deliberate return to the song controls. The list is the only thing
+        // that moves: selection, audio and the pending editor stay put.
+        if (canScrollBack) {
+            FilledTonalButton(
+                onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+                    .testTag("back_to_top"),
+            ) {
+                Text("回到顶部")
             }
         }
     }

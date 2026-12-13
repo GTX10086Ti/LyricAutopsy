@@ -271,14 +271,14 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 18 — Select a lyric line in place and return to the top on demand
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Let learners select a lyric line without losing their reading position in 学歌 → 逐句. Offer a floating 回到顶部 button for returning to the song controls.
 
 ### Acceptance criteria
-- [ ] In the app shell, tap line 30 and check that it remains visible and selected before any test scroll. Repeat the tap and select a neighboring line. Only the selected row shows actions. Selection starts no audio and preserves existing preview, practice and playback-follow cleanup (P15).
-- [ ] Show the accessible 回到顶部 button at the bottom right only while the list can scroll backward. Tapping it reveals the song controls above the updated context card, hides the button and preserves selection without seeking or starting playback (P15).
-- [ ] Verify the last row and playback actions remain reachable with enlarged text and the keyboard open. Returning from a lexeme occurrence still reveals the intended context and expanding 精听 still reveals the editor (P14, P15).
+- [x] In the app shell, tap line 30 and check that it remains visible and selected before any test scroll. Repeat the tap and select a neighboring line. Only the selected row shows actions. Selection starts no audio and preserves existing preview, practice and playback-follow cleanup (P15).
+- [x] Show the accessible 回到顶部 button at the bottom right only while the list can scroll backward. Tapping it reveals the song controls above the updated context card, hides the button and preserves selection without seeking or starting playback (P15).
+- [x] Verify the last row and playback actions remain reachable with enlarged text and the keyboard open. Returning from a lexeme occurrence still reveals the intended context and expanding 精听 still reveals the editor (P14, P15).
 
 ---
 

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -86,6 +87,8 @@ class TrackDetailUiTest {
 
         selectLine(2)
 
+        // A row tap selects in place, so the card is asked for explicitly.
+        scrollToContextCard()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
         composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("First line")
         composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Third line")
@@ -93,22 +96,63 @@ class TrackDetailUiTest {
             .performScrollToNode(hasTestTag("lyric_line_2"))
         composeRule.onNodeWithTag("lyric_line_2").assertIsSelected()
         composeRule.onNodeWithTag("lyric_line_1").assertIsNotSelected()
+        // Only the selected row exposes the line's inline actions.
+        composeRule.onNodeWithTag("original_line_2").assertExists()
+        composeRule.onNodeWithTag("original_line_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("practice_expand_1").assertDoesNotExist()
     }
 
     @Test
-    fun contextCardRemainsReachableAfterSelectingADeepLine() {
+    fun selectingADeepLineKeepsItVisibleUntilTheLearnerReturnsToTheTop() {
         setDetailContent(lines = thirtyLines())
 
-        selectLine(30)
+        // Nothing sits above the viewport yet, so the return control is hidden.
+        composeRule.onNodeWithTag("back_to_top").assertDoesNotExist()
 
-        // The hierarchy card shares the scrollable body with the line list.
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_30"))
-        composeRule.onNodeWithTag("lyric_line_30").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_line_30").performClick()
+
+        // P15: the tap selects in place. Before any further scroll the tapped
+        // row is still on screen and still selected, and the card did not pull
+        // the learner away from the passage.
+        composeRule.onNodeWithTag("lyric_line_30").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithTag("lyric_context_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("original_line_30").assertExists()
+        composeRule.onNodeWithTag("back_to_top").assertIsDisplayed()
+
+        // Repeating the tap keeps the position and the selection.
+        composeRule.onNodeWithTag("lyric_line_30").performClick()
+        composeRule.onNodeWithTag("lyric_line_30").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithTag("back_to_top").assertIsDisplayed()
+
+        // A neighboring row takes over the selection, and only that row keeps
+        // the inline actions.
         composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("lyric_context_card"))
+            .performScrollToNode(hasTestTag("lyric_line_29"))
+        composeRule.onNodeWithTag("lyric_line_29").performClick()
+        composeRule.onNodeWithTag("lyric_line_29").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithTag("original_line_29").assertExists()
+        composeRule.onNodeWithTag("original_line_30").assertDoesNotExist()
+        composeRule.onNodeWithTag("back_to_top").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("back_to_top").performClick()
+
+        // The deliberate return shows the song controls above the card, hides
+        // the control again, and leaves the selection untouched.
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("back_to_top").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("main_play_pause").assertIsDisplayed()
+        composeRule.onNodeWithTag("mode_lyrics").assertIsDisplayed()
         composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Line 30")
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Line 29")
+        composeRule.onNodeWithTag("back_to_top").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_29"))
+        composeRule.onNodeWithTag("lyric_line_29").assertIsSelected()
+        composeRule.onNodeWithTag("lyric_line_30").assertIsNotSelected()
     }
 
     @Test
@@ -125,6 +169,7 @@ class TrackDetailUiTest {
         }
 
         selectLine(3)
+        scrollToContextCard()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
 
         // Re-import can drop lines while a deep line is still selected.
@@ -140,6 +185,7 @@ class TrackDetailUiTest {
         setDetailContent(lines = threeLines())
 
         selectLine(3)
+        scrollToContextCard()
 
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
         composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("Second line")
@@ -177,6 +223,10 @@ class TrackDetailUiTest {
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_30"))
         composeRule.onNodeWithTag("lyric_line_30").assertIsDisplayed().performClick()
+        // The selected row stays where it was tapped; the card is a separate,
+        // deliberate scroll for a learner who wants the hierarchy.
+        composeRule.onNodeWithTag("lyric_line_30").assertIsSelected()
+        scrollToContextCard()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Line 30")
         composeRule.onNodeWithTag("line_previous").assertIsEnabled()
         composeRule.onNodeWithTag("line_next").assertIsNotEnabled()
@@ -217,6 +267,7 @@ class TrackDetailUiTest {
         setDetailContent(lines = threeLines(), trackDurationMs = 8_000L)
 
         selectLine(3)
+        scrollToContextCard()
 
         composeRule.onNodeWithTag("timing_source_derived").assertIsDisplayed()
         composeRule.onNodeWithTag("timing_derivation_basis")
@@ -228,6 +279,7 @@ class TrackDetailUiTest {
         setDetailContent(lines = threeLines())
 
         selectLine(2)
+        scrollToContextCard()
         composeRule.onNodeWithTag("toggle_raw_timing").performClick()
 
         composeRule.onNodeWithTag("timing_source_raw").assertTextEquals("结束时间来源：原始")
@@ -366,8 +418,14 @@ class TrackDetailUiTest {
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_$order"))
         composeRule.onNodeWithTag("lyric_line_$order").performClick()
-        // Selecting the line brings its context back into view.
+        // A row tap selects in place: it never moves the reading position back
+        // up to the card, so tests that read the card ask for it explicitly.
         composeRule.waitForIdle()
+    }
+
+    private fun scrollToContextCard() {
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_context_card"))
     }
 
     private fun threeLines(): List<LyricLineEntity> = listOf(
