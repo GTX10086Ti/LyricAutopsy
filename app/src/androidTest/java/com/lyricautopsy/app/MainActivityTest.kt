@@ -308,7 +308,10 @@ class MainActivityTest {
                 composeRule.onNodeWithTag("search_query").assertIsDisplayed()
                     .performTextInput("Ticket12")
                 composeRule.onNodeWithTag("search_query").performImeAction()
-                composeRule.waitUntil(timeoutMillis = 5_000) {
+                // Search results arrive through a Room flow: under a loaded
+                // device (the full 500+ test suite) five seconds was not always
+                // enough for the emission to reach composition.
+                composeRule.waitUntil(timeoutMillis = 15_000) {
                     composeRule.onAllNodesWithTag("search_open_track_$trackId")
                         .fetchSemanticsNodes().isNotEmpty()
                 }
@@ -596,6 +599,12 @@ class MainActivityTest {
             composeRule.onNodeWithTag("review_start_en").performScrollTo().performClick()
             composeRule.onNodeWithTag("review_rating_know").performScrollTo().performClick()
             composeRule.onNodeWithTag("review_detail_provisional").assertTextEquals("暂定判断：认识")
+            // The answer's contexts load through a flow, so the practice card and
+            // the back-to-lyrics action only exist after the first emission.
+            composeRule.waitUntil(timeoutMillis = 15_000) {
+                composeRule.onAllNodesWithTag("review_context_back_to_lyrics")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.onNodeWithTag("review_context_back_to_lyrics").performScrollTo().performClick()
             composeRule.onNodeWithTag("current_lyric_text").assertTextEquals(lineText)
             composeRule.activity.onBackPressedDispatcher.onBackPressed()

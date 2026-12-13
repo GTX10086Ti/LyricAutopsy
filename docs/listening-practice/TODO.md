@@ -266,3 +266,43 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 - [x] Change settings, import the file and verify both selectors, active controls, other songs, review and restart. Round-trip all three layouts, unlimited playback and equal-duration gaps (P01, P12).
 - [x] A version 1 storyboard export missing only layout preserves the current choice. Validate the entire document before applying anything. An unsupported version, missing required field, incorrect type, unsupported value, annotation file, failed read or cancellation leaves every preference untouched (P12).
 - [x] Reset restores Waveform, 1000 ms drag, 200 ms nudge, 1×, unlimited repeats, no gap and automatic audition on. Changing layout through settings cancels pending playback while preserving endpoints, saved clips and the parked song position (P02).
+
+---
+
+## P01–P14 joint regression
+
+All 18 tickets are `done`. The final pass required by "How to work this list" ran the whole instrumented suite in one go, not ticket by ticket.
+
+**Result (2026-12-13, MuMu 127.0.0.1:16384, `V2241A`, Android 15):**
+
+| Command | Result |
+| --- | --- |
+| `:app:connectedDebugAndroidTest` (all 517 instrumented tests) | 517/517 passed |
+| `:app:testDebugUnitTest` | 857 passed, 0 failed |
+| `:app:lintDebug` | clean |
+| `:app:compileDebugKotlin` + `:app:compileDebugAndroidTestKotlin` | clean |
+
+**Walkthrough coverage** — each row names the tests that exercise it in the joint run:
+
+| ID | Covered by |
+| --- | --- |
+| P01 | `waveformIsTheInitialLayoutAndBothSelectorsMarkTheCurrentChoice`, `layoutPreferenceSurvivesAStoreRestartAndReset`, `wordSelectorChipsComeFromTheOriginalLineAndBothSelectorsOfferWords`, `lexemeContextOpensTheSameEditorForTheChosenOccurrence`, `reviewContextUsesTheSharedLayoutAndSwitchingKeepsTheExactDraft` |
+| P02 | `switchingToCompactWhileLoopingStopsAudioAndKeepsTheExactDraft`, `p06DraggingAStartByOneStepAndNudgingBackKeepsTheEndFocusedIndependently`, `resetRestoresAllDefaultsAndCancelsOnlyWhenLayoutChanges`, `saveCancelListAuditionReopenAndOriginalLineStayIndependent` |
+| P03 | `saveCancelListAuditionReopenAndOriginalLineStayIndependent`, `wordSelectionSuggestsItsSungTextAndSavesTheExactSelection`, `unselectedLinesAreReadableNeighborsWithoutPlaybackButtons`, `movingBetweenContextsStopsAudioAndOriginalLineUsesTheWholeNormalizedRange` |
+| P04 | `firstTapAuditionsAUnitAndTwoTapsInEitherOrderSelectTheWholePhrase`, `secondGoIsSelectedByPositionNotByItsText`, `untimedTextKeepsTheCurrentRangeAndInvitesManualAdjustment` |
+| P05 | `failedWaveformDecodeExplainsFallbackAndLeavesManualEditingUsable`, `unusableLyricTimingCanBeBoundManuallyWhenRecordingDurationIsKnown`, `phraseOnlyTimingUsesItsActualBoundsAndCandidatesCanBeAuditioned`, `untimedTextKeepsTheCurrentRangeAndInvitesManualAdjustment` |
+| P06 | `p06DraggingAStartByOneStepAndNudgingBackKeepsTheEndFocusedIndependently`, `practiceTimesCanBeFocusedNudgedEnteredExactlyAndReset`, `invalidTimingLineDisablesPreviewAndStatesWhy` |
+| P07 | `playbackMarkersUseOnlyTheSelectedSongsLiveClockAndRejectReversedRanges`, `playbackMarkersAcceptExactTrackBoundariesAndRejectShortOrOutOfBoundsMarks`, `practiceTimelineCanExpandToTheKnownRecordingAndReturnToTheLocalRange`, `crossLineClipAndRefinementAreListedNewestFirst`, `resetIsDisabledWhenKnownTrackIsTooShortForAMinimumRange` |
+| P08 | `gapChoicesAreSharedPersistedAndResetWithoutChangingTheRange`, `waitingGapShowsStatusAndKeepsStopAvailable`, `editingDuringASelectionLoopRestartsTheLoopWithoutABoundaryAudition`, `passCountDisplayFollowsControlledCompletionEvents` |
+| P09 | `automaticAuditionRequestsTheEditedEdgeAndSkipsFocusOrInvalidEdits`, `stopManualPlaybackAndCardChangeCancelPendingAudition`, `openingPracticeDoesNotStopFullSongPlayback`, `previewKeepsTheWholeSongTimeAndDisablesSeeking`, `previewFromAnotherSongLabelsTheMainPlayerWithItsRealTrack` |
+| P10 | `recallStaysClueFreeAndChosenContextDrivesTheEditor`, `movingBetweenContextsStopsAudioAndOriginalLineUsesTheWholeNormalizedRange`, `savingFromRevealedAnswerPersistsSelectedTextWithoutSubmittingRating`, `settingsCancellationAndAdvanceRecordOneFinalRatingWithoutTouchingFamiliarity` |
+| P11 | `renameAndDeleteOneOfSeveralRepeatedChorusClipsKeepTheRestIntact`, `playableRelinkRefreshesDurationStopsStaleAudioAndKeepsRanges`, `shorterReplacementExplainsOutOfBoundsClipAndRestoreMakesItPlayableAgain`, `missingAudioExplainsWhyAndKeepsBrowsingRenameRemoveAndRelinkAvailable` |
+| P12 | `exportContainsOnlySettingsAndImportRestoresEveryChoiceAfterRestart`, `legacyDocumentKeepsLayoutAndEveryRejectionLeavesAllPreferencesUntouched`, `resetRestoresAllDefaultsAndCancelsOnlyWhenLayoutChanges` |
+| P13 | `previewAndBothClipboardVariantsStayOfflineAndReadOnly`, `mixedFixtureKeepsUsableRowsAndExplainsEachRejection`, `confirmOnceWritesOnlyIncludedValidDistinctRowsWithCounts`, `reimportIsIdempotentAndADifferentTimingNeedsExplicitInclusion`, `unambiguousImportFeedsWordsWhileAmbiguousExcerptStaysLineLevel` |
+| P14 | `lastLineAndNavigationControlsAreReachableAtOneAndOnePointThreeScale`, `practiceControlsReachTheEditorAt360DpAndOnePointThreeText`, `longJapaneseNeighborStaysReadableAndActionsShareOneRow`, `closeHandlesCanBeFocusedFromTheirSeparateVerticalHitRegions`, `settingsFromEditorAndSongActionsKeepTheDraftAndStaySilent` |
+
+**P14 theme note.** The practice surfaces were reviewed for theme dependence instead of pixel comparison: `PracticeContextCard`, `PracticeWaveform`, `PracticeClipUi`, `PracticeSettingsDialog` and `ExternalAnnotationDialog` contain no hardcoded colours (no `Color(0x…)`, `Color.White`/`Black`/`Gray`), so both themes resolve every handle, selection, surrounding audio and playhead through `MaterialTheme.colorScheme`. the automated reachability coverage above is the current evidence for P14.
+
+**Flake found and fixed in this pass.** The first joint run failed 2 of 517, both in `MainActivityTest` and both reproduced green when that class ran alone — asynchronous flows (search results, review contexts) had no wait before the assertion, and the loaded device outran the 5 s timeout. `searchControlsAndEmptyStateStayReachableAtNormalAndLargeFontScale` now waits 15 s for the search result row, and `openingLyricFromPendingReviewReturnsToSameJudgementAndCommitsOnce` waits for the context card before scrolling to it. No assertion was relaxed; the second full run was 517/517.
+
+**Code review.** The feature-wide two-axis review (spec + standards) against `ca1716d` produced one real defect, fixed in `4c875c7`: `DefaultPlaybackCoordinator.previewLine()` labelled the parked main player with the preview request's track instead of `mainTrackId`, so practising another song's context from a revealed answer destroyed the parked "was playing" state. Three JVM tests now cover the cross-song case, including a negative run that fails without the fix.
