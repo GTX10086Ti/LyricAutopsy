@@ -5,21 +5,29 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -80,12 +88,12 @@ class TrackDetailPlaybackUiTest {
         scrollToLyricAction("practice_expand_1")
         composeRule.onNodeWithTag("practice_expand_1").performClick()
         composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
-        composeRule.onNodeWithTag("practice_start_time")
-            .assertTextContains("0:01.000", substring = true)
-        composeRule.onNodeWithTag("practice_end_time")
-            .assertTextContains("0:03.000", substring = true)
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:01.000", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:03.000", substring = true)
         composeRule.onNodeWithTag("practice_duration")
-            .assertTextContains("0:02.000", substring = true)
+            .assertTextContains("2.000s", substring = true)
         composeRule.onNodeWithTag("practice_audition").performClick()
         composeRule.waitForIdle()
 
@@ -107,6 +115,165 @@ class TrackDetailPlaybackUiTest {
         assertEquals(PlaybackPurpose.PRACTICE, original.purpose)
         assertEquals(1_000L, original.startMs)
         assertEquals(3_000L, original.endMs)
+    }
+
+    @Test
+    fun practiceTimesCanBeFocusedNudgedEnteredExactlyAndReset() {
+        controller.duration = 100_000L
+        setDetailContent(identity = identity().copy(trackDurationMs = 100_000L))
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+
+        // Focus alone never changes the selected range. Both nudge actions are
+        // labeled for the active endpoint and leave the other endpoint intact.
+        composeRule.onNodeWithTag("practice_start_time").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
+        composeRule.onNodeWithTag("practice_minus").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:00.800")
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_plus").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:00.800")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.200")
+
+        composeRule.onNodeWithTag("practice_end_time_input").performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextInput("1:03.000")
+        composeRule.onNodeWithTag("practice_end_time_input").performImeAction()
+
+        composeRule.onNodeWithTag("practice_start_time_input").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_start_time_input").performTextInput("1:02.345")
+        composeRule.onNodeWithTag("practice_start_time_input").performImeAction()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("01:02.345")
+
+        composeRule.onNodeWithTag("practice_audition").performClick()
+        assertEquals(62_345L, controller.previewCalls.last().startMs)
+        assertEquals(63_000L, controller.previewCalls.last().endMs)
+
+        composeRule.onNodeWithTag("practice_start_time_input").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_start_time_input").performTextInput("bad")
+        composeRule.onNodeWithTag("practice_start_time_input").performImeAction()
+        composeRule.onNodeWithTag("practice_time_error").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_plus").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("01:02.545")
+        composeRule.onNodeWithTag("practice_minus").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("01:02.345")
+        composeRule.onNodeWithTag("practice_audition").performClick()
+        assertEquals(62_345L, controller.previewCalls.last().startMs)
+        assertEquals(63_000L, controller.previewCalls.last().endMs)
+
+        composeRule.onNodeWithTag("practice_end_time_input").performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextInput("1:02.300")
+        composeRule.onNodeWithTag("practice_end_time_input").performImeAction()
+        composeRule.onNodeWithTag("practice_audition").performClick()
+        assertEquals(62_345L, controller.previewCalls.last().startMs)
+        assertEquals(63_000L, controller.previewCalls.last().endMs)
+
+        composeRule.onNodeWithTag("practice_end_time_input").performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextInput("101.000")
+        composeRule.onNodeWithTag("practice_end_time_input").performImeAction()
+        composeRule.onNodeWithTag("practice_audition").performClick()
+        assertEquals(62_345L, controller.previewCalls.last().startMs)
+        assertEquals(63_000L, controller.previewCalls.last().endMs)
+
+        composeRule.onNodeWithTag("practice_reset").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.000")
+        composeRule.onNodeWithTag("practice_start_time").assertContentDescriptionEquals("A  起点 00:01.000")
+        assertTrue("reset stops practice playback", controller.stopPreviewCalls >= 1)
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+    }
+
+    @Test
+    fun p06DraggingAStartByOneStepAndNudgingBackKeepsTheEndFocusedIndependently() {
+        setDetailContent(
+            lines = listOf(line(order = 1, text = "Timed passage", start = 12_450L, end = 16_000L)),
+            identity = identity().copy(trackDurationMs = 40_000L),
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_editor_1").performScrollTo()
+        val slider = composeRule.onNodeWithTag("practice_range_slider")
+        slider.performScrollTo().assertIsDisplayed()
+        composeRule.waitForIdle()
+        val sliderNode = slider.fetchSemanticsNode()
+        val sliderBounds = sliderNode.boundsInRoot
+        assertTrue("slider bounds=$sliderBounds", sliderBounds.width > 0 && sliderBounds.height > 0)
+        val sliderWidth = sliderNode.size.width.toFloat()
+        val dragStartX = sliderWidth * (1_100f / 5_750f)
+        val dragEndX = sliderWidth * (2_100f / 5_750f)
+        slider.performTouchInput {
+            swipe(
+                start = Offset(dragStartX, centerY),
+                end = Offset(dragEndX, centerY),
+                durationMillis = 500,
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_start_time").assertContentDescriptionEquals("A  起点 00:13.450")
+        assertEquals(
+            13_450L,
+            composeRule.onNodeWithTag("practice_start_time")
+                .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current.toLong(),
+        )
+        assertEquals(
+            16_000L,
+            composeRule.onNodeWithTag("practice_end_time")
+                .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current.toLong(),
+        )
+        composeRule.onNodeWithTag("practice_minus").performClick()
+        assertEquals(
+            13_250L,
+            composeRule.onNodeWithTag("practice_start_time")
+                .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current.toLong(),
+        )
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_plus").performClick()
+        assertEquals(
+            16_200L,
+            composeRule.onNodeWithTag("practice_end_time")
+                .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current.toLong(),
+        )
+        assertEquals(
+            13_250L,
+            composeRule.onNodeWithTag("practice_start_time")
+                .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current.toLong(),
+        )
+    }
+
+    @Test
+    fun closeHandlesCanBeFocusedFromTheirSeparateVerticalHitRegions() {
+        setDetailContent(
+            lines = listOf(line(order = 1, text = "Narrow range", start = 1_000L, end = 1_050L)),
+            identity = identity().copy(trackDurationMs = 8_000L),
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_editor_1").performScrollTo()
+        val slider = composeRule.onNodeWithTag("practice_range_slider")
+        slider.performScrollTo().assertIsDisplayed()
+        val overlapOffset = with(composeRule.density) { 5.dp.toPx() }
+        slider.performTouchInput {
+            val x = centerX
+            down(1, Offset(x, centerY + overlapOffset))
+            up(1)
+        }
+        composeRule.onNodeWithTag("practice_plus")
+            .assertContentDescriptionEquals("终点加 0.2 秒")
+        composeRule.onNodeWithTag("practice_end_time").assertIsSelected()
+        composeRule.onNodeWithTag("practice_start_time").assertIsNotSelected()
+        slider.performTouchInput {
+            val x = centerX
+            down(1, Offset(x, centerY - overlapOffset))
+            up(1)
+        }
+        composeRule.onNodeWithTag("practice_plus")
+            .assertContentDescriptionEquals("起点加 0.2 秒")
+        composeRule.onNodeWithTag("practice_start_time").assertIsSelected()
+        composeRule.onNodeWithTag("practice_end_time").assertIsNotSelected()
     }
 
     @Test
@@ -135,12 +302,12 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_expand_1").performClick()
         composeRule.onNodeWithTag("practice_end_time")
             .performSemanticsAction(SemanticsActions.SetProgress) { it(2_500f) }
-        composeRule.onNodeWithTag("practice_end_time")
-            .assertTextContains("0:02.500", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:02.500", substring = true)
         composeRule.onNodeWithTag("practice_start_time")
             .performSemanticsAction(SemanticsActions.SetProgress) { it(1_500f) }
-        composeRule.onNodeWithTag("practice_start_time")
-            .assertTextContains("0:01.500", substring = true)
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:01.500", substring = true)
         composeRule.onNodeWithTag("practice_loop").performClick()
         val selectionLoop = controller.previewCalls.last()
         assertEquals(1_500L, selectionLoop.startMs)
@@ -160,10 +327,10 @@ class TrackDetailPlaybackUiTest {
         assertEquals(3_000L, call.endMs)
         assertEquals(false, call.loop)
         assertEquals(PlaybackPurpose.PRACTICE, call.purpose)
-        composeRule.onNodeWithTag("practice_start_time")
-            .assertTextContains("0:01.500", substring = true)
-        composeRule.onNodeWithTag("practice_end_time")
-            .assertTextContains("0:02.500", substring = true)
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:01.500", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:02.500", substring = true)
         composeRule.onNodeWithTag("practice_audition").performClick()
         val audition = controller.previewCalls.last()
         assertEquals(1_500L, audition.startMs)
@@ -178,6 +345,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_expand_1").performClick()
 
         val slider = composeRule.onNodeWithTag("practice_range_slider")
+        slider.performScrollTo().assertIsDisplayed()
         val sliderSize = slider.fetchSemanticsNode().size
         slider.performTouchInput {
             swipe(
@@ -188,7 +356,7 @@ class TrackDetailPlaybackUiTest {
         }
         val movedEnd = composeRule.onNodeWithTag("practice_end_time")
             .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current.toLong()
-        assertTrue("end thumb stayed at $movedEnd", movedEnd in 2_001L..2_999L)
+        assertEquals("end moves in 1 s steps", 2_000L, movedEnd)
 
         slider.performTouchInput {
             swipe(
@@ -199,13 +367,58 @@ class TrackDetailPlaybackUiTest {
         }
         val movedStart = composeRule.onNodeWithTag("practice_start_time")
             .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current.toLong()
-        assertTrue("start thumb stayed at $movedStart", movedStart in 1_001L..1_999L)
+        assertTrue("start moves in 1 s steps", movedStart in 1_001L..1_999L)
 
-        composeRule.onNodeWithTag("practice_audition").performClick()
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         val request = controller.previewCalls.last()
         assertEquals(movedStart, request.startMs)
         assertEquals(movedEnd, request.endMs)
         assertEquals(PlaybackPurpose.PRACTICE, request.purpose)
+    }
+
+    @Test
+    fun unusableLyricTimingCanBeBoundManuallyWhenRecordingDurationIsKnown() {
+        setDetailContent(
+            lines = listOf(line(order = 1, text = "Untimed sentence", start = 0L, end = 0L, invalid = true)),
+            identity = identity().copy(trackDurationMs = 8_000L),
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_manual_timing_notice").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_audition").assertIsEnabled()
+        composeRule.onNodeWithTag("practice_reset").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:00.000")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.000")
+
+        composeRule.onNodeWithTag("practice_start_time_input").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_start_time_input").performTextInput("1.250")
+        composeRule.onNodeWithTag("practice_start_time_input").performImeAction()
+        composeRule.onNodeWithTag("practice_end_time_input").performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextInput("2.500")
+        composeRule.onNodeWithTag("practice_end_time_input").performImeAction()
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        val request = controller.previewCalls.last()
+        assertEquals(PlaybackPurpose.PRACTICE, request.purpose)
+        assertEquals(1_250L, request.startMs)
+        assertEquals(2_500L, request.endMs)
+    }
+
+    @Test
+    fun resetIsDisabledWhenKnownTrackIsTooShortForAMinimumRange() {
+        setDetailContent(
+            lines = listOf(line(order = 1, text = "Too short", start = 1_000L, end = 3_000L)),
+            identity = identity().copy(trackDurationMs = 20L),
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_reset").assertIsNotEnabled()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:00.000")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:00.020")
     }
 
     @Test
@@ -262,10 +475,10 @@ class TrackDetailPlaybackUiTest {
 
         scrollToLyricAction("practice_editor_1")
         composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
-        composeRule.onNodeWithTag("practice_start_time")
-            .assertTextContains("0:01.500", substring = true)
-        composeRule.onNodeWithTag("practice_end_time")
-            .assertTextContains("0:02.500", substring = true)
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:01.500", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:02.500", substring = true)
         assertTrue(controller.previewCalls.isEmpty())
     }
 
