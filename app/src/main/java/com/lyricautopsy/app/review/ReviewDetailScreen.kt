@@ -107,6 +107,7 @@ fun ReviewDetailScreen(
     playback: PlaybackController? = null,
     mixedReview: Boolean = false,
     practicePreferencesStore: PracticePreferencesStore? = null,
+    practiceClipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
     notices: List<ReviewNotice> = emptyList(),
@@ -219,6 +220,7 @@ fun ReviewDetailScreen(
             playback = playback,
             mixedReview = mixedReview,
             practicePreferencesStore = practicePreferencesStore,
+            practiceClipDao = practiceClipDao,
             onBackToLyrics = onBackToLyrics,
             onOpenGrammarPack = onOpenGrammarPack,
         )

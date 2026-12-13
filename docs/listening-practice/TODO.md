@@ -141,16 +141,16 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 09 — Save and reopen practice clips
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 01
 - **What to build:** Let learners name several clips from one line, find them in 练习片段 for the current song and return to the exact saved passage after a restart.
 
 ### Acceptance criteria
-- [ ] 保存 shows the range and an editable suggestion from the selected text, the full line or a line number and sequence for free ranges. Cancelling keeps the draft. Confirming adds one clip. A clip can exist without a lexeme.
-- [ ] The song's list shows newest first with name, source, original context, endpoints and duration. Audition and 练这一段 use the saved range. Refining and saving creates a separate clip. Names, order and associations survive restart.
-- [ ] Save “remember” at 7.945–8.625 s and reopen the 0.680 s clip. 原句 still requests 7.200–10.800 s in song detail and review. Neighbors and song highlighting stay unchanged (P03).
-- [ ] A saved cross-line range survives reset and rotation. Saving from a revealed answer leaves its judgment pending. Reopening uses the preferred available layout (P07, P10).
-- [ ] Upgrade a populated Room library with a tested migration. Existing songs, lyric lines, inline timing, occurrences, annotations and reviews remain intact without reimport. The initial list is empty. Preserve clip identity, song and line, optional text or occurrence, source and estimate status without copying audio or relying on future lexeme extraction.
+- [x] 保存 shows the range and an editable suggestion from the selected text, the full line or a line number and sequence for free ranges. Cancelling keeps the draft. Confirming adds one clip. A clip can exist without a lexeme.
+- [x] The song's list shows newest first with name, source, original context, endpoints and duration. Audition and 练这一段 use the saved range. Refining and saving creates a separate clip. Names, order and associations survive restart.
+- [x] Save “remember” at 7.945–8.625 s and reopen the 0.680 s clip. 原句 still requests 7.200–10.800 s in song detail and review. Neighbors and song highlighting stay unchanged (P03).
+- [x] A saved cross-line range survives reset and rotation. Saving from a revealed answer leaves its judgment pending. Reopening uses the preferred available layout (P07, P10).
+- [x] Upgrade a populated Room library with a tested migration. Existing songs, lyric lines, inline timing, occurrences, annotations and reviews remain intact without reimport. The initial list is empty. Preserve clip identity, song and line, optional text or occurrence, source and estimate status without copying audio or relying on future lexeme extraction.
 
 ---
 

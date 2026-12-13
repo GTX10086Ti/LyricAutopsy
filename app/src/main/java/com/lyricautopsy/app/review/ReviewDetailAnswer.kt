@@ -71,6 +71,8 @@ internal fun ReviewDetailAnswer(
     mixedReview: Boolean = false,
     /** Ticket 08 seam: the same global store song detail uses; default is app-wide. */
     practicePreferencesStore: PracticePreferencesStore? = null,
+    /** Ticket 09 seam: saving from a revealed answer writes only clip storage. */
+    practiceClipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
 ) {
@@ -224,6 +226,11 @@ internal fun ReviewDetailAnswer(
                     preferenceStore = practiceStore,
                     activeKey = activePracticeKey,
                     onRequestOwnership = requestPracticeOwnership,
+                    clipDao = practiceClipDao,
+                    clipOccurrenceId = context.occurrenceId,
+                    clipUtf16Start = context.utf16Start,
+                    clipUtf16End = context.utf16End,
+                    clipSelectedText = context.surface,
                 ),
                 onBackToLyrics = onBackToLyrics,
                 onOpenGrammarPack = onOpenGrammarPack,

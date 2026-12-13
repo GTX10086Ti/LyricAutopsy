@@ -60,6 +60,7 @@ import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.MediaSourceEntity
+import com.lyricautopsy.app.data.PracticeClipDao
 import com.lyricautopsy.app.data.TrackLibraryDataSource
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserContentDao
@@ -146,6 +147,8 @@ fun LyricAutopsyApp(
     trackLibraryDataSource: TrackLibraryDataSource? = null,
     /** Test seam for the same local Grammar Pack request handed to SAF. */
     grammarPackSink: ((String) -> Unit)? = null,
+    /** Ticket 09: one clip store for song detail and revealed review answers. */
+    practiceClipDao: PracticeClipDao? = null,
 ) {
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
@@ -522,6 +525,7 @@ fun LyricAutopsyApp(
                     onBack = { closeDetail() },
                     mediaSourceDataSource = trackMediaSourceDataSource,
                     playback = playbackController,
+                    practiceClipDao = practiceClipDao,
                     lexemeDataSource = lexemeDataSource,
                     lexemeExtraction = lexemeExtractionService,
                     userContentRepository = userContentRepository,
@@ -568,6 +572,7 @@ fun LyricAutopsyApp(
                         reviewUserContentRepository = userContentRepository,
                         reviewMediaSourceDataSource = trackMediaSourceDataSource,
                         reviewPlayback = playbackController,
+                        practiceClipDao = practiceClipDao,
                         onOpenReviewLyricLine = { context -> openReviewLine(context) },
                         onOpenReviewGrammarPack = {
                             unavailableMessage = "语法提示尚未生成：请稍后导入 Grammar Pack。"
@@ -759,6 +764,7 @@ private fun DestinationScreen(
     reviewUserContentRepository: UserContentRepository? = null,
     reviewMediaSourceDataSource: TrackMediaSourceDataSource? = null,
     reviewPlayback: PlaybackController? = null,
+    practiceClipDao: PracticeClipDao? = null,
     onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
     onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
     onReviewSessionFocused: (Boolean) -> Unit = {},
@@ -790,6 +796,7 @@ private fun DestinationScreen(
                 userContentRepository = reviewUserContentRepository,
                 mediaSourceDataSource = reviewMediaSourceDataSource,
                 playback = reviewPlayback,
+                practiceClipDao = practiceClipDao,
                 onOpenReviewLyricLine = onOpenReviewLyricLine,
                 onOpenReviewGrammarPack = onOpenReviewGrammarPack,
                 onFocusedDestinationChanged = onReviewSessionFocused,

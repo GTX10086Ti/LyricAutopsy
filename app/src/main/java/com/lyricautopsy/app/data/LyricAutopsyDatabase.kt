@@ -27,6 +27,9 @@ import com.lyricautopsy.app.search.SearchDao
  * `grammar_pack_lines`, `grammar_pack_points`): provenance and imported hints
  * live separately from the learner's `hidden_grammar_points` overrides, and
  * replacing a pack cascades to its own lines/points only.
+ *
+ * v13 adds `practice_clips`: learner-named passages that point at a song and
+ * originating lyric line without copying audio or changing lyric timing.
  */
 @Database(
     entities = [
@@ -47,8 +50,9 @@ import com.lyricautopsy.app.search.SearchDao
         GrammarPackEntity::class,
         GrammarPackLineEntity::class,
         GrammarPackPointEntity::class,
+        PracticeClipEntity::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {
@@ -70,6 +74,9 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** T14.8 source-layer storage for the current Grammar Pack of a song. */
     abstract fun grammarPackDao(): GrammarPackDao
+
+    /** Listening-practice Ticket 09: saved passages for one song. */
+    abstract fun practiceClipDao(): PracticeClipDao
 
     /** T18 read-only whole-library snapshot for Anki/CSV interop export. */
     abstract fun interopExportDao(): InteropExportDao

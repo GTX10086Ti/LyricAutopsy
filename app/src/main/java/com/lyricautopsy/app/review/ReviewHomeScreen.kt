@@ -75,6 +75,8 @@ fun ReviewHomeScreen(
     playback: PlaybackController? = null,
     /** Ticket 08: the same preference store song detail uses. */
     practicePreferencesStore: PracticePreferencesStore? = null,
+    /** Ticket 09: the shared clip store; saving never submits a rating. */
+    practiceClipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
     onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
     onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
     onFocusedDestinationChanged: (Boolean) -> Unit = {},
@@ -347,6 +349,7 @@ fun ReviewHomeScreen(
                     mediaSourceDataSource = mediaSourceDataSource,
                     playback = playback,
                     practicePreferencesStore = practicePreferencesStore,
+                    practiceClipDao = practiceClipDao,
                     mixedReview = current.queue.mode == ReviewQueueMode.MIXED,
                     onBackToLyrics = onOpenReviewLyricLine,
                     onOpenGrammarPack = onOpenReviewGrammarPack,

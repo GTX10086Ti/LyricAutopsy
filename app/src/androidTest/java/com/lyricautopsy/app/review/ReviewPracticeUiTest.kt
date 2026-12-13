@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -22,10 +23,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasTestTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.data.Familiarity
+import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_REVIEW
 import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
@@ -36,6 +40,7 @@ import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
+import com.lyricautopsy.app.testing.FakePracticeClipDao
 import com.lyricautopsy.app.usercontent.LexemeUserContent
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import com.lyricautopsy.app.usercontent.UserContentRestoreResult
@@ -132,6 +137,41 @@ class ReviewPracticeUiTest {
         assertEquals(10_800L, practice.endMs)
         assertEquals(PlaybackPurpose.PRACTICE, practice.purpose)
         assertEquals(0, results.size)
+    }
+
+    @Test
+    fun savingFromRevealedAnswerPersistsSelectedTextWithoutSubmittingRating() {
+        val clipDao = FakePracticeClipDao()
+        setHome(clipDao = clipDao)
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+        composeRule.onNodeWithTag("review302_practice_expand").performClick()
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_save"))
+        composeRule.onNodeWithTag("review302_practice_save").performClick()
+        composeRule.onNodeWithTag("review302_practice_save_dialog").assertIsDisplayed()
+        // The occurrence's sung text is the editable suggestion.
+        composeRule.onNodeWithTag("review302_practice_save_name").assertTextContains("linger")
+        composeRule.onNodeWithTag("review302_practice_save_name").performTextClearance()
+        composeRule.onNodeWithTag("review302_practice_save_name").performTextInput("linger tail")
+        composeRule.onNodeWithTag("review302_practice_save_confirm").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, clipDao.all.size)
+        val saved = clipDao.all.single()
+        assertEquals(20L, saved.trackId)
+        assertEquals(601L, saved.lyricLineId)
+        assertEquals(302L, saved.occurrenceId)
+        assertEquals("linger", saved.selectedText)
+        assertEquals(7_200L, saved.startMs)
+        assertEquals(10_800L, saved.endMs)
+        assertEquals("linger tail", saved.name)
+        assertEquals(PRACTICE_CLIP_SOURCE_REVIEW, saved.source)
+        // Saving is practice, not a judgement: the pending rating is untouched.
+        assertEquals(0, results.size)
+        assertEquals(0, userContent.familiarityWrites)
+        composeRule.onNodeWithTag("review_detail_provisional").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("review_detail_pending_note").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -233,7 +273,10 @@ class ReviewPracticeUiTest {
         assertEquals(0, results.size)
     }
 
-    private fun setHome(narrowAndLargeText: Boolean = false) {
+    private fun setHome(
+        narrowAndLargeText: Boolean = false,
+        clipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
+    ) {
         val media = FakeMedia(repository.contexts.value)
         composeRule.setContent {
             val screen: @Composable () -> Unit = {
@@ -244,6 +287,7 @@ class ReviewPracticeUiTest {
                         mediaSourceDataSource = media,
                         playback = playback,
                         practicePreferencesStore = store,
+                        practiceClipDao = clipDao,
                         now = { clock },
                         onFinalResult = { results += it },
                     )
