@@ -1,0 +1,351 @@
+package com.lyricautopsy.app.library
+
+import android.content.Context
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.lyricautopsy.app.data.LyricLineContext
+import com.lyricautopsy.app.data.LyricLineDataSource
+import com.lyricautopsy.app.data.LyricLineEntity
+import com.lyricautopsy.app.data.LyricLineValidityState
+import com.lyricautopsy.app.data.LyricTimingSource
+import com.lyricautopsy.app.data.MediaHealthState
+import com.lyricautopsy.app.data.MediaSourceEntity
+import com.lyricautopsy.app.data.MediaSourceKind
+import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_EXTERNAL
+import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackPurpose
+import com.lyricautopsy.app.playback.PlaybackState
+import com.lyricautopsy.app.playback.PreviewRequest
+import com.lyricautopsy.app.testing.FakePracticeClipDao
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Ticket 16 / P13 through the song-detail shell: one confirm writes a mixed
+ * file atomically, imports are idempotent on reimport, alternatives stay
+ * selectable, and failed writes change neither the list nor word timings.
+ */
+@RunWith(AndroidJUnit4::class)
+class ExternalAnnotationApplyDeviceTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val playback = ApplyPlayback()
+    private val clips = FakePracticeClipDao()
+    private var nextRead: ExternalAnnotationFileRead = ExternalAnnotationFileRead.Text(applyJson())
+    private val documentSource = ExternalAnnotationDocumentSource { callback -> callback(nextRead) }
+    private lateinit var prefs: SharedPreferencesPracticePreferencesStore
+    private lateinit var restorationTester: StateRestorationTester
+    private val lines = listOf(
+        applyLine(1, "go go home", 2_000L, 3_000L),
+        applyLine(2, "Remember your name", 7_200L, 10_800L),
+    )
+
+    @Before
+    fun freshStore() {
+        val shared = InstrumentationRegistry.getInstrumentation().targetContext
+            .getSharedPreferences("ticket16_apply_${System.nanoTime()}", Context.MODE_PRIVATE)
+        shared.edit().clear().commit()
+        prefs = SharedPreferencesPracticePreferencesStore(shared)
+        restorationTester = StateRestorationTester(composeRule)
+    }
+
+    @Test
+    fun confirmOnceWritesOnlyIncludedValidDistinctRowsWithCounts() {
+        setContent()
+        openImport()
+        // Three rows are ready, one different timing is an alternative and one
+        // invalid row is rejected. Nothing is written by the preview.
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 3 · 跳过 1 · 重复 0 · 无效 1", substring = true)
+        composeRule.onNodeWithTag("external_row_decision_3")
+            .assertTextContains("不同时间", substring = true)
+        composeRule.onNodeWithTag("external_row_include_3").performScrollTo().assertIsEnabled()
+        assertTrue(clips.all.isEmpty())
+
+        composeRule.onNodeWithTag("external_apply").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(3, clips.all.size)
+        composeRule.onNodeWithTag("external_apply_summary")
+            .assertTextContains("新增 3 · 跳过 1 · 重复 0 · 无效 1", substring = true)
+        assertTrue(clips.all.all { it.source == PRACTICE_CLIP_SOURCE_EXTERNAL })
+        assertEquals(setOf("home", "name", "go"), clips.all.map { it.name }.toSet())
+        assertTrue(clips.all.single { it.name == "name" }.estimated)
+    }
+
+    @Test
+    fun importedClipsSurviveRestartShowSourceAndStillPlayTheOriginalLine() {
+        setContent()
+        openImport()
+        composeRule.onNodeWithTag("external_apply").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val stored = clips.all
+
+        // Restoring the composition reads the same store: no clip is rebuilt or lost.
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+        openClipList()
+        composeRule.onNodeWithText("共 3 个练习片段").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_clip_source_${stored.single { it.name == "name" }.id}")
+            .assertTextContains("外部标注", substring = true)
+            .assertTextContains("估算", substring = true)
+        val target = stored.single { it.name == "home" }
+        composeRule.onNodeWithTag("practice_clip_audition_${target.id}").performClick()
+        assertEquals(2_600L, playback.requests.last().startMs)
+        assertEquals(3_000L, playback.requests.last().endMs)
+
+        composeRule.onNodeWithTag("practice_clips_back").performClick()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_2"))
+        composeRule.onNodeWithTag("lyric_line_2").performClick()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("original_line_2"))
+        playback.requests.clear()
+        composeRule.onNodeWithTag("original_line_2").performClick()
+        assertEquals(7_200L, playback.requests.last().startMs)
+        assertEquals(10_800L, playback.requests.last().endMs)
+        assertEquals(1f, playback.requests.last().speed)
+        assertTrue("full line is an ordinary preview, not a clip",
+            playback.requests.last().purpose != PlaybackPurpose.AUDITION)
+    }
+
+    @Test
+    fun reimportIsIdempotentAndADifferentTimingNeedsExplicitInclusion() {
+        setContent()
+        openImport()
+        composeRule.onNodeWithTag("external_apply").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val firstIds = clips.all.map { it.externalUuid }.toSet()
+        assertEquals(3, firstIds.size)
+
+        // Reimport: exact rows collapse against saved work; the un-included
+        // alternative is still auditionable but is not written.
+        nextRead = ExternalAnnotationFileRead.Text(applyJson())
+        composeRule.onNodeWithTag("external_pick_file").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 0 · 跳过 1 · 重复 3 · 无效 1", substring = true)
+        composeRule.onNodeWithTag("external_apply").assertIsNotEnabled()
+        assertEquals(firstIds, clips.all.map { it.externalUuid }.toSet())
+
+        composeRule.onNodeWithTag("external_row_include_3").performScrollTo().performClick()
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 1", substring = true)
+        composeRule.onNodeWithTag("external_apply").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(4, clips.all.size)
+        assertTrue("original imports must survive", clips.all.map { it.externalUuid }
+            .toSet().containsAll(firstIds))
+        assertTrue("the alternative must be distinct", clips.all.any { it.startMs == 9_500L })
+    }
+
+    @Test
+    fun failedWriteLeavesClipsAndSelectableTimingUnchanged() {
+        prefs.setLayout(PracticeLayout.WORDS)
+        setContent()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_2"))
+        composeRule.onNodeWithTag("lyric_line_2").performClick()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_expand_2"))
+        composeRule.onNodeWithTag("practice_expand_2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_words_hint"))
+        playback.requests.clear()
+        // With no imported clip there is no trusted timing for "name".
+        composeRule.onNodeWithTag("practice_word_2").performClick()
+        composeRule.waitForIdle()
+        val before = playback.requests.size
+
+        clips.failNextWrite = true
+        openImport()
+        composeRule.onNodeWithTag("external_apply").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("external_file_status")
+            .assertTextContains("写入失败", substring = true)
+        assertTrue("no partial clip may survive", clips.all.isEmpty())
+        composeRule.onAllNodesWithTag("external_apply_summary").fetchSemanticsNodes().isEmpty()
+
+        composeRule.onNodeWithTag("external_preview_close").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_word_2"))
+        playback.requests.clear()
+        composeRule.onNodeWithTag("practice_word_2").performClick()
+        composeRule.waitForIdle()
+        assertEquals("word timing must not change on a failed write",
+            before, playback.requests.size)
+    }
+
+    @Test
+    fun unambiguousImportFeedsWordsWhileAmbiguousExcerptStaysLineLevel() {
+        prefs.setLayout(PracticeLayout.WORDS)
+        setContent()
+        openImport()
+        composeRule.onNodeWithTag("external_apply").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("external_preview_close").performScrollTo().performClick()
+
+        val unambiguous = clips.all.single { it.name == "name" }
+        assertEquals(14, unambiguous.utf16Start)
+        assertEquals(18, unambiguous.utf16End)
+        val ambiguous = clips.all.single { it.name == "go" }
+        assertEquals(null, ambiguous.utf16Start)
+        assertEquals(null, ambiguous.utf16End)
+
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_2"))
+        composeRule.onNodeWithTag("lyric_line_2").performClick()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_expand_2"))
+        composeRule.onNodeWithTag("practice_expand_2").performClick()
+        composeRule.waitForIdle()
+        playback.requests.clear()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_word_2"))
+        composeRule.onNodeWithTag("practice_word_2").performClick()
+        composeRule.waitForIdle()
+        assertTrue("imported timing must be auditionable", playback.requests.isNotEmpty())
+        assertEquals(9_400L, playback.requests.last().startMs)
+        assertEquals(9_800L, playback.requests.last().endMs)
+
+        // A line-level clip remains usable from the list without a word chip.
+        openClipList()
+        composeRule.onNodeWithTag(
+            "practice_clip_audition_${clips.all.single { it.name == "go" }.id}",
+        ).performClick()
+        assertEquals(2_000L, playback.requests.last().startMs)
+    }
+
+    private fun openImport() {
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_external_annotation").performClick()
+        composeRule.onNodeWithTag("external_annotation_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("external_pick_file").performScrollTo().performClick()
+        composeRule.waitForIdle()
+    }
+
+    private fun openClipList() {
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_practice_clips").performClick()
+        composeRule.waitForIdle()
+    }
+
+    private fun setContent() {
+        restorationTester.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = TrackDetailIdentity(
+                        trackId = 7L, title = "Ticket 16 fixture", artist = "Test Artist",
+                        trackDurationMs = 18_000L,
+                    ),
+                    lyricLineDataSource = ApplyLines(lines),
+                    onBack = {},
+                    mediaSourceDataSource = ApplyMedia,
+                    playback = playback,
+                    practicePreferencesStore = prefs,
+                    practiceClipDao = clips,
+                    externalDocumentSource = documentSource,
+                    practiceWordTimingSource = PracticeWordTimingSource { emptyList() },
+                    practiceWaveformLoader = PracticeWaveformLoader { _, n ->
+                        PracticeWaveformLoadResult.Ready(FloatArray(n) { 0.25f }, 18_000L)
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun applyJson(): String = """{"version":1,"segments":[
+        {"line":1,"text":"home","startMs":2600,"endMs":3000},
+        {"line":2,"text":"name","startMs":9400,"endMs":9800,"estimated":true},
+        {"line":2,"text":"name","startMs":9500,"endMs":9900},
+        {"line":9,"text":"missing","startMs":100,"endMs":200},
+        {"line":1,"text":"go","startMs":2000,"endMs":2300}
+    ]}"""
+
+    private fun applyLine(order: Int, text: String, start: Long, end: Long) = LyricLineEntity(
+        lyricLineId = order.toLong(), trackId = 7L, lineOrder = order,
+        rawStartTimeMs = start, rawEndTimeMs = end, rawLineNumber = order + 40,
+        rawText = "[raw]$text", startTimeMs = start, endTimeMs = end,
+        timingSource = LyricTimingSource.DERIVED.storageKey, normalizedText = text,
+        language = "en", inlineTimingMs = null,
+        validityState = LyricLineValidityState.VALID.storageKey,
+        lineKey = "en|$text|$order",
+    )
+
+    private class ApplyLines(rows: List<LyricLineEntity>) : LyricLineDataSource {
+        private val flow = MutableStateFlow(rows)
+        override fun observeLyricLines(trackId: Long): Flow<List<LyricLineEntity>> = flow
+        override fun observeLyricLineContexts(trackId: Long): Flow<List<LyricLineContext>> =
+            flow.map { all -> all.mapIndexed { i, line ->
+                LyricLineContext(current = line, previous = all.getOrNull(i - 1),
+                    next = all.getOrNull(i + 1))
+            } }
+    }
+
+    private object ApplyMedia : TrackMediaSourceDataSource {
+        private val source = MutableStateFlow(
+            MediaSourceEntity(
+                mediaSourceId = 1L, trackId = 7L,
+                sourceKind = MediaSourceKind.LOCAL_FILE.storageKey,
+                locator = "content://media/t16-track",
+                healthState = MediaHealthState.HEALTHY.storageKey,
+                permissionState = "GRANTED", permissionDetail = null, createdAt = 0L,
+            ),
+        )
+        override fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?> = source
+    }
+
+    private class ApplyPlayback : PlaybackController {
+        override val state = MutableStateFlow<PlaybackState>(PlaybackState.Idle)
+        val requests = mutableListOf<PreviewRequest>()
+        override fun previewLine(request: PreviewRequest) {
+            requests += request
+            state.value = PlaybackState.Previewing(
+                lineId = request.lineId, loop = request.loop,
+                startMs = request.startMs, endMs = request.endMs,
+                purpose = request.purpose, speed = request.speed,
+                repeatCount = request.repeatCount, gapMs = request.gapMs,
+            )
+        }
+        override fun previewLine(trackId: Long, uri: String, lineId: Long, startMs: Long,
+            endMs: Long, loop: Boolean) =
+            previewLine(PreviewRequest(trackId, lineId, uri, startMs, endMs, loop))
+        override fun stopPreview() { state.value = PlaybackState.Idle }
+        override fun playTrack(trackId: Long, uri: String) = Unit
+        override fun pauseMain() = Unit
+        override fun retryMain(uri: String) = Unit
+        override fun retryPreview() = Unit
+        override fun restoreMainIfAppropriate() = Unit
+        override fun release() = Unit
+        override fun mainPositionMs(): Long = 0L
+        override fun previewPositionMs(): Long? = null
+        override fun isMainPlaying(): Boolean = false
+        override fun isPreviewPlaying(): Boolean = state.value is PlaybackState.Previewing
+        override fun lastPreviewEndPositionMs(): Long? = null
+        override fun setVolume(volume: Float) = Unit
+    }
+}

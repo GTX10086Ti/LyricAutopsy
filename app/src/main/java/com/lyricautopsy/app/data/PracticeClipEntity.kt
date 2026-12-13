@@ -8,6 +8,8 @@ import androidx.room.PrimaryKey
 /** Where a saved clip came from; stored verbatim so the list can explain it. */
 const val PRACTICE_CLIP_SOURCE_SONG = "歌曲精听"
 const val PRACTICE_CLIP_SOURCE_REVIEW = "复习语境"
+/** Ticket 16: a passage written by one confirmed external-annotation import. */
+const val PRACTICE_CLIP_SOURCE_EXTERNAL = "外部标注"
 
 /**
  * One learner-named practice passage (listening-practice Ticket 09).

@@ -318,9 +318,11 @@ internal fun PracticeClipListDialog(
                                     )
                                     Text(
                                         text = "${clip.source} · 第 ${clip.lineOrder} 句 · " +
-                                            formatPracticeClipDuration(clip.endMs - clip.startMs),
+                                            formatPracticeClipDuration(clip.endMs - clip.startMs) +
+                                            if (clip.estimated) " · 估算" else "",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("practice_clip_source_${clip.id}"),
                                     )
                                 }
                                 TextButton(

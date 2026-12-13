@@ -11,6 +11,9 @@ class FakePracticeClipDao : PracticeClipDao {
     private val rows = MutableStateFlow<List<PracticeClipEntity>>(emptyList())
     private var nextId = 1L
 
+    /** Ticket 16 seam: the next batch write throws before touching any row. */
+    var failNextWrite = false
+
     val all: List<PracticeClipEntity>
         get() = rows.value.sortedByDescending { it.createdAt }
 
@@ -28,6 +31,18 @@ class FakePracticeClipDao : PracticeClipDao {
         val id = nextId++
         rows.value = rows.value + clip.copy(id = id)
         return id
+    }
+
+    /** One atomic batch: either every row lands or none does. */
+    override suspend fun insertAll(clips: List<PracticeClipEntity>) {
+        if (failNextWrite) {
+            failNextWrite = false
+            throw IllegalStateException("injected annotation write failure")
+        }
+        var id = nextId
+        val incoming = clips.map { it.copy(id = id++) }
+        nextId = id
+        rows.value = rows.value + incoming
     }
 
     override suspend fun renameById(clipId: Long, name: String) {

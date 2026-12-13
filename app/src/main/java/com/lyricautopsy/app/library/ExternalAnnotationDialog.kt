@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.lyricautopsy.app.data.LineLexeme
 import com.lyricautopsy.app.data.LyricLineEntity
+import com.lyricautopsy.app.data.PracticeClipDao
+import com.lyricautopsy.app.data.PracticeClipEntity
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PreviewRequest
@@ -80,6 +82,9 @@ internal fun ExternalAnnotationDialog(
     documentSource: ExternalAnnotationDocumentSource? = null,
     playback: PlaybackController? = null,
     audioUri: String? = null,
+    /** Ticket 16: null keeps the preview strictly read-only. */
+    clipDao: PracticeClipDao? = null,
+    existingClips: List<PracticeClipEntity> = emptyList(),
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -119,8 +124,27 @@ internal fun ExternalAnnotationDialog(
     var fileStatus by remember { mutableStateOf("") }
     var omitted by remember { mutableStateOf(emptySet<Int>()) }
     var matchChoices by remember { mutableStateOf(emptyMap<Int, ExternalMatchChoice>()) }
+    var includedAlternatives by remember { mutableStateOf(emptySet<Int>()) }
+    var applySummary by remember { mutableStateOf<ExternalApplyCounts?>(null) }
     var auditioningRow by remember { mutableStateOf<Int?>(null) }
     var pendingCallback by remember { mutableStateOf<((ExternalAnnotationFileRead) -> Unit)?>(null) }
+
+    val decisions = remember(
+        parseResult, orderedLines, existingClips, omitted, includedAlternatives, matchChoices,
+    ) {
+        val rows = (parseResult as? ExternalAnnotationParse.Preview)?.rows.orEmpty()
+        planExternalAnnotationApply(
+            rows = rows,
+            lines = orderedLines,
+            trackId = track.trackId,
+            existingClips = existingClips,
+            omitted = omitted,
+            includedAlternatives = includedAlternatives,
+            matchChoices = matchChoices,
+            createdAt = 0L,
+        )
+    }
+    val decisionByIndex = remember(decisions) { decisions.decisions.associateBy { it.row.index } }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val callback = pendingCallback
@@ -165,6 +189,8 @@ internal fun ExternalAnnotationDialog(
                 )
                 omitted = emptySet()
                 matchChoices = emptyMap()
+                includedAlternatives = emptySet()
+                applySummary = null
                 auditioningRow = null
                 fileStatus = when (parseResult) {
                     is ExternalAnnotationParse.Rejected -> "标注文件无法预览。"
@@ -178,7 +204,7 @@ internal fun ExternalAnnotationDialog(
         val uri = audioUri
         val start = row.startMs
         val end = row.endMs
-        if (!row.usable || uri == null || start == null || end == null || playback == null) {
+        if (!row.canBeApplied || uri == null || start == null || end == null || playback == null) {
             fileStatus = "此条无法试听：录音或有效时间范围不可用。"
             return
         }
@@ -205,6 +231,30 @@ internal fun ExternalAnnotationDialog(
         if (auditioningRow == row.index) {
             playback?.stopPreview()
             auditioningRow = null
+        }
+    }
+
+    /** Ticket 16: one confirm writes every included row in one DAO transaction. */
+    fun confirmApply() {
+        val dao = clipDao
+        if (dao == null) {
+            fileStatus = "无法写入：练习片段存储不可用。"
+            return
+        }
+        playback?.stopPreview()
+        auditioningRow = null
+        fileScope.launch {
+            try {
+                dao.insertAll(decisions.clips)
+                applySummary = decisions.counts
+                fileStatus = "已确认导入：${decisions.counts.label}。"
+            } catch (exception: Exception) {
+                // All-or-nothing: a failed write leaves both the clip list and
+                // the word timings derived from it exactly where they were.
+                applySummary = null
+                fileStatus = "写入失败（${exception.message ?: "请重试"}）；未添加任何片段，" +
+                    "原句、已有片段与学习记录未改动。"
+            }
         }
     }
 
@@ -375,9 +425,22 @@ internal fun ExternalAnnotationDialog(
                         text = "待预览 · ${rows.size - omitted.size} 段（已跳过 ${omitted.size}）",
                         modifier = Modifier.testTag("external_pending_count"),
                     )
+                    Text(
+                        text = "本次确认：${decisions.counts.label}",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("external_apply_preview_counts"),
+                    )
+                }
+                applySummary?.let { summary ->
+                    Text(
+                        text = "已写入 · ${summary.label}",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("external_apply_summary"),
+                    )
                 }
                 rows.forEach { row ->
                     val isOmitted = row.index in omitted
+                    val decision = decisionByIndex[row.index]
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -407,11 +470,34 @@ internal fun ExternalAnnotationDialog(
                                 modifier = Modifier.testTag("external_row_source_${row.index}"),
                             )
                             row.issues.forEach { issue ->
+                                val advisory = row.repeatedInFileWith != null && issue.contains("重复")
                                 Text(
-                                    text = "不可添加：$issue",
+                                    text = if (advisory) "重复提示：$issue" else "不可添加：$issue",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
+                                    color = if (advisory) MaterialTheme.colorScheme.onSurfaceVariant
+                                    else MaterialTheme.colorScheme.error,
                                     modifier = Modifier.testTag("external_row_issue_${row.index}"),
+                                )
+                            }
+                            decision?.let {
+                                Text(
+                                    text = it.note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.testTag("external_row_decision_${row.index}"),
+                                )
+                            }
+                            if (decision?.outcome == ExternalRowOutcome.ALTERNATIVE) {
+                                FilterChip(
+                                    selected = row.index in includedAlternatives,
+                                    onClick = {
+                                        includedAlternatives = if (row.index in includedAlternatives) {
+                                            includedAlternatives - row.index
+                                        } else {
+                                            includedAlternatives + row.index
+                                        }
+                                    },
+                                    label = { Text("加入此备选时间") },
+                                    modifier = Modifier.testTag("external_row_include_${row.index}"),
                                 )
                             }
                             if (row.repeatedTextInLine) {
@@ -461,7 +547,10 @@ internal fun ExternalAnnotationDialog(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = { audition(row) },
-                                        enabled = row.usable && audioUri != null,
+                                        enabled = decision?.outcome != ExternalRowOutcome.REJECTED &&
+                                            decision?.outcome != ExternalRowOutcome.OMITTED &&
+                                            row.startMs != null && row.endMs != null &&
+                                            audioUri != null,
                                         modifier = Modifier.testTag("external_row_audition_${row.index}"),
                                     ) { Text(if (auditioningRow == row.index) "试听中" else "试听标注") }
                                     TextButton(
@@ -472,6 +561,20 @@ internal fun ExternalAnnotationDialog(
                             }
                         }
                     }
+                }
+                if (rows.isNotEmpty() && clipDao != null) {
+                    Button(
+                        onClick = ::confirmApply,
+                        enabled = decisions.counts.added > 0,
+                        modifier = Modifier.fillMaxWidth().testTag("external_apply"),
+                    ) {
+                        Text("确认添加 ${decisions.counts.added} 个片段")
+                    }
+                    Text(
+                        text = "一次确认只写入本次新增；原句、已有片段与学习记录不变。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 TextButton(
                     onClick = onDismiss,

@@ -3,6 +3,7 @@ package com.lyricautopsy.app.data
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -30,6 +31,17 @@ interface PracticeClipDao {
 
     @Insert
     suspend fun insert(clip: PracticeClipEntity): Long
+
+    /**
+     * Ticket 16: one confirmed annotation import writes every included row in
+     * a single transaction. Room wraps this default method in a transaction,
+     * so any failure rolls the whole batch back and the clip list is untouched.
+     * No schema change: this only calls the existing single-row insert.
+     */
+    @Transaction
+    suspend fun insertAll(clips: List<PracticeClipEntity>) {
+        clips.forEach { insert(it) }
+    }
 
     /**
      * Ticket 10: rename changes only `name`. The identity, song/line keys,

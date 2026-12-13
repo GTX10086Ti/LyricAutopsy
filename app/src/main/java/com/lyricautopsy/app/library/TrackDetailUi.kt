@@ -387,7 +387,21 @@ fun TrackDetailScreen(
         else lexemeDataSource?.observeLineLexemes(wordLineId) ?: flowOf(emptyList())
     }
     val wordLexemes by wordLexemeFlow.collectAsState(initial = emptyList())
-    val songWordTokenization = remember(wordLineId, wordLexemes, practiceWordTimingSource) {
+    // Ticket 09: the song's clips are collected once at the screen boundary.
+    // Both the naming sheet's sequence hint and 练习片段 read this same list,
+    // so a refine-and-save always creates a distinct newest-first row.
+    // Ticket 16: confirmed imported clips also feed Words here; manual clips
+    // and line-level excerpts never produce a word timing.
+    val clipFlow = remember(track.trackId, practiceClipDao) {
+        practiceClipDao?.observeTrackClips(track.trackId) ?: flowOf(emptyList())
+    }
+    val clips by clipFlow.collectAsState(initial = emptyList())
+    val effectiveWordTimingSource = remember(clips, practiceWordTimingSource) {
+        annotationClipWordTimingSource(clips, practiceWordTimingSource)
+    }
+    val songWordTokenization = remember(
+        wordLineId, wordLexemes, effectiveWordTimingSource,
+    ) {
         val line = contexts?.getOrNull(selectedIndex)?.current
         if (line == null) {
             PracticeTokenization(emptyList(), false, false)
@@ -397,7 +411,7 @@ fun TrackDetailScreen(
                 wordLexemes.map {
                     PracticeWordOccurrence(it.occurrenceId, it.utf16Start, it.utf16End, it.surface)
                 },
-                practiceWordTimingSource.timingsFor(line),
+                effectiveWordTimingSource.timingsFor(line),
             )
         }
     }
@@ -451,13 +465,6 @@ fun TrackDetailScreen(
         lexemeDataSource?.observeTrackLexemes(track.trackId)?.collect { externalLexemes = it }
     }
 
-    // Ticket 09: the song's clips are collected once at the screen boundary.
-    // Both the naming sheet's sequence hint and 练习片段 read this same list,
-    // so a refine-and-save always creates a distinct newest-first row.
-    val clipFlow = remember(track.trackId, practiceClipDao) {
-        practiceClipDao?.observeTrackClips(track.trackId) ?: flowOf(emptyList())
-    }
-    val clips by clipFlow.collectAsState(initial = emptyList())
     var showClipList by remember(track.trackId) { mutableStateOf(false) }
     var showClipSave by remember(track.trackId) { mutableStateOf(false) }
     var clipSaveName by remember(track.trackId) { mutableStateOf("") }
@@ -1028,6 +1035,8 @@ fun TrackDetailScreen(
                 documentSource = externalDocumentSource,
                 playback = playback,
                 audioUri = audioUri,
+                clipDao = practiceClipDao,
+                existingClips = clips,
                 onDismiss = { showExternalAnnotation = false },
             )
         }
