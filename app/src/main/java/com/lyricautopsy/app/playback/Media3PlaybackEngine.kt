@@ -3,6 +3,7 @@ package com.lyricautopsy.app.playback
 import android.content.Context
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 
@@ -87,6 +88,15 @@ class Media3PlaybackEngine(
 
     override fun setVolume(volume: Float) {
         player.volume = volume.coerceIn(0f, 1f)
+    }
+
+    /**
+     * Playback rate changes only the player clock. The clipping configuration
+     * keeps the original source timestamps, and the long-lived main player is
+     * never touched, so ordinary song speed is unaffected.
+     */
+    override fun setSpeed(speed: Float) {
+        player.playbackParameters = PlaybackParameters(speed.coerceIn(0.1f, 2f))
     }
 
     override fun release() {

@@ -88,6 +88,10 @@ class PreviewPolicy {
             startMs = request.startMs,
             endMs = request.endMs,
             purpose = request.purpose,
+            speed = request.speed,
+            repeatCount = request.repeatCount,
+            pass = 1,
+            totalPasses = request.totalPasses,
         )
         commands += PlaybackCommand.StartPreview(request)
         return commands
@@ -103,6 +107,18 @@ class PreviewPolicy {
      */
     fun previewEnded(): List<PlaybackCommand> {
         val preview = state as? PlaybackState.Previewing ?: return emptyList()
+        // A user-managed practice loop counts each pass itself: replay until
+        // the planned pass is reached, then finish quietly on the last one.
+        // repeatCount == 0 means unlimited and never finishes by itself.
+        if (preview.purpose == PlaybackPurpose.PRACTICE && preview.loop) {
+            val hasNextPass = preview.totalPasses == 0 || preview.pass < preview.totalPasses
+            if (hasNextPass) {
+                state = preview.copy(pass = preview.pass + 1)
+                return listOf(PlaybackCommand.ReplayPreview)
+            }
+            state = parkedState()
+            return listOf(PlaybackCommand.FinishPreview)
+        }
         val saved = snapshot
         if (preview.purpose == PlaybackPurpose.LYRIC_PREVIEW && saved != null && saved.wasPlaying) {
             snapshot = null

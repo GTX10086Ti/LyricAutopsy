@@ -251,6 +251,12 @@ class DefaultPlaybackCoordinator(
                 it.play()
             }
             is PlaybackCommand.StartPreview -> startPreviewEngine(command.request)
+            PlaybackCommand.ReplayPreview -> previewEngine?.let {
+                // Reuse the same engine: detach/attach never happens, so a
+                // completion from the previous pass cannot reach a new pass.
+                it.seekTo(0L)
+                it.play()
+            }
             PlaybackCommand.FinishPreview -> releasePreviewEngine()
             PlaybackCommand.ReleasePlayers -> {
                 releasePreviewEngine()
@@ -268,10 +274,15 @@ class DefaultPlaybackCoordinator(
         val engine = engineFactory.create(true)
         engine.listener = listener
         engine.setVolume(volume)
+        engine.setSpeed(request.speed)
+        // Managed practice loops are counted pass by pass by the policy, so
+        // the engine plays each pass once and never loops by itself. Ordinary
+        // lyric single-line loops keep Media3's own repeat mode.
+        val engineLoop = request.loop && request.purpose != PlaybackPurpose.PRACTICE
         engine.prepare(
             uri = request.uri,
             clip = ClipRange(startMs = request.startMs, endMs = request.endMs),
-            loop = request.loop,
+            loop = engineLoop,
         )
         engine.play()
         previewEngine = engine
@@ -280,11 +291,15 @@ class DefaultPlaybackCoordinator(
     private fun releasePreviewEngine() {
         // Detach before stop/release: some players deliver a final completion
         // synchronously while being torn down. That callback belongs to the
-        // outgoing preview and must not finish the replacement request.
+        // outgoing preview and must not finish the replacement request or add
+        // a pass to a newer selection.
         val outgoing = previewEngine
         previewEngine = null
-        outgoing?.stop()
-        outgoing?.release()
+        if (outgoing != null) {
+            outgoing.listener = null
+            outgoing.stop()
+            outgoing.release()
+        }
     }
 
     private fun publish() {

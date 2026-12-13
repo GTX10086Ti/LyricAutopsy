@@ -79,6 +79,74 @@ class PlaybackCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun slowedClippedPracticePlaysAtTheSelectedRateWithoutShiftingTheClip() {
+        val clipStart = 1_500L
+        val clipEnd = 2_500L // 1 s of source; at 0.5x it should take ~2 s
+        val request = PreviewRequest(
+            trackId = TRACK,
+            lineId = LINE_1,
+            uri = uri(),
+            startMs = clipStart,
+            endMs = clipEnd,
+            loop = false,
+            purpose = PlaybackPurpose.PRACTICE,
+            speed = 0.5f,
+            repeatCount = 1,
+        )
+        val startedAt = System.currentTimeMillis()
+        onMain { coordinator.previewLine(request) }
+        val previewing = coordinator.state.value as PlaybackState.Previewing
+        assertEquals(0.5f, previewing.speed)
+        assertEquals(1, previewing.totalPasses)
+
+        awaitState("slowed clipped practice ends") {
+            coordinator.state.value !is PlaybackState.Previewing
+        }
+        val elapsed = System.currentTimeMillis() - startedAt
+        assertTrue(
+            "1 s clip at 0.5x played for ${elapsed}ms; speed was not applied",
+            elapsed in 1_400L..3_400L,
+        )
+        // The reported end stays in source time, not stretched by the rate.
+        val endPosition = onMain { coordinator.lastPreviewEndPositionMs() }
+        assertNotNull(endPosition)
+        assertTrue(
+            "clip ended at ${endPosition}ms; source range was shifted",
+            endPosition!! in clipEnd - clipStart - 400L..clipEnd + 400L,
+        )
+        assertFalse(onMain { coordinator.isMainPlaying() })
+    }
+
+    @Test
+    fun finitePracticeLoopReplaysTheClipForEveryPassThenStops() {
+        val request = PreviewRequest(
+            trackId = TRACK,
+            lineId = LINE_1,
+            uri = uri(),
+            startMs = 0L,
+            endMs = 600L,
+            loop = true,
+            purpose = PlaybackPurpose.PRACTICE,
+            speed = 1f,
+            repeatCount = 2,
+        )
+        onMain { coordinator.playTrack(TRACK, uri()) }
+        awaitUntil("main player starts") { onMain { coordinator.mainPositionMs() } > 0L }
+        onMain { coordinator.previewLine(request) }
+        assertEquals(1, (coordinator.state.value as PlaybackState.Previewing).pass)
+
+        awaitUntil("second pass starts") {
+            (coordinator.state.value as? PlaybackState.Previewing)?.pass == 2
+        }
+        awaitState("finite practice loop ends") {
+            coordinator.state.value !is PlaybackState.Previewing
+        }
+        assertFalse(onMain { coordinator.isPreviewPlaying() })
+        assertFalse(onMain { coordinator.isMainPlaying() })
+        assertTrue(coordinator.state.value is PlaybackState.MainPausedForPreview)
+    }
+
+    @Test
     fun naturalPreviewEndResumesTheFullSongFromTheSnapshot() {
         onMain { coordinator.playTrack(TRACK, uri()) }
         awaitUntil("main player starts") {
