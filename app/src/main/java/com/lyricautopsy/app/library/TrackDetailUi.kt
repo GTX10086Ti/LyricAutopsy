@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellati
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -77,6 +78,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -164,6 +167,11 @@ private const val MODE_LEXEMES = true
 
 /** `0` is not a lexeme id, so it doubles as "no card is expanded". */
 private const val NO_EXPANDED_LEXEME = 0L
+
+// Compose 2024.10.00 has no SemanticsProperties.Expanded yet; this matching
+// key lets the 精听 control expose its expanded state through semantics.
+private val ExpandedStateKey = SemanticsPropertyKey<Boolean>("Expanded") { _, newer -> newer }
+private var SemanticsPropertyReceiver.expanded: Boolean by ExpandedStateKey
 
 /**
  * What the detail header shows about the open track. Titles and artists come
@@ -414,8 +422,11 @@ fun TrackDetailScreen(
         }
     }
     fun seekPlayback(positionMs: Long) {
-        if (!canSeekCurrentTrack) return
-        playback?.seekMain(positionMs)
+        // Read the coordinator's own state so a stale callable reference cannot
+        // reject a seek after the transport becomes available.
+        val controller = playback ?: return
+        if (controller.state.value.mainTrackIdOrNull() != track.trackId) return
+        controller.seekMain(positionMs)
         refreshTransportPosition(positionMs)
     }
     LaunchedEffect(track.trackId, playbackState, followPlayback, contexts, playback) {
@@ -2421,6 +2432,7 @@ private fun LyricLineBrowser(
     }
     val lineLexemes by lexemeFlow.collectAsState(initial = emptyList())
     val listState = rememberLazyListState()
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val practiceImePadding = if (practiceLineId != 0L) Modifier.imePadding() else Modifier
     val selectAndShowContext: (Int) -> Unit = { index ->
@@ -2431,6 +2443,15 @@ private fun LyricLineBrowser(
         if (revealSelectedContextOnOpen && !contexts.isNullOrEmpty()) {
             listState.scrollToItem(1)
             onSelectedContextRevealed()
+        }
+    }
+    // The action row stays in place while the editor grows beneath it. Bring
+    // that same row back near the top so the expanded controls remain visible.
+    LaunchedEffect(practiceLineId) {
+        val index = contexts?.indexOfFirst { it.current.lyricLineId == practiceLineId } ?: -1
+        if (practiceLineId != 0L && index >= 0) {
+            val actionOffset = with(density) { 96.dp.toPx().toInt() }
+            listState.scrollToItem(3 + index, scrollOffset = actionOffset)
         }
     }
     LazyColumn(
@@ -2870,22 +2891,80 @@ private fun LyricLineRow(
 ) {
     val line = context.current
     val layers = remember(line) { LyricTimingLayers.from(line) }
-    val timeText = if (showRawTiming) {
-        val end = layers.raw.endTimeMs?.let { formatLyricTime(it) } ?: "无原始结束时间"
-        "${formatLyricTime(layers.raw.startTimeMs)} → $end"
-    } else {
-        "${formatLyricTime(layers.normalized.startTimeMs)} → " +
-            formatLyricTime(layers.normalized.endTimeMs)
-    }
+    val startTimeText = formatLyricTime(
+        if (showRawTiming) layers.raw.startTimeMs else layers.normalized.startTimeMs,
+    )
     val invalidTiming = line.validityState == LyricLineValidityState.INVALID_TIMING.storageKey
-    if (practiceExpanded) {
-        Card(
-            modifier = Modifier.fillMaxWidth().testTag("lyric_line_${line.lineOrder}"),
-            shape = RoundedCornerShape(20.dp),
-            colors = androidx.compose.material3.CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ),
-        ) {
+    val actionsEnabled = previewEnabled || previewing
+
+    if (!selected) {
+        // Storyboard neighbor(): the original line and its muted start time,
+        // nothing else. No card outline and no per-line playback buttons.
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 38.dp)
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    Text(
+                        text = line.normalizedText.ifBlank { "（空行）" },
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("lyric_line_text_${line.lineOrder}"),
+                    )
+                    Text(
+                        text = startTimeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.testTag("lyric_line_time_${line.lineOrder}"),
+                    )
+                }
+                // The selectable hit area is a sibling, not an ancestor, so
+                // merging its semantics does not hide the lyric and time tags.
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .selectable(selected = false, role = Role.Button, onClick = onClick)
+                        .testTag("lyric_line_${line.lineOrder}"),
+                )
+            }
+            if (invalidTiming) {
+                Text(
+                    text = "时间轴无效",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .padding(horizontal = 9.dp)
+                        .testTag("line_invalid_timing_${line.lineOrder}"),
+                )
+            }
+        }
+        return
+    }
+
+    // One card owns the selected line whether or not practice is expanded.
+    // The action row is composed once; expanding only adds the editor below it.
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ),
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .selectable(selected = true, role = Role.Button, onClick = onClick)
+                    .testTag("lyric_line_${line.lineOrder}"),
+            )
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2895,7 +2974,10 @@ private fun LyricLineRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         Text(
                             text = "%02d / %02d".format(lineIndex + 1, lineCount),
                             style = MaterialTheme.typography.labelMedium,
@@ -2904,24 +2986,33 @@ private fun LyricLineRow(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = formatEditorTime(LyricTimingLayers.from(line).normalized.startTimeMs),
+                            text = startTimeText,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontFamily = FontFamily.Monospace,
                         )
                     }
-                    TextButton(
-                        onClick = onTogglePracticeFullRange,
-                        enabled = trackDurationMs?.let { it >= 50L } == true,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                        modifier = Modifier.heightIn(min = 32.dp).testTag("practice_full_range"),
-                    ) {
-                        PracticeGlyph("zoom", MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(13.dp))
-                        Text(
-                            if (practiceFullRange) "回到本句" else "全曲范围",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    if (practiceExpanded) {
+                        TextButton(
+                            onClick = onTogglePracticeFullRange,
+                            enabled = trackDurationMs?.let { it >= 50L } == true,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                horizontal = 4.dp,
+                                vertical = 0.dp,
+                            ),
+                            modifier = Modifier.heightIn(min = 32.dp).testTag("practice_full_range"),
+                        ) {
+                            PracticeGlyph(
+                                "zoom",
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                Modifier.size(13.dp),
+                            )
+                            Text(
+                                if (practiceFullRange) "回到本句" else "全曲范围",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
                 Text(
@@ -2932,220 +3023,131 @@ private fun LyricLineRow(
                     modifier = Modifier.testTag("lyric_line_text_${line.lineOrder}"),
                 )
                 if (invalidTiming) Text(
-                    text = "时间轴无效；请手动设置 A/B 边界。",
+                    text = "时间轴无效",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("line_invalid_timing_${line.lineOrder}"),
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PracticeLineAction(
-                        label = "原句", glyph = "play", onClick = { onPracticeLinePlayback(false) },
-                        enabled = previewEnabled || previewing,
+                        label = "原句",
+                        glyph = "play",
+                        onClick = if (practiceExpanded) {
+                            { onPracticeLinePlayback(false) }
+                        } else {
+                            onPreview
+                        },
+                        enabled = actionsEnabled,
                         modifier = Modifier.testTag("original_line_${line.lineOrder}"),
                     )
                     PracticeLineAction(
-                        label = "单句循环", glyph = "loop", onClick = { onPracticeLinePlayback(true) },
-                        enabled = previewEnabled || previewing,
+                        label = if (loopEnabled) "单句循环：开" else "单句循环",
+                        glyph = "loop",
+                        onClick = if (practiceExpanded) {
+                            { onPracticeLinePlayback(true) }
+                        } else {
+                            onToggleLoop
+                        },
+                        enabled = actionsEnabled,
                         modifier = Modifier.testTag("single_line_loop_${line.lineOrder}"),
                     )
                     PracticeLineAction(
-                        label = "精听", glyph = "headphones", selected = true,
-                        onClick = onClosePractice,
-                        modifier = Modifier.testTag("practice_expand_${line.lineOrder}"),
+                        label = "精听",
+                        glyph = "headphones",
+                        selected = true,
+                        expanded = practiceExpanded,
+                        onClick = if (practiceExpanded) onClosePractice else onOpenPractice,
+                        modifier = Modifier
+                            .testTag("practice_expand_${line.lineOrder}")
+                            .semantics {
+                                contentDescription = if (practiceExpanded) "精听，已展开" else "精听，已收起"
+                                expanded = practiceExpanded
+                            },
                     )
                 }
-                if (showPracticeMarkers) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        InputChip(
-                            selected = false,
-                            onClick = { onMarkPracticeEndpoint(false) },
-                            label = { Text("标记起点 A", style = MaterialTheme.typography.labelSmall) },
-                            shape = CircleShape,
-                            colors = InputChipDefaults.inputChipColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                            modifier = Modifier.testTag("practice_mark_a"),
-                        )
-                        InputChip(
-                            selected = false,
-                            onClick = { onMarkPracticeEndpoint(true) },
-                            label = { Text("标记终点 B", style = MaterialTheme.typography.labelSmall) },
-                            shape = CircleShape,
-                            colors = InputChipDefaults.inputChipColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                            modifier = Modifier.testTag("practice_mark_b"),
-                        )
-                    }
-                }
-                if (practiceMarkError.isNotEmpty()) Text(
-                    practiceMarkError,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("practice_mark_error"),
-                )
-                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                if (isPracticeRange(line) || (trackDurationMs ?: 0L) >= 50L) {
-                    PracticeCompactEditor(
-                        line = line,
-                        startMs = practiceStartMs,
-                        endMs = practiceEndMs,
-                        focusEnd = practiceFocusEnd,
-                        fullRange = practiceFullRange,
-                        draftSyncVersion = practiceDraftSyncVersion,
-                        draftSyncEndpoint = practiceDraftSyncEndpoint,
-                        enabled = practiceAvailable,
-                        onFocusEndChange = onPracticeFocusEnd,
-                        onRangeChange = onPracticeRangeChange,
-                        onPlay = { onPracticePlayback(false) },
-                        onLoop = { onPracticePlayback(true) },
-                        playing = practicePlaying,
-                        onStop = onPracticeStop,
-                        timingUnavailable = !isPracticeRange(line),
-                        onReset = { resetStart, resetEnd ->
-                            onPracticeStop()
-                            onPracticeRangeChange(resetStart, resetEnd)
-                            onPracticeFocusEnd(false)
-                            if (practiceFullRange) onTogglePracticeFullRange()
-                        },
-                        trackDurationMs = trackDurationMs,
-                    )
-                } else {
+                if (!previewEnabled && invalidTiming) {
                     Text(
-                        text = "该句没有至少 50 毫秒的可用播放范围，仍可阅读歌词。",
+                        text = "时间轴无效，无法播放该句切片：请先修正该行的 LRC 时间戳。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("line_play_unavailable_${line.lineOrder}"),
+                    )
+                }
+                if (practiceExpanded) {
+                    if (showPracticeMarkers) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            InputChip(
+                                selected = false,
+                                onClick = { onMarkPracticeEndpoint(false) },
+                                label = { Text("标记起点 A", style = MaterialTheme.typography.labelSmall) },
+                                shape = CircleShape,
+                                colors = InputChipDefaults.inputChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                                modifier = Modifier.testTag("practice_mark_a"),
+                            )
+                            InputChip(
+                                selected = false,
+                                onClick = { onMarkPracticeEndpoint(true) },
+                                label = { Text("标记终点 B", style = MaterialTheme.typography.labelSmall) },
+                                shape = CircleShape,
+                                colors = InputChipDefaults.inputChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                                modifier = Modifier.testTag("practice_mark_b"),
+                            )
+                        }
+                    }
+                    if (practiceMarkError.isNotEmpty()) Text(
+                        practiceMarkError,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.testTag("practice_unavailable_${line.lineOrder}"),
+                        modifier = Modifier.testTag("practice_mark_error"),
                     )
-                }
-            }
-        }
-    } else Column(modifier = Modifier.fillMaxWidth()) {
-        // Selection stays on this node so the row keeps reporting selected
-        // semantics, while the playback buttons below are not merged into it.
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectable(
-                    selected = selected,
-                    role = Role.Button,
-                    onClick = onClick,
-                )
-                .background(
-                    if (selected) {
-                        MaterialTheme.colorScheme.primaryContainer
+                    androidx.compose.material3.HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+                    if (isPracticeRange(line) || (trackDurationMs ?: 0L) >= 50L) {
+                        PracticeCompactEditor(
+                            line = line,
+                            startMs = practiceStartMs,
+                            endMs = practiceEndMs,
+                            focusEnd = practiceFocusEnd,
+                            fullRange = practiceFullRange,
+                            draftSyncVersion = practiceDraftSyncVersion,
+                            draftSyncEndpoint = practiceDraftSyncEndpoint,
+                            enabled = practiceAvailable,
+                            onFocusEndChange = onPracticeFocusEnd,
+                            onRangeChange = onPracticeRangeChange,
+                            onPlay = { onPracticePlayback(false) },
+                            onLoop = { onPracticePlayback(true) },
+                            playing = practicePlaying,
+                            onStop = onPracticeStop,
+                            timingUnavailable = !isPracticeRange(line),
+                            onReset = { resetStart, resetEnd ->
+                                onPracticeStop()
+                                onPracticeRangeChange(resetStart, resetEnd)
+                                onPracticeFocusEnd(false)
+                                if (practiceFullRange) onTogglePracticeFullRange()
+                            },
+                            trackDurationMs = trackDurationMs,
+                        )
                     } else {
-                        MaterialTheme.colorScheme.surface
-                    },
-                    shape = RoundedCornerShape(8.dp),
-                )
-                .border(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.outline
-                    },
-                    shape = RoundedCornerShape(8.dp),
-                )
-                .padding(8.dp)
-                .testTag("lyric_line_${line.lineOrder}"),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = line.normalizedText.ifBlank { "（空行）" },
-                style = if (selected) {
-                    MaterialTheme.typography.titleMedium
-                } else {
-                    MaterialTheme.typography.bodyMedium
-                },
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                modifier = Modifier.testTag("lyric_line_text_${line.lineOrder}"),
-            )
-            Text(
-                text = timeText,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("lyric_line_time_${line.lineOrder}"),
-            )
-            Text(
-                text = "来源：${layers.normalized.source.presentation().label}",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("line_timing_source_${line.lineOrder}"),
-            )
-            if (invalidTiming) {
-                Text(
-                    text = "时间轴无效",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("line_invalid_timing_${line.lineOrder}"),
-                )
+                        Text(
+                            text = "该句没有至少 50 毫秒的可用播放范围，仍可阅读歌词。",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("practice_unavailable_${line.lineOrder}"),
+                        )
+                    }
             }
-        }
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SecondaryStudyButton(
-                onClick = if (practiceExpanded) {
-                    { onPracticeLinePlayback(false) }
-                } else {
-                    onPreview
-                },
-                enabled = previewEnabled || previewing,
-                modifier = Modifier.testTag(
-                    if (practiceExpanded) "original_line_${line.lineOrder}"
-                    else "play_line_${line.lineOrder}",
-                ),
-            ) {
-                Text(if (practiceExpanded) "原句" else if (previewing) "停止预览" else "原句")
             }
-            SecondaryStudyButton(
-                onClick = if (practiceExpanded) {
-                    { onPracticeLinePlayback(true) }
-                } else {
-                    onToggleLoop
-                },
-                enabled = previewEnabled || previewing,
-                modifier = Modifier.testTag(
-                    if (practiceExpanded) "single_line_loop_${line.lineOrder}"
-                    else "loop_line_${line.lineOrder}",
-                ),
-            ) {
-                Text(if (loopEnabled) "单句循环：开" else "单句循环")
-            }
-        }
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            SecondaryStudyButton(
-                onClick = if (practiceExpanded) onClosePractice else onOpenPractice,
-                modifier = Modifier.testTag("practice_expand_${line.lineOrder}"),
-            ) {
-                Text(if (practiceExpanded) "收起精听" else "精听")
-            }
-        }
-        if (!previewEnabled && invalidTiming) {
-            Text(
-                text = "时间轴无效，无法播放该句切片：请先修正该行的 LRC 时间戳。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier
-                    .padding(horizontal = 8.dp)
-                    .testTag("line_play_unavailable_${line.lineOrder}"),
-            )
         }
     }
 }
@@ -3158,20 +3160,22 @@ private fun PracticeLineAction(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     selected: Boolean = false,
+    expanded: Boolean = true,
 ) {
     val background = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
     val foreground = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = modifier
+            .heightIn(min = 36.dp)
             .background(background, RoundedCornerShape(50))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = if (selected) 12.dp else 2.dp, vertical = 7.dp),
+            .padding(horizontal = if (selected) 12.dp else 6.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         PracticeGlyph(glyph, foreground)
         Text(label, style = MaterialTheme.typography.labelMedium, color = foreground)
-        if (selected) PracticeGlyph("chevron", foreground)
+        if (selected) PracticeGlyph(if (expanded) "chevron" else "chevron_down", foreground)
     }
 }
 
@@ -3228,6 +3232,10 @@ private fun PracticeGlyph(
             "chevron" -> {
                 drawLine(tint, Offset(w * .22f, h * .64f), Offset(w / 2f, h * .36f), stroke)
                 drawLine(tint, Offset(w / 2f, h * .36f), Offset(w * .78f, h * .64f), stroke)
+            }
+            "chevron_down" -> {
+                drawLine(tint, Offset(w * .22f, h * .36f), Offset(w / 2f, h * .64f), stroke)
+                drawLine(tint, Offset(w / 2f, h * .64f), Offset(w * .78f, h * .36f), stroke)
             }
         }
     }
