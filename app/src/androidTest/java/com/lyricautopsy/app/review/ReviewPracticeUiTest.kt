@@ -1,0 +1,397 @@
+package com.lyricautopsy.app.review
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasTestTag
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.lyricautopsy.app.data.Familiarity
+import com.lyricautopsy.app.data.MediaHealthState
+import com.lyricautopsy.app.data.MediaSourceEntity
+import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.data.UserOverrideField
+import com.lyricautopsy.app.library.PracticePreferencesStore
+import com.lyricautopsy.app.library.SharedPreferencesPracticePreferencesStore
+import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackPurpose
+import com.lyricautopsy.app.playback.PlaybackState
+import com.lyricautopsy.app.playback.PreviewRequest
+import com.lyricautopsy.app.usercontent.LexemeUserContent
+import com.lyricautopsy.app.usercontent.UserContentRepository
+import com.lyricautopsy.app.usercontent.UserContentRestoreResult
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Ticket 08: practice on a revealed review answer must never become a review
+ * decision. The seams are the review shell, the requested playback and the
+ * single final result callback.
+ */
+@RunWith(AndroidJUnit4::class)
+class ReviewPracticeUiTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val repository = FakeReviewRepository()
+    private val playback = FakePracticePlayback()
+    private val results = mutableListOf<ReviewFinalResult>()
+    private val userContent = CountingUserContentRepository()
+    private lateinit var store: PracticePreferencesStore
+    private var clock = 1_000L
+
+    @Before
+    fun seed() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs: SharedPreferences = context.getSharedPreferences(
+            "review_practice_${System.nanoTime()}",
+            Context.MODE_PRIVATE,
+        )
+        prefs.edit().clear().commit()
+        store = SharedPreferencesPracticePreferencesStore(prefs)
+        repository.contexts.value = listOf(
+            context(
+                occurrenceId = 301L,
+                lexemeId = 3L,
+                trackId = 10L,
+                lyricLineId = 501L,
+                title = "Earlier Song",
+                lineText = "Let the last note linger.",
+                startMs = 2_000L,
+                endMs = 4_000L,
+            ),
+            context(
+                occurrenceId = 302L,
+                lexemeId = 3L,
+                trackId = 20L,
+                lyricLineId = 601L,
+                title = "Chosen Song",
+                lineText = "Here we linger in the rain.",
+                startMs = 7_200L,
+                endMs = 10_800L,
+            ),
+        )
+    }
+
+    @Test
+    fun recallStaysClueFreeAndChosenContextDrivesTheEditor() {
+        setHome()
+        composeRule.onNodeWithTag("review_start_en").performClick()
+
+        // AC1: no practice affordance before the answer is revealed.
+        composeRule.onNodeWithTag("review_recall_lexeme").assertIsDisplayed()
+        composeRule.onNodeWithTag("review302_practice_expand").assertDoesNotExist()
+        composeRule.onNodeWithText("Here we linger in the rain.").assertDoesNotExist()
+        assertEquals(0, playback.requests.size)
+
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+        composeRule.onNodeWithTag("review_detail_answer").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_detail_context_302").assertIsDisplayed()
+        composeRule.onNodeWithTag("review302_practice_expand").performClick()
+
+        // AC1: the editor belongs to the chosen occurrence's song and original
+        // lyric line even though another song was opened earlier in this test.
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_editor_2"))
+        composeRule.onNodeWithTag("review302_practice_editor_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("review302_practice_start_time_input")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("review302_practice_audition")
+            .assertIsDisplayed().performClick()
+        val practice = playback.requests.last()
+        assertEquals(20L, practice.trackId)
+        assertEquals(601L, practice.lineId)
+        assertEquals(7_200L, practice.startMs)
+        assertEquals(10_800L, practice.endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, practice.purpose)
+        assertEquals(0, results.size)
+    }
+
+    @Test
+    fun movingBetweenContextsStopsAudioAndOriginalLineUsesTheWholeNormalizedRange() {
+        setHome()
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+
+        composeRule.onNodeWithTag("review302_practice_expand").performClick()
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_audition"))
+        composeRule.onNodeWithTag("review302_practice_audition").performClick()
+        val stopsBeforeSwitch = playback.stopCalls
+        composeRule.onNodeWithTag("review301_practice_expand").performClick()
+        assertTrue(playback.stopCalls > stopsBeforeSwitch)
+
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review301_practice_editor_2"))
+        composeRule.onNodeWithTag("review301_practice_editor_2").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("review_context_play")[0].performScrollTo().performClick()
+        val original = playback.requests.last()
+        assertEquals(10L, original.trackId)
+        assertEquals(501L, original.lineId)
+        assertEquals(2_000L, original.startMs)
+        assertEquals(4_000L, original.endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, original.purpose)
+        assertEquals(1f, original.speed)
+        assertEquals(1, original.repeatCount)
+        composeRule.onAllNodesWithTag("review_context_line")[0]
+            .assertTextEquals("Let the last note linger.")
+
+        // AC2: the provisional judgement and the pending-note wording survive
+        // practice and a context change.
+        composeRule.onNodeWithTag("review_detail_provisional")
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("review_detail_pending_note")
+            .performScrollTo().assertIsDisplayed()
+        assertEquals(0, results.size)
+    }
+
+    @Test
+    fun settingsCancellationAndAdvanceRecordOneFinalRatingWithoutTouchingFamiliarity() {
+        setHome()
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        clock = 2_500L
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+        composeRule.onNodeWithTag("review302_practice_expand").performClick()
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_audition"))
+        composeRule.onNodeWithTag("review302_practice_audition").performClick()
+
+        // Global controls act on the shared preference store only.
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_speed_0.5"))
+        composeRule.onNodeWithTag("review302_practice_speed_0.5").performClick()
+        assertEquals(0.5f, store.preferences.value.speed)
+        composeRule.onNodeWithTag("review302_practice_settings_entry_editor").performClick()
+        composeRule.onNodeWithTag("practice_settings_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
+        assertEquals(0, results.size)
+
+        // Changing the judgement after practice still decides the final value.
+        clock = 4_000L
+        composeRule.onNodeWithTag("review_detail_rate_forget")
+            .performScrollTo().performClick()
+        val stopsBeforeAdvance = playback.stopCalls
+        clock = 5_500L
+        composeRule.onNodeWithTag("review_detail_next")
+            .performScrollTo().performClick()
+
+        assertEquals(1, results.size)
+        assertEquals(ReviewRating.FUZZY, results.first().initialRating)
+        assertEquals(ReviewRating.FORGET, results.first().finalRating)
+        assertEquals(1_500L, results.first().responseTimeMs)
+        assertTrue(playback.stopCalls > stopsBeforeAdvance)
+        assertEquals(0, userContent.familiarityWrites)
+        assertEquals(0, userContent.setCalls)
+        // Exactly one advance: the queue now sits on the second English card.
+        composeRule.onNodeWithTag("review_recall_lexeme").assertTextEquals("linger")
+        composeRule.onNodeWithTag("review_recall_progress")
+            .assertTextEquals("第 2 / 3 词条")
+    }
+
+    @Test
+    fun practiceControlsReachTheEditorAt360DpAndOnePointThreeText() {
+        setHome(narrowAndLargeText = true)
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_know").performClick()
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_expand"))
+        composeRule.onNodeWithTag("review302_practice_expand").performClick()
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_audition"))
+        composeRule.onNodeWithTag("review302_practice_audition")
+            .assertIsDisplayed().assertIsEnabled().performClick()
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_stop_practice_2"))
+        composeRule.onNodeWithTag("review302_stop_practice_2").performClick()
+        assertEquals(0, results.size)
+    }
+
+    private fun setHome(narrowAndLargeText: Boolean = false) {
+        val media = FakeMedia(repository.contexts.value)
+        composeRule.setContent {
+            val screen: @Composable () -> Unit = {
+                MaterialTheme {
+                    ReviewHomeScreen(
+                        repository = repository,
+                        userContentRepository = userContent,
+                        mediaSourceDataSource = media,
+                        playback = playback,
+                        practicePreferencesStore = store,
+                        now = { clock },
+                        onFinalResult = { results += it },
+                    )
+                }
+            }
+            if (narrowAndLargeText) {
+                CompositionLocalProvider(LocalDensity provides Density(1f, 1.3f)) {
+                    Box(Modifier.width(360.dp).height(640.dp)) { screen() }
+                }
+            } else {
+                screen()
+            }
+        }
+        composeRule.waitForIdle()
+    }
+}
+
+private fun context(
+    occurrenceId: Long,
+    lexemeId: Long,
+    trackId: Long,
+    lyricLineId: Long,
+    title: String,
+    lineText: String,
+    startMs: Long,
+    endMs: Long,
+): ReviewLexemeContext = ReviewLexemeContext(
+    occurrenceId = occurrenceId,
+    lexemeId = lexemeId,
+    lyricLineId = lyricLineId,
+    lineOrder = 2,
+    languageTag = "en",
+    surface = "linger",
+    utf16Start = lineText.indexOf("linger").coerceAtLeast(0),
+    utf16End = lineText.indexOf("linger").coerceAtLeast(0) + "linger".length,
+    normalizedForm = "linger",
+    displayForm = "linger",
+    partOfSpeech = "verb",
+    ipa = "/ˈlɪŋɡəz/",
+    reading = null,
+    baseMeaning = "徘徊",
+    meaningSource = "DICTIONARY",
+    contextualMeaning = null,
+    provenance = "DICTIONARY",
+    lineText = lineText,
+    lineStartMs = startMs,
+    lineEndMs = endMs,
+    trackId = trackId,
+    trackTitle = title,
+)
+
+private class FakeMedia(
+    contexts: List<ReviewLexemeContext>,
+) : TrackMediaSourceDataSource {
+    private val sources = contexts.associate { row ->
+        row.trackId to MediaSourceEntity(
+            trackId = row.trackId,
+            sourceKind = "LOCAL_FILE",
+            locator = "content://audio/${row.trackId}",
+            healthState = MediaHealthState.HEALTHY.storageKey,
+            permissionState = "GRANTED",
+            permissionDetail = null,
+            createdAt = 0L,
+        )
+    }
+
+    override fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?> =
+        flowOf(sources[trackId])
+}
+
+private class FakePracticePlayback : PlaybackController {
+    override val state = MutableStateFlow<PlaybackState>(PlaybackState.Idle)
+    val requests = mutableListOf<PreviewRequest>()
+    var stopCalls = 0
+
+    override fun previewLine(request: PreviewRequest) {
+        requests += request
+        state.value = PlaybackState.Previewing(
+            lineId = request.lineId,
+            loop = request.loop,
+            startMs = request.startMs,
+            endMs = request.endMs,
+            purpose = request.purpose,
+            speed = request.speed,
+            repeatCount = request.repeatCount,
+            gapMs = request.gapMs,
+        )
+    }
+
+    override fun previewLine(
+        trackId: Long,
+        uri: String,
+        lineId: Long,
+        startMs: Long,
+        endMs: Long,
+        loop: Boolean,
+    ) = previewLine(PreviewRequest(trackId, lineId, uri, startMs, endMs, loop))
+
+    override fun stopPreview() {
+        stopCalls += 1
+        state.value = PlaybackState.Idle
+    }
+
+    override fun playTrack(trackId: Long, uri: String) = Unit
+    override fun pauseMain() = Unit
+    override fun retryMain(uri: String) = Unit
+    override fun retryPreview() = Unit
+    override fun restoreMainIfAppropriate() = Unit
+    override fun release() = Unit
+    override fun mainPositionMs(): Long = 0L
+    override fun previewPositionMs(): Long? = null
+    override fun isMainPlaying(): Boolean = false
+    override fun isPreviewPlaying(): Boolean = state.value is PlaybackState.Previewing
+    override fun lastPreviewEndPositionMs(): Long? = null
+    override fun setVolume(volume: Float) = Unit
+}
+
+/** Counts writes practice must never make as a side effect. */
+private class CountingUserContentRepository : UserContentRepository {
+    var familiarityWrites = 0
+    var setCalls = 0
+
+    override fun observeContent(lexemeId: Long): Flow<LexemeUserContent?> = flowOf(null)
+    override fun observeTags(lexemeId: Long): Flow<List<String>> = flowOf(emptyList())
+    override fun observeOverride(lexemeId: Long, field: UserOverrideField): Flow<String?> = flowOf(null)
+    override fun observeHiddenLexemeIds(trackId: Long): Flow<Set<Long>> = flowOf(emptySet())
+    override fun observeTrackUserContent(trackId: Long): Flow<Map<Long, LexemeUserContent>> =
+        flowOf(emptyMap())
+    override suspend fun setNote(lexemeId: Long, note: String?) {
+        setCalls += 1
+    }
+    override suspend fun setFamiliarity(lexemeId: Long, familiarity: Familiarity) {
+        familiarityWrites += 1
+    }
+    override suspend fun setHidden(lexemeId: Long, hidden: Boolean) = Unit
+    override suspend fun addTag(lexemeId: Long, name: String) = Unit
+    override suspend fun removeTag(lexemeId: Long, name: String) = Unit
+    override suspend fun setOverride(lexemeId: Long, field: UserOverrideField, value: String?) = Unit
+    override suspend fun clearOverride(lexemeId: Long, field: UserOverrideField) = Unit
+    override suspend fun setGrammarPointHidden(
+        trackExternalUuid: String,
+        lineKey: String,
+        pointKey: String,
+        hidden: Boolean,
+    ) = Unit
+    override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String) = Unit
+    override suspend fun hiddenGrammarPoints() = emptyList<com.lyricautopsy.app.usercontent.ExportedHiddenGrammarPoint>()
+    override suspend fun exportJson(exportedAt: Long): String = ""
+    override suspend fun restoreJson(text: String): UserContentRestoreResult =
+        UserContentRestoreResult.Rejected("unused")
+}

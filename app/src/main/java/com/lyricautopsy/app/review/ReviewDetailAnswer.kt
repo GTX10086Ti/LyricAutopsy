@@ -14,6 +14,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -32,11 +35,15 @@ import com.lyricautopsy.app.library.LexemeCardActions
 import com.lyricautopsy.app.library.LexemeHighlightSpan
 import com.lyricautopsy.app.library.LexemeMeaningSource
 import com.lyricautopsy.app.library.LexemeUserContentEditor
+import com.lyricautopsy.app.library.PracticeHost
+import com.lyricautopsy.app.library.PracticeContextCard
+import com.lyricautopsy.app.library.PracticePreferencesStore
+import com.lyricautopsy.app.library.practiceLineOf
+import com.lyricautopsy.app.library.rememberPracticePreferencesStore
 import com.lyricautopsy.app.library.buildHighlightedLine
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
-import com.lyricautopsy.app.playback.PreviewRequest
 import com.lyricautopsy.app.usercontent.MeaningOrigin
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import com.lyricautopsy.app.usercontent.effectiveMeaning
@@ -62,6 +69,8 @@ internal fun ReviewDetailAnswer(
     mediaSourceDataSource: TrackMediaSourceDataSource? = null,
     playback: PlaybackController? = null,
     mixedReview: Boolean = false,
+    /** Ticket 08 seam: the same global store song detail uses; default is app-wide. */
+    practicePreferencesStore: PracticePreferencesStore? = null,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
 ) {
@@ -85,6 +94,11 @@ internal fun ReviewDetailAnswer(
     val previewError = (playbackState as? PlaybackState.Error)
         ?.takeIf { it.stage == PlaybackStage.PREVIEW }
     val scope = rememberCoroutineScope()
+    val practiceStore = rememberPracticePreferencesStore(practicePreferencesStore)
+    var activePracticeKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val requestPracticeOwnership: (String) -> Unit = remember {
+        { key -> activePracticeKey = key }
+    }
 
     val head = contexts.firstOrNull()
     val contextualMeaningEntry = contexts.firstOrNull { it.contextualSense() != null }
@@ -203,6 +217,14 @@ internal fun ReviewDetailAnswer(
                 playback = playback,
                 previewing = previewingLineId == context.lyricLineId,
                 resolvedMeaning = displayMeaning,
+                practiceHost = PracticeHost(
+                    uri = (audio[context.trackId] as? ReviewTrackAudio.Available)?.uri,
+                    audioAvailable = audio[context.trackId] is ReviewTrackAudio.Available,
+                    playback = playback,
+                    preferenceStore = practiceStore,
+                    activeKey = activePracticeKey,
+                    onRequestOwnership = requestPracticeOwnership,
+                ),
                 onBackToLyrics = onBackToLyrics,
                 onOpenGrammarPack = onOpenGrammarPack,
             )
@@ -226,6 +248,7 @@ private fun ReviewDetailContextCard(
     playback: PlaybackController?,
     previewing: Boolean,
     resolvedMeaning: String?,
+    practiceHost: PracticeHost,
     onBackToLyrics: (ReviewLexemeContext) -> Unit,
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit,
 ) {
@@ -289,30 +312,25 @@ private fun ReviewDetailContextCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("review_context_grammar_state"),
             )
+            // Ticket 08: the chosen occurrence supplies its own song and
+            // original lyric line, even when another song was open earlier.
+            PracticeContextCard(
+                host = practiceHost,
+                line = practiceLineOf(
+                    trackId = context.trackId,
+                    lyricLineId = context.lyricLineId,
+                    lineOrder = context.lineOrder,
+                    language = context.languageTag,
+                    lineText = context.lineText,
+                    startMs = context.lineStartMs,
+                    endMs = context.lineEndMs,
+                ),
+                contextKey = "review_${context.occurrenceId}",
+                tagPrefix = "review${context.occurrenceId}",
+                previewingThisLine = previewing,
+                originalLinePlayTag = "review_context_play",
+            )
             Row(modifier = Modifier.fillMaxWidth()) {
-                TextButton(
-                    onClick = {
-                        when {
-                            previewing -> playback?.stopPreview()
-                            playable -> {
-                                playback?.previewLine(
-                                    PreviewRequest(
-                                        trackId = context.trackId,
-                                        lineId = context.lyricLineId,
-                                        uri = audio.uri,
-                                        startMs = context.lineStartMs,
-                                        endMs = context.lineEndMs,
-                                        loop = false,
-                                    ),
-                                )
-                            }
-                        }
-                    },
-                    enabled = playable || previewing,
-                    modifier = Modifier.testTag("review_context_play"),
-                ) {
-                    Text(if (previewing) "停止试听" else "试听原句")
-                }
                 TextButton(
                     onClick = { onBackToLyrics(context) },
                     modifier = Modifier.testTag("review_context_back_to_lyrics"),

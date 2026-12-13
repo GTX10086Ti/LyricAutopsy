@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.library.PracticePreferencesStore
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import kotlinx.coroutines.flow.Flow
@@ -105,6 +106,7 @@ fun ReviewDetailScreen(
     mediaSourceDataSource: TrackMediaSourceDataSource? = null,
     playback: PlaybackController? = null,
     mixedReview: Boolean = false,
+    practicePreferencesStore: PracticePreferencesStore? = null,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
     notices: List<ReviewNotice> = emptyList(),
@@ -136,7 +138,7 @@ fun ReviewDetailScreen(
             badgeTag = "review_detail_language",
             centerLabel = provisionalRatingLabel(rating),
             centerTag = "review_detail_provisional",
-            onExit = onExit,
+            onExit = { playback?.stopPreview(); onExit() },
             exitTag = "review_detail_exit",
         )
 
@@ -196,7 +198,9 @@ fun ReviewDetailScreen(
         // the provisional judgement, so it is a full-width filled button below
         // the re-rating row — not a variant of "退出", which records nothing.
         Button(
-            onClick = onNext,
+            // Advancing is the only review write. Old practice audio must be
+            // gone before the final rating is handed to the caller.
+            onClick = { playback?.stopPreview(); onNext() },
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag(NEXT_LEXEME_TEST_TAG),
@@ -214,6 +218,7 @@ fun ReviewDetailScreen(
             mediaSourceDataSource = mediaSourceDataSource,
             playback = playback,
             mixedReview = mixedReview,
+            practicePreferencesStore = practicePreferencesStore,
             onBackToLyrics = onBackToLyrics,
             onOpenGrammarPack = onOpenGrammarPack,
         )

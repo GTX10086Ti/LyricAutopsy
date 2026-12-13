@@ -127,15 +127,15 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 08 — Practice from a lexeme context or a revealed review answer
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 01
 - **What to build:** Reuse the editor under a song's lexeme context and each lyric context on the revealed review answer while the learner keeps control of their judgment.
 
 ### Acceptance criteria
-- [ ] The recall prompt gives no practice clues. After reveal, opening 精听 uses the chosen occurrence's song and original lyric line, including an answer with contexts from multiple songs (P10).
-- [ ] Moving between contexts stops prior audio. 原句 still requests the complete line. Returning to the answer preserves the pending rating, reading position and existing response timing rules.
-- [ ] Practice, settings and cancellation leave familiarity, scheduling and queue position unchanged. Advancing records the final chosen rating exactly once and cancels any old audio.
-- [ ] Verify both entry points through the app shell, including a different previously open song, the active global controls, narrow screens and large text. Keep review free of app-level navigation (P01, P09, P14).
+- [x] The recall prompt gives no practice clues. After reveal, opening 精听 uses the chosen occurrence's song and original lyric line, including an answer with contexts from multiple songs (P10).
+- [x] Moving between contexts stops prior audio. 原句 still requests the complete line. Returning to the answer preserves the pending rating, reading position and existing response timing rules.
+- [x] Practice, settings and cancellation leave familiarity, scheduling and queue position unchanged. Advancing records the final chosen rating exactly once and cancels any old audio.
+- [x] Verify both entry points through the app shell, including a different previously open song, the active global controls, narrow screens and large text. Keep review free of app-level navigation (P01, P09, P14).
 
 ---
 
