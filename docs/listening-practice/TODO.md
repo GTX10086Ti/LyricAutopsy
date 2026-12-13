@@ -113,15 +113,15 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 07 — Leave a speaking gap between passes
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 06
 - **What to build:** Leave silence for the learner to repeat a phrase aloud and keep stop available throughout the wait.
 
 ### Acceptance criteria
-- [ ] Choose no gap, 1 s, 2 s or the actual playback duration in either practice options or settings. The value persists and resets to no gap.
-- [ ] A 1.2 s selection at 0.5× with three plays and equal gaps produces three plays and two 2.4 s waits. No gap precedes the first pass or follows the last. A one-play plan never waits (P08).
-- [ ] Stop during silence prevents the next play. Switching cards, leaving the screen or foreground and losing audio cancel queued work. A boundary edit restarts only the revised selection.
-- [ ] The waiting state and stop action remain visible and accessible. Controlled-time tests cover late callbacks, finite counts and an interrupted unlimited loop.
+- [x] Choose no gap, 1 s, 2 s or the actual playback duration in either practice options or settings. The value persists and resets to no gap.
+- [x] A 1.2 s selection at 0.5× with three plays and equal gaps produces three plays and two 2.4 s waits. No gap precedes the first pass or follows the last. A one-play plan never waits (P08).
+- [x] Stop during silence prevents the next play. Switching cards, leaving the screen or foreground and losing audio cancel queued work. A boundary edit restarts only the revised selection.
+- [x] The waiting state and stop action remain visible and accessible. Controlled-time tests cover late callbacks, finite counts and an interrupted unlimited loop.
 
 ---
 

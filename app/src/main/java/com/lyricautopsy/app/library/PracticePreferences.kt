@@ -12,8 +12,9 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Global listening-practice preferences shared by every song and learning
  * context. Ticket 04 started with the two step values; ticket 05 adds automatic
- * boundary audition. Ticket 06 adds speed and repeat count; later tickets add
- * gap and layout to the same store. No layout value is written here, so an
+ * boundary audition. Ticket 06 adds speed and repeat count; ticket 07 adds the
+ * speaking gap. Later tickets add layout to the same store. No layout value is
+ * written here, so an
  * untouched preference still lets Waveform be the initial default when that
  * layout becomes available (P01).
  */
@@ -26,6 +27,8 @@ data class PracticePreferences(
     val speed: Float = DEFAULT_SPEED,
     /** Spec field `count`: 1/3/5, or 0 for unlimited. */
     val repeatCount: Int = DEFAULT_REPEAT_COUNT,
+    /** Spec field `gap`: 0, 1000, 2000, or -1 for one source-duration pass. */
+    val gapMs: Long = DEFAULT_GAP_MS,
 ) {
     companion object {
         const val DEFAULT_DRAG_STEP_MS = 1_000L
@@ -33,10 +36,12 @@ data class PracticePreferences(
         const val DEFAULT_AUTO_AUDITION = true
         const val DEFAULT_SPEED = 1f
         const val DEFAULT_REPEAT_COUNT = 0
+        const val DEFAULT_GAP_MS = 0L
         val DRAG_STEP_CHOICES: List<Long> = listOf(200L, 500L, 1_000L, 2_000L)
         val NUDGE_STEP_CHOICES: List<Long> = listOf(50L, 100L, 200L, 500L)
         val SPEED_CHOICES: List<Float> = listOf(0.5f, 0.75f, 1f)
         val REPEAT_COUNT_CHOICES: List<Int> = listOf(0, 1, 3, 5)
+        val GAP_CHOICES: List<Long> = listOf(0L, 1_000L, 2_000L, -1L)
     }
 }
 
@@ -49,6 +54,15 @@ internal fun formatPracticeSpeed(speed: Float): String = when (speed) {
 
 internal fun formatRepeatCount(count: Int): String = if (count == 0) "∞" else "$count"
 
+/** Compact label for the storyboard's 跟读留白 choices. */
+internal fun formatPracticeGap(gapMs: Long): String = when (gapMs) {
+    -1L -> "等长"
+    0L -> "连续"
+    1_000L -> "1s"
+    2_000L -> "2s"
+    else -> "${gapMs}ms"
+}
+
 /** Observable seam: tests change preferences through the UI and read this flow. */
 interface PracticePreferencesStore {
     val preferences: StateFlow<PracticePreferences>
@@ -57,6 +71,7 @@ interface PracticePreferencesStore {
     fun setAutoAudition(value: Boolean)
     fun setSpeed(value: Float)
     fun setRepeatCount(value: Int)
+    fun setGapMs(value: Long)
     /** Restores the specification defaults. Clips and the current range are untouched. */
     fun reset()
 }
@@ -67,6 +82,7 @@ private const val KEY_NUDGE_STEP_MS = "fine"
 private const val KEY_AUTO_AUDITION = "auto"
 private const val KEY_SPEED = "speed"
 private const val KEY_REPEAT_COUNT = "count"
+private const val KEY_GAP_MS = "gap"
 
 /** Offline, local-only persistence. Keys match the specification's JSON fields. */
 class SharedPreferencesPracticePreferencesStore(
@@ -105,6 +121,12 @@ class SharedPreferencesPracticePreferencesStore(
         _preferences.value = _preferences.value.copy(repeatCount = value)
     }
 
+    override fun setGapMs(value: Long) {
+        require(value in PracticePreferences.GAP_CHOICES) { "Unsupported practice gap $value" }
+        prefs.edit().putLong(KEY_GAP_MS, value).commit()
+        _preferences.value = _preferences.value.copy(gapMs = value)
+    }
+
     override fun reset() {
         prefs.edit()
             .remove(KEY_DRAG_STEP_MS)
@@ -112,6 +134,7 @@ class SharedPreferencesPracticePreferencesStore(
             .remove(KEY_AUTO_AUDITION)
             .remove(KEY_SPEED)
             .remove(KEY_REPEAT_COUNT)
+            .remove(KEY_GAP_MS)
             .commit()
         _preferences.value = PracticePreferences()
     }
@@ -142,6 +165,11 @@ class SharedPreferencesPracticePreferencesStore(
             repeatCount = source.getInt(KEY_REPEAT_COUNT, PracticePreferences.DEFAULT_REPEAT_COUNT)
                 .takeIf { it in PracticePreferences.REPEAT_COUNT_CHOICES }
                 ?: PracticePreferences.DEFAULT_REPEAT_COUNT,
+            gapMs = read(
+                KEY_GAP_MS,
+                PracticePreferences.GAP_CHOICES,
+                PracticePreferences.DEFAULT_GAP_MS,
+            ),
         )
     }
 }

@@ -25,5 +25,8 @@ object PlaybackModule {
     @Singleton
     fun providePlaybackController(
         engineFactory: PlaybackEngineFactory,
-    ): PlaybackController = DefaultPlaybackCoordinator(engineFactory)
+    ): PlaybackController = DefaultPlaybackCoordinator(
+        engineFactory = engineFactory,
+        gapScheduler = HandlerPracticeGapScheduler(),
+    )
 }

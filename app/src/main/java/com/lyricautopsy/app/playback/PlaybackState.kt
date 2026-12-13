@@ -13,6 +13,8 @@ data class PreviewRequest(
     val speed: Float = 1f,
     /** Planned passes for a loop: 1/3/5, or 0 for unlimited. */
     val repeatCount: Int = 0,
+    /** Gap preference: 0, 1000, 2000, or -1 for one wall-clock pass duration. */
+    val gapMs: Long = 0L,
 ) {
     /** Number of passes the player will make; 0 means unlimited. */
     val totalPasses: Int get() = if (loop) repeatCount else 1
@@ -89,6 +91,14 @@ sealed interface PlaybackState {
         val pass: Int = 1,
         /** Total planned passes; 0 is shown as infinity. */
         val totalPasses: Int = 1,
+        /** True while the learner has the floor between two passes. */
+        val waiting: Boolean = false,
+        /** Resolved wall-clock wait for the current gap, zero when playing. */
+        val gapWaitMs: Long = 0L,
+        /** Policy token used to reject a stale gap callback. */
+        val gapToken: Long = 0L,
+        /** The requested gap setting carried through a running loop. */
+        val gapMs: Long = 0L,
     ) : PlaybackState
 
     /**

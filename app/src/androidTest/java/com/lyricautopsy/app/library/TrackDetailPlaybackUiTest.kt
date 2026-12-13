@@ -2,8 +2,15 @@ package com.lyricautopsy.app.library
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
@@ -1541,6 +1548,8 @@ class TrackDetailPlaybackUiTest {
             .performScrollTo().performClick()
         composeRule.onNodeWithTag("practice_settings_count_5")
             .performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_settings_gap_2000")
+            .performScrollTo().performClick()
         composeRule.onNodeWithTag("practice_settings_done").performClick()
 
         // A fresh store reading the same SharedPreferences models an app restart.
@@ -1549,13 +1558,83 @@ class TrackDetailPlaybackUiTest {
         composeRule.waitForIdle()
         assertEquals(0.75f, restartedStore.preferences.value.speed)
         assertEquals(5, restartedStore.preferences.value.repeatCount)
+        assertEquals(2_000L, restartedStore.preferences.value.gapMs)
         composeRule.onNodeWithTag("practice_speed_0.75").performScrollTo().assertIsSelected()
         composeRule.onNodeWithTag("practice_count_5").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_gap_2000").performScrollTo().assertIsSelected()
         composeRule.onNodeWithTag("practice_duration").performScrollTo()
             .assertTextContains("0.75×", substring = true)
             .assertTextContains("1 / 5 次", substring = true)
         assertEquals(startBefore, endpointMs("practice_start_time"))
         assertEquals(endBefore, endpointMs("practice_end_time"))
+    }
+
+    @Test
+    fun gapChoicesAreSharedPersistedAndResetWithoutChangingTheRange() {
+        setDetailContent()
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        val startBefore = endpointMs("practice_start_time")
+        val endBefore = endpointMs("practice_end_time")
+
+        composeRule.onNodeWithTag("practice_gap_-1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(-1L, practicePrefsStore.preferences.value.gapMs)
+        composeRule.onNodeWithTag("practice_gap_-1").performScrollTo().assertIsSelected()
+
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().performClick()
+        val oneShot = controller.previewCalls.last()
+        assertEquals(-1L, oneShot.gapMs)
+        composeRule.onNodeWithTag("practice_loop").performScrollTo().performClick()
+        assertEquals(-1L, controller.previewCalls.last().gapMs)
+
+        openEditorSettings()
+        composeRule.onNodeWithTag("practice_settings_gap_-1")
+            .performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_gap_1000").performScrollTo().performClick()
+        assertEquals(1_000L, practicePrefsStore.preferences.value.gapMs)
+        composeRule.onNodeWithTag("practice_settings_reset").performScrollTo().performClick()
+        assertEquals(0L, practicePrefsStore.preferences.value.gapMs)
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
+
+        composeRule.onNodeWithTag("practice_gap_0").performScrollTo().assertIsSelected()
+        assertEquals(startBefore, endpointMs("practice_start_time"))
+        assertEquals(endBefore, endpointMs("practice_end_time"))
+    }
+
+    @Test
+    fun waitingGapShowsStatusAndKeepsStopAvailable() {
+        setDetailContentAtNarrowLargeText()
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
+        controller.state.value = PlaybackState.Previewing(
+            lineId = 1L,
+            loop = true,
+            startMs = 1_000L,
+            endMs = 2_200L,
+            purpose = PlaybackPurpose.PRACTICE,
+            speed = 0.5f,
+            repeatCount = 3,
+            pass = 1,
+            totalPasses = 3,
+            gapMs = -1L,
+            waiting = true,
+            gapWaitMs = 2_400L,
+            gapToken = 9L,
+        )
+        composeRule.waitForIdle()
+
+        scrollToLyricAction("preview_status")
+        composeRule.onNodeWithTag("preview_status")
+            .assertTextContains("跟读留白 2.400s", substring = true)
+        scrollToLyricAction("practice_duration")
+        composeRule.onNodeWithTag("practice_duration")
+            .assertTextContains("跟读留白 2.400s", substring = true)
+        scrollToLyricAction("stop_practice_1")
+        composeRule.onNodeWithTag("stop_practice_1").assertIsEnabled()
+        composeRule.onNodeWithTag("stop_practice_1").performClick()
+        assertEquals(1, controller.stopPreviewCalls)
     }
 
     private fun openEditorSettings() {
@@ -1606,6 +1685,28 @@ class TrackDetailPlaybackUiTest {
                     practicePreferencesStore = store,
                     boundaryAuditionScheduler = audition,
                 )
+            }
+        }
+    }
+
+    /** 360 dp window at 1.3× text: the stop action must still be reachable. */
+    private fun setDetailContentAtNarrowLargeText() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = 1f, fontScale = 1.3f),
+            ) {
+                Box(Modifier.width(360.dp).height(640.dp)) {
+                    MaterialTheme {
+                        TrackDetailScreen(
+                            track = identity(),
+                            lyricLineDataSource = FakeLyricLineDataSource(threeLines()),
+                            onBack = {},
+                            mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
+                            playback = controller,
+                            practicePreferencesStore = practicePrefsStore,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1701,6 +1802,7 @@ class TrackDetailPlaybackUiTest {
         val purpose: PlaybackPurpose,
         val speed: Float = 1f,
         val repeatCount: Int = 0,
+        val gapMs: Long = 0L,
         val pass: Int = 1,
         val totalPasses: Int = 1,
     )
@@ -1772,6 +1874,7 @@ class TrackDetailPlaybackUiTest {
                 request.purpose,
                 request.speed,
                 request.repeatCount,
+                request.gapMs,
                 pass = 1,
                 totalPasses = request.totalPasses,
             )
@@ -1785,6 +1888,7 @@ class TrackDetailPlaybackUiTest {
                 repeatCount = request.repeatCount,
                 pass = 1,
                 totalPasses = request.totalPasses,
+                gapMs = request.gapMs,
             )
         }
 

@@ -43,7 +43,8 @@ internal fun formatPracticeStep(ms: Long): String = when {
  * The shared 精听设置 surface, reachable from the expanded editor and from the
  * song actions. Cards and labels follow the storyboard's settings() markup.
  * Automatic boundary audition is exposed here so a learner can edit quietly;
- * Ticket 06 adds the shared playback speed and repeat-count choices.
+ * Ticket 06 adds the shared playback speed and repeat-count choices; ticket 07
+ * adds the 跟读留白 gap.
  */
 @Composable
 internal fun PracticeSettingsDialog(
@@ -53,6 +54,7 @@ internal fun PracticeSettingsDialog(
     onChangeAutoAudition: (Boolean) -> Unit,
     onChangeSpeed: (Float) -> Unit,
     onChangeRepeatCount: (Int) -> Unit,
+    onChangeGapMs: (Long) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -161,6 +163,14 @@ internal fun PracticeSettingsDialog(
                                 if (it == 0) "无限循环" else "$it 次"
                             },
                             onSelect = onChangeRepeatCount,
+                        )
+                        ChoiceChips(
+                            label = "跟读留白",
+                            values = PracticePreferences.GAP_CHOICES,
+                            selected = preferences.gapMs,
+                            tagPrefix = "practice_settings_gap_",
+                            labelOf = { formatPracticeGap(it) },
+                            onSelect = onChangeGapMs,
                         )
                     }
                 }
