@@ -107,6 +107,8 @@ fun ReviewDetailScreen(
     playback: PlaybackController? = null,
     mixedReview: Boolean = false,
     practicePreferencesStore: PracticePreferencesStore? = null,
+    /** Ticket 17 seam: settings document hand-off for the shared dialog. */
+    practicePreferencesTransfer: com.lyricautopsy.app.library.PracticePreferencesTransfer? = null,
     practiceClipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
     /** Ticket 12 seam: validated word timings for the revealed answer. */
     practiceWordTimingSource: com.lyricautopsy.app.library.PracticeWordTimingSource =
@@ -223,6 +225,7 @@ fun ReviewDetailScreen(
             playback = playback,
             mixedReview = mixedReview,
             practicePreferencesStore = practicePreferencesStore,
+            practicePreferencesTransfer = practicePreferencesTransfer,
             practiceClipDao = practiceClipDao,
             practiceWordTimingSource = practiceWordTimingSource,
             onBackToLyrics = onBackToLyrics,

@@ -333,6 +333,8 @@ fun TrackDetailScreen(
     externalPromptClipboard: ExternalPromptClipboard? = null,
     /** Ticket 15 seam: tests supply a local JSON fixture; null opens the SAF picker. */
     externalDocumentSource: ExternalAnnotationDocumentSource? = null,
+    /** Ticket 17 seam: tests supply a settings file hand-off; null opens SAF. */
+    practicePreferencesTransfer: PracticePreferencesTransfer? = null,
     /**
      * Ticket 10 seam: the current recording's duration. A relink refreshes
      * this flow without touching saved clip times; null falls back to the
@@ -504,10 +506,23 @@ fun TrackDetailScreen(
      * extent, speed, repeats and parked song position are all left untouched;
      * no audio starts and no clip is written.
      */
-    fun selectPracticeLayout(layout: PracticeLayout) {
+    fun prepareLayoutApply(layout: PracticeLayout) {
+        // Ticket 17: an imported or reset layout uses the same interruption as
+        // the selector. Draft, clips and the parked song position stay intact.
         stopPracticeAudio()
         songWordGesture = songWordGesture.clearAnchor()
+    }
+
+    fun selectPracticeLayout(layout: PracticeLayout) {
+        prepareLayoutApply(layout)
         if (layout != practicePreferences.layout) preferenceStore.setLayout(layout)
+    }
+
+    fun resetPracticePreferences() {
+        if (practicePreferences.layout != PracticePreferences.DEFAULT_LAYOUT) {
+            prepareLayoutApply(PracticePreferences.DEFAULT_LAYOUT)
+        }
+        preferenceStore.reset()
     }
 
     fun openPracticeSettings() {
@@ -822,6 +837,7 @@ fun TrackDetailScreen(
             audioAvailable = canPlayAudio,
             playback = playback,
             preferenceStore = preferenceStore,
+            preferencesTransfer = practicePreferencesTransfer,
             activeKey = activeContextPracticeKey,
             onRequestOwnership = { key ->
                 stopPracticeAudio()
@@ -1112,8 +1128,11 @@ fun TrackDetailScreen(
                 onChangeSpeed = { preferenceStore.setSpeed(it) },
                 onChangeRepeatCount = { preferenceStore.setRepeatCount(it) },
                 onChangeGapMs = { preferenceStore.setGapMs(it) },
-                onReset = { preferenceStore.reset() },
+                onReset = ::resetPracticePreferences,
+                onApplyPreferences = preferenceStore::applyAll,
+                onBeforeLayoutApply = ::prepareLayoutApply,
                 onDismiss = { showPracticeSettings = false },
+                preferencesTransfer = practicePreferencesTransfer,
             )
         }
         val packMissing = extractionResult as? LexemeExtractionResult.LanguagePackNotInstalled

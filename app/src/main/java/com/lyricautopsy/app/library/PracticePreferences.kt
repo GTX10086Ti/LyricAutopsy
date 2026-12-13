@@ -74,6 +74,12 @@ interface PracticePreferencesStore {
     fun setSpeed(value: Float)
     fun setRepeatCount(value: Int)
     fun setGapMs(value: Long)
+    /**
+     * Applies a fully validated document in one transition: one disk commit and
+     * one observable state change. Import and reset both use this seam so no
+     * learner can observe a half-imported preference set.
+     */
+    fun applyAll(value: PracticePreferences)
     /** Restores the specification defaults. Clips and the current range are untouched. */
     fun reset()
 }
@@ -135,18 +141,20 @@ class SharedPreferencesPracticePreferencesStore(
         _preferences.value = _preferences.value.copy(gapMs = value)
     }
 
-    override fun reset() {
+    override fun applyAll(value: PracticePreferences) {
         prefs.edit()
-            .remove(KEY_LAYOUT)
-            .remove(KEY_DRAG_STEP_MS)
-            .remove(KEY_NUDGE_STEP_MS)
-            .remove(KEY_AUTO_AUDITION)
-            .remove(KEY_SPEED)
-            .remove(KEY_REPEAT_COUNT)
-            .remove(KEY_GAP_MS)
+            .putString(KEY_LAYOUT, encodePracticeLayout(value.layout))
+            .putLong(KEY_DRAG_STEP_MS, value.dragStepMs)
+            .putLong(KEY_NUDGE_STEP_MS, value.nudgeStepMs)
+            .putBoolean(KEY_AUTO_AUDITION, value.autoAudition)
+            .putFloat(KEY_SPEED, value.speed)
+            .putInt(KEY_REPEAT_COUNT, value.repeatCount)
+            .putLong(KEY_GAP_MS, value.gapMs)
             .commit()
-        _preferences.value = PracticePreferences()
+        _preferences.value = value
     }
+
+    override fun reset() = applyAll(PracticePreferences())
 
     private fun readPreferences(source: SharedPreferences): PracticePreferences {
         fun read(key: String, allowed: List<Long>, default: Long): Long {

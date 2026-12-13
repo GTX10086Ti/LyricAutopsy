@@ -118,6 +118,8 @@ internal data class PracticeHost(
     val audioAvailable: Boolean,
     val playback: PlaybackController?,
     val preferenceStore: PracticePreferencesStore,
+    /** Ticket 17 seam; null opens the platform SAF hand-off in the dialog. */
+    val preferencesTransfer: PracticePreferencesTransfer? = null,
     val activeKey: String?,
     val onRequestOwnership: (String) -> Unit,
     val trackDurationMs: Long? = null,
@@ -155,6 +157,7 @@ internal fun PracticeContextCard(
         audioAvailable = host.audioAvailable,
         playback = host.playback,
         preferenceStore = host.preferenceStore,
+        preferencesTransfer = host.preferencesTransfer,
         activePracticeKey = host.activeKey,
         onRequestPracticeOwnership = host.onRequestOwnership,
         modifier = modifier,
@@ -195,6 +198,7 @@ internal fun PracticeContextCard(
     audioAvailable: Boolean,
     playback: PlaybackController?,
     preferenceStore: PracticePreferencesStore,
+    preferencesTransfer: PracticePreferencesTransfer? = null,
     activePracticeKey: String?,
     onRequestPracticeOwnership: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -281,12 +285,23 @@ internal fun PracticeContextCard(
         playback?.stopPreview()
     }
     /** Layout changes stop audio and wait but keep every draft field intact. */
-    fun selectPracticeLayout(layout: PracticeLayout) {
+    fun prepareLayoutApply(layout: PracticeLayout) {
         stopAudio()
         // Only the unfinished second tap is discarded; the text selection and
         // the exact millisecond range stay with the shared draft.
         wordGesture = wordGesture.clearAnchor()
+    }
+
+    fun selectPracticeLayout(layout: PracticeLayout) {
+        prepareLayoutApply(layout)
         if (layout != preferences.layout) preferenceStore.setLayout(layout)
+    }
+
+    fun resetPracticePreferences() {
+        if (preferences.layout != PracticePreferences.DEFAULT_LAYOUT) {
+            prepareLayoutApply(PracticePreferences.DEFAULT_LAYOUT)
+        }
+        preferenceStore.reset()
     }
 
     fun auditionWordRange(requestedStart: Long, requestedEnd: Long, loop: Boolean) {
@@ -730,8 +745,11 @@ internal fun PracticeContextCard(
             onChangeSpeed = preferenceStore::setSpeed,
             onChangeRepeatCount = preferenceStore::setRepeatCount,
             onChangeGapMs = preferenceStore::setGapMs,
-            onReset = preferenceStore::reset,
+            onReset = ::resetPracticePreferences,
+            onApplyPreferences = preferenceStore::applyAll,
+            onBeforeLayoutApply = ::prepareLayoutApply,
             onDismiss = { showSettings = false },
+            preferencesTransfer = preferencesTransfer,
         )
     }
 }
