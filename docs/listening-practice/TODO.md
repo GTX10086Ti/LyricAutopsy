@@ -99,15 +99,15 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 06 — Slow down and count repeated plays
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 04
 - **What to build:** Give learners speed and repetition choices in practice and settings, with a visible pass count and an immediate stop action.
 
 ### Acceptance criteria
-- [ ] Choose 0.5×, 0.75× or 1× and 1, 3, 5 or unlimited plays. The default is 1× and unlimited. Inline and global controls agree after reopening and resetting. Compact keeps these controls in its options.
-- [ ] 试听 plays the selection once. 循环 uses the selection and 单句循环 uses the whole line with the chosen speed and count. 原句 remains a normal-speed one-shot. Speed changes preserve source timestamps and ordinary song speed.
-- [ ] The display counts the first play and shows the total or infinity. Finite loops finish exactly on the last pass with the selection ready. Unlimited playback continues until stopped or interrupted.
-- [ ] Editing a running selection restarts the current selection. Stale completion events cannot add a pass or resume the song. Verify counts deterministically and exercise slowed, clipped playback with Media3 (P08, P09).
+- [x] Choose 0.5×, 0.75× or 1× and 1, 3, 5 or unlimited plays. The default is 1× and unlimited. Inline and global controls agree after reopening and resetting. Compact keeps these controls in its options.
+- [x] 试听 plays the selection once. 循环 uses the selection and 单句循环 uses the whole line with the chosen speed and count. 原句 remains a normal-speed one-shot. Speed changes preserve source timestamps and ordinary song speed.
+- [x] The display counts the first play and shows the total or infinity. Finite loops finish exactly on the last pass with the selection ready. Unlimited playback continues until stopped or interrupted.
+- [x] Editing a running selection restarts the current selection. Stale completion events cannot add a pass or resume the song. Verify counts deterministically and exercise slowed, clipped playback with Media3 (P08, P09).
 
 ---
 

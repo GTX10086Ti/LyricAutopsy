@@ -43,7 +43,7 @@ internal fun formatPracticeStep(ms: Long): String = when {
  * The shared 精听设置 surface, reachable from the expanded editor and from the
  * song actions. Cards and labels follow the storyboard's settings() markup.
  * Automatic boundary audition is exposed here so a learner can edit quietly;
- * speed and repeat preferences belong to later tickets.
+ * Ticket 06 adds the shared playback speed and repeat-count choices.
  */
 @Composable
 internal fun PracticeSettingsDialog(
@@ -51,6 +51,8 @@ internal fun PracticeSettingsDialog(
     onChangeDragStep: (Long) -> Unit,
     onChangeNudgeStep: (Long) -> Unit,
     onChangeAutoAudition: (Boolean) -> Unit,
+    onChangeSpeed: (Float) -> Unit,
+    onChangeRepeatCount: (Int) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -136,6 +138,43 @@ internal fun PracticeSettingsDialog(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        Text(
+                            text = "播放与跟读",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        ChoiceChips(
+                            label = "练习速度",
+                            values = PracticePreferences.SPEED_CHOICES,
+                            selected = preferences.speed,
+                            tagPrefix = "practice_settings_speed_",
+                            labelOf = { "${formatPracticeSpeed(it)}×" },
+                            onSelect = onChangeSpeed,
+                            tagOf = { formatPracticeSpeed(it) },
+                        )
+                        ChoiceChips(
+                            label = "循环次数",
+                            values = PracticePreferences.REPEAT_COUNT_CHOICES,
+                            selected = preferences.repeatCount,
+                            tagPrefix = "practice_settings_count_",
+                            labelOf = {
+                                if (it == 0) "无限循环" else "$it 次"
+                            },
+                            onSelect = onChangeRepeatCount,
+                        )
+                    }
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -196,6 +235,26 @@ private fun StepChoices(
     tagPrefix: String,
     onSelect: (Long) -> Unit,
 ) {
+    ChoiceChips(
+        label = label,
+        values = values,
+        selected = selected,
+        tagPrefix = tagPrefix,
+        labelOf = { formatStepSeconds(it) },
+        onSelect = onSelect,
+    )
+}
+
+@Composable
+private fun <T> ChoiceChips(
+    label: String,
+    values: List<T>,
+    selected: T,
+    tagPrefix: String,
+    labelOf: (T) -> String,
+    onSelect: (T) -> Unit,
+    tagOf: (T) -> String = { it.toString() },
+) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.bodyMedium)
         Row(
@@ -208,13 +267,13 @@ private fun StepChoices(
                     onClick = { onSelect(value) },
                     label = {
                         Text(
-                            formatStepSeconds(value),
+                            labelOf(value),
                             style = MaterialTheme.typography.labelSmall,
                         )
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("$tagPrefix$value"),
+                        .testTag("$tagPrefix${tagOf(value)}"),
                 )
             }
         }

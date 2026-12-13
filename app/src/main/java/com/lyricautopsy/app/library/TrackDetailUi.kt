@@ -43,6 +43,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
@@ -396,6 +397,12 @@ fun TrackDetailScreen(
         cancelBoundaryAudition()
         playback?.stopPreview()
     }
+    fun openPracticeSettings() {
+        // The settings sheet is a modal interruption: a queued boundary
+        // audition must not sound while the learner reads or changes settings.
+        cancelBoundaryAudition()
+        showPracticeSettings = true
+    }
     LaunchedEffect(practicePreferences.autoAudition) {
         if (!practicePreferences.autoAudition) cancelBoundaryAudition()
     }
@@ -661,7 +668,7 @@ fun TrackDetailScreen(
             hasUserContentTransfer = userContentRepository != null,
             onTransferUserContent = { showUserTransfer = true },
             hasAnkiCsvExport = interopExportSource != null,
-            onOpenPracticeSettings = { showPracticeSettings = true },
+            onOpenPracticeSettings = ::openPracticeSettings,
             onBack = {
                 stopPracticeAudio()
                 playback?.release()
@@ -736,6 +743,8 @@ fun TrackDetailScreen(
                 onChangeDragStep = { preferenceStore.setDragStepMs(it) },
                 onChangeNudgeStep = { preferenceStore.setNudgeStepMs(it) },
                 onChangeAutoAudition = { preferenceStore.setAutoAudition(it) },
+                onChangeSpeed = { preferenceStore.setSpeed(it) },
+                onChangeRepeatCount = { preferenceStore.setRepeatCount(it) },
                 onReset = { preferenceStore.reset() },
                 onDismiss = { showPracticeSettings = false },
             )
@@ -978,7 +987,11 @@ fun TrackDetailScreen(
                 practiceDraftSyncEndpoint = practiceDraftSyncEndpoint,
                 dragStepMs = practicePreferences.dragStepMs,
                 nudgeStepMs = practicePreferences.nudgeStepMs,
-                onOpenPracticeSettings = { showPracticeSettings = true },
+                practiceSpeed = practicePreferences.speed,
+                practiceRepeatCount = practicePreferences.repeatCount,
+                onChangePracticeSpeed = { preferenceStore.setSpeed(it) },
+                onChangePracticeRepeatCount = { preferenceStore.setRepeatCount(it) },
+                onOpenPracticeSettings = ::openPracticeSettings,
                 onMarkPracticeEndpoint = { endEndpoint ->
                     // Read the coordinator's live absolute clock only while this
                     // exact song owns main playback. Preview clocks never mark a range.
@@ -1076,6 +1089,8 @@ fun TrackDetailScreen(
                                 endMs = endMs,
                                 loop = true,
                                 purpose = PlaybackPurpose.PRACTICE,
+                                speed = practicePreferences.speed,
+                                repeatCount = practicePreferences.repeatCount,
                             ),
                         )
                     } else if (practicePreferences.autoAudition && canPlayAudio &&
@@ -1106,6 +1121,8 @@ fun TrackDetailScreen(
                                     endMs = requestEnd,
                                     loop = loop,
                                     purpose = PlaybackPurpose.PRACTICE,
+                                    speed = practicePreferences.speed,
+                                    repeatCount = practicePreferences.repeatCount,
                                 ),
                             )
                         }
@@ -1123,6 +1140,10 @@ fun TrackDetailScreen(
                                 endMs = line.endTimeMs,
                                 loop = loop,
                                 purpose = PlaybackPurpose.PRACTICE,
+                                // 原句 stays a normal-speed one-shot; only the
+                                // full-line loop follows the chosen speed/count.
+                                speed = if (loop) practicePreferences.speed else 1f,
+                                repeatCount = if (loop) practicePreferences.repeatCount else 1,
                             ),
                         )
                     }
@@ -2561,6 +2582,10 @@ private fun LyricLineBrowser(
     practiceDraftSyncEndpoint: Boolean?,
     dragStepMs: Long,
     nudgeStepMs: Long,
+    practiceSpeed: Float,
+    practiceRepeatCount: Int,
+    onChangePracticeSpeed: (Float) -> Unit,
+    onChangePracticeRepeatCount: (Int) -> Unit,
     onOpenPracticeSettings: () -> Unit,
     onMarkPracticeEndpoint: (Boolean) -> Unit,
     onPracticeFocusEnd: (Boolean) -> Unit,
@@ -2692,6 +2717,10 @@ private fun LyricLineBrowser(
                         practiceDraftSyncEndpoint = practiceDraftSyncEndpoint,
                         dragStepMs = dragStepMs,
                         nudgeStepMs = nudgeStepMs,
+                        practiceSpeed = practiceSpeed,
+                        practiceRepeatCount = practiceRepeatCount,
+                        onChangePracticeSpeed = onChangePracticeSpeed,
+                        onChangePracticeRepeatCount = onChangePracticeRepeatCount,
                         onOpenPracticeSettings = onOpenPracticeSettings,
                         onMarkPracticeEndpoint = onMarkPracticeEndpoint,
                         onPracticeFocusEnd = onPracticeFocusEnd,
@@ -2708,6 +2737,14 @@ private fun LyricLineBrowser(
                         onPracticePlayback = { loop -> onPracticePlayback(line, loop) },
                         onPracticeLinePlayback = { loop -> onPracticeLinePlayback(line, loop) },
                         onPracticeStop = onPracticeStop,
+                        practicePass = preview?.takeIf {
+                            it.lineId == line.lyricLineId &&
+                                it.purpose == PlaybackPurpose.PRACTICE
+                        }?.pass ?: 1,
+                        practiceTotalPasses = preview?.takeIf {
+                            it.lineId == line.lyricLineId &&
+                                it.purpose == PlaybackPurpose.PRACTICE
+                        }?.totalPasses ?: practiceRepeatCount,
                     )
                 }
             }
@@ -3036,6 +3073,10 @@ private fun LyricLineRow(
     practiceDraftSyncEndpoint: Boolean?,
     dragStepMs: Long,
     nudgeStepMs: Long,
+    practiceSpeed: Float,
+    practiceRepeatCount: Int,
+    onChangePracticeSpeed: (Float) -> Unit,
+    onChangePracticeRepeatCount: (Int) -> Unit,
     onOpenPracticeSettings: () -> Unit,
     onMarkPracticeEndpoint: (Boolean) -> Unit,
     onPracticeFocusEnd: (Boolean) -> Unit,
@@ -3047,6 +3088,8 @@ private fun LyricLineRow(
     onPracticePlayback: (Boolean) -> Unit,
     onPracticeLinePlayback: (Boolean) -> Unit,
     onPracticeStop: () -> Unit,
+    practicePass: Int,
+    practiceTotalPasses: Int,
 ) {
     val line = context.current
     val layers = remember(line) { LyricTimingLayers.from(line) }
@@ -3283,6 +3326,12 @@ private fun LyricLineRow(
                             draftSyncEndpoint = practiceDraftSyncEndpoint,
                             dragStepMs = dragStepMs,
                             nudgeStepMs = nudgeStepMs,
+                            speed = practiceSpeed,
+                            repeatCount = practiceRepeatCount,
+                            onChangeSpeed = onChangePracticeSpeed,
+                            onChangeRepeatCount = onChangePracticeRepeatCount,
+                            pass = practicePass,
+                            totalPasses = practiceTotalPasses,
                             onOpenSettings = onOpenPracticeSettings,
                             enabled = practiceAvailable,
                             onFocusEndChange = onPracticeFocusEnd,
@@ -3416,6 +3465,12 @@ private fun PracticeCompactEditor(
     draftSyncEndpoint: Boolean?,
     dragStepMs: Long,
     nudgeStepMs: Long,
+    speed: Float,
+    repeatCount: Int,
+    onChangeSpeed: (Float) -> Unit,
+    onChangeRepeatCount: (Int) -> Unit,
+    pass: Int,
+    totalPasses: Int,
     onOpenSettings: () -> Unit,
     enabled: Boolean,
     onFocusEndChange: (Boolean) -> Unit,
@@ -3766,11 +3821,58 @@ private fun PracticeCompactEditor(
                     onClick = onStop, modifier = Modifier.testTag("stop_practice_${line.lineOrder}"),
                 ) { Text("停止") }
             }
+            // Compact keeps the repeat settings inline in its options area.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("速度", style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant)
+                PracticePreferences.SPEED_CHOICES.forEach { value ->
+                    FilterChip(
+                        selected = value == speed,
+                        onClick = { onChangeSpeed(value) },
+                        label = {
+                            Text("${formatPracticeSpeed(value)}×",
+                                style = MaterialTheme.typography.labelSmall)
+                        },
+                        modifier = Modifier.weight(1f)
+                            .testTag("practice_speed_${formatPracticeSpeed(value)}"),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("循环", style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant)
+                PracticePreferences.REPEAT_COUNT_CHOICES.forEach { value ->
+                    FilterChip(
+                        selected = value == repeatCount,
+                        onClick = { onChangeRepeatCount(value) },
+                        label = {
+                            Text(formatRepeatCount(value),
+                                style = MaterialTheme.typography.labelSmall)
+                        },
+                        modifier = Modifier.weight(1f)
+                            .testTag("practice_count_$value"),
+                    )
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     PracticeGlyph("clock")
-                    Text("1× · ${formatPracticeDuration(safeEnd - safeStart)}", style = MaterialTheme.typography.labelSmall,
+                    val passText = if (totalPasses == 0) {
+                        "$pass / ∞ 次"
+                    } else {
+                        "$pass / $totalPasses 次"
+                    }
+                    Text("${formatPracticeSpeed(speed)}× · ${formatPracticeDuration(safeEnd - safeStart)} · $passText",
+                        style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant, modifier = Modifier.testTag("practice_duration"))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -9,7 +9,15 @@ data class PreviewRequest(
     val endMs: Long,
     val loop: Boolean,
     val purpose: PlaybackPurpose = PlaybackPurpose.LYRIC_PREVIEW,
-)
+    /** Playback rate multiplier. Source clip times are always unscaled. */
+    val speed: Float = 1f,
+    /** Planned passes for a loop: 1/3/5, or 0 for unlimited. */
+    val repeatCount: Int = 0,
+) {
+    /** Number of passes the player will make; 0 means unlimited. */
+    val totalPasses: Int get() = if (loop) repeatCount else 1
+}
+
 
 /** Why a clipped player owns audio; completion policy depends on this intent. */
 enum class PlaybackPurpose {
@@ -75,6 +83,12 @@ sealed interface PlaybackState {
         val startMs: Long,
         val endMs: Long,
         val purpose: PlaybackPurpose = PlaybackPurpose.LYRIC_PREVIEW,
+        val speed: Float = 1f,
+        val repeatCount: Int = 0,
+        /** One-based index of the pass currently playing. */
+        val pass: Int = 1,
+        /** Total planned passes; 0 is shown as infinity. */
+        val totalPasses: Int = 1,
     ) : PlaybackState
 
     /**
