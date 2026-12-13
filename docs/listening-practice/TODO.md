@@ -27,16 +27,16 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 02 — Adjust a focused endpoint precisely
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 01
 - **What to build:** Let a learner choose which boundary to edit, drag in one-second steps, nudge by 0.2 seconds, enter an exact time or reset to the original line.
 
 ### Acceptance criteria
-- [ ] Tapping either time or handle focuses that endpoint without moving it. Dragging also sets focus. Shape, labels and accessible actions distinguish the two endpoints even when the handles overlap.
-- [ ] The scale stays steady throughout a drag. A start of 12.450 s moves to 13.450 s after one default step and to 13.250 s after minus. Focusing the end makes both labeled nudge buttons affect only the end (P06).
-- [ ] Both elapsed seconds and minutes with seconds accept up to three fractional digits, including times past one minute. Valid input applies exactly. Malformed, reversed or out-of-track input explains the error and retains the last usable range.
-- [ ] Clamp drags and nudges to zero, the known recording end and a 50 ms minimum duration without swapping endpoints. A line with unusable timing can be bounded manually when valid audio positions become available.
-- [ ] Reset stops practice, restores the normalized line and start focus, and clears any text selection. The original lyric timing remains intact. Both endpoints and the active input stay reachable with the keyboard open (P14).
+- [x] Tapping either time or handle focuses that endpoint without moving it. Dragging also sets focus. Shape, labels and accessible actions distinguish the two endpoints even when the handles overlap.
+- [x] The scale stays steady throughout a drag. A start of 12.450 s moves to 13.450 s after one default step and to 13.250 s after minus. Focusing the end makes both labeled nudge buttons affect only the end (P06).
+- [x] Both elapsed seconds and minutes with seconds accept up to three fractional digits, including times past one minute. Valid input applies exactly. Malformed, reversed or out-of-track input explains the error and retains the last usable range.
+- [x] Clamp drags and nudges to zero, the known recording end and a 50 ms minimum duration without swapping endpoints. A line with unusable timing can be bounded manually when valid audio positions become available.
+- [x] Reset stops practice, restores the normalized line and start focus, and clears any text selection. The original lyric timing remains intact. Both endpoints and the active input stay reachable with the keyboard open (P14).
 
 ---
 

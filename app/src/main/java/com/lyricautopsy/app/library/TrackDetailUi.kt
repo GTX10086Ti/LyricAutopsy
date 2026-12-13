@@ -3,19 +3,27 @@ package com.lyricautopsy.app.library
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -26,6 +34,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,11 +43,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +55,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -54,7 +65,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -66,12 +79,22 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
 import com.lyricautopsy.app.data.Familiarity
 import com.lyricautopsy.app.data.GrammarPackEntity
 import com.lyricautopsy.app.data.LexemeDataSource
@@ -363,6 +386,7 @@ fun TrackDetailScreen(
             },
         )
     }
+    val practiceDurationMs = playbackDurationMs.takeIf { it > 0L } ?: track.trackDurationMs
     fun selectLineAtPlaybackPosition(positionMs: Long) {
         val availableLines = contexts ?: return
         if (availableLines.isEmpty()) return
@@ -825,7 +849,7 @@ fun TrackDetailScreen(
                         }
                     }
                 },
-                trackDurationMs = track.trackDurationMs,
+                trackDurationMs = practiceDurationMs,
                 showRawTiming = showRawTiming,
                 onToggleRawTiming = { showRawTiming = it },
                 canPlayAudio = canPlayAudio,
@@ -844,8 +868,18 @@ fun TrackDetailScreen(
                     }
                     val timing = LyricTimingLayers.from(line).normalized
                     practiceLineId = line.lyricLineId
-                    practiceStartMs = timing.startTimeMs
-                    practiceEndMs = timing.endTimeMs
+                    val hasUsableTiming = isPracticeRange(line)
+                    val duration = practiceDurationMs?.takeIf { it > 0L }
+                    practiceStartMs = if (!hasUsableTiming && duration != null && duration >= 50L) {
+                        0L
+                    } else if (duration != null && duration >= 50L) {
+                        timing.startTimeMs.coerceIn(0L, duration - 50L)
+                    } else timing.startTimeMs
+                    practiceEndMs = if (!hasUsableTiming && duration != null && duration >= 50L) {
+                        duration
+                    } else if (duration != null && duration >= 50L) {
+                        timing.endTimeMs.coerceIn(practiceStartMs + 50L, duration)
+                    } else timing.endTimeMs
                     practiceFocusEnd = false
                 },
                 onClosePractice = {
@@ -859,17 +893,24 @@ fun TrackDetailScreen(
                 },
                 onPracticePlayback = { line, loop ->
                     if (playback != null && audioUri != null) {
-                        playback.previewLine(
-                            PreviewRequest(
-                                trackId = track.trackId,
-                                lineId = line.lyricLineId,
-                                uri = audioUri,
-                                startMs = practiceStartMs,
-                                endMs = practiceEndMs,
-                                loop = loop,
-                                purpose = PlaybackPurpose.PRACTICE,
-                            ),
-                        )
+                        val requestMax = practiceDurationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
+                        if (requestMax >= 50L) {
+                            val requestStart = practiceStartMs.coerceIn(0L, requestMax - 50L)
+                            val requestEnd = practiceEndMs.coerceIn(requestStart + 50L, requestMax)
+                            practiceStartMs = requestStart
+                            practiceEndMs = requestEnd
+                            playback.previewLine(
+                                PreviewRequest(
+                                    trackId = track.trackId,
+                                    lineId = line.lyricLineId,
+                                    uri = audioUri,
+                                    startMs = requestStart,
+                                    endMs = requestEnd,
+                                    loop = loop,
+                                    purpose = PlaybackPurpose.PRACTICE,
+                                ),
+                            )
+                        }
                     }
                 },
                 onPracticeLinePlayback = { line, loop ->
@@ -2386,6 +2427,9 @@ private fun LyricLineBrowser(
                         preview.purpose == PlaybackPurpose.LYRIC_PREVIEW
                     LyricLineRow(
                         context = context,
+                        trackDurationMs = trackDurationMs,
+                        lineIndex = index,
+                        lineCount = contexts.size,
                         selected = index == selectedIndex,
                         showRawTiming = showRawTiming,
                         onClick = { selectAndShowContext(index) },
@@ -2406,7 +2450,9 @@ private fun LyricLineBrowser(
                         practiceEndMs = practiceEndMs,
                         practiceFocusEnd = practiceFocusEnd,
                         onPracticeFocusEnd = onPracticeFocusEnd,
-                        practiceAvailable = canPlayAudio && isPracticeRange(line),
+                        practiceAvailable = canPlayAudio &&
+                            (isPracticeRange(line) || (trackDurationMs ?: 0L) >= 50L) &&
+                            ((trackDurationMs ?: 0L) < 1L || (trackDurationMs ?: 0L) >= 50L),
                         onOpenPractice = {
                             if (index != selectedIndex) onSelectIndex(index)
                             onOpenPractice(line)
@@ -2720,6 +2766,9 @@ private fun TimingLayerDetails(
 @Composable
 private fun LyricLineRow(
     context: LyricLineContext,
+    trackDurationMs: Long?,
+    lineIndex: Int,
+    lineCount: Int,
     selected: Boolean,
     showRawTiming: Boolean,
     onClick: () -> Unit,
@@ -2752,7 +2801,100 @@ private fun LyricLineRow(
             formatLyricTime(layers.normalized.endTimeMs)
     }
     val invalidTiming = line.validityState == LyricLineValidityState.INVALID_TIMING.storageKey
-    Column(modifier = Modifier.fillMaxWidth()) {
+    if (practiceExpanded) {
+        Card(
+            modifier = Modifier.fillMaxWidth().testTag("lyric_line_${line.lineOrder}"),
+            shape = RoundedCornerShape(20.dp),
+            colors = androidx.compose.material3.CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "%02d / %02d".format(lineIndex + 1, lineCount),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = formatEditorTime(LyricTimingLayers.from(line).normalized.startTimeMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+                Text(
+                    text = line.normalizedText.ifBlank { "（空行）" },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("lyric_line_text_${line.lineOrder}"),
+                )
+                if (invalidTiming) Text(
+                    text = "时间轴无效；请手动设置 A/B 边界。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("line_invalid_timing_${line.lineOrder}"),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PracticeLineAction(
+                        label = "原句", glyph = "play", onClick = { onPracticeLinePlayback(false) },
+                        enabled = previewEnabled || previewing,
+                        modifier = Modifier.testTag("original_line_${line.lineOrder}"),
+                    )
+                    PracticeLineAction(
+                        label = "单句循环", glyph = "loop", onClick = { onPracticeLinePlayback(true) },
+                        enabled = previewEnabled || previewing,
+                        modifier = Modifier.testTag("single_line_loop_${line.lineOrder}"),
+                    )
+                    PracticeLineAction(
+                        label = "精听", glyph = "headphones", selected = true,
+                        onClick = onClosePractice,
+                        modifier = Modifier.testTag("practice_expand_${line.lineOrder}"),
+                    )
+                }
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (isPracticeRange(line) || (trackDurationMs ?: 0L) >= 50L) {
+                    PracticeCompactEditor(
+                        line = line,
+                        startMs = practiceStartMs,
+                        endMs = practiceEndMs,
+                        focusEnd = practiceFocusEnd,
+                        enabled = practiceAvailable,
+                        onFocusEndChange = onPracticeFocusEnd,
+                        onRangeChange = onPracticeRangeChange,
+                        onPlay = { onPracticePlayback(false) },
+                        onLoop = { onPracticePlayback(true) },
+                        playing = practicePlaying,
+                        onStop = onPracticeStop,
+                        timingUnavailable = !isPracticeRange(line),
+                        onReset = { resetStart, resetEnd ->
+                            onPracticeStop()
+                            onPracticeRangeChange(resetStart, resetEnd)
+                            onPracticeFocusEnd(false)
+                        },
+                        trackDurationMs = trackDurationMs,
+                    )
+                } else {
+                    Text(
+                        text = "该句没有至少 50 毫秒的可用播放范围，仍可阅读歌词。",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("practice_unavailable_${line.lineOrder}"),
+                    )
+                }
+            }
+        }
+    } else Column(modifier = Modifier.fillMaxWidth()) {
         // Selection stays on this node so the row keeps reporting selected
         // semantics, while the playback buttons below are not merged into it.
         Column(
@@ -2863,32 +3005,6 @@ private fun LyricLineRow(
                 Text(if (practiceExpanded) "收起精听" else "精听")
             }
         }
-        if (practiceExpanded) {
-            if (isPracticeRange(line)) {
-                PracticeCompactEditor(
-                    line = line,
-                    startMs = practiceStartMs,
-                    endMs = practiceEndMs,
-                    focusEnd = practiceFocusEnd,
-                    enabled = practiceAvailable,
-                    onFocusEndChange = onPracticeFocusEnd,
-                    onRangeChange = onPracticeRangeChange,
-                    onPlay = { onPracticePlayback(false) },
-                    onLoop = { onPracticePlayback(true) },
-                    playing = practicePlaying,
-                    onStop = onPracticeStop,
-                )
-            } else {
-                Text(
-                    text = "该句没有至少 50 毫秒的可用播放范围，仍可阅读歌词。",
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier
-                        .padding(horizontal = 8.dp)
-                        .testTag("practice_unavailable_${line.lineOrder}"),
-                )
-            }
-        }
         if (!previewEnabled && invalidTiming) {
             Text(
                 text = "时间轴无效，无法播放该句切片：请先修正该行的 LRC 时间戳。",
@@ -2898,6 +3014,75 @@ private fun LyricLineRow(
                     .padding(horizontal = 8.dp)
                     .testTag("line_play_unavailable_${line.lineOrder}"),
             )
+        }
+    }
+}
+
+@Composable
+private fun PracticeLineAction(
+    label: String,
+    glyph: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+) {
+    val background = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+    val foreground = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = modifier
+            .background(background, RoundedCornerShape(50))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = if (selected) 12.dp else 2.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        PracticeGlyph(glyph, foreground)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = foreground)
+        if (selected) PracticeGlyph("chevron", foreground)
+    }
+}
+
+@Composable
+private fun PracticeGlyph(name: String, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Canvas(Modifier.size(18.dp)) {
+        val stroke = 1.7.dp.toPx()
+        val w = size.width
+        val h = size.height
+        when (name) {
+            "play" -> {
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(w * .30f, h * .18f); lineTo(w * .30f, h * .82f); lineTo(w * .82f, h * .50f); close()
+                }
+                drawPath(path, tint)
+            }
+            "loop" -> {
+                drawArc(tint, 200f, 140f, false, Offset(w * .10f, h * .10f), androidx.compose.ui.geometry.Size(w * .80f, h * .80f), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                drawArc(tint, 20f, 140f, false, Offset(w * .10f, h * .10f), androidx.compose.ui.geometry.Size(w * .80f, h * .80f), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                drawLine(tint, Offset(w * .10f, h * .35f), Offset(w * .10f, h * .15f), stroke)
+                drawLine(tint, Offset(w * .10f, h * .15f), Offset(w * .30f, h * .15f), stroke)
+                drawLine(tint, Offset(w * .90f, h * .65f), Offset(w * .90f, h * .85f), stroke)
+                drawLine(tint, Offset(w * .90f, h * .85f), Offset(w * .70f, h * .85f), stroke)
+            }
+            "headphones" -> {
+                drawArc(tint, 180f, 180f, false, Offset(w * .16f, h * .12f), androidx.compose.ui.geometry.Size(w * .68f, h * .74f), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                drawRoundRect(tint, Offset(w * .12f, h * .48f), androidx.compose.ui.geometry.Size(w * .20f, h * .34f), androidx.compose.ui.geometry.CornerRadius(stroke))
+                drawRoundRect(tint, Offset(w * .68f, h * .48f), androidx.compose.ui.geometry.Size(w * .20f, h * .34f), androidx.compose.ui.geometry.CornerRadius(stroke))
+            }
+            "reset" -> {
+                drawArc(tint, 40f, 290f, false, Offset(w * .14f, h * .14f), androidx.compose.ui.geometry.Size(w * .72f, h * .72f), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                drawLine(tint, Offset(w * .18f, h * .14f), Offset(w * .18f, h * .38f), stroke)
+                drawLine(tint, Offset(w * .18f, h * .14f), Offset(w * .42f, h * .14f), stroke)
+            }
+            "clock" -> {
+                drawCircle(tint, radius = w * .39f, center = Offset(w / 2f, h / 2f), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                drawLine(tint, Offset(w / 2f, h * .26f), Offset(w / 2f, h * .51f), stroke)
+                drawLine(tint, Offset(w / 2f, h * .51f), Offset(w * .68f, h * .62f), stroke)
+            }
+            "chevron" -> {
+                drawLine(tint, Offset(w * .22f, h * .64f), Offset(w / 2f, h * .36f), stroke)
+                drawLine(tint, Offset(w / 2f, h * .36f), Offset(w * .78f, h * .64f), stroke)
+            }
         }
     }
 }
@@ -2916,138 +3101,383 @@ private fun PracticeCompactEditor(
     onLoop: () -> Unit,
     playing: Boolean,
     onStop: () -> Unit,
+    onReset: (Long, Long) -> Unit,
+    trackDurationMs: Long?,
+    timingUnavailable: Boolean,
 ) {
     val timing = LyricTimingLayers.from(line).normalized
-    val min = timing.startTimeMs.toFloat()
-    val max = timing.endTimeMs.toFloat()
-    val safeStart = startMs.coerceIn(timing.startTimeMs, (timing.endTimeMs - 50L).coerceAtLeast(timing.startTimeMs))
-    val safeEnd = endMs.coerceIn((safeStart + 50L).coerceAtMost(timing.endTimeMs), timing.endTimeMs)
+    val max = trackDurationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
+    val rangeAvailable = max >= 50L
+    val safeStart = if (rangeAvailable) startMs.coerceIn(0L, max - 50L) else 0L
+    val safeEnd = if (rangeAvailable) endMs.coerceIn(safeStart + 50L, max) else max
+    val resetTarget = practiceResetTarget(line, trackDurationMs)
+    val windowStart = saturatedAddMs(minOf(timing.startTimeMs, safeStart), -1_100L).coerceAtLeast(0L).toFloat()
+    val windowEnd = saturatedAddMs(maxOf(timing.endTimeMs, safeEnd), 1_100L).coerceAtMost(max).toFloat()
+    var dragWindow by remember(line.lyricLineId) { mutableStateOf<Pair<Float, Float>?>(null) }
+    val currentWindow = rememberUpdatedState(windowStart to windowEnd)
+    val currentBounds = rememberUpdatedState(safeStart to safeEnd)
+    val currentFocusEnd = rememberUpdatedState(focusEnd)
+    val activeWindow = dragWindow ?: currentWindow.value
+    var startText by rememberSaveable(line.lyricLineId) { mutableStateOf(formatEditorTime(safeStart)) }
+    var endText by rememberSaveable(line.lyricLineId) { mutableStateOf(formatEditorTime(safeEnd)) }
+    var startDirty by rememberSaveable(line.lyricLineId) { mutableStateOf(false) }
+    var endDirty by rememberSaveable(line.lyricLineId) { mutableStateOf(false) }
+    var inputError by rememberSaveable(line.lyricLineId) { mutableStateOf("") }
+    LaunchedEffect(safeStart, safeEnd) {
+        if (!startDirty) startText = formatEditorTime(safeStart)
+        if (!endDirty) endText = formatEditorTime(safeEnd)
+    }
+    val colors = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
+    val thumbHitRadius = with(LocalDensity.current) { 24.dp.toPx() }
+    fun nudge(direction: Long) {
+        if (!rangeAvailable) return
+        if (focusEnd) {
+            val nudged = saturatedAddMs(safeEnd, direction * 200L).coerceIn(safeStart + 50L, max)
+            endText = formatEditorTime(nudged)
+            endDirty = false
+            onRangeChange(safeStart, nudged)
+        } else {
+            val nudged = saturatedAddMs(safeStart, direction * 200L).coerceIn(0L, safeEnd - 50L)
+            startText = formatEditorTime(nudged)
+            startDirty = false
+            onRangeChange(nudged, safeEnd)
+        }
+        focusManager.clearFocus()
+        inputError = ""
+    }
+    fun commit(whichEnd: Boolean, value: String) {
+        if (!rangeAvailable) {
+            inputError = "音频时间短于 0.050 秒，无法创建片段。"
+            return
+        }
+        val parsed = parsePracticeTime(value)
+        val lower = if (whichEnd) safeStart + 50L else 0L
+        val upper = if (whichEnd) max else safeEnd - 50L
+        if (parsed == null) {
+            inputError = "请输入秒数（如 62.345）或分:秒（如 1:02.345），最多三位小数。"
+        } else if (parsed !in lower..upper) {
+            inputError = if (parsed > max) "时间不能超过音频时长 ${formatEditorTime(max)}。"
+            else "起点和终点之间至少保留 0.050 秒。"
+        } else {
+            inputError = ""
+            if (whichEnd) onRangeChange(safeStart, parsed) else onRangeChange(parsed, safeEnd)
+            if (whichEnd) {
+                endText = formatEditorTime(parsed)
+                endDirty = false
+            } else {
+                startText = formatEditorTime(parsed)
+                startDirty = false
+            }
+        }
+    }
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .testTag("practice_editor_${line.lineOrder}"),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxWidth().testTag("practice_editor_${line.lineOrder}"),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Text("精听 · 紧凑滑杆", style = MaterialTheme.typography.titleSmall)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            TextButton(
-                onClick = { onFocusEndChange(false) },
-                modifier = Modifier
-                    .semantics {
-                        progressBarRangeInfo = ProgressBarRangeInfo(
-                            safeStart.toFloat(),
-                            min..(safeEnd - 50L).toFloat(),
-                        )
-                        setProgress { value ->
-                            onFocusEndChange(false)
-                            onRangeChange(
-                                value.toLong().coerceIn(timing.startTimeMs, safeEnd - 50L),
-                                safeEnd,
-                            )
-                            true
-                        }
-                    }
-                    .testTag("practice_start_time"),
+            if (timingUnavailable) Text(
+                "原句时间不可用；请手动设置 A/B 边界。",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.error,
+                modifier = Modifier.testTag("practice_manual_timing_notice"),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = "${if (!focusEnd) "● " else ""}起点 ${formatLyricTime(safeStart)}",
+                PracticeEndpoint(
+                    caption = "A  起点", value = startText, focused = !focusEnd,
+                    error = inputError.isNotEmpty(), tag = "practice_start_time",
+                    inputTag = "practice_start_time_input", onFocus = { onFocusEndChange(false) },
+                    modifier = Modifier.weight(1f),
+                    timeMs = safeStart, lowerMs = 0L, upperMs = (safeEnd - 50L).coerceAtLeast(0L),
+                    onSetProgress = { onFocusEndChange(false); if (rangeAvailable) onRangeChange(it.coerceIn(0L, safeEnd - 50L), safeEnd) },
+                    onText = { startText = it; startDirty = true; inputError = "" },
+                    onFocused = { if (it) onFocusEndChange(false) },
+                    onCommit = { if (startDirty) commit(false, startText) },
+                )
+                Spacer(Modifier.width(8.dp))
+                PracticeEndpoint(
+                    caption = "B  终点", value = endText, focused = focusEnd,
+                    error = inputError.isNotEmpty(), tag = "practice_end_time",
+                    inputTag = "practice_end_time_input", onFocus = { onFocusEndChange(true) },
+                    modifier = Modifier.weight(1f),
+                    timeMs = safeEnd, lowerMs = (safeStart + 50L).coerceAtMost(max), upperMs = max,
+                    onSetProgress = { onFocusEndChange(true); if (rangeAvailable) onRangeChange(safeStart, it.coerceIn(safeStart + 50L, max)) },
+                    onText = { endText = it; endDirty = true; inputError = "" },
+                    onFocused = { if (it) onFocusEndChange(true) },
+                    onCommit = { if (endDirty) commit(true, endText) },
                 )
             }
-            TextButton(
-                onClick = { onFocusEndChange(true) },
-                modifier = Modifier
-                    .semantics {
-                        progressBarRangeInfo = ProgressBarRangeInfo(
-                            safeEnd.toFloat(),
-                            (safeStart + 50L).toFloat()..timing.endTimeMs.toFloat(),
-                        )
-                        setProgress { value ->
-                            onFocusEndChange(true)
-                            onRangeChange(
-                                safeStart,
-                                value.toLong().coerceIn(safeStart + 50L, timing.endTimeMs),
-                            )
-                            true
-                        }
-                    }
-                    .testTag("practice_end_time"),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                Text(
-                    text = "${if (focusEnd) "● " else ""}终点 ${formatLyricTime(safeEnd)}",
-                )
+                OutlinedButton(
+                    onClick = { nudge(-1L) },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.heightIn(min = 40.dp).testTag("practice_minus").semantics {
+                        contentDescription = "${if (focusEnd) "终点" else "起点"}减 0.2 秒"
+                    },
+                ) { Text("−0.2s", style = MaterialTheme.typography.labelSmall) }
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .pointerInput(line.lyricLineId) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val window = currentWindow.value
+                                val bounds = currentBounds.value
+                                val timelineSpan = (window.second - window.first).coerceAtLeast(1f)
+                                val aX = (bounds.first - window.first) / timelineSpan * size.width
+                                val bX = (bounds.second - window.first) / timelineSpan * size.width
+                                val overlap = kotlin.math.abs(aX - bX) < thumbHitRadius
+                                val verticalOffset = down.position.y - size.height / 2f
+                                val moveEnd = if (overlap) {
+                                    when {
+                                        verticalOffset < -with(density) { 3.dp.toPx() } -> false
+                                        verticalOffset > with(density) { 3.dp.toPx() } -> true
+                                        else -> currentFocusEnd.value
+                                    }
+                                } else {
+                                    kotlin.math.abs(down.position.x - bX) < kotlin.math.abs(down.position.x - aX)
+                                }
+                                onFocusEndChange(moveEnd)
+                                dragWindow = window
+                                val originMs = if (moveEnd) bounds.second else bounds.first
+                                val otherBoundMs = if (moveEnd) bounds.first else bounds.second
+                                fun moveTo(deltaX: Float) {
+                                    if (!rangeAvailable) return
+                                    val deltaMs = deltaX * timelineSpan / size.width
+                                    val steps = kotlin.math.round(deltaMs / 1_000f).toLong()
+                                    val stepDelta = when {
+                                        steps > Long.MAX_VALUE / 1_000L -> Long.MAX_VALUE
+                                        steps < Long.MIN_VALUE / 1_000L -> Long.MIN_VALUE
+                                        else -> steps * 1_000L
+                                    }
+                                    val snapped = saturatedAddMs(originMs, stepDelta)
+                                    if (moveEnd) onRangeChange(
+                                        otherBoundMs,
+                                        snapped.coerceIn(otherBoundMs + 50L, max),
+                                    ) else onRangeChange(
+                                        snapped.coerceIn(0L, otherBoundMs - 50L),
+                                        otherBoundMs,
+                                    )
+                                }
+                                try {
+                                    val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
+                                        change.consume()
+                                        moveTo(change.position.x - down.position.x)
+                                    }
+                                    if (drag != null) {
+                                        horizontalDrag(drag.id) { change ->
+                                            moveTo(change.position.x - down.position.x)
+                                            change.consume()
+                                        }
+                                    }
+                                } finally {
+                                    dragWindow = null
+                                }
+                            }
+                        }
+                        .semantics {
+                            contentDescription = "时间轴，A 起点 ${formatEditorTime(safeStart)}，B 终点 ${formatEditorTime(safeEnd)}"
+                        }
+                        .testTag("practice_range_slider"),
+                ) {
+                    val trackY = size.height / 2f
+                    val window = activeWindow
+                    val span = (window.second - window.first).coerceAtLeast(1f)
+                    val startX = ((safeStart - window.first) / span * size.width).coerceIn(0f, size.width)
+                    val endX = ((safeEnd - window.first) / span * size.width).coerceIn(0f, size.width)
+                    val inactive = colors.outlineVariant
+                    val accent = colors.primary
+                    drawLine(inactive, Offset(0f, trackY), Offset(size.width, trackY), strokeWidth = 4.dp.toPx())
+                    drawLine(accent.copy(alpha = 0.18f), Offset(startX, trackY), Offset(endX, trackY), strokeWidth = 11.dp.toPx())
+                    drawLine(accent, Offset(startX, trackY), Offset(endX, trackY), strokeWidth = 5.dp.toPx())
+                    val handlesOverlap = kotlin.math.abs(startX - endX) < thumbHitRadius
+                    val handleOffset = if (handlesOverlap) 5.dp.toPx() else 0f
+                    val startCenter = Offset(startX, trackY - handleOffset)
+                    val endCenter = Offset(endX, trackY + handleOffset)
+                    drawCircle(
+                        accent.copy(alpha = 0.2f),
+                        radius = 13.dp.toPx(),
+                        center = if (focusEnd) endCenter else startCenter,
+                    )
+                    val startRadius = if (focusEnd) 6.dp.toPx() else 8.dp.toPx()
+                    val endRadius = if (focusEnd) 8.dp.toPx() else 6.dp.toPx()
+                    drawCircle(colors.surface, radius = startRadius + 3.dp.toPx(), center = startCenter)
+                    drawCircle(accent.copy(alpha = if (focusEnd) 0.75f else 1f), radius = startRadius, center = startCenter)
+                    drawCircle(colors.surface, radius = endRadius + 3.dp.toPx(), center = endCenter)
+                    drawCircle(accent.copy(alpha = if (focusEnd) 1f else 0.75f), radius = endRadius, center = endCenter)
+                }
+                OutlinedButton(
+                    onClick = { nudge(1L) },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.heightIn(min = 40.dp).testTag("practice_plus").semantics {
+                        contentDescription = "${if (focusEnd) "终点" else "起点"}加 0.2 秒"
+                    },
+                ) { Text("+0.2s", style = MaterialTheme.typography.labelSmall) }
             }
-            Text("时长 ${formatLyricTime(safeEnd - safeStart)}", modifier = Modifier.testTag("practice_duration"))
+            if (inputError.isNotEmpty()) {
+                Text(inputError, color = colors.error, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("practice_time_error"))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Button(
+                    onClick = onPlay, enabled = enabled && safeEnd - safeStart >= 50L,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).testTag("practice_audition"),
+                ) { PracticeGlyph("play", colors.onPrimary); Text("试听") }
+                Button(
+                    onClick = onLoop, enabled = enabled && safeEnd - safeStart >= 50L,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.surfaceContainerHighest, contentColor = colors.onSurface),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).testTag("practice_loop"),
+                ) { PracticeGlyph("loop"); Text("循环") }
+                if (playing) SecondaryStudyButton(
+                    onClick = onStop, modifier = Modifier.testTag("stop_practice_${line.lineOrder}"),
+                ) { Text("停止") }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    PracticeGlyph("clock")
+                    Text("1× · ${formatPracticeDuration(safeEnd - safeStart)}", style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant, modifier = Modifier.testTag("practice_duration"))
+                }
+                TextButton(
+                    enabled = resetTarget != null,
+                    onClick = {
+                        val target = resetTarget ?: return@TextButton
+                        startDirty = false
+                        endDirty = false
+                        startText = formatEditorTime(target.first)
+                        endText = formatEditorTime(target.second)
+                        inputError = ""
+                        focusManager.clearFocus()
+                        onReset(target.first, target.second)
+                    },
+                    modifier = Modifier.testTag("practice_reset")) { PracticeGlyph("reset"); Text("重置") }
+            }
+            if (!rangeAvailable) Text("音频时间太短，无法创建至少 0.050 秒的片段。", color = colors.error)
+            else if (!enabled) Text("音频暂不可用，歌词和所选时间仍可查看。", color = colors.error)
+    }
+}
+
+@Composable
+private fun PracticeEndpoint(
+    caption: String,
+    value: String,
+    focused: Boolean,
+    error: Boolean,
+    tag: String,
+    inputTag: String,
+    timeMs: Long,
+    lowerMs: Long,
+    upperMs: Long,
+    onSetProgress: (Long) -> Unit,
+    onFocus: () -> Unit,
+    onText: (String) -> Unit,
+    onFocused: (Boolean) -> Unit,
+    onCommit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var hadFocus by remember(inputTag) { mutableStateOf(false) }
+    val color = if (error) MaterialTheme.colorScheme.error else if (focused) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onSurfaceVariant
+    val dotColor = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier
+            .clickable(onClick = onFocus)
+            .semantics {
+                role = Role.Button
+                contentDescription = "$caption $value"
+                selected = focused
+                progressBarRangeInfo = ProgressBarRangeInfo(timeMs.toFloat(), lowerMs.toFloat()..upperMs.toFloat())
+                setProgress { progress -> onSetProgress(progress.toLong()); true }
+            }
+            .testTag(tag),
+    ) {
+        Canvas(Modifier.size(7.dp)) {
+            drawCircle(dotColor)
         }
-        RangeSlider(
-            value = safeStart.toFloat()..safeEnd.toFloat(),
-            onValueChange = { range ->
-                if (focusEnd) {
-                    val movedEnd = if (range.endInclusive.toLong() == safeStart) {
-                        range.start.toLong()
-                    } else {
-                        range.endInclusive.toLong()
-                    }
-                    onRangeChange(
-                        safeStart,
-                        movedEnd.coerceIn(safeStart + 50L, timing.endTimeMs),
-                    )
-                } else {
-                    val movedStart = if (range.start.toLong() == safeEnd) {
-                        range.endInclusive.toLong()
-                    } else {
-                        range.start.toLong()
-                    }
-                    onRangeChange(
-                        movedStart.coerceIn(timing.startTimeMs, safeEnd - 50L),
-                        safeEnd,
-                    )
-                }
-            },
-            valueRange = min..max,
-            enabled = enabled && max - min >= 50f,
-            modifier = Modifier
-                .fillMaxWidth()
-                .pointerInput(safeStart, safeEnd, min, max) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                        val span = (max - min).coerceAtLeast(1f)
-                        val startX = (safeStart.toFloat() - min) / span * size.width
-                        val endX = (safeEnd.toFloat() - min) / span * size.width
-                        // Resolve the thumb synchronously at pointer-down so
-                        // the first drag event cannot observe stale focus.
-                        onFocusEndChange(
-                            kotlin.math.abs(down.position.x - endX) <
-                                kotlin.math.abs(down.position.x - startX),
-                        )
-                    }
-                }
-                .testTag("practice_range_slider"),
+        Text(
+            caption.substringBefore("  "),
+            style = MaterialTheme.typography.labelSmall.copy(
+                textDecoration = if (focused) TextDecoration.Underline else TextDecoration.None,
+                fontWeight = if (focused) FontWeight.Bold else FontWeight.Normal,
+            ),
+            color = color,
+            maxLines = 1,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryStudyButton(
-                onClick = onPlay,
-                enabled = enabled && safeEnd - safeStart >= 50L,
-                modifier = Modifier.testTag("practice_audition"),
-            ) { Text("试听") }
-            SecondaryStudyButton(
-                onClick = onLoop,
-                enabled = enabled && safeEnd - safeStart >= 50L,
-                modifier = Modifier.testTag("practice_loop"),
-            ) { Text("循环") }
-            if (playing) {
-                SecondaryStudyButton(
-                    onClick = onStop,
-                    modifier = Modifier.testTag("stop_practice_${line.lineOrder}"),
-                ) { Text("停止精听") }
+        BasicTextField(
+            value = value,
+            onValueChange = onText,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                color = color,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+            ),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { onCommit() }),
+            modifier = Modifier.weight(1f).onFocusChanged {
+                onFocused(it.isFocused)
+                if (!it.isFocused && hadFocus) onCommit()
+                hadFocus = it.isFocused
             }
+                .semantics { contentDescription = "$caption 时间，$value" }
+                .testTag(inputTag),
+        )
+    }
+}
+
+private fun formatEditorTime(timeMs: Long): String {
+    val absolute = timeMs.coerceAtLeast(0L)
+    val minutes = absolute / 60_000L
+    val seconds = (absolute / 1_000L) % 60L
+    return "${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}." +
+        (absolute % 1_000L).toString().padStart(3, '0')
+}
+
+private fun formatPracticeDuration(durationMs: Long): String =
+    String.format(Locale.ROOT, "%.3fs", durationMs.coerceAtLeast(0L) / 1_000.0)
+
+private fun parsePracticeTime(raw: String): Long? {
+    val value = raw.trim()
+    val minuteMatch = Regex("^(\\d+):([0-5]?\\d)(?:[.,](\\d{1,3}))?$").matchEntire(value)
+    if (minuteMatch != null) {
+        val minutes = minuteMatch.groupValues[1].toLongOrNull() ?: return null
+        val seconds = minuteMatch.groupValues[2].toLongOrNull() ?: return null
+        val fraction = minuteMatch.groupValues[3].padEnd(3, '0').ifEmpty { "000" }.toLong()
+        return try {
+            Math.addExact(Math.addExact(Math.multiplyExact(minutes, 60_000L), seconds * 1_000L), fraction)
+        } catch (_: ArithmeticException) {
+            null
         }
-        if (!enabled) {
-            Text("音频暂不可用，歌词和所选时间仍可查看。", color = MaterialTheme.colorScheme.error)
-        }
+    }
+    val secondMatch = Regex("^\\d+(?:[.,](\\d{1,3}))?$").matchEntire(value) ?: return null
+    val parts = value.replace(',', '.').split('.')
+    val seconds = parts[0].toLongOrNull() ?: return null
+    val fraction = parts.getOrNull(1).orEmpty().padEnd(3, '0').ifEmpty { "000" }.toLong()
+    return try {
+        Math.addExact(Math.multiplyExact(seconds, 1_000L), fraction)
+    } catch (_: ArithmeticException) {
+        null
     }
 }
 
@@ -3058,6 +3488,28 @@ private fun isPreviewable(line: LyricLineEntity): Boolean =
 
 private fun isPracticeRange(line: LyricLineEntity): Boolean =
     isPreviewable(line) && line.endTimeMs - line.startTimeMs >= 50L
+
+/** Returns the single normalized range used by reset text and playback state. */
+private fun practiceResetTarget(
+    line: LyricLineEntity,
+    trackDurationMs: Long?,
+): Pair<Long, Long>? {
+    val max = trackDurationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
+    if (max < 50L) return null
+    if (!isPracticeRange(line)) {
+        return trackDurationMs?.takeIf { it >= 50L }?.let { 0L to it }
+    }
+    val timing = LyricTimingLayers.from(line).normalized
+    val start = timing.startTimeMs.coerceIn(0L, max - 50L)
+    val end = timing.endTimeMs.coerceIn(start + 50L, max)
+    return start to end
+}
+
+private fun saturatedAddMs(value: Long, delta: Long): Long = try {
+    Math.addExact(value, delta)
+} catch (_: ArithmeticException) {
+    if (delta >= 0L) Long.MAX_VALUE else Long.MIN_VALUE
+}
 
 private fun mediaHealthStateOf(storageKey: String): MediaHealthState? =
     MediaHealthState.entries.firstOrNull { it.storageKey == storageKey }

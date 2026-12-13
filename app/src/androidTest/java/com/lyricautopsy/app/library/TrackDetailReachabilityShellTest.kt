@@ -2,6 +2,7 @@ package com.lyricautopsy.app.library
 
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -133,12 +134,24 @@ class TrackDetailReachabilityShellTest {
                 composeRule.onNodeWithTag("practice_loop").performScrollTo().assertIsDisplayed()
                 composeRule.onNodeWithTag("practice_start_time")
                     .performScrollTo()
-                    .assertTextEquals("● 起点 0:39.000")
+                    .assertTextEquals("A")
+                    .assertContentDescriptionEquals("A  起点 00:39.000")
                 composeRule.onNodeWithTag("practice_end_time")
                     .performScrollTo()
-                    .assertTextEquals("终点 0:40.000")
+                    .assertTextEquals("B")
                 composeRule.onNodeWithTag("practice_end_time").performClick()
-                composeRule.onNodeWithTag("practice_end_time").assertTextEquals("● 终点 0:40.000")
+                composeRule.onNodeWithTag("practice_end_time").assertTextEquals("B")
+                composeRule.onNodeWithTag("practice_end_time_input")
+                    .performScrollTo()
+                    .performClick()
+                    .assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_start_time_input")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_minus").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_plus").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_audition").performScrollTo().assertIsDisplayed()
+                shell("input keyevent 4")
                 composeRule.onNodeWithTag("practice_expand_40").performClick()
                 composeRule.onNodeWithTag("lyric_study_body")
                     .performScrollToNode(hasTestTag("current_lyric_text"))
