@@ -311,14 +311,14 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 21 — Keep editing while a slow waveform finishes
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Let learners start practicing immediately and see the waveform appear automatically when a slow decode succeeds.
 
 ### Acceptance criteria
-- [ ] Use a controlled loader to keep a progressing decode active beyond 2.5 seconds. Indicate continued loading and keep dragging, precise entry, audition and saving usable with playable audio (P17).
-- [ ] Adjust an endpoint while waiting. Release the delayed result and verify peaks appear without reopening the editor, shifting controls, changing focus, resetting the draft or interrupting playback (P17).
-- [ ] Switch layouts and return. Keep the edited range and respect the active layout. A late result cannot replace another layout or recording. Verify a failed or stalled decoder releases resources, explains the fallback and preserves the layout preference (P02, P05, P17).
+- [x] Use a controlled loader to keep a progressing decode active beyond 2.5 seconds. Indicate continued loading and keep dragging, precise entry, audition and saving usable with playable audio (P17).
+- [x] Adjust an endpoint while waiting. Release the delayed result and verify peaks appear without reopening the editor, shifting controls, changing focus, resetting the draft or interrupting playback (P17).
+- [x] Switch layouts and return. Keep the edited range and respect the active layout. A late result cannot replace another layout or recording. Verify a failed or stalled decoder releases resources, explains the fallback and preserves the layout preference (P02, P05, P17).
 
 ---
 

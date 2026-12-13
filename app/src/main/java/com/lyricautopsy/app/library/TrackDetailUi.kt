@@ -95,6 +95,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -4047,8 +4048,17 @@ internal fun PracticeCompactEditor(
             )
             return@LaunchedEffect
         }
-        waveformState = PracticeWaveformState.Loading
-        val result = loadPracticeWaveform(loader, source)
+        waveformState = PracticeWaveformState.Loading()
+        // Ticket 21: a slow decode stays a decode. After 2.5 s the wording says
+        // it is still coming; the draft, focus, geometry and playback are not
+        // part of this state, so none of them is touched here.
+        val result = loadPracticeWaveform(
+            loader = loader,
+            uri = source,
+            onContinuedLoading = {
+                waveformState = PracticeWaveformState.Loading(continued = true)
+            },
+        )
         if (isActive) {
             waveformState = when (result) {
                 is PracticeWaveformLoadResult.Ready -> PracticeWaveformState.Ready(
@@ -4277,12 +4287,22 @@ internal fun PracticeCompactEditor(
                 Box(Modifier.fillMaxWidth().height(22.dp)) {
                     when (val waveform = waveformState) {
                         is PracticeWaveformState.Loading -> Text(
-                            "正在从所选录音生成波形…",
+                            text = if (waveform.continued) {
+                                "波形仍在生成，可继续拖动、输入和试听…"
+                            } else {
+                                "正在从所选录音生成波形…"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag(editorTag("practice_waveform_loading")),
+                            modifier = Modifier
+                                .testTag(editorTag("practice_waveform_loading"))
+                                .semantics {
+                                    if (waveform.continued) {
+                                        stateDescription = "波形仍在生成"
+                                    }
+                                },
                         )
                         is PracticeWaveformState.Fallback -> Text(
                             waveform.message,

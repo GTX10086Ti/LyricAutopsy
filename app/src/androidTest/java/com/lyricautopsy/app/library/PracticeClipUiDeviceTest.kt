@@ -3,9 +3,14 @@ package com.lyricautopsy.app.library
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -13,9 +18,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_SONG
@@ -33,12 +42,15 @@ import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
 import com.lyricautopsy.app.testing.FakePracticeClipDao
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -402,6 +414,230 @@ class PracticeClipUiDeviceTest {
             .assertTextContains("振幅波形", substring = true)
     }
 
+    /**
+     * Ticket 21 / P17: two and a half seconds of waiting is not a failure. The
+     * decode is still running, the editor says so, and every manual control
+     * stays usable while it does.
+     */
+    @Test
+    fun aSlowDecodeKeepsDraggingExactEntryAuditionAndSaveUsable() {
+        val loader = ControlledWaveformLoader()
+        setContent(loader = loader)
+        selectLine(3)
+        openEditor(3)
+        composeRule.waitForIdle()
+        assertEquals(listOf("content://clip-test/original"), loader.calls())
+
+        // Hold the decode well past the 2.5 s notice threshold.
+        composeRule.mainClock.advanceTimeBy(2_600L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_waveform_loading")
+            .assertIsDisplayed()
+            .assertTextContains("仍在生成", substring = true)
+        assertEquals("the slow decode is still running", 1, loader.calls().size)
+        assertTrue("a slow decode is not cancelled", loader.cancelled.isEmpty())
+        composeRule.onNodeWithTag("practice_layout_selector")
+            .assertTextContains("波形选段", substring = true)
+
+        // AC1: dragging still moves an endpoint.
+        val slider = composeRule.onNodeWithTag("practice_range_slider")
+        slider.performScrollTo()
+        val sliderWidth = slider.fetchSemanticsNode().size.width.toFloat()
+        val startBeforeDrag = rangeCurrent("practice_start_time")
+        slider.performTouchInput {
+            swipe(
+                start = Offset(sliderWidth * 0.05f, centerY),
+                end = Offset(sliderWidth * 0.15f, centerY),
+                durationMillis = 300,
+            )
+        }
+        composeRule.waitForIdle()
+        assertTrue(
+            "dragging must still move the start boundary",
+            rangeCurrent("practice_start_time") > startBeforeDrag,
+        )
+        // AC1: precise entry still commits.
+        setEndpoint("practice_end_time_input", "9.500")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:09.500")
+        assertEquals(9_500L, rangeCurrent("practice_end_time"))
+        // AC1: audition still plays the current range.
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(rangeCurrent("practice_start_time"), playback.requests.last().startMs)
+        assertEquals(9_500L, playback.requests.last().endMs)
+        // AC1: saving still opens its sheet, and cancelling keeps the draft.
+        composeRule.onNodeWithTag("practice_save").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_save_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_save_cancel").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, clips.all.size)
+        composeRule.onNodeWithTag("practice_editor_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_waveform_loading").assertIsDisplayed()
+    }
+
+    /**
+     * Ticket 21 / P17: the peaks arrive on their own, without reopening the
+     * editor, moving the controls, stealing focus or disturbing the draft.
+     */
+    @Test
+    fun aLateWaveformAppearsWithoutMovingFocusDraftOrGeometry() {
+        val loader = ControlledWaveformLoader()
+        setContent(loader = loader)
+        selectLine(3)
+        openEditor(3)
+        composeRule.mainClock.advanceTimeBy(2_600L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_waveform_loading")
+            .assertTextContains("仍在生成", substring = true)
+
+        // Move the focused endpoint to A, then type a start that is still a draft.
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_end_time"))
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_end_time").assertIsSelected()
+        composeRule.onNodeWithTag("practice_start_time_input").performClick()
+        composeRule.onNodeWithTag("practice_start_time").assertIsSelected()
+        composeRule.onNodeWithTag("practice_end_time").assertIsNotSelected()
+        composeRule.onNodeWithTag("practice_start_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_start_time_input").performTextInput("7.300")
+        composeRule.onNodeWithTag("practice_start_time_input").assertIsFocused()
+        Espresso.closeSoftKeyboard()
+        composeRule.waitForIdle()
+
+        val sliderBefore = boundsOf("practice_range_slider")
+        val startInputBefore = boundsOf("practice_start_time_input")
+        val endInputBefore = boundsOf("practice_end_time_input")
+        val endTextBefore = "00:10.800"
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains(endTextBefore)
+        val requestsBefore = playback.requests.size
+
+        loader.release(0)
+        composeRule.waitUntil(5_000L) {
+            composeRule.onAllNodesWithTag("practice_waveform_status")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+
+        // AC2: the same editor, the same draft, the same focus and geometry.
+        composeRule.onNodeWithTag("practice_editor_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertIsFocused()
+            .assertTextContains("7.300")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains(endTextBefore)
+        assertEquals(7_200L, rangeCurrent("practice_start_time"))
+        assertEquals(10_800L, rangeCurrent("practice_end_time"))
+        assertEquals(sliderBefore, boundsOf("practice_range_slider"))
+        assertEquals(startInputBefore, boundsOf("practice_start_time_input"))
+        assertEquals(endInputBefore, boundsOf("practice_end_time_input"))
+        assertEquals("completion starts no playback", requestsBefore, playback.requests.size)
+        composeRule.onNodeWithTag("practice_layout_selector")
+            .assertTextContains("波形选段", substring = true)
+        assertEquals(PracticeLayout.WAVEFORM, prefsStore.preferences.value.layout)
+        composeRule.onNodeWithTag("practice_waveform_loading").assertDoesNotExist()
+    }
+
+    /**
+     * Ticket 21 / P17, P02, P05: leaving Waveform cancels its decode, and the
+     * answer of the abandoned decode can never replace the active one.
+     */
+    @Test
+    fun switchingLayoutDuringASlowDecodeKeepsTheDraftAndRejectsTheStaleResult() {
+        val loader = ControlledWaveformLoader(answersAfterCancellation = true)
+        setContent(loader = loader)
+        selectLine(3)
+        openEditor(3)
+        setEndpoint("practice_start_time_input", "7.945")
+        setEndpoint("practice_end_time_input", "8.625")
+        composeRule.onNodeWithTag("practice_waveform_loading").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("practice_layout_selector").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_layout_option_compact").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_layout_selector")
+            .assertTextContains("紧凑滑杆", substring = true)
+        assertTrue(
+            "leaving Waveform cancels its decode",
+            loader.cancelled.contains("content://clip-test/original"),
+        )
+        assertTrue(
+            "Compact shows no waveform state slot",
+            composeRule.onAllNodesWithTag("practice_waveform_loading")
+                .fetchSemanticsNodes().isEmpty(),
+        )
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:07.945")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.625")
+        assertEquals(PracticeLayout.COMPACT, prefsStore.preferences.value.layout)
+
+        // Returning starts one fresh decode; the old one is still unanswered.
+        composeRule.onNodeWithTag("practice_layout_selector").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_layout_option_waveform").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, loader.calls().size)
+        composeRule.onNodeWithTag("practice_waveform_loading").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_waveform_status").assertDoesNotExist()
+
+        // The superseded decode answers late: it must not flip the active state.
+        loader.release(0)
+        composeRule.waitUntil(5_000L) {
+            loader.delivered.contains("content://clip-test/original")
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_waveform_loading").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_waveform_status").assertDoesNotExist()
+
+        // The active decode still delivers, and the draft range survived.
+        loader.release(1)
+        composeRule.waitUntil(5_000L) {
+            composeRule.onAllNodesWithTag("practice_waveform_status")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:07.945")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.625")
+        assertEquals(7_945L, rangeCurrent("practice_start_time"))
+        assertEquals(8_625L, rangeCurrent("practice_end_time"))
+        assertEquals(PracticeLayout.WAVEFORM, prefsStore.preferences.value.layout)
+    }
+
+    /**
+     * Ticket 21 / P05, P17: a decoder that never answers is bounded far later
+     * than the notice, releases its work and explains the fallback, without
+     * touching the layout preference.
+     */
+    @Test
+    fun aStalledDecodeExplainsTheFallbackAndKeepsTheWaveformPreference() {
+        val loader = ControlledWaveformLoader()
+        setContent(loader = loader)
+        selectLine(3)
+        openEditor(3)
+        composeRule.mainClock.advanceTimeBy(2_600L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_waveform_loading")
+            .assertTextContains("仍在生成", substring = true)
+
+        composeRule.mainClock.advanceTimeBy(WAVEFORM_STALLED_TIMEOUT_MS)
+        composeRule.waitUntil(5_000L) {
+            composeRule.onAllNodesWithTag("practice_waveform_fallback")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("practice_waveform_fallback")
+            .assertIsDisplayed()
+            .assertTextContains("滑杆", substring = true)
+        assertTrue(
+            "a stalled decode releases its resources",
+            loader.cancelled.contains("content://clip-test/original"),
+        )
+
+        // Manual editing still works and nothing rewrote the preference.
+        setEndpoint("practice_end_time_input", "9.500")
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(9_500L, playback.requests.last().endMs)
+        composeRule.onNodeWithTag("practice_layout_selector")
+            .assertTextContains("波形选段", substring = true)
+        assertEquals(PracticeLayout.WAVEFORM, prefsStore.preferences.value.layout)
+    }
+
     @Test
     fun wordSelectionSuggestsItsSungTextAndSavesTheExactSelection() {
         prefsStore.setLayout(PracticeLayout.WORDS)
@@ -524,6 +760,62 @@ class PracticeClipUiDeviceTest {
             }
         }
     }
+
+    /**
+     * Ticket 21 / P17: one gate per decoded recording, so a test holds a decode
+     * open for as long as the composition clock says. Nothing here sleeps.
+     */
+    private class ControlledWaveformLoader(
+        /**
+         * A decode that keeps working after the editor dropped it, so a *late*
+         * result really is produced and handed back. The editor must still
+         * refuse it.
+         */
+        private val answersAfterCancellation: Boolean = false,
+    ) : PracticeWaveformLoader {
+        private class Gate(val uri: String) {
+            val released = CompletableDeferred<Unit>()
+        }
+
+        private val gates = mutableListOf<Gate>()
+        val cancelled = mutableListOf<String>()
+        val delivered = mutableListOf<String>()
+
+        fun calls(): List<String> = gates.map { it.uri }
+
+        fun release(index: Int) {
+            gates[index].released.complete(Unit)
+        }
+
+        override suspend fun load(uri: String): PracticeWaveformLoadResult {
+            val gate = Gate(uri).also { gates += it }
+            if (!answersAfterCancellation) {
+                return try {
+                    gate.released.await()
+                    PracticeWaveformLoadResult.Ready(flatEnvelope(0.5f))
+                } finally {
+                    if (!currentCoroutineContext().isActive) cancelled += uri
+                }
+            }
+            return try {
+                gate.released.await()
+                PracticeWaveformLoadResult.Ready(flatEnvelope(0.5f))
+            } catch (_: CancellationException) {
+                cancelled += uri
+                // Only the release can end this deliberately stubborn decode.
+                withContext(NonCancellable) { gate.released.await() }
+                delivered += uri
+                PracticeWaveformLoadResult.Ready(flatEnvelope(0.5f))
+            }
+        }
+    }
+
+    private fun rangeCurrent(tag: String): Long =
+        composeRule.onNodeWithTag(tag).fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo]
+            .current.toLong()
+
+    private fun boundsOf(tag: String) = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
 
     private fun setContent(
         includeDurationFlow: Boolean = false,
