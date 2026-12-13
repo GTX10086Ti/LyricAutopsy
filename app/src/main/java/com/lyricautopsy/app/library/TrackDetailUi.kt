@@ -329,6 +329,8 @@ fun TrackDetailScreen(
     practiceWaveformLoader: PracticeWaveformLoader? = null,
     /** Ticket 12 seam: validated word timings for the Words layout. */
     practiceWordTimingSource: PracticeWordTimingSource = EnhancedLrcWordTimingSource,
+    /** Ticket 14 seam: tests can observe copied prompts; production uses the platform clipboard. */
+    externalPromptClipboard: ExternalPromptClipboard? = null,
     /**
      * Ticket 10 seam: the current recording's duration. A relink refreshes
      * this flow without touching saved clip times; null falls back to the
@@ -436,6 +438,16 @@ fun TrackDetailScreen(
     val preferenceStore = rememberPracticePreferencesStore(practicePreferencesStore)
     val practicePreferences by preferenceStore.preferences.collectAsState()
     var showPracticeSettings by remember(track.trackId) { mutableStateOf(false) }
+    var showExternalAnnotation by remember(track.trackId) { mutableStateOf(false) }
+    // Ticket 14: occurrences are read only while the external screen is open;
+    // lyrics mode keeps its original one-line query untouched.
+    var externalLexemes by remember(track.trackId) {
+        mutableStateOf<List<LineLexeme>>(emptyList())
+    }
+    LaunchedEffect(track.trackId, lexemeDataSource, showExternalAnnotation) {
+        if (!showExternalAnnotation) return@LaunchedEffect
+        lexemeDataSource?.observeTrackLexemes(track.trackId)?.collect { externalLexemes = it }
+    }
 
     // Ticket 09: the song's clips are collected once at the screen boundary.
     // Both the naming sheet's sequence hint and 练习片段 read this same list,
@@ -494,6 +506,12 @@ fun TrackDetailScreen(
         // audition must not sound while the learner reads or changes settings.
         cancelBoundaryAudition()
         showPracticeSettings = true
+    }
+
+    fun openExternalAnnotation() {
+        // A modal prompt must not leave a queued boundary audition sounding.
+        cancelBoundaryAudition()
+        showExternalAnnotation = true
     }
 
     fun prepareClipSave() {
@@ -991,6 +1009,7 @@ fun TrackDetailScreen(
             hasAnkiCsvExport = interopExportSource != null,
             hasPracticeClips = practiceClipDao != null,
             onOpenPracticeClips = { showClipList = true },
+            onOpenExternalAnnotation = ::openExternalAnnotation,
             onOpenPracticeSettings = ::openPracticeSettings,
             onBack = {
                 stopPracticeAudio()
@@ -998,6 +1017,15 @@ fun TrackDetailScreen(
                 onBack()
             },
         )
+        if (showExternalAnnotation) {
+            ExternalAnnotationDialog(
+                track = track,
+                lines = contexts.orEmpty().map { it.current },
+                lexemes = externalLexemes,
+                clipboard = externalPromptClipboard,
+                onDismiss = { showExternalAnnotation = false },
+            )
+        }
         statusContent()
         if (showUserTransfer && userContentRepository != null) {
             UserContentTransferDialog(
@@ -2733,6 +2761,7 @@ private fun TrackDetailHeader(
     onTransferUserContent: () -> Unit,
     hasPracticeClips: Boolean = false,
     onOpenPracticeClips: () -> Unit = {},
+    onOpenExternalAnnotation: () -> Unit,
     onOpenPracticeSettings: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -2778,6 +2807,14 @@ private fun TrackDetailHeader(
                 expanded = exportMenuExpanded,
                 onDismissRequest = { onExportMenuExpandedChange(false) },
             ) {
+                DropdownMenuItem(
+                    text = { Text("外部标注") },
+                    onClick = {
+                        onExportMenuExpandedChange(false)
+                        onOpenExternalAnnotation()
+                    },
+                    modifier = Modifier.testTag("menu_external_annotation"),
+                )
                 DropdownMenuItem(
                     text = { Text("精听设置") },
                     onClick = {

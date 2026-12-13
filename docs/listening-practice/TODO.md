@@ -214,15 +214,15 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 14 — Preview and copy an external annotation prompt
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Open 外部标注 from the song, choose all relevant lyrics or specific words and phrases, and decide exactly what to copy to an external tool.
 
 ### Acceptance criteria
-- [ ] All-text and targeted modes preserve sung spelling and distinguish repeated contexts. Targeted mode requires at least one selection. Learners can preview the prompt and see whether lyrics will be included.
-- [ ] 仅复制提示词 copies instructions, selected targets and the version 1 segment contract. The prompt asks for absolute integer milliseconds, exact excerpts, one-based original line numbers and explicit estimates when precision is uncertain.
-- [ ] 连同歌词复制 adds song information and numbered original lyrics with available times. Metadata and translation rows do not change the numbering. Inspect both clipboard results (P13).
-- [ ] Neither action includes recordings, private notes, ratings or local paths. Leaving the screen changes no library data. Prompt generation and copying work offline with the existing permission guardrail.
+- [x] All-text and targeted modes preserve sung spelling and distinguish repeated contexts. Targeted mode requires at least one selection. Learners can preview the prompt and see whether lyrics will be included.
+- [x] 仅复制提示词 copies instructions, selected targets and the version 1 segment contract. The prompt asks for absolute integer milliseconds, exact excerpts, one-based original line numbers and explicit estimates when precision is uncertain.
+- [x] 连同歌词复制 adds song information and numbered original lyrics with available times. Metadata and translation rows do not change the numbering. Inspect both clipboard results (P13).
+- [x] Neither action includes recordings, private notes, ratings or local paths. Leaving the screen changes no library data. Prompt generation and copying work offline with the existing permission guardrail.
 
 ---
 
