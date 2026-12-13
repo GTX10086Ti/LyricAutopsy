@@ -269,8 +269,8 @@ class ExternalAnnotationApplyDeviceTest {
                     practiceClipDao = clips,
                     externalDocumentSource = documentSource,
                     practiceWordTimingSource = PracticeWordTimingSource { emptyList() },
-                    practiceWaveformLoader = PracticeWaveformLoader { _, n ->
-                        PracticeWaveformLoadResult.Ready(FloatArray(n) { 0.25f }, 18_000L)
+                    practiceWaveformLoader = PracticeWaveformLoader {
+                        PracticeWaveformLoadResult.Ready(flatEnvelope(0.25f))
                     },
                 )
             }

@@ -297,15 +297,15 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 20 — Align recording peaks and show detail for the visible passage
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Show sounds from either channel at the correct point on the song clock, with enough detail to edit a short passage even late in a long recording.
 
 ### Acceptance criteria
-- [ ] Decode real mono and stereo recordings using the output sample rate, channel count, encoding and native byte order. Combine absolute channel maxima once per frame into 10 ms peaks, retaining the final partial interval. Cover frame and interval boundaries in JVM tests (P18).
-- [ ] Decode four-second fixtures with impulses at 1 s and 3 s on Android. Include left-only and right-only signals. Verify both peaks within one 10 ms interval before display rounding and check their positions against the playhead in line and full-song views (P18).
-- [ ] Slice the visible interval before taking the maximum per display column. Check a short late passage, surrounding context, cross-line selection and a frozen window during drag. Peaks and handles share the same clock (P07, P18).
-- [ ] Recover missing duration from decoded frames and sample rate. Accept genuine silence. Empty output or unusable duration produces an explanation and usable manual controls without claiming a waveform is visible (P05, P18).
+- [x] Decode real mono and stereo recordings using the output sample rate, channel count, encoding and native byte order. Combine absolute channel maxima once per frame into 10 ms peaks, retaining the final partial interval. Cover frame and interval boundaries in JVM tests (P18).
+- [x] Decode four-second fixtures with impulses at 1 s and 3 s on Android. Include left-only and right-only signals. Verify both peaks within one 10 ms interval before display rounding and check their positions against the playhead in line and full-song views (P18).
+- [x] Slice the visible interval before taking the maximum per display column. Check a short late passage, surrounding context, cross-line selection and a frozen window during drag. Peaks and handles share the same clock (P07, P18).
+- [x] Recover missing duration from decoded frames and sample rate. Accept genuine silence. Empty output or unusable duration produces an explanation and usable manual controls without claiming a waveform is visible (P05, P18).
 
 ---
 

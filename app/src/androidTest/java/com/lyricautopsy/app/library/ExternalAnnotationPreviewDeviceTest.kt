@@ -259,8 +259,8 @@ class ExternalAnnotationPreviewDeviceTest {
                     mediaSourceDataSource = FakeTicket15Media(mediaFlow),
                     playback = controller,
                     practicePreferencesStore = SharedPreferencesPracticePreferencesStore(preferences),
-                    practiceWaveformLoader = PracticeWaveformLoader { _, bucketCount ->
-                        PracticeWaveformLoadResult.Ready(FloatArray(bucketCount) { 0.25f }, 18_000L)
+                    practiceWaveformLoader = PracticeWaveformLoader {
+                        PracticeWaveformLoadResult.Ready(flatEnvelope(0.25f))
                     },
                     externalDocumentSource = documentSource,
                 )
