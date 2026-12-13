@@ -85,15 +85,15 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 05 — Audition the last edited boundary automatically
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 04
 - **What to build:** Let learners hear the edge they just changed and switch automatic audition off for silent editing.
 
 ### Acceptance criteria
-- [ ] Automatic audition starts enabled. After 330 ms without another completed edit, play up to the first 950 ms for a start edit or the last 950 ms for an end edit. A short selection stays within both bounds.
-- [ ] Rapid edits produce only the last eligible audition. Focus alone, invalid edits and an unfinished drag stay silent. Disabling automatic audition cancels pending sound and persists across app restarts.
-- [ ] Stop, manual playback, a card change, navigation, backgrounding or lost audio prevents a stale audition. The song stays paused at its parked position (P09).
-- [ ] When a selection loop is active, releasing an edited boundary restarts that loop from the revised start without a competing boundary audition. Cover cancellation and timing using controlled playback events (P08).
+- [x] Automatic audition starts enabled. After 330 ms without another completed edit, play up to the first 950 ms for a start edit or the last 950 ms for an end edit. A short selection stays within both bounds.
+- [x] Rapid edits produce only the last eligible audition. Focus alone, invalid edits and an unfinished drag stay silent. Disabling automatic audition cancels pending sound and persists across app restarts.
+- [x] Stop, manual playback, a card change, navigation, backgrounding or lost audio prevents a stale audition. The song stays paused at its parked position (P09).
+- [x] When a selection loop is active, releasing an edited boundary restarts that loop from the revised start without a competing boundary audition. Cover cancellation and timing using controlled playback events (P08).
 
 ---
 

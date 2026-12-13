@@ -1,5 +1,6 @@
 package com.lyricautopsy.app.library
 
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -124,6 +125,8 @@ import com.lyricautopsy.app.interop.AnkiCsvExportControls
 import com.lyricautopsy.app.interop.AnkiCsvExportSource
 import com.lyricautopsy.app.lexicon.LexemeExtractionResult
 import com.lyricautopsy.app.lexicon.LexemeExtraction
+import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
+import com.lyricautopsy.app.playback.BoundaryEdit
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PlaybackStage
@@ -147,6 +150,7 @@ import com.lyricautopsy.app.usercontent.USER_CONTENT_EXPORT_MIME_TYPE
 import com.lyricautopsy.app.usercontent.effectiveMeaning
 import com.lyricautopsy.app.usercontent.readUserContentText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
@@ -167,6 +171,13 @@ private const val MODE_LEXEMES = true
 
 /** `0` is not a lexeme id, so it doubles as "no card is expanded". */
 private const val NO_EXPANDED_LEXEME = 0L
+
+/** One queued boundary audition, tied to the card that made the edit. */
+private data class PendingAudition(
+    val token: Long,
+    val dueAtMs: Long,
+    val lineId: Long,
+)
 
 // Compose 2024.10.00 has no SemanticsProperties.Expanded yet; this matching
 // key lets the 精听 control expose its expanded state through semantics.
@@ -295,6 +306,12 @@ fun TrackDetailScreen(
     onDeleteGrammarPack: () -> Unit = {},
     /** Ticket 04 seam: injected by tests; production uses the app's SharedPreferences store. */
     practicePreferencesStore: PracticePreferencesStore? = null,
+    /**
+     * Ticket 05 seam: a test can inject a scheduler with a different debounce
+     * and inspect [BoundaryAuditionScheduler.hasPending] instead of waiting on
+     * a real clock. Production uses the 330 ms / 950 ms defaults.
+     */
+    boundaryAuditionScheduler: BoundaryAuditionScheduler? = null,
     modifier: Modifier = Modifier,
     statusContent: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -365,6 +382,24 @@ fun TrackDetailScreen(
     val practicePreferences by preferenceStore.preferences.collectAsState()
     var showPracticeSettings by remember(track.trackId) { mutableStateOf(false) }
 
+    // Ticket 05: one debouncer for the whole screen. A card change, stop or
+    // interruption invalidates the token, so an in-flight wait can never sound.
+    val audition = remember(boundaryAuditionScheduler) {
+        boundaryAuditionScheduler ?: BoundaryAuditionScheduler()
+    }
+    var pendingAudition by remember(track.trackId) { mutableStateOf<PendingAudition?>(null) }
+    fun cancelBoundaryAudition() {
+        audition.cancel()
+        pendingAudition = null
+    }
+    fun stopPracticeAudio() {
+        cancelBoundaryAudition()
+        playback?.stopPreview()
+    }
+    LaunchedEffect(practicePreferences.autoAudition) {
+        if (!practicePreferences.autoAudition) cancelBoundaryAudition()
+    }
+
     val mediaSourceFlow = remember(track.trackId, mediaSourceDataSource) {
         mediaSourceDataSource?.observeMediaSource(track.trackId) ?: flowOf(null)
     }
@@ -381,11 +416,44 @@ fun TrackDetailScreen(
     val canPlayAudio = playback != null && audioUri != null && !audioBlocked
     var previousAudioUri by remember(track.trackId) { mutableStateOf(audioUri) }
     LaunchedEffect(audioUri, canPlayAudio) {
+        cancelBoundaryAudition()
         val sourceChanged = previousAudioUri != audioUri
         if ((!canPlayAudio || sourceChanged) && playbackState is PlaybackState.Previewing) {
-            playback?.stopPreview()
+            stopPracticeAudio()
         }
         previousAudioUri = audioUri
+    }
+    // Manual full-song playback, a user pause, stop and audio failures all
+    // invalidate a queued boundary audition (P09).
+    LaunchedEffect(playbackState) {
+        when (playbackState) {
+            is PlaybackState.PlayingMain,
+            is PlaybackState.MainPaused,
+            is PlaybackState.Error,
+            PlaybackState.Idle,
+            -> cancelBoundaryAudition()
+            else -> Unit
+        }
+    }
+    LaunchedEffect(pendingAudition?.token) {
+        val queued = pendingAudition ?: return@LaunchedEffect
+        val waitMs = queued.dueAtMs - SystemClock.elapsedRealtime()
+        if (waitMs > 0L) delay(waitMs)
+        val range = audition.consume(queued.token, SystemClock.elapsedRealtime())
+            ?: return@LaunchedEffect
+        if (!practicePreferences.autoAudition || !canPlayAudio) return@LaunchedEffect
+        if (queued.lineId == 0L || practiceLineId != queued.lineId) return@LaunchedEffect
+        playback?.previewLine(
+            PreviewRequest(
+                trackId = track.trackId,
+                lineId = queued.lineId,
+                uri = audioUri,
+                startMs = range.startMs,
+                endMs = range.endMs,
+                loop = false,
+                purpose = PlaybackPurpose.AUDITION,
+            ),
+        )
     }
     val canSeekCurrentTrack = canPlayAudio && playbackState.mainTrackIdOrNull() == track.trackId
     val playbackPositionTrackId = playbackState.positionTrackId(contexts)
@@ -566,14 +634,18 @@ fun TrackDetailScreen(
     // Leaving the surface must never leave a preview playing in the background.
     DisposableEffect(playback) {
         onDispose {
-            playback?.stopPreview()
+            cancelBoundaryAudition()
+            stopPracticeAudio()
             playback?.release()
         }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, playback) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) playback?.stopPreview()
+            if (event == Lifecycle.Event.ON_STOP) {
+                cancelBoundaryAudition()
+                stopPracticeAudio()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -591,7 +663,7 @@ fun TrackDetailScreen(
             hasAnkiCsvExport = interopExportSource != null,
             onOpenPracticeSettings = { showPracticeSettings = true },
             onBack = {
-                playback?.stopPreview()
+                stopPracticeAudio()
                 playback?.release()
                 onBack()
             },
@@ -663,6 +735,7 @@ fun TrackDetailScreen(
                 preferences = practicePreferences,
                 onChangeDragStep = { preferenceStore.setDragStepMs(it) },
                 onChangeNudgeStep = { preferenceStore.setNudgeStepMs(it) },
+                onChangeAutoAudition = { preferenceStore.setAutoAudition(it) },
                 onReset = { preferenceStore.reset() },
                 onDismiss = { showPracticeSettings = false },
             )
@@ -679,7 +752,7 @@ fun TrackDetailScreen(
                     lexemeMode = true,
                     onSelectMode = { requested ->
                         if (!requested) {
-                            playback?.stopPreview()
+                            stopPracticeAudio()
                             expandedLexemeId = NO_EXPANDED_LEXEME
                             lexemeMode = false
                         }
@@ -712,7 +785,7 @@ fun TrackDetailScreen(
                             else -> "lexemes_all_hidden"
                         },
                         onToggleExpanded = { lexemeId ->
-                            playback?.stopPreview()
+                            stopPracticeAudio()
                             expandedLexemeId = if (expandedLexemeId == lexemeId) {
                                 NO_EXPANDED_LEXEME
                             } else {
@@ -726,7 +799,7 @@ fun TrackDetailScreen(
                                 (playbackState as? PlaybackState.Previewing)?.lineId ==
                                     occurrence.lyricLineId
                             when {
-                                previewing -> playback?.stopPreview()
+                                previewing -> stopPracticeAudio()
                                 playback != null && audioUri != null &&
                                     occurrence.lineEndMs > occurrence.lineStartMs -> {
                                     playback.previewLine(
@@ -824,7 +897,7 @@ fun TrackDetailScreen(
                         lexemeMode = false,
                         onSelectMode = { requested ->
                             if (requested) {
-                                playback?.stopPreview()
+                                stopPracticeAudio()
                                 expandedLexemeId = NO_EXPANDED_LEXEME
                                 lexemeMode = true
                             }
@@ -846,8 +919,9 @@ fun TrackDetailScreen(
                 // exist yet, so selection change and page exit stand in for it.)
                 onSelectIndex = { index ->
                     followPlayback = false
+                    cancelBoundaryAudition()
                     if (index != selectedIndex) {
-                        playback?.stopPreview()
+                        stopPracticeAudio()
                         practiceLineId = 0L
                         selectedIndex = index
                     }
@@ -857,13 +931,14 @@ fun TrackDetailScreen(
                 // going through onSelectIndex) keeps the "select = stop preview"
                 // rule from cancelling the preview that was just started.
                 onPreviewLine = { index ->
+                    cancelBoundaryAudition()
                     val line = lineContexts[index].current
                     val preview = playbackState as? PlaybackState.Previewing
                     val previewing = preview?.lineId == line.lyricLineId &&
                         preview.purpose == PlaybackPurpose.LYRIC_PREVIEW
                     val samePracticeLine = practiceLineId == line.lyricLineId && index == selectedIndex
                     when {
-                        previewing -> playback?.stopPreview()
+                        previewing -> stopPracticeAudio()
                         playback != null && audioUri != null -> {
                             if (index != selectedIndex) practiceLineId = 0L
                             selectedIndex = index
@@ -942,11 +1017,12 @@ fun TrackDetailScreen(
                 },
                 onPracticeFocusEnd = { practiceFocusEnd = it },
                 onOpenPractice = { line ->
+                    cancelBoundaryAudition()
                     // Expanding over an ordinary preview would otherwise hide
                     // its only stop action. Stop a same-line preview first;
                     // full-song playback is left alone.
                     if (playbackState is PlaybackState.Previewing) {
-                        playback?.stopPreview()
+                        stopPracticeAudio()
                     }
                     val timing = LyricTimingLayers.from(line).normalized
                     practiceLineId = line.lyricLineId
@@ -969,8 +1045,11 @@ fun TrackDetailScreen(
                     practiceFocusEnd = false
                 },
                 onClosePractice = {
+                    cancelBoundaryAudition()
                     val previewing = playbackState as? PlaybackState.Previewing
-                    if (previewing?.purpose == PlaybackPurpose.PRACTICE) playback?.stopPreview()
+                    if (previewing?.purpose == PlaybackPurpose.PRACTICE ||
+                        previewing?.purpose == PlaybackPurpose.AUDITION
+                    ) stopPracticeAudio()
                     practiceLineId = 0L
                 },
                 onPracticeRangeChange = { start, end ->
@@ -978,7 +1057,39 @@ fun TrackDetailScreen(
                     practiceEndMs = end
                     practiceMarkError = ""
                 },
+                onBoundaryEdit = { focusEnd, startMs, endMs ->
+                    val preview = playbackState as? PlaybackState.Previewing
+                    val selectionLoop = preview != null &&
+                        preview.purpose == PlaybackPurpose.PRACTICE &&
+                        preview.loop &&
+                        preview.lineId == practiceLineId
+                    if (selectionLoop && audioUri != null) {
+                        // P08: a running selection loop owns the edited
+                        // boundary; restart it and never queue an audition.
+                        cancelBoundaryAudition()
+                        playback?.previewLine(
+                            PreviewRequest(
+                                trackId = track.trackId,
+                                lineId = practiceLineId,
+                                uri = audioUri,
+                                startMs = startMs,
+                                endMs = endMs,
+                                loop = true,
+                                purpose = PlaybackPurpose.PRACTICE,
+                            ),
+                        )
+                    } else if (practicePreferences.autoAudition && canPlayAudio &&
+                        practiceLineId != 0L
+                    ) {
+                        val wait = audition.onEdit(
+                            BoundaryEdit(focusEnd, startMs, endMs),
+                            SystemClock.elapsedRealtime(),
+                        )
+                        pendingAudition = PendingAudition(wait.token, wait.dueAtMs, practiceLineId)
+                    }
+                },
                 onPracticePlayback = { line, loop ->
+                    cancelBoundaryAudition()
                     if (playback != null && audioUri != null) {
                         val requestMax = practiceDurationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
                         if (requestMax >= 50L) {
@@ -1001,6 +1112,7 @@ fun TrackDetailScreen(
                     }
                 },
                 onPracticeLinePlayback = { line, loop ->
+                    cancelBoundaryAudition()
                     if (playback != null && audioUri != null) {
                         playback.previewLine(
                             PreviewRequest(
@@ -1015,13 +1127,17 @@ fun TrackDetailScreen(
                         )
                     }
                 },
-                onPracticeStop = { playback?.stopPreview() },
+                onPracticeStop = {
+                    cancelBoundaryAudition()
+                    stopPracticeAudio()
+                },
                 onToggleLoop = { line ->
+                    cancelBoundaryAudition()
                     val lineIndex = lineContexts.indexOfFirst {
                         it.current.lyricLineId == line.lyricLineId
                     }
                     if (lineIndex >= 0 && lineIndex != selectedIndex) {
-                        playback?.stopPreview()
+                        stopPracticeAudio()
                         practiceLineId = 0L
                         selectedIndex = lineIndex
                     }
@@ -1029,7 +1145,7 @@ fun TrackDetailScreen(
                     val loopAlreadyPlaying = previewing?.lineId == line.lyricLineId &&
                         previewing.loop
                     if (loopAlreadyPlaying) {
-                        playback?.stopPreview()
+                        stopPracticeAudio()
                     } else if (audioUri != null && canPlayAudio && isPreviewable(line)) {
                         playback?.previewLine(
                             PreviewRequest(
@@ -2451,6 +2567,7 @@ private fun LyricLineBrowser(
     onOpenPractice: (LyricLineEntity) -> Unit,
     onClosePractice: () -> Unit,
     onPracticeRangeChange: (Long, Long) -> Unit,
+    onBoundaryEdit: (Boolean, Long, Long) -> Unit,
     onPracticePlayback: (LyricLineEntity, Boolean) -> Unit,
     onPracticeLinePlayback: (LyricLineEntity, Boolean) -> Unit,
     onPracticeStop: () -> Unit,
@@ -2553,7 +2670,8 @@ private fun LyricLineBrowser(
                         previewEnabled = canPlayAudio && isPreviewable(line),
                         previewing = previewing,
                         practicePlaying = preview?.lineId == line.lyricLineId &&
-                            preview.purpose == PlaybackPurpose.PRACTICE,
+                            (preview.purpose == PlaybackPurpose.PRACTICE ||
+                                preview.purpose == PlaybackPurpose.AUDITION),
                         loopEnabled = preview?.let {
                             it.lineId == line.lyricLineId &&
                                 it.loop &&
@@ -2586,6 +2704,7 @@ private fun LyricLineBrowser(
                         },
                         onClosePractice = onClosePractice,
                         onPracticeRangeChange = onPracticeRangeChange,
+                        onBoundaryEdit = onBoundaryEdit,
                         onPracticePlayback = { loop -> onPracticePlayback(line, loop) },
                         onPracticeLinePlayback = { loop -> onPracticeLinePlayback(line, loop) },
                         onPracticeStop = onPracticeStop,
@@ -2924,6 +3043,7 @@ private fun LyricLineRow(
     onOpenPractice: () -> Unit,
     onClosePractice: () -> Unit,
     onPracticeRangeChange: (Long, Long) -> Unit,
+    onBoundaryEdit: (Boolean, Long, Long) -> Unit,
     onPracticePlayback: (Boolean) -> Unit,
     onPracticeLinePlayback: (Boolean) -> Unit,
     onPracticeStop: () -> Unit,
@@ -3167,6 +3287,7 @@ private fun LyricLineRow(
                             enabled = practiceAvailable,
                             onFocusEndChange = onPracticeFocusEnd,
                             onRangeChange = onPracticeRangeChange,
+                            onBoundaryEdit = onBoundaryEdit,
                             onPlay = { onPracticePlayback(false) },
                             onLoop = { onPracticePlayback(true) },
                             playing = practicePlaying,
@@ -3299,6 +3420,8 @@ private fun PracticeCompactEditor(
     enabled: Boolean,
     onFocusEndChange: (Boolean) -> Unit,
     onRangeChange: (Long, Long) -> Unit,
+    /** Fired once per completed edit; focus-only and invalid input never call it. */
+    onBoundaryEdit: (Boolean, Long, Long) -> Unit,
     onPlay: () -> Unit,
     onLoop: () -> Unit,
     playing: Boolean,
@@ -3358,10 +3481,12 @@ private fun PracticeCompactEditor(
             val nudged = saturatedAddMs(safeEnd, direction * nudgeStepMs).coerceIn(safeStart + 50L, max)
             endDirty = false
             onRangeChange(safeStart, nudged)
+            if (nudged != safeEnd) onBoundaryEdit(true, safeStart, nudged)
         } else {
             val nudged = saturatedAddMs(safeStart, direction * nudgeStepMs).coerceIn(0L, safeEnd - 50L)
             startDirty = false
             onRangeChange(nudged, safeEnd)
+            if (nudged != safeStart) onBoundaryEdit(false, nudged, safeEnd)
         }
         focusManager.clearFocus()
         if (inputErrorEndpoint == focusEnd) {
@@ -3391,6 +3516,11 @@ private fun PracticeCompactEditor(
                 inputErrorEndpoint = null
             }
             if (whichEnd) onRangeChange(safeStart, parsed) else onRangeChange(parsed, safeEnd)
+            val previous = if (whichEnd) safeEnd else safeStart
+            if (parsed != previous) {
+                if (whichEnd) onBoundaryEdit(true, safeStart, parsed)
+                else onBoundaryEdit(false, parsed, safeEnd)
+            }
             if (whichEnd) {
                 endDirty = false
             } else {
@@ -3513,6 +3643,10 @@ private fun PracticeCompactEditor(
                                 dragWindow = window
                                 val originMs = if (moveEnd) bounds.second else bounds.first
                                 val otherBoundMs = if (moveEnd) bounds.first else bounds.second
+                                var lastStartMs = bounds.first
+                                var lastEndMs = bounds.second
+                                var dragChanged = false
+                                var dragCompleted = false
                                 fun moveTo(deltaX: Float) {
                                     if (!rangeAvailable) return
                                     val deltaMs = deltaX * timelineSpan / size.width
@@ -3531,6 +3665,8 @@ private fun PracticeCompactEditor(
                                             inputError = ""
                                             inputErrorEndpoint = null
                                         }
+                                        if (nextEnd != lastEndMs) dragChanged = true
+                                        lastEndMs = nextEnd
                                         onRangeChange(otherBoundMs, nextEnd)
                                     } else {
                                         val nextStart = snapped.coerceIn(0L, otherBoundMs - 50L)
@@ -3539,6 +3675,8 @@ private fun PracticeCompactEditor(
                                             inputError = ""
                                             inputErrorEndpoint = null
                                         }
+                                        if (nextStart != lastStartMs) dragChanged = true
+                                        lastStartMs = nextStart
                                         onRangeChange(nextStart, otherBoundMs)
                                     }
                                 }
@@ -3552,9 +3690,15 @@ private fun PracticeCompactEditor(
                                             moveTo(change.position.x - down.position.x)
                                             change.consume()
                                         }
+                                        dragCompleted = true
                                     }
                                 } finally {
                                     dragWindow = null
+                                    // Only a finished gesture that actually moved a
+                                    // boundary is a completed edit (storyboard).
+                                    if (dragCompleted && dragChanged) {
+                                        onBoundaryEdit(moveEnd, lastStartMs, lastEndMs)
+                                    }
                                 }
                             }
                         }

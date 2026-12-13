@@ -16,6 +16,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,17 +42,20 @@ internal fun formatPracticeStep(ms: Long): String = when {
 /**
  * The shared 精听设置 surface, reachable from the expanded editor and from the
  * song actions. Cards and labels follow the storyboard's settings() markup.
- * Playback/repeat preferences belong to later tickets and are not exposed here.
+ * Automatic boundary audition is exposed here so a learner can edit quietly;
+ * speed and repeat preferences belong to later tickets.
  */
 @Composable
 internal fun PracticeSettingsDialog(
     preferences: PracticePreferences,
     onChangeDragStep: (Long) -> Unit,
     onChangeNudgeStep: (Long) -> Unit,
+    onChangeAutoAudition: (Boolean) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -64,7 +68,7 @@ internal fun PracticeSettingsDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 520.dp)
+                    .heightIn(max = 440.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -148,21 +152,38 @@ internal fun PracticeSettingsDialog(
                             ) { Text("恢复默认") }
                         }
                         Text(
-                            text = "修改即时生效，并对其他歌曲和重启后的应用同样生效。重置只恢复步长，不改动片段与当前选区。",
+                            text = "修改即时生效，重启后同样保留。重置只恢复偏好，不改片段与选区。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "微调后自动试听",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.testTag("practice_settings_auto_label"),
+                            )
+                            Switch(
+                                checked = preferences.autoAudition,
+                                onCheckedChange = onChangeAutoAudition,
+                                modifier = Modifier.testTag("practice_settings_auto"),
+                            )
+                        }
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("practice_settings_done"),
-                ) { Text("回到精听") }
             }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        TextButton(
+            onClick = onDismiss,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("practice_settings_done"),
+        ) { Text("回到精听") }
         }
     }
 }
