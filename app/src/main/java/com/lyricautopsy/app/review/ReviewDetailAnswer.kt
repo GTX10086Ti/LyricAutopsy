@@ -71,6 +71,8 @@ internal fun ReviewDetailAnswer(
     mixedReview: Boolean = false,
     /** Ticket 08 seam: the same global store song detail uses; default is app-wide. */
     practicePreferencesStore: PracticePreferencesStore? = null,
+    /** Ticket 17 seam: a settings file hand-off; null opens the SAF picker. */
+    practicePreferencesTransfer: com.lyricautopsy.app.library.PracticePreferencesTransfer? = null,
     /** Ticket 09 seam: saving from a revealed answer writes only clip storage. */
     practiceClipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
     /** Ticket 12 seam: validated word timings for this answer's song. */
@@ -227,6 +229,7 @@ internal fun ReviewDetailAnswer(
                     audioAvailable = audio[context.trackId] is ReviewTrackAudio.Available,
                     playback = playback,
                     preferenceStore = practiceStore,
+                    preferencesTransfer = practicePreferencesTransfer,
                     activeKey = activePracticeKey,
                     onRequestOwnership = requestPracticeOwnership,
                     clipDao = practiceClipDao,

@@ -18,6 +18,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -57,8 +61,63 @@ internal fun PracticeSettingsDialog(
     onChangeRepeatCount: (Int) -> Unit,
     onChangeGapMs: (Long) -> Unit,
     onReset: () -> Unit,
+    onApplyPreferences: (PracticePreferences) -> Unit,
+    onBeforeLayoutApply: (PracticeLayout) -> Unit = {},
     onDismiss: () -> Unit,
+    preferencesTransfer: PracticePreferencesTransfer? = null,
 ) {
+    if (preferencesTransfer == null) {
+        PracticeSettingsDialogContent(
+            preferences = preferences,
+            onChangeLayout = onChangeLayout,
+            onChangeDragStep = onChangeDragStep,
+            onChangeNudgeStep = onChangeNudgeStep,
+            onChangeAutoAudition = onChangeAutoAudition,
+            onChangeSpeed = onChangeSpeed,
+            onChangeRepeatCount = onChangeRepeatCount,
+            onChangeGapMs = onChangeGapMs,
+            onReset = onReset,
+            onApplyPreferences = onApplyPreferences,
+            onBeforeLayoutApply = onBeforeLayoutApply,
+            onDismiss = onDismiss,
+            transfer = rememberPracticePreferencesTransfer(),
+        )
+    } else {
+        PracticeSettingsDialogContent(
+            preferences = preferences,
+            onChangeLayout = onChangeLayout,
+            onChangeDragStep = onChangeDragStep,
+            onChangeNudgeStep = onChangeNudgeStep,
+            onChangeAutoAudition = onChangeAutoAudition,
+            onChangeSpeed = onChangeSpeed,
+            onChangeRepeatCount = onChangeRepeatCount,
+            onChangeGapMs = onChangeGapMs,
+            onReset = onReset,
+            onApplyPreferences = onApplyPreferences,
+            onBeforeLayoutApply = onBeforeLayoutApply,
+            onDismiss = onDismiss,
+            transfer = preferencesTransfer,
+        )
+    }
+}
+
+@Composable
+private fun PracticeSettingsDialogContent(
+    preferences: PracticePreferences,
+    onChangeLayout: (PracticeLayout) -> Unit,
+    onChangeDragStep: (Long) -> Unit,
+    onChangeNudgeStep: (Long) -> Unit,
+    onChangeAutoAudition: (Boolean) -> Unit,
+    onChangeSpeed: (Float) -> Unit,
+    onChangeRepeatCount: (Int) -> Unit,
+    onChangeGapMs: (Long) -> Unit,
+    onReset: () -> Unit,
+    onApplyPreferences: (PracticePreferences) -> Unit,
+    onBeforeLayoutApply: (PracticeLayout) -> Unit,
+    onDismiss: () -> Unit,
+    transfer: PracticePreferencesTransfer,
+) {
+    var transferStatus by remember { mutableStateOf("") }
     Dialog(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
         Card(
@@ -234,6 +293,61 @@ internal fun PracticeSettingsDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    transfer.source.pick { read ->
+                                        when (read) {
+                                            PracticePreferencesFileRead.Cancelled ->
+                                                transferStatus = "已取消导入；所有偏好未改动。"
+                                            is PracticePreferencesFileRead.Unreadable ->
+                                                transferStatus = "${read.reason}；偏好未改动。"
+                                            is PracticePreferencesFileRead.Text ->
+                                                when (
+                                                    val decoded = decodePracticePreferences(
+                                                        read.json,
+                                                        currentLayout = preferences.layout,
+                                                    )
+                                                ) {
+                                                    is PracticePreferencesDecode.Rejected ->
+                                                        transferStatus = "${decoded.reason}偏好未改动。"
+                                                    is PracticePreferencesDecode.Valid -> {
+                                                        val imported = decoded.preferences
+                                                        if (imported.layout != preferences.layout) {
+                                                            onBeforeLayoutApply(imported.layout)
+                                                        }
+                                                        onApplyPreferences(imported)
+                                                        transferStatus = "已导入设置；歌词、片段与学习数据未改动。"
+                                                    }
+                                                }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("practice_settings_import"),
+                            ) { Text("导入设置") }
+                            TextButton(
+                                onClick = {
+                                    transfer.destination.write(
+                                        encodePracticePreferences(preferences),
+                                    ) { failure ->
+                                        transferStatus = failure?.let { "$it；偏好未改动。" }
+                                            ?: "已导出设置；文件仅包含偏好。"
+                                    }
+                                },
+                                modifier = Modifier.testTag("practice_settings_export"),
+                            ) { Text("导出设置") }
+                        }
+                        if (transferStatus.isNotBlank()) {
+                            Text(
+                                text = transferStatus,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("practice_settings_transfer_status"),
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,

@@ -257,12 +257,12 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 17 — Export and import complete practice settings
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 05, Ticket 07, Ticket 11, Ticket 12
 - **What to build:** Transfer a practice setup using a local preferences file and restore defaults without modifying any lyric, clip or learning data.
 
 ### Acceptance criteria
-- [ ] Export a UTF-8 version 1 settings document with layout, drag, fine, speed, count, gap and auto using the specification's numeric and Boolean values. Inspect the file for absence of lyrics, timing segments, recordings, clips, personal notes and history.
-- [ ] Change settings, import the file and verify both selectors, active controls, other songs, review and restart. Round-trip all three layouts, unlimited playback and equal-duration gaps (P01, P12).
-- [ ] A version 1 storyboard export missing only layout preserves the current choice. Validate the entire document before applying anything. An unsupported version, missing required field, incorrect type, unsupported value, annotation file, failed read or cancellation leaves every preference untouched (P12).
-- [ ] Reset restores Waveform, 1000 ms drag, 200 ms nudge, 1×, unlimited repeats, no gap and automatic audition on. Changing layout through settings cancels pending playback while preserving endpoints, saved clips and the parked song position (P02).
+- [x] Export a UTF-8 version 1 settings document with layout, drag, fine, speed, count, gap and auto using the specification's numeric and Boolean values. Inspect the file for absence of lyrics, timing segments, recordings, clips, personal notes and history.
+- [x] Change settings, import the file and verify both selectors, active controls, other songs, review and restart. Round-trip all three layouts, unlimited playback and equal-duration gaps (P01, P12).
+- [x] A version 1 storyboard export missing only layout preserves the current choice. Validate the entire document before applying anything. An unsupported version, missing required field, incorrect type, unsupported value, annotation file, failed read or cancellation leaves every preference untouched (P12).
+- [x] Reset restores Waveform, 1000 ms drag, 200 ms nudge, 1×, unlimited repeats, no gap and automatic audition on. Changing layout through settings cancels pending playback while preserving endpoints, saved clips and the parked song position (P02).
