@@ -4048,12 +4048,11 @@ internal fun PracticeCompactEditor(
             return@LaunchedEffect
         }
         waveformState = PracticeWaveformState.Loading
-        val result = loadPracticeWaveform(loader, source, WAVEFORM_BUCKET_COUNT)
+        val result = loadPracticeWaveform(loader, source)
         if (isActive) {
             waveformState = when (result) {
                 is PracticeWaveformLoadResult.Ready -> PracticeWaveformState.Ready(
-                    peaks = result.peaks,
-                    durationMs = result.durationMs,
+                    envelope = result.envelope,
                 )
                 is PracticeWaveformLoadResult.Failed -> PracticeWaveformState.Fallback(
                     waveformFallbackMessage(result.failure),
@@ -4407,8 +4406,17 @@ internal fun PracticeCompactEditor(
                                 val window = currentWindow.value
                                 val bounds = currentBounds.value
                                 val timelineSpan = (window.second - window.first).coerceAtLeast(1f)
-                                val aX = (bounds.first - window.first) / timelineSpan * size.width
-                                val bX = (bounds.second - window.first) / timelineSpan * size.width
+                                // The drag hit-test reads the same mapping the
+                                // handles and peaks are drawn with.
+                                val widthPx = size.width.toFloat()
+                                val aX = waveformTimeToX(
+                                    bounds.first.toDouble(), window.first.toDouble(),
+                                    window.second.toDouble(), widthPx,
+                                )
+                                val bX = waveformTimeToX(
+                                    bounds.second.toDouble(), window.first.toDouble(),
+                                    window.second.toDouble(), widthPx,
+                                )
                                 val overlap = kotlin.math.abs(aX - bX) < thumbHitRadius
                                 val verticalOffset = down.position.y - size.height / 2f
                                 val moveEnd = if (overlap) {
@@ -4499,28 +4507,38 @@ internal fun PracticeCompactEditor(
                 ) {
                     val trackY = size.height / 2f
                     val window = activeWindow
-                    val span = (window.second - window.first).coerceAtLeast(1f)
-                    val startX = ((safeStart - window.first) / span * size.width).coerceIn(0f, size.width)
-                    val endX = ((safeEnd - window.first) / span * size.width).coerceIn(0f, size.width)
+                    val windowStart = window.first.toDouble()
+                    val windowEnd = window.second.toDouble()
+                    // Peaks, handles and the playhead use one time-to-pixel
+                    // mapping, so a sound and its boundary never disagree.
+                    val startX = waveformTimeToX(safeStart.toDouble(), windowStart, windowEnd, size.width)
+                    val endX = waveformTimeToX(safeEnd.toDouble(), windowStart, windowEnd, size.width)
                     val inactive = colors.outlineVariant
                     val accent = colors.primary
-                    // Real amplitude peaks of the chosen recording: surrounding
-                    // audio is muted, the selected passage uses the primary tint.
+                    // Real amplitude peaks of the chosen recording: the visible
+                    // window is sliced first, then reduced to one maximum per
+                    // display column, so a short late passage keeps its detail.
                     val readyWave = waveformState as? PracticeWaveformState.Ready
                     if (layout == PracticeLayout.WAVEFORM && readyWave != null &&
-                        readyWave.durationMs > 0L && readyWave.peaks.isNotEmpty()
+                        readyWave.envelope.intervalCount > 0 && readyWave.envelope.durationMs > 0L
                     ) {
-                        val waveformDuration = readyWave.durationMs.toFloat()
-                        val bucketMs = waveformDuration / readyWave.peaks.size
-                        val stride = (readyWave.peaks.size / 320).coerceAtLeast(1)
-                        for (index in readyWave.peaks.indices step stride) {
-                            val timeMs = index * bucketMs
-                            if (timeMs < window.first || timeMs > window.second) continue
-                            val x = ((timeMs - window.first) / span * size.width)
-                                .coerceIn(0f, size.width)
-                            val halfHeight = readyWave.peaks[index]
-                                .coerceIn(0f, 1f) * size.height * 0.42f
-                            val insideSelection = timeMs >= safeStart && timeMs <= safeEnd
+                        val envelope = readyWave.envelope
+                        val columns = waveformColumnCount(size.width, with(density) { 1.dp.toPx() })
+                        val projected = projectWaveformColumns(
+                            envelope = envelope,
+                            windowStartMs = windowStart,
+                            windowEndMs = windowEnd,
+                            columnCount = columns,
+                        )
+                        val windowSpan = (windowEnd - windowStart).coerceAtLeast(1.0)
+                        for (column in projected.indices) {
+                            val peak = projected[column].coerceIn(0f, 1f)
+                            if (peak <= 0f) continue
+                            val columnCenterMs = windowStart +
+                                windowSpan * (column + 0.5) / columns
+                            val x = waveformTimeToX(columnCenterMs, windowStart, windowEnd, size.width)
+                            val halfHeight = peak * size.height * 0.42f
+                            val insideSelection = columnCenterMs >= safeStart && columnCenterMs <= safeEnd
                             drawLine(
                                 color = if (insideSelection) accent else inactive,
                                 start = Offset(x, trackY - halfHeight),
@@ -4551,7 +4569,7 @@ internal fun PracticeCompactEditor(
                     if (layout == PracticeLayout.WAVEFORM && head != null &&
                         head >= window.first && head <= window.second
                     ) {
-                        val x = ((head - window.first) / span * size.width).coerceIn(0f, size.width)
+                        val x = waveformTimeToX(head.toDouble(), windowStart, windowEnd, size.width)
                         drawLine(
                             colors.secondary,
                             Offset(x, 2.dp.toPx()),

@@ -77,8 +77,8 @@ class TrackDetailPlaybackUiTest {
     private val controller = FakePlaybackController()
     private val mediaSource = MutableStateFlow<MediaSourceEntity?>(healthySource())
     /** UI tests use fake URIs; never start a real MediaCodec decode on them. */
-    private val defaultWaveformLoader = PracticeWaveformLoader { _, bucketCount ->
-        PracticeWaveformLoadResult.Ready(FloatArray(bucketCount) { 0.25f }, 18_000L)
+    private val defaultWaveformLoader = PracticeWaveformLoader {
+        PracticeWaveformLoadResult.Ready(flatEnvelope(0.25f))
     }
     private lateinit var practicePrefs: SharedPreferences
     private lateinit var practicePrefsStore: SharedPreferencesPracticePreferencesStore
@@ -2274,7 +2274,7 @@ class TrackDetailPlaybackUiTest {
             PracticeWaveformLoadResult.Failed(WaveformFailure.DECODE_FAILED),
         val calls: MutableList<String> = mutableListOf(),
     ) : PracticeWaveformLoader {
-        override suspend fun load(uri: String, bucketCount: Int): PracticeWaveformLoadResult {
+        override suspend fun load(uri: String): PracticeWaveformLoadResult {
             calls += uri
             return result
         }

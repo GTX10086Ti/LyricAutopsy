@@ -512,13 +512,13 @@ class PracticeClipUiDeviceTest {
         val cancelled = mutableListOf<String>()
         private val gates = mutableMapOf<String, CompletableDeferred<Unit>>()
 
-        override suspend fun load(uri: String, bucketCount: Int): PracticeWaveformLoadResult {
+        override suspend fun load(uri: String): PracticeWaveformLoadResult {
             calls += uri
             val gate = CompletableDeferred<Unit>()
             gates[uri] = gate
             return try {
                 if (uri.contains("original")) gate.await()
-                PracticeWaveformLoadResult.Ready(FloatArray(bucketCount) { 0.5f }, 18_000L)
+                PracticeWaveformLoadResult.Ready(flatEnvelope(0.5f))
             } finally {
                 if (!currentCoroutineContext().isActive) cancelled += uri
             }
