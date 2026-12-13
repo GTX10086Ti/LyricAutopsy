@@ -118,6 +118,147 @@ class TrackDetailPlaybackUiTest {
     }
 
     @Test
+    fun playbackMarkersUseOnlyTheSelectedSongsLiveClockAndRejectReversedRanges() {
+        controller.playTrack(trackId = 7L, uri = "content://media/t05-track")
+        controller.position = 2_500L
+        setDetailContent(identity = identity().copy(trackDurationMs = 8_000L))
+
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_mark_b").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:02.500")
+        assertTrue(controller.state.value is PlaybackState.PlayingMain)
+
+        controller.position = 3_000L
+        composeRule.onNodeWithTag("practice_mark_a").performClick()
+        composeRule.onNodeWithTag("practice_mark_error").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:02.500")
+
+        controller.playTrack(trackId = 99L, uri = "content://media/other-track")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_mark_a").assertDoesNotExist()
+    }
+
+    @Test
+    fun playbackMarkersAcceptExactTrackBoundariesAndRejectShortOrOutOfBoundsMarks() {
+        controller.duration = 8_000L
+        controller.playTrack(trackId = 7L, uri = "content://media/t05-track")
+        controller.position = 0L
+        setDetailContent(identity = identity().copy(trackDurationMs = 8_000L))
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+
+        composeRule.onNodeWithTag("practice_mark_a").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:00.000")
+        controller.position = 8_000L
+        composeRule.onNodeWithTag("practice_mark_b").performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.000")
+        assertTrue(controller.state.value is PlaybackState.PlayingMain)
+
+        controller.position = 0L
+        composeRule.onNodeWithTag("practice_mark_a").performClick()
+        controller.position = 49L
+        composeRule.onNodeWithTag("practice_mark_b").performClick()
+        composeRule.onNodeWithTag("practice_mark_error").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.000")
+
+        controller.position = 8_001L
+        composeRule.onNodeWithTag("practice_mark_b").performClick()
+        composeRule.onNodeWithTag("practice_mark_error")
+            .assertTextContains("00:08.000", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.000")
+    }
+
+    @Test
+    fun shorterKnownDurationBoundsEditedRangeBeforeMarksAndAudition() {
+        controller.duration = 0L
+        controller.playTrack(trackId = 7L, uri = "content://media/t05-track")
+        setDetailContent()
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+
+        composeRule.onNodeWithTag("practice_full_range").assertIsNotEnabled()
+        composeRule.onNodeWithTag("practice_range_slider").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_start_time_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_end_time_input").performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_end_time_input").performTextInput("7.500")
+        composeRule.onNodeWithTag("practice_end_time_input").performImeAction()
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:07.500")
+
+        controller.duration = 4_000L
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            runCatching {
+                composeRule.onNodeWithTag("practice_full_range").assertIsEnabled()
+            }.isSuccess
+        }
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:04.000")
+        composeRule.onNodeWithTag("practice_full_range").performClick()
+        composeRule.onNodeWithTag("practice_range_slider").assertContentDescriptionEquals(
+            "时间轴，全曲 00:00.000–00:04.000，A 起点 00:01.000，B 终点 00:04.000",
+        )
+
+        controller.position = 3_990L
+        composeRule.onNodeWithTag("practice_mark_a").performClick()
+        composeRule.onNodeWithTag("practice_mark_error").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
+
+        controller.position = 3_950L
+        composeRule.onNodeWithTag("practice_mark_a").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:03.950")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:04.000")
+        composeRule.onNodeWithTag("practice_audition").performClick()
+        assertEquals(3_950L, controller.previewCalls.last().startMs)
+        assertEquals(4_000L, controller.previewCalls.last().endMs)
+    }
+
+    @Test
+    fun successfulMarkSyncsItsEndpointAndOnlyClearsItsOwnStaleInputError() {
+        controller.playTrack(trackId = 7L, uri = "content://media/t05-track")
+        controller.position = 2_500L
+        setDetailContent(identity = identity().copy(trackDurationMs = 8_000L))
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+
+        composeRule.onNodeWithTag("practice_start_time_input").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").performTextClearance()
+        composeRule.onNodeWithTag("practice_start_time_input").performTextInput("bad")
+        composeRule.onNodeWithTag("practice_start_time_input").performImeAction()
+        composeRule.onNodeWithTag("practice_time_error").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("practice_mark_b").performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:02.500")
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextEquals("bad")
+        composeRule.onNodeWithTag("practice_time_error").assertIsDisplayed()
+
+        controller.position = 1_500L
+        composeRule.onNodeWithTag("practice_mark_a").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.500")
+        composeRule.onNodeWithTag("practice_time_error").assertDoesNotExist()
+    }
+
+    @Test
+    fun practiceTimelineCanExpandToTheKnownRecordingAndReturnToTheLocalRange() {
+        controller.duration = 8_000L
+        setDetailContent(identity = identity().copy(trackDurationMs = 8_000L))
+
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_full_range").assertTextEquals("全曲范围").performClick()
+        composeRule.onNodeWithTag("practice_range_slider").assertContentDescriptionEquals(
+            "时间轴，全曲 00:00.000–00:08.000，A 起点 00:01.000，B 终点 00:03.000",
+        )
+        composeRule.onNodeWithTag("practice_reset").performClick()
+        composeRule.onNodeWithTag("practice_full_range").assertTextEquals("全曲范围")
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.000")
+        composeRule.onNodeWithTag("practice_range_slider").assertContentDescriptionEquals(
+            "时间轴，本句附近 00:00.000–00:04.100，A 起点 00:01.000，B 终点 00:03.000",
+        )
+    }
+
+    @Test
     fun practiceTimesCanBeFocusedNudgedEnteredExactlyAndReset() {
         controller.duration = 100_000L
         setDetailContent(identity = identity().copy(trackDurationMs = 100_000L))
@@ -301,9 +442,9 @@ class TrackDetailPlaybackUiTest {
         scrollToLyricAction("practice_expand_1")
         composeRule.onNodeWithTag("practice_expand_1").performClick()
         composeRule.onNodeWithTag("practice_end_time")
-            .performSemanticsAction(SemanticsActions.SetProgress) { it(2_500f) }
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(3_500f) }
         composeRule.onNodeWithTag("practice_end_time_input")
-            .assertTextContains("00:02.500", substring = true)
+            .assertTextContains("00:03.500", substring = true)
         composeRule.onNodeWithTag("practice_start_time")
             .performSemanticsAction(SemanticsActions.SetProgress) { it(1_500f) }
         composeRule.onNodeWithTag("practice_start_time_input")
@@ -311,7 +452,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_loop").performClick()
         val selectionLoop = controller.previewCalls.last()
         assertEquals(1_500L, selectionLoop.startMs)
-        assertEquals(2_500L, selectionLoop.endMs)
+        assertEquals(3_500L, selectionLoop.endMs)
         assertEquals(true, selectionLoop.loop)
         composeRule.onNodeWithTag("single_line_loop_1").assertTextEquals("单句循环")
         composeRule.onNodeWithTag("single_line_loop_1").performClick()
@@ -330,11 +471,11 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_start_time_input")
             .assertTextContains("00:01.500", substring = true)
         composeRule.onNodeWithTag("practice_end_time_input")
-            .assertTextContains("00:02.500", substring = true)
+            .assertTextContains("00:03.500", substring = true)
         composeRule.onNodeWithTag("practice_audition").performClick()
         val audition = controller.previewCalls.last()
         assertEquals(1_500L, audition.startMs)
-        assertEquals(2_500L, audition.endMs)
+        assertEquals(3_500L, audition.endMs)
         assertEquals(false, audition.loop)
     }
 
@@ -455,7 +596,7 @@ class TrackDetailPlaybackUiTest {
         restorationTester.setContent {
             MaterialTheme {
                 TrackDetailScreen(
-                    track = identity(),
+                    track = identity().copy(trackDurationMs = 8_000L),
                     lyricLineDataSource = FakeLyricLineDataSource(threeLines()),
                     onBack = {},
                     mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
@@ -466,9 +607,10 @@ class TrackDetailPlaybackUiTest {
         scrollToLyricAction("practice_expand_1")
         composeRule.onNodeWithTag("practice_expand_1").performClick()
         composeRule.onNodeWithTag("practice_end_time")
-            .performSemanticsAction(SemanticsActions.SetProgress) { it(2_500f) }
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(3_500f) }
         composeRule.onNodeWithTag("practice_start_time")
             .performSemanticsAction(SemanticsActions.SetProgress) { it(1_500f) }
+        composeRule.onNodeWithTag("practice_full_range").performClick()
 
         restorationTester.emulateSavedInstanceStateRestore()
         composeRule.waitForIdle()
@@ -478,7 +620,8 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_start_time_input")
             .assertTextContains("00:01.500", substring = true)
         composeRule.onNodeWithTag("practice_end_time_input")
-            .assertTextContains("00:02.500", substring = true)
+            .assertTextContains("00:03.500", substring = true)
+        composeRule.onNodeWithTag("practice_full_range").assertTextEquals("回到本句")
         assertTrue(controller.previewCalls.isEmpty())
     }
 

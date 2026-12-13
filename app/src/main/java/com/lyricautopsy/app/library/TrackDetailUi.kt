@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +34,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,6 +70,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -308,6 +311,10 @@ fun TrackDetailScreen(
     var practiceStartMs by rememberSaveable(track.trackId) { mutableStateOf(0L) }
     var practiceEndMs by rememberSaveable(track.trackId) { mutableStateOf(0L) }
     var practiceFocusEnd by rememberSaveable(track.trackId) { mutableStateOf(false) }
+    var practiceFullRange by rememberSaveable(track.trackId) { mutableStateOf(false) }
+    var practiceMarkError by rememberSaveable(track.trackId) { mutableStateOf("") }
+    var practiceDraftSyncVersion by rememberSaveable(track.trackId) { mutableStateOf(0L) }
+    var practiceDraftSyncEndpoint by rememberSaveable(track.trackId) { mutableStateOf<Boolean?>(null) }
     var revealSelectedContextOnLyricsOpen by rememberSaveable(deepLinkKey) {
         mutableStateOf(false)
     }
@@ -858,6 +865,49 @@ fun TrackDetailScreen(
                 practiceStartMs = practiceStartMs,
                 practiceEndMs = practiceEndMs,
                 practiceFocusEnd = practiceFocusEnd,
+                practiceFullRange = practiceFullRange,
+                onTogglePracticeFullRange = { practiceFullRange = !practiceFullRange },
+                showPracticeMarkers = canPlayAudio &&
+                    (playbackState as? PlaybackState.PlayingMain)?.trackId == track.trackId,
+                practiceMarkError = practiceMarkError,
+                practiceDraftSyncVersion = practiceDraftSyncVersion,
+                practiceDraftSyncEndpoint = practiceDraftSyncEndpoint,
+                onMarkPracticeEndpoint = { endEndpoint ->
+                    // Read the coordinator's live absolute clock only while this
+                    // exact song owns main playback. Preview clocks never mark a range.
+                    val main = playback?.state?.value as? PlaybackState.PlayingMain
+                    if (canPlayAudio && main?.trackId == track.trackId) {
+                        val position = playback.mainPositionMs()
+                        val knownDuration = (playback.mainDurationMs().takeIf { it > 0L }
+                            ?: track.trackDurationMs?.takeIf { it > 0L })
+                        val boundedStart = knownDuration?.takeIf { it >= 50L }
+                            ?.let { practiceStartMs.coerceIn(0L, it - 50L) }
+                            ?: practiceStartMs
+                        val boundedEnd = knownDuration?.takeIf { it >= 50L }
+                            ?.let { practiceEndMs.coerceIn(boundedStart + 50L, it) }
+                            ?: practiceEndMs
+                        val nextStart = if (endEndpoint) boundedStart else position
+                        val nextEnd = if (endEndpoint) position else boundedEnd
+                        practiceMarkError = when {
+                            position < 0L -> "无法读取当前歌曲的播放位置。"
+                            knownDuration != null && knownDuration < 50L ->
+                                "音频时间短于 0.050 秒，无法创建片段。"
+                            knownDuration != null && position > knownDuration ->
+                                "标记超出音频时长 ${formatEditorTime(knownDuration)}。"
+                            nextEnd - nextStart < 50L ->
+                                if (endEndpoint) "终点需比起点至少晚 0.050 秒。"
+                                else "起点需比终点至少早 0.050 秒。"
+                            else -> ""
+                        }
+                        if (practiceMarkError.isEmpty()) {
+                            practiceStartMs = nextStart
+                            practiceEndMs = nextEnd
+                            practiceFocusEnd = endEndpoint
+                            practiceDraftSyncEndpoint = endEndpoint
+                            practiceDraftSyncVersion += 1L
+                        }
+                    }
+                },
                 onPracticeFocusEnd = { practiceFocusEnd = it },
                 onOpenPractice = { line ->
                     // Expanding over an ordinary preview would otherwise hide
@@ -868,6 +918,10 @@ fun TrackDetailScreen(
                     }
                     val timing = LyricTimingLayers.from(line).normalized
                     practiceLineId = line.lyricLineId
+                    practiceFullRange = false
+                    practiceMarkError = ""
+                    practiceDraftSyncEndpoint = null
+                    practiceDraftSyncVersion += 1L
                     val hasUsableTiming = isPracticeRange(line)
                     val duration = practiceDurationMs?.takeIf { it > 0L }
                     practiceStartMs = if (!hasUsableTiming && duration != null && duration >= 50L) {
@@ -890,6 +944,7 @@ fun TrackDetailScreen(
                 onPracticeRangeChange = { start, end ->
                     practiceStartMs = start
                     practiceEndMs = end
+                    practiceMarkError = ""
                 },
                 onPracticePlayback = { line, loop ->
                     if (playback != null && audioUri != null) {
@@ -2341,6 +2396,13 @@ private fun LyricLineBrowser(
     practiceStartMs: Long,
     practiceEndMs: Long,
     practiceFocusEnd: Boolean,
+    practiceFullRange: Boolean,
+    onTogglePracticeFullRange: () -> Unit,
+    showPracticeMarkers: Boolean,
+    practiceMarkError: String,
+    practiceDraftSyncVersion: Long,
+    practiceDraftSyncEndpoint: Boolean?,
+    onMarkPracticeEndpoint: (Boolean) -> Unit,
     onPracticeFocusEnd: (Boolean) -> Unit,
     onOpenPractice: (LyricLineEntity) -> Unit,
     onClosePractice: () -> Unit,
@@ -2360,6 +2422,7 @@ private fun LyricLineBrowser(
     val lineLexemes by lexemeFlow.collectAsState(initial = emptyList())
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val practiceImePadding = if (practiceLineId != 0L) Modifier.imePadding() else Modifier
     val selectAndShowContext: (Int) -> Unit = { index ->
         onSelectIndex(index)
         scope.launch { listState.animateScrollToItem(1) }
@@ -2372,7 +2435,7 @@ private fun LyricLineBrowser(
     }
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().then(practiceImePadding),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item(key = "lyric_study_controls") {
@@ -2449,6 +2512,13 @@ private fun LyricLineBrowser(
                         practiceStartMs = practiceStartMs,
                         practiceEndMs = practiceEndMs,
                         practiceFocusEnd = practiceFocusEnd,
+                        practiceFullRange = practiceFullRange,
+                        onTogglePracticeFullRange = onTogglePracticeFullRange,
+                        showPracticeMarkers = showPracticeMarkers,
+                        practiceMarkError = practiceMarkError,
+                        practiceDraftSyncVersion = practiceDraftSyncVersion,
+                        practiceDraftSyncEndpoint = practiceDraftSyncEndpoint,
+                        onMarkPracticeEndpoint = onMarkPracticeEndpoint,
                         onPracticeFocusEnd = onPracticeFocusEnd,
                         practiceAvailable = canPlayAudio &&
                             (isPracticeRange(line) || (trackDurationMs ?: 0L) >= 50L) &&
@@ -2782,6 +2852,13 @@ private fun LyricLineRow(
     practiceStartMs: Long,
     practiceEndMs: Long,
     practiceFocusEnd: Boolean,
+    practiceFullRange: Boolean,
+    onTogglePracticeFullRange: () -> Unit,
+    showPracticeMarkers: Boolean,
+    practiceMarkError: String,
+    practiceDraftSyncVersion: Long,
+    practiceDraftSyncEndpoint: Boolean?,
+    onMarkPracticeEndpoint: (Boolean) -> Unit,
     onPracticeFocusEnd: (Boolean) -> Unit,
     practiceAvailable: Boolean,
     onOpenPractice: () -> Unit,
@@ -2813,20 +2890,39 @@ private fun LyricLineRow(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "%02d / %02d".format(lineIndex + 1, lineCount),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = formatEditorTime(LyricTimingLayers.from(line).normalized.startTimeMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontFamily = FontFamily.Monospace,
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "%02d / %02d".format(lineIndex + 1, lineCount),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = formatEditorTime(LyricTimingLayers.from(line).normalized.startTimeMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    TextButton(
+                        onClick = onTogglePracticeFullRange,
+                        enabled = trackDurationMs?.let { it >= 50L } == true,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier.heightIn(min = 32.dp).testTag("practice_full_range"),
+                    ) {
+                        PracticeGlyph("zoom", MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(13.dp))
+                        Text(
+                            if (practiceFullRange) "回到本句" else "全曲范围",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 Text(
                     text = line.normalizedText.ifBlank { "（空行）" },
@@ -2862,6 +2958,38 @@ private fun LyricLineRow(
                         modifier = Modifier.testTag("practice_expand_${line.lineOrder}"),
                     )
                 }
+                if (showPracticeMarkers) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        InputChip(
+                            selected = false,
+                            onClick = { onMarkPracticeEndpoint(false) },
+                            label = { Text("标记起点 A", style = MaterialTheme.typography.labelSmall) },
+                            shape = CircleShape,
+                            colors = InputChipDefaults.inputChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                            modifier = Modifier.testTag("practice_mark_a"),
+                        )
+                        InputChip(
+                            selected = false,
+                            onClick = { onMarkPracticeEndpoint(true) },
+                            label = { Text("标记终点 B", style = MaterialTheme.typography.labelSmall) },
+                            shape = CircleShape,
+                            colors = InputChipDefaults.inputChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                            modifier = Modifier.testTag("practice_mark_b"),
+                        )
+                    }
+                }
+                if (practiceMarkError.isNotEmpty()) Text(
+                    practiceMarkError,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("practice_mark_error"),
+                )
                 androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 if (isPracticeRange(line) || (trackDurationMs ?: 0L) >= 50L) {
                     PracticeCompactEditor(
@@ -2869,6 +2997,9 @@ private fun LyricLineRow(
                         startMs = practiceStartMs,
                         endMs = practiceEndMs,
                         focusEnd = practiceFocusEnd,
+                        fullRange = practiceFullRange,
+                        draftSyncVersion = practiceDraftSyncVersion,
+                        draftSyncEndpoint = practiceDraftSyncEndpoint,
                         enabled = practiceAvailable,
                         onFocusEndChange = onPracticeFocusEnd,
                         onRangeChange = onPracticeRangeChange,
@@ -2881,6 +3012,7 @@ private fun LyricLineRow(
                             onPracticeStop()
                             onPracticeRangeChange(resetStart, resetEnd)
                             onPracticeFocusEnd(false)
+                            if (practiceFullRange) onTogglePracticeFullRange()
                         },
                         trackDurationMs = trackDurationMs,
                     )
@@ -3044,8 +3176,12 @@ private fun PracticeLineAction(
 }
 
 @Composable
-private fun PracticeGlyph(name: String, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
-    Canvas(Modifier.size(18.dp)) {
+private fun PracticeGlyph(
+    name: String,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier.size(18.dp)) {
         val stroke = 1.7.dp.toPx()
         val w = size.width
         val h = size.height
@@ -3079,6 +3215,16 @@ private fun PracticeGlyph(name: String, tint: Color = MaterialTheme.colorScheme.
                 drawLine(tint, Offset(w / 2f, h * .26f), Offset(w / 2f, h * .51f), stroke)
                 drawLine(tint, Offset(w / 2f, h * .51f), Offset(w * .68f, h * .62f), stroke)
             }
+            "zoom" -> {
+                drawLine(tint, Offset(w * .38f, h * .13f), Offset(w * .13f, h * .13f), stroke)
+                drawLine(tint, Offset(w * .13f, h * .13f), Offset(w * .13f, h * .38f), stroke)
+                drawLine(tint, Offset(w * .62f, h * .13f), Offset(w * .87f, h * .13f), stroke)
+                drawLine(tint, Offset(w * .87f, h * .13f), Offset(w * .87f, h * .38f), stroke)
+                drawLine(tint, Offset(w * .13f, h * .62f), Offset(w * .13f, h * .87f), stroke)
+                drawLine(tint, Offset(w * .13f, h * .87f), Offset(w * .38f, h * .87f), stroke)
+                drawLine(tint, Offset(w * .62f, h * .87f), Offset(w * .87f, h * .87f), stroke)
+                drawLine(tint, Offset(w * .87f, h * .62f), Offset(w * .87f, h * .87f), stroke)
+            }
             "chevron" -> {
                 drawLine(tint, Offset(w * .22f, h * .64f), Offset(w / 2f, h * .36f), stroke)
                 drawLine(tint, Offset(w / 2f, h * .36f), Offset(w * .78f, h * .64f), stroke)
@@ -3094,6 +3240,9 @@ private fun PracticeCompactEditor(
     startMs: Long,
     endMs: Long,
     focusEnd: Boolean,
+    fullRange: Boolean,
+    draftSyncVersion: Long,
+    draftSyncEndpoint: Boolean?,
     enabled: Boolean,
     onFocusEndChange: (Boolean) -> Unit,
     onRangeChange: (Long, Long) -> Unit,
@@ -3111,8 +3260,10 @@ private fun PracticeCompactEditor(
     val safeStart = if (rangeAvailable) startMs.coerceIn(0L, max - 50L) else 0L
     val safeEnd = if (rangeAvailable) endMs.coerceIn(safeStart + 50L, max) else max
     val resetTarget = practiceResetTarget(line, trackDurationMs)
-    val windowStart = saturatedAddMs(minOf(timing.startTimeMs, safeStart), -1_100L).coerceAtLeast(0L).toFloat()
-    val windowEnd = saturatedAddMs(maxOf(timing.endTimeMs, safeEnd), 1_100L).coerceAtMost(max).toFloat()
+    val windowStart = if (fullRange && max != Long.MAX_VALUE) 0f else
+        saturatedAddMs(minOf(timing.startTimeMs, safeStart), -1_100L).coerceAtLeast(0L).toFloat()
+    val windowEnd = if (fullRange && max != Long.MAX_VALUE) max.toFloat() else
+        saturatedAddMs(maxOf(timing.endTimeMs, safeEnd), 1_100L).coerceAtMost(max).toFloat()
     var dragWindow by remember(line.lyricLineId) { mutableStateOf<Pair<Float, Float>?>(null) }
     val currentWindow = rememberUpdatedState(windowStart to windowEnd)
     val currentBounds = rememberUpdatedState(safeStart to safeEnd)
@@ -3123,10 +3274,21 @@ private fun PracticeCompactEditor(
     var startDirty by rememberSaveable(line.lyricLineId) { mutableStateOf(false) }
     var endDirty by rememberSaveable(line.lyricLineId) { mutableStateOf(false) }
     var inputError by rememberSaveable(line.lyricLineId) { mutableStateOf("") }
-    LaunchedEffect(safeStart, safeEnd) {
-        if (!startDirty) startText = formatEditorTime(safeStart)
-        if (!endDirty) endText = formatEditorTime(safeEnd)
+    var inputErrorEndpoint by rememberSaveable(line.lyricLineId) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(draftSyncVersion) {
+        if (draftSyncEndpoint == null || !draftSyncEndpoint) {
+            startDirty = false
+        }
+        if (draftSyncEndpoint == null || draftSyncEndpoint) {
+            endDirty = false
+        }
+        if (draftSyncEndpoint == null || inputErrorEndpoint == draftSyncEndpoint) {
+            inputError = ""
+            inputErrorEndpoint = null
+        }
     }
+    val displayedStartText = if (startDirty) startText else formatEditorTime(safeStart)
+    val displayedEndText = if (endDirty) endText else formatEditorTime(safeEnd)
     val colors = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
     val thumbHitRadius = with(LocalDensity.current) { 24.dp.toPx() }
@@ -3134,21 +3296,23 @@ private fun PracticeCompactEditor(
         if (!rangeAvailable) return
         if (focusEnd) {
             val nudged = saturatedAddMs(safeEnd, direction * 200L).coerceIn(safeStart + 50L, max)
-            endText = formatEditorTime(nudged)
             endDirty = false
             onRangeChange(safeStart, nudged)
         } else {
             val nudged = saturatedAddMs(safeStart, direction * 200L).coerceIn(0L, safeEnd - 50L)
-            startText = formatEditorTime(nudged)
             startDirty = false
             onRangeChange(nudged, safeEnd)
         }
         focusManager.clearFocus()
-        inputError = ""
+        if (inputErrorEndpoint == focusEnd) {
+            inputError = ""
+            inputErrorEndpoint = null
+        }
     }
     fun commit(whichEnd: Boolean, value: String) {
         if (!rangeAvailable) {
             inputError = "音频时间短于 0.050 秒，无法创建片段。"
+            inputErrorEndpoint = whichEnd
             return
         }
         val parsed = parsePracticeTime(value)
@@ -3156,17 +3320,20 @@ private fun PracticeCompactEditor(
         val upper = if (whichEnd) max else safeEnd - 50L
         if (parsed == null) {
             inputError = "请输入秒数（如 62.345）或分:秒（如 1:02.345），最多三位小数。"
+            inputErrorEndpoint = whichEnd
         } else if (parsed !in lower..upper) {
             inputError = if (parsed > max) "时间不能超过音频时长 ${formatEditorTime(max)}。"
             else "起点和终点之间至少保留 0.050 秒。"
+            inputErrorEndpoint = whichEnd
         } else {
-            inputError = ""
+            if (inputErrorEndpoint == whichEnd) {
+                inputError = ""
+                inputErrorEndpoint = null
+            }
             if (whichEnd) onRangeChange(safeStart, parsed) else onRangeChange(parsed, safeEnd)
             if (whichEnd) {
-                endText = formatEditorTime(parsed)
                 endDirty = false
             } else {
-                startText = formatEditorTime(parsed)
                 startDirty = false
             }
         }
@@ -3187,25 +3354,61 @@ private fun PracticeCompactEditor(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 PracticeEndpoint(
-                    caption = "A  起点", value = startText, focused = !focusEnd,
-                    error = inputError.isNotEmpty(), tag = "practice_start_time",
+                    caption = "A  起点", value = displayedStartText, focused = !focusEnd,
+                    error = inputError.isNotEmpty() && inputErrorEndpoint == false, tag = "practice_start_time",
                     inputTag = "practice_start_time_input", onFocus = { onFocusEndChange(false) },
                     modifier = Modifier.weight(1f),
                     timeMs = safeStart, lowerMs = 0L, upperMs = (safeEnd - 50L).coerceAtLeast(0L),
-                    onSetProgress = { onFocusEndChange(false); if (rangeAvailable) onRangeChange(it.coerceIn(0L, safeEnd - 50L), safeEnd) },
-                    onText = { startText = it; startDirty = true; inputError = "" },
+                    onSetProgress = {
+                        onFocusEndChange(false)
+                        if (rangeAvailable) {
+                            val nextStart = it.coerceIn(0L, safeEnd - 50L)
+                            startDirty = false
+                            if (inputErrorEndpoint == false) {
+                                inputError = ""
+                                inputErrorEndpoint = null
+                            }
+                            onRangeChange(nextStart, safeEnd)
+                        }
+                    },
+                    onText = {
+                        startText = it
+                        startDirty = true
+                        if (inputErrorEndpoint == false) {
+                            inputError = ""
+                            inputErrorEndpoint = null
+                        }
+                    },
                     onFocused = { if (it) onFocusEndChange(false) },
                     onCommit = { if (startDirty) commit(false, startText) },
                 )
                 Spacer(Modifier.width(8.dp))
                 PracticeEndpoint(
-                    caption = "B  终点", value = endText, focused = focusEnd,
-                    error = inputError.isNotEmpty(), tag = "practice_end_time",
+                    caption = "B  终点", value = displayedEndText, focused = focusEnd,
+                    error = inputError.isNotEmpty() && inputErrorEndpoint == true, tag = "practice_end_time",
                     inputTag = "practice_end_time_input", onFocus = { onFocusEndChange(true) },
                     modifier = Modifier.weight(1f),
                     timeMs = safeEnd, lowerMs = (safeStart + 50L).coerceAtMost(max), upperMs = max,
-                    onSetProgress = { onFocusEndChange(true); if (rangeAvailable) onRangeChange(safeStart, it.coerceIn(safeStart + 50L, max)) },
-                    onText = { endText = it; endDirty = true; inputError = "" },
+                    onSetProgress = {
+                        onFocusEndChange(true)
+                        if (rangeAvailable) {
+                            val nextEnd = it.coerceIn(safeStart + 50L, max)
+                            endDirty = false
+                            if (inputErrorEndpoint == true) {
+                                inputError = ""
+                                inputErrorEndpoint = null
+                            }
+                            onRangeChange(safeStart, nextEnd)
+                        }
+                    },
+                    onText = {
+                        endText = it
+                        endDirty = true
+                        if (inputErrorEndpoint == true) {
+                            inputError = ""
+                            inputErrorEndpoint = null
+                        }
+                    },
                     onFocused = { if (it) onFocusEndChange(true) },
                     onCommit = { if (endDirty) commit(true, endText) },
                 )
@@ -3227,7 +3430,7 @@ private fun PracticeCompactEditor(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
-                        .pointerInput(line.lyricLineId) {
+                        .pointerInput(line.lyricLineId, max) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val window = currentWindow.value
@@ -3260,13 +3463,23 @@ private fun PracticeCompactEditor(
                                         else -> steps * 1_000L
                                     }
                                     val snapped = saturatedAddMs(originMs, stepDelta)
-                                    if (moveEnd) onRangeChange(
-                                        otherBoundMs,
-                                        snapped.coerceIn(otherBoundMs + 50L, max),
-                                    ) else onRangeChange(
-                                        snapped.coerceIn(0L, otherBoundMs - 50L),
-                                        otherBoundMs,
-                                    )
+                                    if (moveEnd) {
+                                        val nextEnd = snapped.coerceIn(otherBoundMs + 50L, max)
+                                        endDirty = false
+                                        if (inputErrorEndpoint == true) {
+                                            inputError = ""
+                                            inputErrorEndpoint = null
+                                        }
+                                        onRangeChange(otherBoundMs, nextEnd)
+                                    } else {
+                                        val nextStart = snapped.coerceIn(0L, otherBoundMs - 50L)
+                                        startDirty = false
+                                        if (inputErrorEndpoint == false) {
+                                            inputError = ""
+                                            inputErrorEndpoint = null
+                                        }
+                                        onRangeChange(nextStart, otherBoundMs)
+                                    }
                                 }
                                 try {
                                     val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
@@ -3285,7 +3498,7 @@ private fun PracticeCompactEditor(
                             }
                         }
                         .semantics {
-                            contentDescription = "时间轴，A 起点 ${formatEditorTime(safeStart)}，B 终点 ${formatEditorTime(safeEnd)}"
+                            contentDescription = "时间轴，${if (fullRange && max != Long.MAX_VALUE) "全曲 ${formatEditorTime(0L)}–${formatEditorTime(max)}" else "本句附近 ${formatEditorTime(activeWindow.first.toLong())}–${formatEditorTime(activeWindow.second.toLong())}"}，A 起点 ${formatEditorTime(safeStart)}，B 终点 ${formatEditorTime(safeEnd)}"
                         }
                         .testTag("practice_range_slider"),
                 ) {
@@ -3361,9 +3574,8 @@ private fun PracticeCompactEditor(
                         val target = resetTarget ?: return@TextButton
                         startDirty = false
                         endDirty = false
-                        startText = formatEditorTime(target.first)
-                        endText = formatEditorTime(target.second)
                         inputError = ""
+                        inputErrorEndpoint = null
                         focusManager.clearFocus()
                         onReset(target.first, target.second)
                     },
@@ -3393,6 +3605,8 @@ private fun PracticeEndpoint(
     modifier: Modifier = Modifier,
 ) {
     var hadFocus by remember(inputTag) { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val color = if (error) MaterialTheme.colorScheme.error else if (focused) MaterialTheme.colorScheme.primary
         else MaterialTheme.colorScheme.onSurfaceVariant
     val dotColor = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
@@ -3434,7 +3648,11 @@ private fun PracticeEndpoint(
                 lineHeight = 16.sp,
             ),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { onCommit() }),
+            keyboardActions = KeyboardActions(onDone = {
+                onCommit()
+                keyboard?.hide()
+                focusManager.clearFocus()
+            }),
             modifier = Modifier.weight(1f).onFocusChanged {
                 onFocused(it.isFocused)
                 if (!it.isFocused && hadFocus) onCommit()
