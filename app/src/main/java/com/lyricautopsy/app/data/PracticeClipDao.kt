@@ -31,6 +31,13 @@ interface PracticeClipDao {
     @Insert
     suspend fun insert(clip: PracticeClipEntity): Long
 
+    /**
+     * Ticket 10: rename changes only `name`. The identity, song/line keys,
+     * times, source and estimate flag are deliberately left untouched.
+     */
+    @Query("UPDATE `practice_clips` SET `name` = :name WHERE `id` = :clipId")
+    suspend fun renameById(clipId: Long, name: String)
+
     @Query("DELETE FROM `practice_clips` WHERE `id` = :clipId")
     suspend fun deleteById(clipId: Long)
 }

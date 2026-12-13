@@ -322,6 +322,16 @@ fun TrackDetailScreen(
      * DAO; tests use an in-memory implementation.
      */
     practiceClipDao: PracticeClipDao? = null,
+    /**
+     * Ticket 10 seam: the current recording's duration. A relink refreshes
+     * this flow without touching saved clip times; null falls back to the
+     * existing playback/track-duration path, so older callers are unchanged.
+     */
+    practiceAudioDurationFlow: Flow<Long?>? = null,
+    /** Ticket 10 seam: opens relinking for this song (SAF in production). */
+    onRelinkAudio: (() -> Unit)? = null,
+    /** Ticket 10 seam: learner-facing relink outcome, shown in the clip list. */
+    relinkFeedback: Flow<String?>? = null,
     modifier: Modifier = Modifier,
     statusContent: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -403,6 +413,20 @@ fun TrackDetailScreen(
     var showClipSave by remember(track.trackId) { mutableStateOf(false) }
     var clipSaveName by remember(track.trackId) { mutableStateOf("") }
     val clipScope = rememberCoroutineScope()
+    val relinkFeedbackText by (relinkFeedback ?: flowOf(null))
+        .collectAsState(initial = null)
+    val relinkDurationMs by (practiceAudioDurationFlow ?: flowOf(null))
+        .collectAsState(initial = null)
+    // A shorter replacement still shows every saved interval; the explanation
+    // is computed against the current recording only, never by moving a time.
+    val recordingDurationMs: Long? = relinkDurationMs ?: track.trackDurationMs
+    fun clipIssue(clip: PracticeClipEntity): String? {
+        val duration = recordingDurationMs?.takeIf { it > 0L } ?: return null
+        if (clip.endMs <= duration) return null
+        return "当前录音时长 ${formatEditorTime(duration)}，片段 " +
+            "${formatEditorTime(clip.startMs)}–${formatEditorTime(clip.endMs)} 超出范围；" +
+            "可点「练这一段」重新选择，恢复原录音后原时间仍可播放。"
+    }
 
     // Ticket 05: one debouncer for the whole screen. A card change, stop or
     // interruption invalidates the token, so an in-flight wait can never sound.
@@ -457,6 +481,19 @@ fun TrackDetailScreen(
         }
     }
 
+    // Ticket 10: management writes touch only one clip row; the song, lyrics,
+    // other clips and learning history are never rewritten.
+    fun renameClip(clip: PracticeClipEntity, name: String) {
+        val dao = practiceClipDao ?: return
+        clipScope.launch { dao.renameById(clip.id, name) }
+    }
+
+    fun deleteClip(clip: PracticeClipEntity) {
+        val dao = practiceClipDao ?: return
+        stopPracticeAudio()
+        clipScope.launch { dao.deleteById(clip.id) }
+    }
+
     fun reopenClip(clip: PracticeClipEntity) {
         showClipList = false
         cancelBoundaryAudition()
@@ -499,6 +536,9 @@ fun TrackDetailScreen(
     fun auditionClip(clip: PracticeClipEntity) {
         cancelBoundaryAudition()
         stopPracticeAudio()
+        // A preserved interval on a shorter recording is listed with an
+        // explanation but never sent to the player as a silent request.
+        if (clipIssue(clip) != null) return
         val uri = audioUri ?: return
         if (!canPlayAudio) return
         playback?.previewLine(
@@ -579,6 +619,19 @@ fun TrackDetailScreen(
         )
     }
     val practiceDurationMs = playbackDurationMs.takeIf { it > 0L } ?: track.trackDurationMs
+    // Relinking changes the source-specific duration and any derived visual
+    // data (e.g. a waveform). Stop stale audio and invalidate the host so a
+    // later decode cannot draw the previous recording's peaks.
+    var previousRelinkDuration by remember(track.trackId) {
+        mutableStateOf(recordingDurationMs)
+    }
+    LaunchedEffect(recordingDurationMs) {
+        if (previousRelinkDuration != recordingDurationMs) {
+            cancelBoundaryAudition()
+            if (playbackState is PlaybackState.Previewing) stopPracticeAudio()
+        }
+        previousRelinkDuration = recordingDurationMs
+    }
     // One host for the lexeme contexts of this song. Opening a context takes
     // ownership of practice audio from any other card on the screen.
     var activeContextPracticeKey by rememberSaveable(track.trackId) {
@@ -591,6 +644,7 @@ fun TrackDetailScreen(
         preferenceStore,
         activeContextPracticeKey,
         practiceDurationMs,
+        recordingDurationMs,
         playbackState,
         track.trackId,
     ) {
@@ -979,6 +1033,7 @@ fun TrackDetailScreen(
                                     seekEnabled = canSeekCurrentTrack,
                                     onToggleFollow = ::togglePlaybackFollowing,
                                     onSeek = ::seekPlayback,
+                                    onRelinkAudio = onRelinkAudio,
                                 )
                                 if (packMissing != null) {
                                     Text(
@@ -1030,6 +1085,7 @@ fun TrackDetailScreen(
                         seekEnabled = canSeekCurrentTrack,
                         onToggleFollow = ::togglePlaybackFollowing,
                         onSeek = ::seekPlayback,
+                        onRelinkAudio = onRelinkAudio,
                     )
                     TrackDetailModeSwitch(
                         lexemeMode = false,
@@ -1339,6 +1395,13 @@ fun TrackDetailScreen(
             onDismiss = { showClipList = false },
             onAudition = ::auditionClip,
             onReopen = ::reopenClip,
+            audioUnavailableReason = if (canPlayAudio) null else
+                "音频当前不可播放；歌词、片段列表和重新关联仍然可用，学习记录不会被改动。",
+            relinkFeedback = relinkFeedbackText,
+            onRelinkAudio = onRelinkAudio,
+            clipIssue = ::clipIssue,
+            onRename = ::renameClip,
+            onDelete = ::deleteClip,
         )
     }
 }
@@ -2621,6 +2684,7 @@ private fun TrackPlaybackBar(
     seekEnabled: Boolean,
     onToggleFollow: () -> Unit,
     onSeek: (Long) -> Unit,
+    onRelinkAudio: (() -> Unit)? = null,
 ) {
     val blocked = health == MediaHealthState.STALE_PERMISSION ||
         health == MediaHealthState.ERROR
@@ -2704,12 +2768,20 @@ private fun TrackPlaybackBar(
                 modifier = Modifier.testTag("track_media_health"),
             )
             when {
-                blocked || health == null -> Text(
-                    text = "音频不可用，请重新关联音频后再播放（学习进度不会受影响）。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("main_play_unavailable"),
-                )
+                blocked || health == null || audioUri == null -> {
+                    Text(
+                        text = "音频不可用，请重新关联音频后再播放（学习进度不会受影响）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("main_play_unavailable"),
+                    )
+                    if (onRelinkAudio != null) {
+                        TextButton(
+                            onClick = onRelinkAudio,
+                            modifier = Modifier.testTag("track_relink_audio"),
+                        ) { Text("重新关联音频") }
+                    }
+                }
             }
             if (state is PlaybackState.Error) {
                 StudyStateBanner(

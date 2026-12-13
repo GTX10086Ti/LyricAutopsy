@@ -1041,6 +1041,21 @@ class TrackDetailPlaybackUiTest {
     }
 
     @Test
+    fun relinkStaysReachableWhenAudioIsMissingAndStopsStalePracticePreview() {
+        mediaSource.value = null
+        var relinkTaps = 0
+        setDetailContent(onRelinkAudio = { relinkTaps += 1 })
+
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("track_relink_audio"))
+        composeRule.onNodeWithTag("track_relink_audio")
+            .assertTextContains("重新关联音频", substring = true)
+            .performClick()
+        assertEquals(1, relinkTaps)
+        assertEquals(PlaybackState.Idle, controller.state.value)
+    }
+
+    @Test
     fun mainPlaybackErrorOffersARetryThatRePreparesTheMedia() {
         controller.state.value = PlaybackState.Error(PlaybackStage.MAIN, "文件已丢失")
         setDetailContent()
@@ -1699,6 +1714,7 @@ class TrackDetailPlaybackUiTest {
         identity: TrackDetailIdentity = identity(),
         store: PracticePreferencesStore = practicePrefsStore,
         audition: BoundaryAuditionScheduler? = null,
+        onRelinkAudio: (() -> Unit)? = null,
     ) {
         composeRule.setContent {
             MaterialTheme {
@@ -1710,6 +1726,7 @@ class TrackDetailPlaybackUiTest {
                     playback = controller,
                     practicePreferencesStore = store,
                     boundaryAuditionScheduler = audition,
+                    onRelinkAudio = onRelinkAudio,
                 )
             }
         }

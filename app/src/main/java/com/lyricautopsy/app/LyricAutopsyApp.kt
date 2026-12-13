@@ -526,6 +526,14 @@ fun LyricAutopsyApp(
                     mediaSourceDataSource = trackMediaSourceDataSource,
                     playback = playbackController,
                     practiceClipDao = practiceClipDao,
+                    // Ticket 10: the library row owns the validated SAF relink
+                    // flow. Returning there keeps every saved clip untouched.
+                    onRelinkAudio = {
+                        val title = openTrack.title
+                        openTrack = TrackDetailIdentity(trackId = 0L)
+                        unavailableMessage =
+                            "请在曲库为《$title》点「重新关联音频」；歌词与练习片段保持不变。"
+                    },
                     lexemeDataSource = lexemeDataSource,
                     lexemeExtraction = lexemeExtractionService,
                     userContentRepository = userContentRepository,

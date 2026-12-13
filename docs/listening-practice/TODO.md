@@ -156,15 +156,15 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 10 — Manage clips across audio changes
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 09
 - **What to build:** Rename and delete individual clips and keep practice data usable when a recording disappears or the learner links a different file.
 
 ### Acceptance criteria
-- [ ] Rename one of several clips on repeated chorus lines and remove another. Reopen the song and verify the remaining identities, ranges, lyrics, song and learning history (P11).
-- [ ] Missing or unreadable audio explains why playback is unavailable. Lyrics, clip browsing, renaming, removal and relinking stay available. An unplayable replacement cannot discard the existing work.
-- [ ] Relink a playable recording with a different filename, URI or fingerprint. Refresh duration, stop stale audio and invalidate source-specific visual data. Preserve all names, ranges and song associations without a timing shift.
-- [ ] A shorter replacement leaves out-of-bounds clips listed with an explanation and allows a new selection. Restoring the original recording makes the preserved intervals playable again (P11).
+- [x] Rename one of several clips on repeated chorus lines and remove another. Reopen the song and verify the remaining identities, ranges, lyrics, song and learning history (P11).
+- [x] Missing or unreadable audio explains why playback is unavailable. Lyrics, clip browsing, renaming, removal and relinking stay available. An unplayable replacement cannot discard the existing work.
+- [x] Relink a playable recording with a different filename, URI or fingerprint. Refresh duration, stop stale audio and invalidate source-specific visual data. Preserve all names, ranges and song associations without a timing shift.
+- [x] A shorter replacement leaves out-of-bounds clips listed with an explanation and allows a new selection. Restoring the original recording makes the preserved intervals playable again (P11).
 
 ---
 
