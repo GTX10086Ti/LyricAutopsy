@@ -11,8 +11,11 @@ import java.nio.ByteOrder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
@@ -34,10 +37,15 @@ fun interface PracticeWaveformLoader {
     suspend fun load(uri: String): PracticeWaveformLoadResult
 }
 
-/** UI state; a fallback keeps the chosen layout and the manual controls. */
+/**
+ * UI state; a fallback keeps the chosen layout and the manual controls.
+ *
+ * Ticket 21: [Loading] carries its continued phase, so a decode that is simply
+ * slow is still a loading state. Only [Fallback] ends the waiting.
+ */
 internal sealed interface PracticeWaveformState {
     data object Idle : PracticeWaveformState
-    data object Loading : PracticeWaveformState
+    data class Loading(val continued: Boolean = false) : PracticeWaveformState
     data class Ready(val envelope: WaveformEnvelope) : PracticeWaveformState
     data class Fallback(val message: String) : PracticeWaveformState
 }
@@ -276,12 +284,38 @@ private fun MediaFormat.longOr(key: String): Long =
 /** A whole raw sample must fit one read; WAV chunks are far smaller. */
 private const val RAW_SAMPLE_BUFFER_BYTES = 1 shl 20
 
-/** Cancellation-safe timeout used at the call site; stale generations are dropped. */
+/**
+ * Ticket 21: waiting is not failing.
+ *
+ * [WAVEFORM_CONTINUED_LOADING_MS] of waiting only reports through
+ * [onContinuedLoading] that the decode is still running; the decode itself
+ * keeps going and may still deliver usable peaks. [WAVEFORM_STALLED_TIMEOUT_MS]
+ * is the separate, much later bound: a decoder that never completes is
+ * cancelled (so its codec and extractor are released) and reported as
+ * [WaveformFailure.TIMED_OUT]. A failure keeps its own reason, and cancelling
+ * the caller — a layout switch or a relinked recording — is never reported as a
+ * failure, so a superseded decode cannot answer for the current one.
+ */
 internal suspend fun loadPracticeWaveform(
     loader: PracticeWaveformLoader,
     uri: String,
+    onContinuedLoading: () -> Unit = {},
 ): PracticeWaveformLoadResult = try {
-    withTimeout(WAVEFORM_DECODE_TIMEOUT_MS) { loader.load(uri) }
+    withTimeout(WAVEFORM_STALLED_TIMEOUT_MS) {
+        coroutineScope {
+            val notice = launch {
+                delay(WAVEFORM_CONTINUED_LOADING_MS)
+                onContinuedLoading()
+            }
+            try {
+                loader.load(uri)
+            } finally {
+                // The notice dies with the wait, in both directions: a result
+                // that arrived first must not be overwritten by "still loading".
+                notice.cancel()
+            }
+        }
+    }
 } catch (_: TimeoutCancellationException) {
     PracticeWaveformLoadResult.Failed(WaveformFailure.TIMED_OUT)
 } catch (cancelled: CancellationException) {
@@ -290,4 +324,15 @@ internal suspend fun loadPracticeWaveform(
     PracticeWaveformLoadResult.Failed(WaveformFailure.DECODE_FAILED)
 }
 
-private const val WAVEFORM_DECODE_TIMEOUT_MS = 2_500L
+/** Ticket 21: after this long the editor says the waveform is still coming. */
+internal const val WAVEFORM_CONTINUED_LOADING_MS = 2_500L
+
+/**
+ * Ticket 21: the stalled bound, deliberately separate from the notice above.
+ *
+ * A whole-recording 10 ms envelope for a four-minute song decodes in a few
+ * seconds, so 30 s is 12× the notice threshold and far beyond any progressing
+ * decode; it exists only to stop a wedged MediaCodec/MediaExtractor, release
+ * its native resources and explain the fallback.
+ */
+internal const val WAVEFORM_STALLED_TIMEOUT_MS = 30_000L
