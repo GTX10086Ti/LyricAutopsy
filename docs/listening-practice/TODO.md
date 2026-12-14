@@ -478,14 +478,14 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 28 — Combine timed phrases and words in lyric order
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Determine a two-tap selection from the positions in the original lyric, independent of where phrase chips appear in the editor.
 
 ### Acceptance criteria
-- [ ] For “one two three”, time “one two” at 1.000–2.000 s and “three” at 2.100–2.800 s. Tap the phrase and word in both orders. Verify the selected text, display and playback request span 1.000–2.800 s, with no 50 ms fallback (P04).
-- [ ] Test two taps on one phrase, overlapping units and repeated words. Use the outer text boundaries and their supported times. Missing or contradictory bounds preserve the current range and invite manual editing (P05).
-- [ ] Exercise the gesture during a loop. Only the new selection restarts. A manual edit ends the pending gesture and reset restores the line (P03, P08).
+- [x] For “one two three”, time “one two” at 1.000–2.000 s and “three” at 2.100–2.800 s. Tap the phrase and word in both orders. Verify the selected text, display and playback request span 1.000–2.800 s, with no 50 ms fallback (P04).
+- [x] Test two taps on one phrase, overlapping units and repeated words. Use the outer text boundaries and their supported times. Missing or contradictory bounds preserve the current range and invite manual editing (P05).
+- [x] Exercise the gesture during a loop. Only the new selection restarts. A manual edit ends the pending gesture and reset restores the line (P03, P08).
 
 ---
 

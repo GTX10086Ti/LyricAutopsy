@@ -151,6 +151,10 @@ private data class Span(val start: Int, val end: Int) : Comparable<Span> {
         compareValuesBy(this, other, { it.start }, { it.end })
 }
 
+/** Lyric-position order for two tap targets, independent of their chip index. */
+private fun compareWordSpans(a: PracticeWordToken, b: PracticeWordToken): Int =
+    compareValuesBy(a, b, { it.utf16Start }, { it.utf16End })
+
 /**
  * Builds chips from the displayed original line.
  *
@@ -319,20 +323,45 @@ fun applyPracticeWordTap(
             hint = hint,
         )
     }
-    val first = tokens[minOf(anchor, tokenIndex)]
-    val last = tokens[maxOf(anchor, tokenIndex)]
-    val from = minOf(first.utf16Start, last.utf16Start)
-    val to = maxOf(first.utf16End, last.utf16End)
-    val safeTo = to.coerceAtMost(lineText.length)
+    val tapped = tokens[tokenIndex]
+    val anchored = tokens[anchor]
+    // Chip order is not lyric order: tokenizePracticeWords appends phrase chips
+    // after word chips. Order the pair by their UTF-16 ranges in the ORIGINAL
+    // line instead, so tapping a phrase before or after one of its words gives
+    // the same text span and time boundaries.
+    val (earlier, later) = if (compareWordSpans(anchored, tapped) <= 0) {
+        anchored to tapped
+    } else {
+        tapped to anchored
+    }
+    val from = minOf(earlier.utf16Start, later.utf16Start)
+    val to = minOf(maxOf(earlier.utf16End, later.utf16End), lineText.length)
+    // A boundary is supported only by a unit that actually reaches it. For
+    // contained/overlapping units this keeps the outer unit's time instead of
+    // borrowing the inner unit's end for an outer text boundary.
+    val startToken = listOf(earlier, later)
+        .filter { it.utf16Start == from && it.startMs != null }
+        .minByOrNull { it.utf16End }
+    val endToken = listOf(earlier, later)
+        .filter { it.utf16End == to && it.endMs != null }
+        .maxByOrNull { it.utf16Start }
+    val candidateStartMs = startToken?.startMs
+    val candidateEndMs = endToken?.endMs
+    // Missing or inverted bounds keep the current audio range: no invented
+    // 50 ms fallback and no half-populated selection.
+    val timesSupported = candidateStartMs != null && candidateEndMs != null &&
+        candidateStartMs < candidateEndMs
+    val startMs = candidateStartMs.takeIf { timesSupported }
+    val endMs = candidateEndMs.takeIf { timesSupported }
     val selection = PracticeWordSelection(
         utf16Start = from,
-        utf16End = safeTo,
-        text = lineText.substring(from, safeTo),
-        startMs = first.startMs,
-        endMs = last.endMs,
-        estimated = first.estimated || last.estimated,
-        source = if (first.source == last.source) first.source else "",
-        occurrenceId = if (first.occurrenceId == last.occurrenceId) first.occurrenceId else null,
+        utf16End = to,
+        text = lineText.substring(from, to),
+        startMs = startMs,
+        endMs = endMs,
+        estimated = earlier.estimated || later.estimated,
+        source = if (earlier.source == later.source) earlier.source else "",
+        occurrenceId = if (earlier.occurrenceId == later.occurrenceId) earlier.occurrenceId else null,
     )
     val hint = when {
         !selection.timed -> "$PRACTICE_WORD_HINT_START · $PRACTICE_WORD_HINT_MANUAL"
