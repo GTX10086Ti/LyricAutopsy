@@ -355,6 +355,14 @@ private fun ReviewDetailContextCard(
                     lineText = context.lineText,
                     startMs = context.lineStartMs,
                     endMs = context.lineEndMs,
+                    // Ticket 29: the chosen context's own original LRC data, so
+                    // two songs with identical text keep their own word times.
+                    rawText = context.lineRawText ?: context.lineText,
+                    rawStartTimeMs = context.lineRawStartMs ?: context.lineStartMs,
+                    rawEndTimeMs = context.lineRawEndMs,
+                    inlineTimingMs = context.lineInlineTimingMs,
+                    timingSource = context.lineTimingSource
+                        ?: com.lyricautopsy.app.data.LyricTimingSource.DERIVED.storageKey,
                 ),
                 contextKey = "review_${context.occurrenceId}",
                 tagPrefix = "review${context.occurrenceId}",

@@ -2,6 +2,7 @@ package com.lyricautopsy.app.data
 
 import androidx.room.Dao
 import androidx.room.Query
+import androidx.room.RoomWarnings
 import androidx.room.Transaction
 import com.lyricautopsy.app.interop.InteropExportSnapshot
 import com.lyricautopsy.app.review.ReviewLexemeContext
@@ -24,6 +25,7 @@ interface InteropExportDao {
      * Every occurrence's cross-song context, with the same projection and stable
      * order rule as T12's `observeLexemeContexts`, but without its lexeme filter.
      */
+    @SuppressWarnings(RoomWarnings.CURSOR_MISMATCH)
     @Query(
         "SELECT o.id AS occurrenceId, o.lexemeId AS lexemeId, " +
             "o.lyricLineId AS lyricLineId, ll.lineOrder AS lineOrder, " +

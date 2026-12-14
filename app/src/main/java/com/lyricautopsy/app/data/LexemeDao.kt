@@ -53,6 +53,16 @@ data class LineLexeme(
     @ColumnInfo(name = "lineText") val lineText: String = "",
     @ColumnInfo(name = "lineStartMs") val lineStartMs: Long = 0L,
     @ColumnInfo(name = "lineEndMs") val lineEndMs: Long = 0L,
+    /**
+     * Ticket 29: raw LRC evidence is carried beside the normalized layer so a
+     * lexeme card can recover the same timed words as the lyric row without a
+     * second query. Empty values keep older/untimed lines manually editable.
+     */
+    @ColumnInfo(name = "lineRawText") val lineRawText: String? = null,
+    @ColumnInfo(name = "lineRawStartMs") val lineRawStartMs: Long? = null,
+    @ColumnInfo(name = "lineRawEndMs") val lineRawEndMs: Long? = null,
+    @ColumnInfo(name = "lineInlineTimingMs") val lineInlineTimingMs: String? = null,
+    @ColumnInfo(name = "lineTimingSource") val lineTimingSource: String? = null,
 )
 
 /** A lexeme to persist together with every occurrence found for it in one run. */
@@ -78,7 +88,9 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             "l.baseMeaning AS baseMeaning, l.meaningSource AS meaningSource, " +
             "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance, " +
             "ll.normalizedText AS lineText, ll.startTimeMs AS lineStartMs, " +
-            "ll.endTimeMs AS lineEndMs " +
+            "ll.endTimeMs AS lineEndMs, ll.rawText AS lineRawText, " +
+            "ll.rawStartTimeMs AS lineRawStartMs, ll.rawEndTimeMs AS lineRawEndMs, " +
+            "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
@@ -95,7 +107,9 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             "l.baseMeaning AS baseMeaning, l.meaningSource AS meaningSource, " +
             "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance, " +
             "ll.normalizedText AS lineText, ll.startTimeMs AS lineStartMs, " +
-            "ll.endTimeMs AS lineEndMs " +
+            "ll.endTimeMs AS lineEndMs, ll.rawText AS lineRawText, " +
+            "ll.rawStartTimeMs AS lineRawStartMs, ll.rawEndTimeMs AS lineRawEndMs, " +
+            "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
@@ -122,7 +136,10 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             "l.baseMeaning AS baseMeaning, l.meaningSource AS meaningSource, " +
             "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance, " +
             "ll.normalizedText AS lineText, ll.startTimeMs AS lineStartMs, " +
-            "ll.endTimeMs AS lineEndMs, t.id AS trackId, t.title AS trackTitle " +
+            "ll.endTimeMs AS lineEndMs, ll.rawText AS lineRawText, " +
+            "ll.rawStartTimeMs AS lineRawStartMs, ll.rawEndTimeMs AS lineRawEndMs, " +
+            "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource, " +
+            "t.id AS trackId, t.title AS trackTitle " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
