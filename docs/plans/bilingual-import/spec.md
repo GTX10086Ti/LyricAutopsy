@@ -1,4 +1,4 @@
-# V1.2 · File selection and bilingual lyric import
+# V1.2 · File selection, song management and bilingual lyrics
 
 Draft for discussion
 
@@ -9,6 +9,8 @@ A learner keeps recordings and lyrics in a preferred file manager such as MT Man
 ## Solution
 
 Offer the system picker and compatible file managers for each selection. Show how audio will remain available. Preview original lyrics and translations side by side before language confirmation, then let the learner show or hide translations while studying.
+
+Give an existing song two independent actions, **更换音频** and **更换歌词**. Show which file is changing and what will be preserved. A learner who moves a recording can resume practice without importing a duplicate song. A learner who finds better lyrics can inspect the effect on saved work before accepting them.
 
 ## User Stories
 
@@ -29,8 +31,14 @@ Offer the system picker and compatible file managers for each selection. Show ho
 15. As a learner, I want to keep simultaneous singers separate, so that their lyrics survive import.
 16. As a learner, I want language detection and lexeme extraction to use the original, so that translations stay out of my review queue.
 17. As a learner, I want to hide translations, so that I can test my understanding before revealing them.
+18. As a learner, I want to replace the recording without selecting lyrics again, so that I can keep using the same song and practice clips.
+19. As a learner, I want to read lyrics, review vocabulary and edit notes when a recording goes missing, so that I can continue studying until I find it.
+20. As a learner, I want to preview replacement lyrics against my current song, so that I can spot lost lines, repeated choruses and mismatched annotations.
+21. As a learner, I want to cancel a replacement or retry a failed one, so that my previous files and study records stay usable.
 
 ## Implementation Decisions
+
+### File selection and bilingual preview
 
 - Retain Android's Open Document flow. Add an Other apps chooser using Get Content for openable files. Offer installed handlers through Android and keep the system fallback available during import and relinking.
 - Accept relevant MIME types and validate the selected content. Read lyrics while access is available. Verify durable audio access or offer a private copy or reselection. Clean up abandoned copies.
@@ -39,11 +47,25 @@ Offer the system picker and compatible file managers for each selection. Show ho
 - Pair translations before deriving line ends and validating timestamps. Offer file-wide choices and individual corrections. Preserve the original text separately for line identity, grammar matching and lexeme extraction.
 - Save the confirmed result atomically. Keep existing songs unchanged unless the learner requests reprocessing.
 
+### Replace a recording
+
+- Make both pickers available for relinking. Preserve the song identity and validate that the candidate can be opened and played. A different path, provider, filename or fingerprint is acceptable. Explain temporary access and offer the same durable options as first import.
+- On success, stop old playback and refresh duration, waveform and playback availability. Keep lyrics, translations, occurrences, notes, ratings, review history, annotations and saved clips. Retain absolute clip times even if the new recording is shorter. Explain unavailable ranges individually. Restoring the original recording makes those ranges playable again.
+- If access is lost, disable only actions requiring that audio. Keep reading, lookup, review, notes, clip management and relinking available. An unreadable candidate or cancelled picker leaves the previous association intact.
+
+### Replace lyrics
+
+- Keep the recording selected and use the same original/translation preview as first import. Before confirmation, compare the proposed lines with the current originals and show counts and examples of retained, changed, ambiguous and unmatched contexts. Include affected notes, timed text and clips in the impact preview.
+- Preserve reliable links to unchanged originals, including translation-only updates. Repeated or reordered lines require disambiguation. Never attach annotations by line number alone. Let the learner inspect the old and proposed contexts side by side and cancel without writing.
+- Keep the song identity, lexeme history and saved clip intervals. Do not silently discard or reassign unresolved work. Until a safe match is available, keep the prior context recoverable or block the affected replacement with an explanation. Apply confirmed changes together and retain the previous library on failure.
+
 ## Testing Decisions
 
 - Follow the existing audio import, LRC preview and import state flow tests from selection through reopening the song. Judge the result by what is readable, playable and visible in review.
 - Select audio in MT Manager and lyrics in the system picker, then reverse the choices. Test a restart, revoked access, cancellation, insufficient space and reselection. Verify actual MT availability and grants on a device.
 - Preview single-space, same-time and untimed translations alongside a bilingual duet. Correct one suggestion and save. Check the line count, playable ranges, visibility toggle and extracted lexemes.
+- Save two practice clips, rate a lexeme and add a note. Revoke audio access and reopen the song. Read, review and edit the note. Try an unreadable file, a shorter playable recording from another provider and then the original. Verify one song, unchanged clips and history, and restored playback after restart.
+- Replace only translations, then try revised lyrics containing an inserted verse, two identical choruses and a deleted annotated line. Inspect affected links before saving. Verify that ambiguous work never moves silently, the recording stays selected and cancelling or interrupting the write preserves the prior song.
 
 ## Out of Scope
 
@@ -51,4 +73,6 @@ Automatic translation, broad storage access, a built-in file browser, automatic 
 
 ## Further Notes
 
-This can proceed alongside V1.1. V1.3 uses the preserved text positions. V1.4 reuses file selection, and V1.5 extends the import preview.
+Reuse V1.1 practice clip and audio relinking behavior. V1.3 reuses file selection and the confirmed original text for vocabulary. V1.4 uses the preserved occurrence positions for sung playback. V1.5 extends the same preview and replacement flow to additional formats.
+
+Open design question for the replacement preview — how should learners resolve a large set of ambiguous matches and retrieve unlinked annotations? Validate the interaction with repeated choruses before committing to a bulk action.
