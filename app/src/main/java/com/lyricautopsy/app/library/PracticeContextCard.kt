@@ -613,7 +613,10 @@ internal fun PracticeContextCard(
         val main = playbackState as? PlaybackState.PlayingMain
         if (main?.trackId != line.trackId) return
         val position = playback?.mainPositionMs() ?: return
-        val known = duration ?: playback?.mainDurationMs()?.takeIf { it > 0L }
+        // Ticket 32: a context card belongs to its chosen recording. The main
+        // player's duration may be a different, parked song and must never
+        // bound this card's marks.
+        val known = duration
         val boundedStart = known?.takeIf { it >= 50L }
             ?.let { startMs.coerceIn(0L, it - 50L) } ?: startMs
         val boundedEnd = known?.takeIf { it >= 50L }
@@ -671,6 +674,22 @@ internal fun PracticeContextCard(
             }
         }
         if (expanded) {
+            // Ticket 32: the same two labels as the song's lyric editor, but
+            // driven by this card's recording. With no known duration the
+            // local scale is the only scale; editing stays available.
+            if (duration?.let { it >= 50L } == true) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        onClick = { fullRange = !fullRange },
+                        modifier = Modifier.testTag("${tagPrefix}_practice_full_range"),
+                    ) {
+                        Text(if (fullRange) "回到本句" else "全曲范围")
+                    }
+                }
+            }
             if (showPracticeMarkers) {
                 // Marking uses the full song's own clock, never a preview.
                 // The dialog-level wiring lives with the caller: the shared

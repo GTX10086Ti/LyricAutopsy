@@ -911,7 +911,10 @@ fun TrackDetailScreen(
                 stopPracticeAudio()
                 activeContextPracticeKey = key
             },
-            trackDurationMs = practiceDurationMs,
+            // Ticket 32: a lexeme card uses the currently linked recording's
+            // duration. The relink flow refreshes recordingDurationMs without
+            // touching any stored range; lyric rows keep practiceDurationMs.
+            trackDurationMs = recordingDurationMs?.takeIf { it > 0L } ?: practiceDurationMs,
             waveformLoader = practiceWaveformLoader,
             waveformRepository = waveformRepository,
             // Ticket 26: saving under a lexeme occurrence writes to the same
