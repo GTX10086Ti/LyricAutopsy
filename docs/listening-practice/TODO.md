@@ -589,14 +589,14 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 36 — Prevent word playback outside a replacement recording
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Check word and phrase timings against the chosen recording’s known duration before applying or auditioning them. Use the same check in song, lexeme and revealed review editors. Keep unavailable timings intact so restoring the recording makes them usable again.
 
 ### Acceptance criteria
-- [ ] Import a 12.000–13.000 s word and relink to an 8 s recording. Verify the clip list explains the unavailable range. In each Words editor, tapping that word leaves A/B unchanged, explains the problem and sends no playback request, including for 7.950–8.000 s (P05, P11).
-- [ ] Give one occurrence a valid timing ending at 8.000 s and an alternative spanning 7.800–8.200 s. Verify the valid timing plays exactly. The unavailable alternative cannot be auditioned or applied. Manual editing remains usable (P04, P13).
-- [ ] Restore the longer recording and verify the original timings work without reimport. Check stored clip identities and ranges before and after relinking. Cover unknown duration becoming known and a different song parked in the player (P10, P11, P20).
+- [x] Import a 12.000–13.000 s word and relink to an 8 s recording. Verify the clip list explains the unavailable range. In each Words editor, tapping that word leaves A/B unchanged, explains the problem and sends no playback request, including for 7.950–8.000 s (P05, P11).
+- [x] Give one occurrence a valid timing ending at 8.000 s and an alternative spanning 7.800–8.200 s. Verify the valid timing plays exactly. The unavailable alternative cannot be auditioned or applied. Manual editing remains usable (P04, P13).
+- [x] Restore the longer recording and verify the original timings work without reimport. Check stored clip identities and ranges before and after relinking. Cover unknown duration becoming known and a different song parked in the player (P10, P11, P20).
 
 ---
 

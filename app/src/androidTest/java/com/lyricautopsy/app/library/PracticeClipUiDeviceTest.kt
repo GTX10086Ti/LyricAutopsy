@@ -1106,7 +1106,140 @@ class PracticeClipUiDeviceTest {
         assertEquals(14_000L, original.endMs)
     }
 
-    private fun setLexemeContent(restorationTester: StateRestorationTester? = null) {
+    /**
+     * Ticket 36: an imported 12–13 s word on an 8 s replacement recording must
+     * never be trimmed to a clamped edge and sounded. A/B stay put, the problem
+     * is explained and the same stored time plays again once the long recording
+     * is restored — with no reimport (P05, P11).
+     */
+    @Test
+    fun songWordBeyondTheLinkedRecordingIsBlockedUntilTheLongRecordingReturns() {
+        prefsStore.setLayout(PracticeLayout.WORDS)
+        val timings = listOf(
+            PracticeWordTiming(0, 8, 12_000L, 13_000L, source = "外部标注"),
+        )
+        audioDuration.value = 8_000L
+        setContent(includeDurationFlow = true, wordTimings = timings)
+        selectLine(3)
+        openEditor(3)
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_word_0"))
+        playback.requests.clear()
+
+        composeRule.onNodeWithTag("practice_word_0").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("no request, not even a clamped 7.950–8.000 edge", 0, playback.requests.size)
+        composeRule.onNodeWithTag("practice_words_hint")
+            .assertTextContains("超出当前录音时长", substring = true)
+        // The tap does not move A/B (the editor opened against the song range).
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:07.200", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:10.800", substring = true)
+
+        // Restore the longer recording: the untouched stored timing plays
+        // with no reimport. The timing fixture is the same; only the linked
+        // recording's known duration differs.
+        audioDuration.value = 13_500L
+        // Reopening recreates the editor composable with the fresh duration,
+        // as returning from the library relink flow does in production.
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_expand_3"))
+        composeRule.onNodeWithTag("practice_expand_3").performClick()
+        composeRule.onNodeWithTag("practice_expand_3").performClick()
+        composeRule.waitForIdle()
+        playback.requests.clear()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_word_0"))
+        composeRule.onNodeWithTag("practice_word_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_000L, playback.requests.last().startMs)
+        assertEquals(13_000L, playback.requests.last().endMs)
+    }
+
+    /**
+     * Ticket 36: a valid timing ending at 8.000 s plays exactly, while the
+     * alternative spanning 7.800–8.200 s can be neither auditioned nor applied.
+     * Manual editing is untouched (P04, P13).
+     */
+    @Test
+    fun alternativeBeyondTheLinkedRecordingCannotBeAuditionedOrApplied() {
+        prefsStore.setLayout(PracticeLayout.WORDS)
+        audioDuration.value = 8_000L
+        setContent(
+            includeDurationFlow = true,
+            wordTimings = listOf(
+                PracticeWordTiming(0, 8, 7_500L, 8_000L, source = "增强 LRC", candidateId = "primary"),
+                PracticeWordTiming(
+                    0, 8, 7_800L, 8_200L, source = "外部标注", candidateId = "beyond",
+                ),
+            ),
+        )
+        selectLine(3)
+        openEditor(3)
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_word_0"))
+        playback.requests.clear()
+        composeRule.onNodeWithTag("practice_word_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(7_500L, playback.requests.last().startMs)
+        assertEquals(8_000L, playback.requests.last().endMs)
+
+        playback.requests.clear()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_word_candidate_0"))
+        composeRule.onNodeWithTag("practice_word_candidate_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals("the beyond-recording alternative cannot sound", 0, playback.requests.size)
+
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_word_candidate_choose_0"))
+        composeRule.onNodeWithTag("practice_word_candidate_choose_0").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:07.500", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.000", substring = true)
+    }
+
+    /**
+     * Ticket 36: the lexeme card shares the guard with the song editor and uses
+     * its own occurrence's recording, not a parked song in the player (P10, P20).
+     */
+    @Test
+    fun lexemeWordBeyondTheLinkedRecordingIsBlockedUntilRestored() {
+        prefsStore.setLayout(PracticeLayout.WORDS)
+        audioDuration.value = 8_000L
+        setLexemeContent(includeDurationFlow = true)
+        composeRule.onNodeWithTag("lexeme_expanded").assertIsDisplayed()
+        composeRule.onNodeWithTag("lexeme30_practice_expand").performClick()
+        composeRule.onNodeWithTag("lexeme30_practice_editor_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme30_practice_word_1"))
+        playback.requests.clear()
+
+        composeRule.onNodeWithTag("lexeme30_practice_word_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, playback.requests.size)
+        composeRule.onNodeWithTag("lexeme30_practice_words_hint")
+            .assertTextContains("超出当前录音时长", substring = true)
+
+        audioDuration.value = 14_500L
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme30_practice_expand"))
+        composeRule.onNodeWithTag("lexeme30_practice_expand").performClick()
+        composeRule.onNodeWithTag("lexeme30_practice_expand").performClick()
+        composeRule.waitForIdle()
+        playback.requests.clear()
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme30_practice_word_1"))
+        composeRule.onNodeWithTag("lexeme30_practice_word_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_350L, playback.requests.last().startMs)
+        assertEquals(12_800L, playback.requests.last().endMs)
+    }
+
+    private fun setLexemeContent(
+        restorationTester: StateRestorationTester? = null,
+        includeDurationFlow: Boolean = false,
+    ) {
         setContent(
             lyricLines = listOf(goLine()),
             lexemes = listOf(
@@ -1116,6 +1249,7 @@ class PracticeClipUiDeviceTest {
             initialLexemeId = 30L,
             wordTimings = goTimings(),
             restorationTester = restorationTester,
+            includeDurationFlow = includeDurationFlow,
         )
     }
 

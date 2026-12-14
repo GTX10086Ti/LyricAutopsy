@@ -10,6 +10,44 @@ internal const val PRACTICE_WORD_HINT_MANUAL = "未找到时间，请手动设�
 internal const val PRACTICE_WORD_HINT_ESTIMATE = "时间为估计"
 
 /**
+ * Ticket 36: the decision a Words editor makes before it plays or applies a
+ * stored word/phrase time. [durationMs] is the duration of the recording this
+ * editor is bound to; null means it is still unknown and the existing locally
+ * bounded/manual editing stays available.
+ *
+ * A time outside a known duration is returned unavailable with a learner-facing
+ * reason; it is never trimmed into a shorter playable edge such as the 50 ms
+ * clamp boundary. Nothing here rewrites the stored time, so restoring the
+ * longer recording makes the very same time available again without reimport.
+ */
+internal data class PracticeWordRangeAvailability(
+    val available: Boolean,
+    /** null when available, or when an untimed chip keeps its own manual hint. */
+    val reason: String?,
+)
+
+internal fun checkPracticeWordRangeAgainstDuration(
+    startMs: Long?,
+    endMs: Long?,
+    durationMs: Long?,
+): PracticeWordRangeAvailability {
+    if (startMs == null || endMs == null) {
+        return PracticeWordRangeAvailability(false, null)
+    }
+    val known = durationMs?.takeIf { it > 0L }
+        ?: return PracticeWordRangeAvailability(true, null)
+    if (startMs >= 0L && endMs > startMs && endMs <= known) {
+        return PracticeWordRangeAvailability(true, null)
+    }
+    return PracticeWordRangeAvailability(
+        available = false,
+        reason = "所选时间 ${formatEditorTime(startMs)}–${formatEditorTime(endMs)} " +
+            "超出当前录音时长 ${formatEditorTime(known)}，" +
+            "原时间已保留；可手动设定 A/B，恢复原录音后即可播放。",
+    )
+}
+
+/**
  * Ticket 12: an 出现位置 addressed by its UTF-16 range in the original lyric
  * line. Text is used only to check that the source still agrees with the
  * displayed original; the position, not the string, identifies the occurrence,
