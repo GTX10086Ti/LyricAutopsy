@@ -86,6 +86,8 @@ fun ReviewHomeScreen(
      * prepared for 学歌 is reopened in review without a second decode.
      */
     practiceWaveformRepository: com.lyricautopsy.app.library.PracticeWaveformRepository? = null,
+    /** Ticket 37 seam: the shared audition debouncer for the revealed answer. */
+    boundaryAuditionScheduler: com.lyricautopsy.app.playback.BoundaryAuditionScheduler? = null,
     onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
     onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
     onFocusedDestinationChanged: (Boolean) -> Unit = {},
@@ -372,6 +374,7 @@ fun ReviewHomeScreen(
                     practiceClipDao = practiceClipDao,
                     practiceWordTimingSource = practiceWordTimingSource,
                     practiceWaveformRepository = practiceWaveformRepository,
+                    boundaryAuditionScheduler = boundaryAuditionScheduler,
                     mixedReview = current.queue.mode == ReviewQueueMode.MIXED,
                     onBackToLyrics = onOpenReviewLyricLine,
                     onOpenGrammarPack = onOpenReviewGrammarPack,

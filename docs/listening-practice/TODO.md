@@ -602,14 +602,14 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 37 — Cancel a pending audition when another card starts playback
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Coordinate pending boundary auditions across cards. Starting 原句 or 单句循环 on a collapsed card must cancel the previous card’s queued audition before the new playback starts. Keep the new request safe from cleanup by the previous card.
 
 ### Acceptance criteria
-- [ ] With a controlled clock, nudge card A at 0 ms and press 原句 on collapsed card B at 200 ms. Advance past 330 ms. Verify B plays its full line once, uninterrupted, with no late request from A (P09).
-- [ ] Repeat with 单句循环 on B and a finite plan with a speaking gap. Verify only B’s planned passes play. Stop during the gap and advance beyond it to confirm neither card restarts (P08, P09).
-- [ ] Exercise the handoff in song lexeme contexts and a revealed review answer with two songs. Verify the parked song stays paused at its original position and the pending rating remains unchanged. Return to A and verify a fresh edit still auditions once after 330 ms (P09, P10).
+- [x] With a controlled clock, nudge card A at 0 ms and press 原句 on collapsed card B at 200 ms. Advance past 330 ms. Verify B plays its full line once, uninterrupted, with no late request from A (P09).
+- [x] Repeat with 单句循环 on B and a finite plan with a speaking gap. Verify only B's planned passes play. Stop during the gap and advance beyond it to confirm neither card restarts (P08, P09).
+- [x] Exercise the handoff in song lexeme contexts and a revealed review answer with two songs. Verify the parked song stays paused at its original position and the pending rating remains unchanged. Return to A and verify a fresh edit still auditions once after 330 ms (P09, P10).
 
 ---
 

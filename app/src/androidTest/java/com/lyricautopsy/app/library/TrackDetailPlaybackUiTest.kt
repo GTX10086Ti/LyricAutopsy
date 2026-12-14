@@ -66,6 +66,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -182,6 +183,41 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("lexeme_card_12").performClick()
         assertTrue(controller.stopPreviewCalls > stopsBeforeSwitch)
         composeRule.onNodeWithTag("lexeme11_practice_editor_2").assertDoesNotExist()
+    }
+
+    /**
+     * Ticket 37 / P09: a lexeme context starting 原句 from its header cancels a
+     * pending boundary audition queued by that card's editor on the same
+     * screen. Before the ticket this path started playback without cancelling
+     * the card's own scheduler, so the audition sounded 330 ms late.
+     * Controlled clock: a 60 s debounce keeps the audition pending.
+     */
+    @Test
+    fun aLexemeOriginalPlaybackCancelsThePendingAuditionBeforeItSounds() {
+        val audition = BoundaryAuditionScheduler(debounceMs = 60_000L)
+        setLexemeDetailContent(audition)
+
+        // Card A: expand 精听 and nudge the end to queue an audition.
+        composeRule.onNodeWithTag("lexeme11_practice_expand").performClick()
+        composeRule.onNodeWithTag("lexeme11_practice_end_time").performClick()
+        composeRule.onNodeWithTag("lexeme11_practice_plus").performClick()
+        assertTrue(audition.hasPending())
+        val staleToken = audition.pendingToken()!!
+        controller.resetCalls()
+
+        // The same context starts 原句 from its header action.
+        composeRule.onNodeWithTag("lexeme_play_line").performClick()
+        composeRule.waitForIdle()
+
+        // The queued audition is invalidated before the new request goes out.
+        assertFalse(audition.hasPending())
+        assertNull(audition.consume(staleToken, Long.MAX_VALUE))
+        assertEquals(1, controller.previewCalls.size)
+        val b = controller.previewCalls.single()
+        assertEquals(2L, b.lineId)
+        assertEquals(3_000L, b.startMs)
+        assertEquals(5_500L, b.endMs)
+        assertFalse(b.loop)
     }
 
     @Test
@@ -3110,7 +3146,7 @@ class TrackDetailPlaybackUiTest {
         }
     }
 
-    private fun setLexemeDetailContent() {
+    private fun setLexemeDetailContent(audition: BoundaryAuditionScheduler? = null) {
         composeRule.setContent {
             MaterialTheme {
                 TrackDetailScreen(
@@ -3125,6 +3161,7 @@ class TrackDetailPlaybackUiTest {
                     sessionShuffleSeed = 1L,
                     practicePreferencesStore = practicePrefsStore,
                     practiceWaveformLoader = defaultWaveformLoader,
+                    boundaryAuditionScheduler = audition,
                 )
             }
         }

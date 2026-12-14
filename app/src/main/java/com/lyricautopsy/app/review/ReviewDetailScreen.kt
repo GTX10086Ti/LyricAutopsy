@@ -117,6 +117,8 @@ fun ReviewDetailScreen(
         com.lyricautopsy.app.library.EnhancedLrcWordTimingSource,
     /** Ticket 22: the app-wide preparation seam handed to the revealed answer. */
     practiceWaveformRepository: com.lyricautopsy.app.library.PracticeWaveformRepository? = null,
+    /** Ticket 37 seam: the shared audition debouncer for the answer's cards. */
+    boundaryAuditionScheduler: com.lyricautopsy.app.playback.BoundaryAuditionScheduler? = null,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
     notices: List<ReviewNotice> = emptyList(),
@@ -234,6 +236,7 @@ fun ReviewDetailScreen(
             practiceClipDao = practiceClipDao,
             practiceWordTimingSource = practiceWordTimingSource,
             practiceWaveformRepository = practiceWaveformRepository,
+            boundaryAuditionScheduler = boundaryAuditionScheduler,
             onBackToLyrics = onBackToLyrics,
             onOpenGrammarPack = onOpenGrammarPack,
         )

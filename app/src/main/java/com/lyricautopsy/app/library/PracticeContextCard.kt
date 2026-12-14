@@ -37,6 +37,7 @@ import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_REVIEW
 import com.lyricautopsy.app.data.PracticeClipDao
 import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
 import com.lyricautopsy.app.playback.BoundaryEdit
+import com.lyricautopsy.app.playback.PracticeAuditionCoordinator
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PlaybackState
@@ -159,6 +160,12 @@ internal data class PracticeHost(
     /** Ticket 12: validated word timings; empty until a reliable mapping exists. */
     val wordTimingSource: PracticeWordTimingSource = EnhancedLrcWordTimingSource,
     val lineLexemes: List<LineLexeme> = emptyList(),
+    /**
+     * Ticket 37: the screen's shared audition coordinator. Every card on a
+     * screen receives the same instance so one card's playback start cancels
+     * another card's queued audition before it can sound.
+     */
+    val auditionCoordinator: PracticeAuditionCoordinator? = null,
 )
 
 @Composable
@@ -201,6 +208,7 @@ internal fun PracticeContextCard(
         waveformRepository = waveformRepository ?: host.waveformRepository,
         wordTimingSource = host.wordTimingSource,
         lineLexemes = host.lineLexemes,
+        coordinator = host.auditionCoordinator,
     )
 }
 
@@ -244,6 +252,8 @@ internal fun PracticeContextCard(
     waveformRepository: PracticeWaveformRepository? = null,
     wordTimingSource: PracticeWordTimingSource = EnhancedLrcWordTimingSource,
     lineLexemes: List<LineLexeme> = emptyList(),
+    /** Ticket 37: screen-shared coordination; null keeps a card-scoped one. */
+    coordinator: PracticeAuditionCoordinator? = null,
 ) {
     val preferences by preferenceStore.preferences.collectAsState()
     val originalTag = originalLinePlayTag ?: "${tagPrefix}_practice_original"
@@ -271,9 +281,21 @@ internal fun PracticeContextCard(
         clipDao?.observeTrackClips(line.trackId) ?: flowOf(emptyList())
     }
     val clips by clipFlow.collectAsState(initial = emptyList())
-    val scheduler = remember(contextKey, audition) { audition ?: BoundaryAuditionScheduler() }
+    // Ticket 37: one coordinator is shared by every card on the screen. When
+    // a host supplies one, all cards cancel the same debouncer and invalidate
+    // each other's pending auditions before a new playback request starts.
+    val effectiveCoordinator = remember(contextKey, audition, coordinator) {
+        coordinator ?: PracticeAuditionCoordinator(audition ?: BoundaryAuditionScheduler())
+    }
+    val scheduler = effectiveCoordinator.scheduler
     var pending by remember(contextKey) { mutableStateOf<PendingContextAudition?>(null) }
+    // The epoch of this card's most recent playback, used to keep a new
+    // request safe from this card's own late dispose/ON_STOP cleanup.
+    var playbackClaim by remember(contextKey) {
+        mutableStateOf(PracticeAuditionCoordinator.NO_CLAIM)
+    }
     val currentOwner by rememberUpdatedState(activePracticeKey)
+    val currentPlaybackClaim by rememberUpdatedState(playbackClaim)
 
     // Ticket 12: the text selection travels with the draft, not with a layout.
     var wordGesture by rememberSaveable(contextKey, stateSaver = practiceWordGestureSaver) {
@@ -316,11 +338,17 @@ internal fun PracticeContextCard(
     val canPlayAudio = playback != null && uri != null && audioAvailable
     val duration = trackDurationMs?.takeIf { it > 0L }
     fun cancelAudition() {
-        scheduler.cancel()
+        effectiveCoordinator.invalidateAuditions()
         pending = null
+    }
+    /** Marks this card's playback as the newest on the screen. */
+    fun claimPlayback() {
+        playbackClaim = effectiveCoordinator.beginPlayback()
     }
     fun stopAudio() {
         cancelAudition()
+        effectiveCoordinator.releasePlayback()
+        playbackClaim = PracticeAuditionCoordinator.NO_CLAIM
         playback?.stopPreview()
     }
     /** Layout changes stop audio and wait but keep every draft field intact. */
@@ -367,6 +395,7 @@ internal fun PracticeContextCard(
         // Keep the shown endpoint times in step with the tapped unit.
         draftSyncEndpoint = null
         draftSyncVersion += 1L
+        claimPlayback()
         playback?.previewLine(
             PreviewRequest(
                 trackId = line.trackId,
@@ -405,6 +434,7 @@ internal fun PracticeContextCard(
         }
         if (!canPlayAudio) return
         // Auditioning an alternative never overwrites the learner's own range.
+        claimPlayback()
         playback?.previewLine(
             PreviewRequest(
                 trackId = line.trackId,
@@ -491,10 +521,11 @@ internal fun PracticeContextCard(
         val queued = pending ?: return@LaunchedEffect
         val waitMs = queued.dueAtMs - SystemClock.elapsedRealtime()
         if (waitMs > 0L) delay(waitMs)
-        val range = scheduler.consume(queued.token, SystemClock.elapsedRealtime())
+        val range = effectiveCoordinator.consume(queued.token, SystemClock.elapsedRealtime())
             ?: return@LaunchedEffect
         if (!expanded || !preferences.autoAudition || !canPlayAudio) return@LaunchedEffect
         if (currentOwner != contextKey || queued.lineId != line.lyricLineId) return@LaunchedEffect
+        claimPlayback()
         playback?.previewLine(
             PreviewRequest(
                 trackId = line.trackId,
@@ -509,16 +540,28 @@ internal fun PracticeContextCard(
     }
     DisposableEffect(playback, contextKey) {
         onDispose {
-            scheduler.cancel()
-            if (currentOwner == contextKey) playback?.stopPreview()
+            // Ticket 37: a card leaving the screen drops its own queued sound,
+            // but never stops playback another card started after this one.
+            effectiveCoordinator.invalidateAuditions()
+            if (currentOwner == contextKey &&
+                effectiveCoordinator.isCurrentPlayback(currentPlaybackClaim)
+            ) {
+                playback?.stopPreview()
+            }
         }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, playback, contextKey) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                scheduler.cancel()
-                if (currentOwner == contextKey) playback?.stopPreview()
+                effectiveCoordinator.invalidateAuditions()
+                // Ticket 37: only stop if this card still owns the newest
+                // playback; otherwise the parked/live request stays intact.
+                if (currentOwner == contextKey &&
+                    effectiveCoordinator.isCurrentPlayback(currentPlaybackClaim)
+                ) {
+                    playback?.stopPreview()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -598,6 +641,7 @@ internal fun PracticeContextCard(
     fun playLine(loop: Boolean) {
         cancelAudition()
         if (!canPlayAudio) return
+        claimPlayback()
         playback?.previewLine(
             PreviewRequest(
                 trackId = line.trackId,
@@ -624,6 +668,7 @@ internal fun PracticeContextCard(
         val requestedEnd = endMs.coerceIn(requestedStart + 50L, max)
         startMs = requestedStart
         endMs = requestedEnd
+        claimPlayback()
         playback?.previewLine(
             PreviewRequest(
                 trackId = line.trackId,
@@ -810,6 +855,7 @@ internal fun PracticeContextCard(
                         preview.loop && preview.lineId == line.lyricLineId
                     if (selectionLoop && canPlayAudio) {
                         cancelAudition()
+                        claimPlayback()
                         playback?.previewLine(
                             PreviewRequest(
                                 trackId = line.trackId,
@@ -825,7 +871,7 @@ internal fun PracticeContextCard(
                             ),
                         )
                     } else if (preferences.autoAudition && canPlayAudio) {
-                        val wait = scheduler.onEdit(
+                        val wait = effectiveCoordinator.queueEdit(
                             BoundaryEdit(isEnd, nextStart, nextEnd),
                             SystemClock.elapsedRealtime(),
                         )

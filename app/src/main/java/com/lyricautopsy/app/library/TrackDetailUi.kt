@@ -137,6 +137,7 @@ import com.lyricautopsy.app.lexicon.LexemeExtractionResult
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
 import com.lyricautopsy.app.playback.BoundaryEdit
+import com.lyricautopsy.app.playback.PracticeAuditionCoordinator
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PlaybackStage
@@ -514,13 +515,23 @@ fun TrackDetailScreen(
     val audition = remember(boundaryAuditionScheduler) {
         boundaryAuditionScheduler ?: BoundaryAuditionScheduler()
     }
+    // Ticket 37: one coordinator spans the lyric editor and every practice
+    // card on this screen, so a playback start anywhere cancels a pending
+    // boundary audition anywhere else before it can sound.
+    val auditionCoordinator = remember(audition) { PracticeAuditionCoordinator(audition) }
     var pendingAudition by remember(track.trackId) { mutableStateOf<PendingAudition?>(null) }
     fun cancelBoundaryAudition() {
-        audition.cancel()
+        auditionCoordinator.invalidateAuditions()
+        pendingAudition = null
+    }
+    /** Call immediately before a lyric-editor playback request. */
+    fun claimPracticePlayback() {
+        auditionCoordinator.beginPlayback()
         pendingAudition = null
     }
     fun stopPracticeAudio() {
         cancelBoundaryAudition()
+        auditionCoordinator.releasePlayback()
         playback?.stopPreview()
     }
     /**
@@ -661,6 +672,7 @@ fun TrackDetailScreen(
         if (clipIssue(clip) != null) return
         val uri = audioUri ?: return
         if (!canPlayAudio) return
+        claimPracticePlayback()
         playback?.previewLine(
             PreviewRequest(
                 trackId = track.trackId,
@@ -707,10 +719,11 @@ fun TrackDetailScreen(
         val queued = pendingAudition ?: return@LaunchedEffect
         val waitMs = queued.dueAtMs - SystemClock.elapsedRealtime()
         if (waitMs > 0L) delay(waitMs)
-        val range = audition.consume(queued.token, SystemClock.elapsedRealtime())
+        val range = auditionCoordinator.consume(queued.token, SystemClock.elapsedRealtime())
             ?: return@LaunchedEffect
         if (!practicePreferences.autoAudition || !canPlayAudio) return@LaunchedEffect
         if (queued.lineId == 0L || practiceLineId != queued.lineId) return@LaunchedEffect
+        claimPracticePlayback()
         playback?.previewLine(
             PreviewRequest(
                 trackId = track.trackId,
@@ -784,6 +797,7 @@ fun TrackDetailScreen(
         // The endpoint text fields must not keep a stale typed value.
         practiceDraftSyncEndpoint = null
         practiceDraftSyncVersion += 1L
+        claimPracticePlayback()
         playback.previewLine(
             PreviewRequest(
                 trackId = track.trackId,
@@ -812,6 +826,7 @@ fun TrackDetailScreen(
         }
         if (playback == null || audioUri == null || practiceLineId == 0L) return
         // A competing candidate is only played; the draft range stays put.
+        claimPracticePlayback()
         playback.previewLine(
             PreviewRequest(
                 trackId = track.trackId,
@@ -933,6 +948,7 @@ fun TrackDetailScreen(
         practiceWordTimingSource,
         effectiveWordTimingSource,
         practiceClipDao,
+        auditionCoordinator,
     ) {
         PracticeHost(
             uri = audioUri,
@@ -959,6 +975,7 @@ fun TrackDetailScreen(
             clipSource = PRACTICE_CLIP_SOURCE_SONG,
             showMarkers = canPlayAudio &&
                 (playbackState as? PlaybackState.PlayingMain)?.trackId == track.trackId,
+            auditionCoordinator = auditionCoordinator,
         )
     }
     fun selectLineAtPlaybackPosition(positionMs: Long) {
@@ -1309,6 +1326,7 @@ fun TrackDetailScreen(
                                 previewing -> stopPracticeAudio()
                                 playback != null && audioUri != null &&
                                     occurrence.lineEndMs > occurrence.lineStartMs -> {
+                                    claimPracticePlayback()
                                     playback.previewLine(
                                         PreviewRequest(
                                             trackId = track.trackId,
@@ -1452,6 +1470,7 @@ fun TrackDetailScreen(
                         playback != null && audioUri != null -> {
                             if (index != selectedIndex) practiceLineId = 0L
                             selectedIndex = index
+                            claimPracticePlayback()
                             playback.previewLine(
                                 PreviewRequest(
                                     trackId = track.trackId,
@@ -1603,6 +1622,7 @@ fun TrackDetailScreen(
                         // P08: a running selection loop owns the edited
                         // boundary; restart it and never queue an audition.
                         cancelBoundaryAudition()
+                        claimPracticePlayback()
                         playback?.previewLine(
                             PreviewRequest(
                                 trackId = track.trackId,
@@ -1620,7 +1640,7 @@ fun TrackDetailScreen(
                     } else if (practicePreferences.autoAudition && canPlayAudio &&
                         practiceLineId != 0L
                     ) {
-                        val wait = audition.onEdit(
+                        val wait = auditionCoordinator.queueEdit(
                             BoundaryEdit(focusEnd, startMs, endMs),
                             SystemClock.elapsedRealtime(),
                         )
@@ -1636,6 +1656,7 @@ fun TrackDetailScreen(
                             val requestEnd = practiceEndMs.coerceIn(requestStart + 50L, requestMax)
                             practiceStartMs = requestStart
                             practiceEndMs = requestEnd
+                            claimPracticePlayback()
                             playback.previewLine(
                                 PreviewRequest(
                                     trackId = track.trackId,
@@ -1655,6 +1676,7 @@ fun TrackDetailScreen(
                 },
                 onPracticeLinePlayback = { line, loop ->
                     cancelBoundaryAudition()
+                    claimPracticePlayback()
                     if (playback != null && audioUri != null) {
                         playback.previewLine(
                             PreviewRequest(
@@ -1700,6 +1722,7 @@ fun TrackDetailScreen(
                         // normalized full line, never the draft A/B range, so a
                         // collapsed loop also parks the song instead of looping
                         // forever at normal speed.
+                        claimPracticePlayback()
                         playback?.previewLine(
                             PreviewRequest(
                                 trackId = track.trackId,

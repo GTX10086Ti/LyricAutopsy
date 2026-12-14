@@ -42,6 +42,8 @@ import com.lyricautopsy.app.library.PracticePreferencesStore
 import com.lyricautopsy.app.library.practiceLineOf
 import com.lyricautopsy.app.library.rememberPracticePreferencesStore
 import com.lyricautopsy.app.library.buildHighlightedLine
+import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
+import com.lyricautopsy.app.playback.PracticeAuditionCoordinator
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
@@ -88,6 +90,8 @@ internal fun ReviewDetailAnswer(
      * again; null keeps previews/tests on a card-scoped instance.
      */
     practiceWaveformRepository: com.lyricautopsy.app.library.PracticeWaveformRepository? = null,
+    /** Ticket 37 seam: one audition debouncer shared by every context card. */
+    boundaryAuditionScheduler: BoundaryAuditionScheduler? = null,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
 ) {
@@ -124,6 +128,13 @@ internal fun ReviewDetailAnswer(
     var activePracticeKey by rememberSaveable { mutableStateOf<String?>(null) }
     val requestPracticeOwnership: (String) -> Unit = remember {
         { key -> activePracticeKey = key }
+    }
+    // Ticket 37: the review answer shares one audition coordinator across all
+    // of its cross-song context cards so a playback start on one cancels a
+    // queued boundary audition on another, without touching the provisional
+    // rating or any scheduling state.
+    val auditionCoordinator = remember(boundaryAuditionScheduler) {
+        PracticeAuditionCoordinator(boundaryAuditionScheduler ?: BoundaryAuditionScheduler())
     }
 
     val head = contexts.firstOrNull()
@@ -264,6 +275,7 @@ internal fun ReviewDetailAnswer(
                     clipSelectedText = context.surface,
                     wordTimingSource = practiceWordTimingSource,
                     waveformRepository = practiceWaveformRepository,
+                    auditionCoordinator = auditionCoordinator,
                 ),
                 onBackToLyrics = onBackToLyrics,
                 onOpenGrammarPack = onOpenGrammarPack,
