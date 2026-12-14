@@ -72,7 +72,7 @@ class PreviewPolicyTest {
     }
 
     @Test
-    fun automaticAuditionEndsQuietlyAndLeavesTheSongParked() {
+    fun automaticAuditionEndsQuietlyAndLeavesTheSongParkedWithoutResumePermission() {
         policy.startPreview(
             request(purpose = PlaybackPurpose.AUDITION),
             MainPlaybackInfo(TRACK, 42_000L, true),
@@ -82,11 +82,14 @@ class PreviewPolicyTest {
             listOf(PlaybackCommand.FinishPreview),
             policy.previewEnded(),
         )
+        // Ticket 24: an audition is a practice request, so the snapshot keeps
+        // the track and position but loses the permission to resume by itself.
         assertEquals(
-            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = true),
+            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = false),
             policy.state,
         )
-        assertEquals(listOf(PlaybackCommand.PlayMain(42_000L)), policy.restoreMain())
+        assertTrue(policy.restoreMain().isEmpty())
+        assertEquals(42_000L, policy.snapshot?.positionMs)
     }
 
     @Test
@@ -117,7 +120,7 @@ class PreviewPolicyTest {
     }
 
     @Test
-    fun practicePreviewEndsQuietlyAndExplicitResumeReturnsToTheParkedSongPosition() {
+    fun practicePreviewEndsQuietlyAndKeepsTheParkedPositionForAnExplicitPlay() {
         val practice = request(purpose = PlaybackPurpose.PRACTICE)
         policy.startPreview(practice, MainPlaybackInfo(TRACK, 42_000L, true))
 
@@ -125,11 +128,88 @@ class PreviewPolicyTest {
             listOf(PlaybackCommand.FinishPreview),
             policy.previewEnded(),
         )
+        // Ticket 24: practice owns the audio, so ending it parks the song
+        // without handing it back; only an explicit play resumes it.
         assertEquals(
-            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = true),
+            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = false),
             policy.state,
         )
-        assertEquals(listOf(PlaybackCommand.PlayMain(42_000L)), policy.restoreMain())
+        assertTrue(policy.restoreMain().isEmpty())
+        assertEquals(42_000L, policy.snapshot?.positionMs)
+    }
+
+    @Test
+    fun practiceAuditionThenALaterOriginalPreviewEndNeverResumesTheSong() {
+        policy.startPreview(
+            request(purpose = PlaybackPurpose.PRACTICE),
+            MainPlaybackInfo(TRACK, 9_876L, true),
+        )
+        assertEquals(listOf(PlaybackCommand.FinishPreview), policy.previewEnded())
+
+        // 原句 after closing 精听: the same song is parked at the same position,
+        // but this ordinary preview must not inherit a resume permission the
+        // practice request already dropped.
+        policy.startPreview(request(lineId = LINE_2), MainPlaybackInfo(TRACK, 9_876L, false))
+        assertEquals(listOf(PlaybackCommand.FinishPreview), policy.previewEnded())
+
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 9_876L, wasPlaying = false),
+            policy.state,
+        )
+        assertTrue(policy.restoreMain().isEmpty())
+        // The parked identity and position survive for an explicit play.
+        assertEquals(MainSnapshot(TRACK, 9_876L, wasPlaying = false), policy.snapshot)
+    }
+
+    @Test
+    fun stoppingAPracticeLoopDuringAGapThenALaterOriginalPreviewEndStaysParked() {
+        policy.startPreview(practiceLoop(), MainPlaybackInfo(TRACK, 9_876L, true))
+        val wait = policy.previewEnded().single() as PlaybackCommand.SchedulePracticeGap
+        policy.stopPreview()
+
+        policy.startPreview(request(), MainPlaybackInfo(TRACK, 9_876L, false))
+        assertEquals(listOf(PlaybackCommand.FinishPreview), policy.previewEnded())
+
+        // The late timer of the stopped loop must not add a pass or resume.
+        assertTrue(policy.gapElapsed(wait.token).isEmpty())
+        assertTrue(policy.restoreMain().isEmpty())
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 9_876L, wasPlaying = false),
+            policy.state,
+        )
+        assertEquals(9_876L, policy.snapshot?.positionMs)
+    }
+
+    @Test
+    fun crossSongPracticeKeepsTheMainSongsPositionWithoutResumePermission() {
+        policy.startPreview(
+            request(purpose = PlaybackPurpose.PRACTICE, trackId = OTHER_TRACK),
+            MainPlaybackInfo(TRACK, 9_876L, true),
+        )
+        assertEquals(MainSnapshot(TRACK, 9_876L, wasPlaying = false), policy.snapshot)
+        assertEquals(listOf(PlaybackCommand.FinishPreview), policy.previewEnded())
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 9_876L, wasPlaying = false),
+            policy.state,
+        )
+
+        // The main song's own 原句 later still must not resume it or move it.
+        policy.startPreview(request(), MainPlaybackInfo(TRACK, 9_876L, false))
+        assertEquals(listOf(PlaybackCommand.FinishPreview), policy.previewEnded())
+        assertTrue(policy.restoreMain().isEmpty())
+        assertEquals(MainSnapshot(TRACK, 9_876L, wasPlaying = false), policy.snapshot)
+    }
+
+    @Test
+    fun consecutiveOrdinaryPreviewsStillResumeTheSongOnceOnNaturalEnd() {
+        policy.startPreview(request(), MainPlaybackInfo(TRACK, 42_000L, true))
+        policy.startPreview(request(lineId = LINE_2), MainPlaybackInfo(TRACK, 42_000L, false))
+
+        assertEquals(
+            listOf(PlaybackCommand.FinishPreview, PlaybackCommand.PlayMain(42_000L)),
+            policy.previewEnded(),
+        )
+        assertEquals(PlaybackState.PlayingMain(TRACK, 42_000L), policy.state)
     }
 
     @Test
@@ -278,8 +358,9 @@ class PreviewPolicyTest {
     private fun request(
         lineId: Long = LINE_1,
         purpose: PlaybackPurpose = PlaybackPurpose.LYRIC_PREVIEW,
+        trackId: Long = TRACK,
     ) = PreviewRequest(
-        trackId = TRACK,
+        trackId = trackId,
         lineId = lineId,
         uri = "content://audio/track",
         startMs = 1_000L,
@@ -288,8 +369,23 @@ class PreviewPolicyTest {
         purpose = purpose,
     )
 
+    /** A 1.2 s practice loop at 0.5× with a one-second speaking gap. */
+    private fun practiceLoop() = PreviewRequest(
+        trackId = TRACK,
+        lineId = LINE_1,
+        uri = "content://audio/track",
+        startMs = 1_000L,
+        endMs = 2_200L,
+        loop = true,
+        purpose = PlaybackPurpose.PRACTICE,
+        speed = 0.5f,
+        repeatCount = 3,
+        gapMs = 1_000L,
+    )
+
     private companion object {
         const val TRACK = 7L
+        const val OTHER_TRACK = 8L
         const val LINE_1 = 101L
         const val LINE_2 = 102L
     }

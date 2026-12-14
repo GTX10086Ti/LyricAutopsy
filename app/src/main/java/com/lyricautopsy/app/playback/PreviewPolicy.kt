@@ -10,9 +10,12 @@ import kotlin.math.roundToLong
  *   state are snapshot once.
  * - Consecutive previews reuse that first snapshot and never resume the main
  *   player, so switching lines does not briefly restart the full song.
- * - A preview that reaches its own end resumes the full song automatically when
- *   it was playing before the first preview (prototype rule: single slice ends
- *   on its own -> stop the slice, resume the full song).
+ * - An ordinary lyric preview that reaches its own end resumes the full song
+ *   automatically when it started while the song was playing (prototype rule:
+ *   single slice ends on its own -> stop the slice, resume the full song).
+ * - Practice and auditions take the audio over: their snapshot keeps the parked
+ *   track and position but never the permission to resume, so a later 原句
+ *   preview cannot hand the song back.
  * - A preview stopped by the user or replaced by another selection parks the
  *   main player instead; it is resumed only on an explicit request, so
  *   consecutive previews never restart the full song in between.
@@ -78,14 +81,20 @@ class PreviewPolicy {
         val commands = previousState.cancelQueuedGap().toMutableList()
         gapGeneration += 1
         val previous = snapshot
+        // Ticket 24: only an ordinary lyric preview may hand the song back by
+        // itself. Practice and its automatic audition take the audio over, so
+        // their snapshot keeps the track and position but drops the resume
+        // permission; a later 原句 inherits that parked snapshot.
+        val mayResume = request.purpose == PlaybackPurpose.LYRIC_PREVIEW
         // A snapshot from the same track always wins: the second preview must
         // keep the position and play state recorded before the first one.
-        val keepPrevious = previous != null && previous.trackId == request.trackId
+        val sameTrackSnapshot = previous?.takeIf { it.trackId == request.trackId }
         val nextSnapshot = when {
             main != null && main.isPlaying -> {
-                MainSnapshot(main.trackId, main.positionMs, wasPlaying = true)
+                MainSnapshot(main.trackId, main.positionMs, wasPlaying = mayResume)
             }
-            keepPrevious -> previous
+            sameTrackSnapshot != null ->
+                if (mayResume) sameTrackSnapshot else sameTrackSnapshot.copy(wasPlaying = false)
             main != null -> MainSnapshot(main.trackId, main.positionMs, wasPlaying = false)
             else -> null
         }
@@ -113,9 +122,9 @@ class PreviewPolicy {
      * The preview reached its own end (the clip finished playing).
      *
      * Prototype rule: a slice that ends by itself stops the slice and, when the
-     * full song was playing before the first preview, resumes it from the
-     * snapshotted position. A preview that was merely stopped or replaced goes
-     * through [previewFinished] instead and never auto-resumes.
+     * full song was playing before the first ordinary preview, resumes it from
+     * the snapshotted position. A preview that was merely stopped or replaced
+     * goes through [previewFinished] instead and never auto-resumes.
      */
     fun previewEnded(): List<PlaybackCommand> {
         val preview = state as? PlaybackState.Previewing ?: return emptyList()

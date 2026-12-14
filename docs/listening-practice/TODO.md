@@ -426,14 +426,14 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 24 — Keep the interrupted song paused after a later lyric preview
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Preserve the parked song and position across practice requests. A later 原句 preview must not inherit permission to resume the song.
 
 ### Acceptance criteria
-- [ ] Start a song at 9.876 s, audition a selection, close 精听 and let 原句 finish on the same song. Verify the main player stays paused. Explicit resume returns to 9.876 s (P09).
-- [ ] Repeat after stopping a loop during a gap and after practicing another song in review. Late events never resume the song or replace its parked position (P08–P10).
-- [ ] Cover the sequence in the playback policy, coordinator and app shell. An ordinary one-shot preview that directly interrupts a playing song still resumes it on natural completion.
+- [x] Start a song at 9.876 s, audition a selection, close 精听 and let 原句 finish on the same song. Verify the main player stays paused. Explicit resume returns to 9.876 s (P09).
+- [x] Repeat after stopping a loop during a gap and after practicing another song in review. Late events never resume the song or replace its parked position (P08–P10).
+- [x] Cover the sequence in the playback policy, coordinator and app shell. An ordinary one-shot preview that directly interrupts a playing song still resumes it on natural completion.
 
 ---
 

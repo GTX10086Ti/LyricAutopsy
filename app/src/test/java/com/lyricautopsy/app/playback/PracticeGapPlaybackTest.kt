@@ -83,6 +83,33 @@ class PracticeGapPlaybackTest {
     }
 
     @Test
+    fun stopDuringGapThenALaterOriginalPreviewEndNeverResumesTheSong() {
+        val scheduler = ManualGapScheduler()
+        val factory = RecordingEngineFactory()
+        val coordinator = DefaultPlaybackCoordinator(factory, gapScheduler = scheduler)
+        coordinator.playTrack(TRACK, URI)
+        coordinator.previewLine(practiceLoop(gapMs = 1_000L))
+        factory.preview!!.end()
+        val staleCallback = scheduler.callback!!
+        coordinator.stopPreview()
+        staleCallback() // the stopped loop's late timer stays inert
+
+        // Ticket 24: a later 原句 on the same song is an ordinary preview that
+        // ends by itself, but the practice-parked song must not resume.
+        coordinator.previewLine(
+            PreviewRequest(TRACK, LINE, URI, 1_000L, 3_000L, loop = false),
+        )
+        factory.preview!!.end()
+
+        assertFalse(coordinator.isMainPlaying())
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 0L, wasPlaying = false),
+            coordinator.state.value,
+        )
+        assertNull(scheduler.waitMs)
+    }
+
+    @Test
     fun lateCallbackAfterBoundaryEditCannotReplayTheOldSelection() {
         val scheduler = ManualGapScheduler()
         val factory = RecordingEngineFactory()
