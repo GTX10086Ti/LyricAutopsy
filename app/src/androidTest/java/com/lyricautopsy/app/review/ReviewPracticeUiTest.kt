@@ -353,6 +353,57 @@ class ReviewPracticeUiTest {
         assertEquals(0, results.size)
     }
 
+    /** Ticket 31: the same explicit choice works on a revealed answer. */
+    @Test
+    fun revealedAnswerCanChooseACompetingTimingWithoutSubmittingARating() {
+        store.setLayout(PracticeLayout.WORDS)
+        setHome(
+            wordTimings = listOf(
+                PracticeWordTiming(8, 14, 7_945L, 8_625L, source = "增强 LRC", candidateId = "primary"),
+                PracticeWordTiming(
+                    8, 14, 7_900L, 8_700L, estimated = true,
+                    source = "外部标注", candidateId = "alternative",
+                ),
+            ),
+        )
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_expand"))
+        composeRule.onNodeWithTag("review302_practice_expand").performClick()
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_word_2"))
+        composeRule.onNodeWithTag("review302_practice_word_2").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("review302_practice_word_candidate_detail_0")
+            .performScrollTo()
+            .assertTextContains("00:07.900", substring = true)
+            .assertTextContains("外部标注", substring = true)
+            .assertTextContains("估计", substring = true)
+        playback.requests.clear()
+        composeRule.onNodeWithTag("review302_practice_word_candidate_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(7_900L, playback.requests.last().startMs)
+        assertEquals(PlaybackPurpose.AUDITION, playback.requests.last().purpose)
+        composeRule.onNodeWithTag("review302_practice_start_time_input")
+            .assertTextContains("00:07.945", substring = true)
+
+        composeRule.onNodeWithTag("review302_practice_word_candidate_choose_0")
+            .performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("review302_practice_start_time_input")
+            .assertTextContains("00:07.900", substring = true)
+        composeRule.onNodeWithTag("review302_practice_end_time_input")
+            .assertTextContains("00:08.700", substring = true)
+        playback.requests.clear()
+        composeRule.onNodeWithTag("review302_practice_audition")
+            .performScrollTo().performClick()
+        assertEquals(7_900L, playback.requests.last().startMs)
+        assertEquals(8_700L, playback.requests.last().endMs)
+        assertEquals(0, results.size)
+    }
+
     /**
      * Ticket 29: two revealed contexts share the same lyric text but carry
      * different original LRC timings. Each card must recover its own second

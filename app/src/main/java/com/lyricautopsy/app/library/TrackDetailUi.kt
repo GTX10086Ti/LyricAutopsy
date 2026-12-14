@@ -802,6 +802,36 @@ fun TrackDetailScreen(
         )
     }
 
+    /**
+     * Ticket 31: adopt a competing timing for the selected text. The pure
+     * transition keeps the occurrence and UTF-16 span; mirroring its time into
+     * A/B makes 试听, 循环 and 保存 use the chosen range. Nothing is persisted
+     * here, so the clips, the candidate list and the lyric line are untouched.
+     */
+    fun chooseSongWordCandidate(candidate: PracticeWordCandidate) {
+        cancelBoundaryAudition()
+        val chosen = applyPracticeWordCandidate(songWordGesture, candidate)
+        songWordGesture = chosen
+        val selection = chosen.selection ?: return
+        val chosenStart = selection.startMs ?: return
+        val chosenEnd = selection.endMs ?: return
+        val max = practiceDurationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
+        if (max >= 50L) {
+            practiceStartMs = chosenStart.coerceIn(0L, max - 50L)
+            practiceEndMs = chosenEnd.coerceIn(practiceStartMs + 50L, max)
+        } else {
+            practiceStartMs = chosenStart
+            practiceEndMs = chosenEnd
+        }
+        practiceDraftSyncEndpoint = null
+        practiceDraftSyncVersion += 1L
+        songWordHint = if (selection.estimated) {
+            PRACTICE_WORD_HINT_ESTIMATE
+        } else {
+            PRACTICE_WORD_HINT_NEXT
+        }
+    }
+
     fun onSongWordTapped(index: Int) {
         val lineText = contexts?.getOrNull(selectedIndex)?.current?.normalizedText.orEmpty()
         val result = applyPracticeWordTap(songWordGesture, index, songWordTokenization.tokens, lineText)
@@ -1430,6 +1460,7 @@ fun TrackDetailScreen(
                 wordTokenization = songWordTokenization,
                 onWordTap = ::onSongWordTapped,
                 onWordCandidateAudition = ::auditionWordCandidate,
+                onWordCandidateChoose = ::chooseSongWordCandidate,
                 onManualWordEdit = { songWordGesture = songWordGesture.afterManualEdit() },
                 onWordReset = {
                     songWordGesture = PracticeWordGesture()
@@ -3179,6 +3210,7 @@ private fun LyricLineBrowser(
     wordTokenization: PracticeTokenization = PracticeTokenization(emptyList(), false, false),
     onWordTap: (Int) -> Unit = {},
     onWordCandidateAudition: (PracticeWordCandidate) -> Unit = {},
+    onWordCandidateChoose: (PracticeWordCandidate) -> Unit = {},
     onManualWordEdit: () -> Unit = {},
     onWordReset: () -> Unit = {},
 ) {
@@ -3333,6 +3365,7 @@ private fun LyricLineBrowser(
                             }?.candidates.orEmpty(),
                             onWordTap = onWordTap,
                             onWordCandidateAudition = onWordCandidateAudition,
+                            onWordCandidateChoose = onWordCandidateChoose,
                             onManualWordEdit = onManualWordEdit,
                             onWordReset = onWordReset,
                             practiceSpeed = practiceSpeed,
@@ -3644,6 +3677,7 @@ private fun LyricLineRow(
     wordCandidates: List<PracticeWordCandidate> = emptyList(),
     onWordTap: (Int) -> Unit = {},
     onWordCandidateAudition: (PracticeWordCandidate) -> Unit = {},
+    onWordCandidateChoose: (PracticeWordCandidate) -> Unit = {},
     onManualWordEdit: () -> Unit = {},
     onWordReset: () -> Unit = {},
 ) {
@@ -3933,6 +3967,7 @@ private fun LyricLineRow(
                             wordCandidates = wordCandidates,
                             onWordTap = onWordTap,
                             onWordCandidateAudition = onWordCandidateAudition,
+                            onWordCandidateChoose = onWordCandidateChoose,
                             onManualEdit = onManualWordEdit,
                             onPlay = { onPracticePlayback(false) },
                             onLoop = { onPracticePlayback(true) },
@@ -4117,6 +4152,8 @@ internal fun PracticeCompactEditor(
     wordCandidates: List<PracticeWordCandidate> = emptyList(),
     onWordTap: (Int) -> Unit = {},
     onWordCandidateAudition: (PracticeWordCandidate) -> Unit = {},
+    /** Ticket 31: explicitly adopt one timing; never writes a clip here. */
+    onWordCandidateChoose: (PracticeWordCandidate) -> Unit = {},
     /** A drag, nudge or typed time ends an unfinished two-tap gesture. */
     onManualEdit: () -> Unit = {},
 ) {
@@ -4379,23 +4416,63 @@ internal fun PracticeCompactEditor(
                     }
                 }
                 if (wordCandidates.isNotEmpty()) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text("候选时间", style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant)
+                        Text(
+                            "候选时间",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
                         wordCandidates.forEachIndexed { index, candidate ->
-                            TextButton(
-                                onClick = { onWordCandidateAudition(candidate) },
-                                modifier = Modifier.testTag("${editorTag("practice_word_candidate")}_$index"),
+                            val chosen = wordSelected?.candidateId == candidate.id
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("${editorTag("practice_word_candidate_row")}_$index"),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
+                                // Ticket 31: both bounds, provenance and the
+                                // estimate flag are visible for every timing.
                                 Text(
-                                    "试听 ${formatEditorTime(candidate.startMs)}" +
-                                        if (candidate.estimated) " · 估计" else "",
+                                    text = buildString {
+                                        append(formatEditorTime(candidate.startMs))
+                                        append(" – ")
+                                        append(formatEditorTime(candidate.endMs))
+                                        if (candidate.source.isNotBlank()) {
+                                            append(" · ${candidate.source}")
+                                        }
+                                        if (candidate.estimated) append(" · 估计")
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier.testTag(
+                                        "${editorTag("practice_word_candidate_detail")}_$index",
+                                    ),
                                 )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(
+                                        onClick = { onWordCandidateAudition(candidate) },
+                                        modifier = Modifier.testTag(
+                                            "${editorTag("practice_word_candidate")}_$index",
+                                        ),
+                                    ) {
+                                        Text("试听")
+                                    }
+                                    TextButton(
+                                        onClick = { onWordCandidateChoose(candidate) },
+                                        modifier = Modifier
+                                            .testTag(
+                                                "${editorTag("practice_word_candidate_choose")}_$index",
+                                            )
+                                            .semantics {
+                                                contentDescription = "采用候选时间 ${index + 1}"
+                                            },
+                                    ) {
+                                        Text(if (chosen) "已选" else "选择")
+                                    }
+                                }
                             }
                         }
                     }

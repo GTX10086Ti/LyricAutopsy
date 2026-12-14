@@ -106,6 +106,7 @@ internal val practiceWordGestureSaver = Saver<PracticeWordGesture, List<Any?>>(
             gesture.selection?.source,
             gesture.selection?.occurrenceId,
             gesture.selection?.rangeOverridden,
+            gesture.selection?.candidateId,
         )
     },
     restore = { saved ->
@@ -119,6 +120,8 @@ internal val practiceWordGestureSaver = Saver<PracticeWordGesture, List<Any?>>(
             source = saved[7] as String,
             occurrenceId = saved[8] as Long?,
             rangeOverridden = saved[9] as Boolean,
+            // Ticket 31: a state saved before candidate choice has no slot 10.
+            candidateId = (saved.getOrNull(10) as? String).orEmpty(),
         )
         PracticeWordGesture(anchorTokenIndex = saved[0] as Int, selection = selection)
     },
@@ -394,6 +397,36 @@ internal fun PracticeContextCard(
                 gapMs = preferences.gapMs,
             ),
         )
+    }
+
+    /**
+     * Ticket 31: choose a competing timing for the already selected text. The
+     * pure transition changes only the selection's timing fields; mirroring
+     * them into A/B is what makes 试听, 循环 and 保存 use the chosen range. No
+     * clip is written, no candidate is edited and the lyric row stays intact.
+     */
+    fun chooseWordCandidate(candidate: PracticeWordCandidate) {
+        cancelAudition()
+        val chosen = applyPracticeWordCandidate(wordGesture, candidate)
+        wordGesture = chosen
+        val selection = chosen.selection ?: return
+        val chosenStart = selection.startMs ?: return
+        val chosenEnd = selection.endMs ?: return
+        val max = duration ?: Long.MAX_VALUE
+        if (max >= 50L) {
+            startMs = chosenStart.coerceIn(0L, max - 50L)
+            endMs = chosenEnd.coerceIn(startMs + 50L, max)
+        } else {
+            startMs = chosenStart
+            endMs = chosenEnd
+        }
+        draftSyncEndpoint = null
+        draftSyncVersion += 1L
+        wordHint = if (selection.estimated) {
+            PRACTICE_WORD_HINT_ESTIMATE
+        } else {
+            PRACTICE_WORD_HINT_NEXT
+        }
     }
 
     var waveformPlayheadMs by remember(contextKey) { mutableStateOf<Long?>(null) }
@@ -713,6 +746,7 @@ internal fun PracticeContextCard(
                 wordCandidates = wordCandidates,
                 onWordTap = ::onWordTapped,
                 onWordCandidateAudition = ::auditionWordCandidate,
+                onWordCandidateChoose = ::chooseWordCandidate,
                 onManualEdit = { wordGesture = wordGesture.afterManualEdit() },
                 onBoundaryEdit = { isEnd, nextStart, nextEnd ->
                     val selectionLoop = preview != null &&
