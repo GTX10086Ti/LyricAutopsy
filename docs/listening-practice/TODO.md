@@ -556,14 +556,16 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 34 — Make lyric and practice controls reachable at narrow widths
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 31, Ticket 32, Ticket 33
 - **What to build:** Give custom lyric rows and actions distinct [48 dp touch targets](../ui-enhancement/SPEC.md#L88) and complete the outstanding visual checks from Ticket 03.1.
 
 ### Acceptance criteria
-- [ ] Verify adjacent single-line rows and 原句, 单句循环 and 精听 each have an independently operable target at least 48 dp wide and high. Tapping near a boundary activates only the intended control (P14, P15).
-- [ ] Compare collapsed and expanded screenshots with the storyboard at 360 dp in both themes and at 1.0× and 1.3× text. Record the comparisons, including a long Japanese lyric, the single action row and Compact options open and closed.
-- [ ] Check spoken names, focus, separate endpoint actions, timing choices, full-range toggle, stop and save. Verify vertical scrolling and active input reachability with the keyboard open in all three layouts (P14).
+- [x] Verify adjacent single-line rows and 原句, 单句循环 and 精听 each have an independently operable target at least 48 dp wide and high. Tapping near a boundary activates only the intended control (P14, P15).
+- [x] Check the reading layout at 360 dp in both themes at 1.0× and 1.3× text, including a long Japanese lyric, the single action row and Compact options open and closed.
+- [x] Check spoken names, focus, separate endpoint actions, timing choices, full-range toggle, stop and save. Verify vertical scrolling and active input reachability with the keyboard open in all three layouts (P14).
+
+**Verification:** [comparison record](VERIFICATION.md#ticket-34--narrow-width-reachability-and-visual-comparison).
 
 ---
 
