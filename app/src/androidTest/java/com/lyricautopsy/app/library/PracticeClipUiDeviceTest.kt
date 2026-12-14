@@ -3,6 +3,7 @@ package com.lyricautopsy.app.library
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -28,6 +30,8 @@ import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_SONG
+import com.lyricautopsy.app.data.LexemeDataSource
+import com.lyricautopsy.app.data.LineLexeme
 import com.lyricautopsy.app.data.LyricLineContext
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.LyricLineEntity
@@ -48,10 +52,12 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -740,6 +746,221 @@ class PracticeClipUiDeviceTest {
         assertEquals(14_000L, playback.requests.last().endMs)
     }
 
+    /**
+     * Ticket 26 / P03, P04: from a song's lexeme card the second occurrence of
+     * a repeated word opens the same editor, and 保存 writes into the song's
+     * clip library. Cancelling keeps the draft; confirming keeps the chosen
+     * occurrence, text span and exact edited range.
+     */
+    @Test
+    fun lexemeClipCancelConfirmListAndReopenKeepTheSecondOccurrence() {
+        prefsStore.setLayout(PracticeLayout.WORDS)
+        val restorationTester = StateRestorationTester(composeRule)
+        setLexemeContent(restorationTester)
+        composeRule.onNodeWithTag("lexeme_expanded").assertIsDisplayed()
+        composeRule.onNodeWithTag("lexeme30_practice_expand").performClick()
+        composeRule.onNodeWithTag("lexeme30_practice_editor_3").assertIsDisplayed()
+
+        // The second "go" is selected by position, not by its repeated text.
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme30_practice_word_1"))
+        playback.requests.clear()
+        composeRule.onNodeWithTag("lexeme30_practice_word_1").performClick()
+        composeRule.waitForIdle()
+        val tapped = playback.requests.last()
+        assertEquals(12_350L, tapped.startMs)
+        assertEquals(12_800L, tapped.endMs)
+
+        // AC1: adjust A/B, open 保存 and cancel. The draft survives; no clip.
+        setLexemeEndpoint("lexeme30_practice_start_time_input", "12.400")
+        setLexemeEndpoint("lexeme30_practice_end_time_input", "12.750")
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme30_practice_save"))
+        composeRule.onNodeWithTag("lexeme30_practice_save").performClick()
+        composeRule.onNodeWithTag("lexeme30_practice_save_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("lexeme30_practice_save_name").assertTextContains("go")
+        composeRule.onNodeWithTag("lexeme30_practice_save_cancel").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, clips.all.size)
+        composeRule.onNodeWithTag("lexeme30_practice_editor_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("lexeme30_practice_start_time_input")
+            .assertTextContains("00:12.400")
+        composeRule.onNodeWithTag("lexeme30_practice_end_time_input")
+            .assertTextContains("00:12.750")
+
+        // AC2: confirm an edited name once.
+        composeRule.onNodeWithTag("lexeme30_practice_save").performClick()
+        composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextClearance()
+        composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextInput("second go")
+        composeRule.onNodeWithTag("lexeme30_practice_save_confirm").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, clips.all.size)
+        val saved = clips.all.single()
+        assertEquals(7L, saved.trackId)
+        assertEquals(3L, saved.lyricLineId)
+        assertEquals(302L, saved.occurrenceId)
+        assertEquals(3, saved.utf16Start)
+        assertEquals(5, saved.utf16End)
+        assertEquals("go", saved.selectedText)
+        assertEquals("go go home", saved.contextText)
+        assertEquals(12_400L, saved.startMs)
+        assertEquals(12_750L, saved.endMs)
+        assertEquals("second go", saved.name)
+        assertEquals(PRACTICE_CLIP_SOURCE_SONG, saved.source)
+
+        // Reopen the song: restore its saved state, return to the lyric browser
+        // and read 练习片段 from the same song library.
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("mode_lyrics").performClick()
+        composeRule.waitForIdle()
+        openClipList()
+        composeRule.onNodeWithText("共 1 个练习片段").assertIsDisplayed()
+        composeRule.onNodeWithText("second go").assertIsDisplayed()
+        composeRule.onNodeWithText("歌曲精听 · 第 3 句 · 0.350s").assertIsDisplayed()
+        composeRule.onNodeWithText("00:12.400 – 00:12.750").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_clip_reopen_${saved.id}").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_editor_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:12.400")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:12.750")
+
+        // 原句 still plays the untouched full line at normal speed.
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("original_line_3"))
+        playback.requests.clear()
+        composeRule.onNodeWithTag("original_line_3").performClick()
+        composeRule.waitForIdle()
+        val original = playback.requests.last()
+        assertEquals(12_000L, original.startMs)
+        assertEquals(14_000L, original.endMs)
+        assertEquals(1f, original.speed)
+        assertEquals(PlaybackPurpose.PRACTICE, original.purpose)
+    }
+
+    /**
+     * Ticket 26 / P03, P10: a text selection from the same lexeme card keeps
+     * its own span and does not inherit the card's first occurrence. The only
+     * write is to the clip library; no review state is involved on this screen.
+     */
+    @Test
+    fun lexemeClipFromAnotherTextSelectionDoesNotInheritTheCardOccurrence() {
+        prefsStore.setLayout(PracticeLayout.WORDS)
+        setLexemeContent()
+        composeRule.onNodeWithTag("lexeme30_practice_expand").performClick()
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme30_practice_word_1"))
+        composeRule.onNodeWithTag("lexeme30_practice_word_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme30_practice_save"))
+        composeRule.onNodeWithTag("lexeme30_practice_save").performClick()
+        composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextClearance()
+        composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextInput("second go")
+        composeRule.onNodeWithTag("lexeme30_practice_save_confirm").performClick()
+        composeRule.waitForIdle()
+
+        // Tap the untimed, unlisted "home" twice so the gesture starts fresh on
+        // that token (the second tap clears the first-tap anchor).
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme30_practice_word_2"))
+        composeRule.onNodeWithTag("lexeme30_practice_word_2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lexeme30_practice_word_2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme30_practice_save"))
+        composeRule.onNodeWithTag("lexeme30_practice_save").performClick()
+        composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextClearance()
+        composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextInput("home passage")
+        composeRule.onNodeWithTag("lexeme30_practice_save_confirm").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(2, clips.all.size)
+        val goClip = clips.all.single { it.name == "second go" }
+        val homeClip = clips.all.single { it.name == "home passage" }
+        assertEquals(302L, goClip.occurrenceId)
+        assertEquals(3, goClip.utf16Start)
+        assertEquals(5, goClip.utf16End)
+        assertEquals("go", goClip.selectedText)
+        // The new selection keeps its own text/span; it never inherits the
+        // card's first occurrence just because it has no occurrence of its own.
+        assertNull(homeClip.occurrenceId)
+        assertEquals(6, homeClip.utf16Start)
+        assertEquals(10, homeClip.utf16End)
+        assertEquals("home", homeClip.selectedText)
+        assertEquals("go go home", homeClip.contextText)
+        assertEquals(7L, homeClip.trackId)
+        assertEquals(3L, homeClip.lyricLineId)
+
+        // Saving here changed neither the earlier clip nor the full line.
+        assertEquals("go", clips.all.single { it.name == "second go" }.selectedText)
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme30_practice_original"))
+        // The last word tap is still previewing, so the first press stops it.
+        composeRule.onNodeWithTag("lexeme30_practice_original").performClick()
+        composeRule.waitForIdle()
+        playback.requests.clear()
+        composeRule.onNodeWithTag("lexeme30_practice_original").performClick()
+        composeRule.waitForIdle()
+        val original = playback.requests.last()
+        assertEquals(12_000L, original.startMs)
+        assertEquals(14_000L, original.endMs)
+    }
+
+    private fun setLexemeContent(restorationTester: StateRestorationTester? = null) {
+        setContent(
+            lyricLines = listOf(goLine()),
+            lexemes = listOf(
+                repeatedGo(301L, 0, 2),
+                repeatedGo(302L, 3, 5),
+            ),
+            initialLexemeId = 30L,
+            wordTimings = goTimings(),
+            restorationTester = restorationTester,
+        )
+    }
+
+    private fun goLine() = clipLine(3, "go go home", 12_000L, 14_000L)
+
+    private fun goTimings() = listOf(
+        PracticeWordTiming(0, 2, 12_000L, 12_350L, source = "增强 LRC"),
+        PracticeWordTiming(3, 5, 12_350L, 12_800L, source = "增强 LRC"),
+        PracticeWordTiming(6, 10, 12_800L, 14_000L, source = "增强 LRC"),
+    )
+
+    private fun repeatedGo(occurrenceId: Long, start: Int, end: Int) = LineLexeme(
+        occurrenceId = occurrenceId,
+        lexemeId = 30L,
+        lyricLineId = 3L,
+        lineOrder = 3,
+        language = "en",
+        surface = "go",
+        utf16Start = start,
+        utf16End = end,
+        normalizedForm = "go",
+        displayForm = "go",
+        partOfSpeech = "verb",
+        ipa = "/ɡoʊ/",
+        reading = null,
+        baseMeaning = "去",
+        meaningSource = "DICTIONARY",
+        contextualMeaning = null,
+        provenance = null,
+        lineText = "go go home",
+        lineStartMs = 12_000L,
+        lineEndMs = 14_000L,
+    )
+
+    private fun setLexemeEndpoint(tag: String, value: String) {
+        composeRule.onNodeWithTag("lexeme_browser").performScrollToNode(hasTestTag(tag))
+        composeRule.onNodeWithTag(tag).performClick()
+        composeRule.onNodeWithTag(tag).performTextClearance()
+        composeRule.onNodeWithTag(tag).performTextInput(value)
+        composeRule.onNodeWithTag(tag).performImeAction()
+        composeRule.waitForIdle()
+    }
+
     private class GatedWaveformLoader : PracticeWaveformLoader {
         val calls = mutableListOf<String>()
         val cancelled = mutableListOf<String>()
@@ -818,16 +1039,21 @@ class PracticeClipUiDeviceTest {
         includeDurationFlow: Boolean = false,
         loader: PracticeWaveformLoader? = null,
         wordTimings: List<PracticeWordTiming> = emptyList(),
+        lyricLines: List<LyricLineEntity> = lines,
+        lexemes: List<LineLexeme> = emptyList(),
+        initialLexemeId: Long? = null,
+        restorationTester: StateRestorationTester? = null,
     ) {
-        composeRule.setContent {
+        val content: @Composable () -> Unit = {
             MaterialTheme {
                 TrackDetailScreen(
                     track = TrackDetailIdentity(
                         trackId = 7L,
                         title = "Midnight Static",
                         artist = "Paper Satellites",
+                        initialLexemeId = initialLexemeId,
                     ),
-                    lyricLineDataSource = ClipLineDataSource(lines),
+                    lyricLineDataSource = ClipLineDataSource(lyricLines),
                     onBack = {},
                     mediaSourceDataSource = ClipMediaSourceDataSource(mediaSource),
                     playback = playback,
@@ -838,10 +1064,19 @@ class PracticeClipUiDeviceTest {
                     practiceWaveformLoader = loader,
                     practicePreferencesStore = prefsStore,
                     practiceWordTimingSource = PracticeWordTimingSource { wordTimings },
+                    lexemeDataSource = FakeLexemeDataSource(lexemes),
                 )
             }
         }
+        if (restorationTester != null) restorationTester.setContent(content) else composeRule.setContent(content)
         composeRule.waitForIdle()
+    }
+
+    private class FakeLexemeDataSource(private val rows: List<LineLexeme>) : LexemeDataSource {
+        override fun observeLineLexemes(lyricLineId: Long): Flow<List<LineLexeme>> =
+            flowOf(rows.filter { it.lyricLineId == lyricLineId })
+
+        override fun observeTrackLexemes(trackId: Long): Flow<List<LineLexeme>> = flowOf(rows)
     }
 
     /** Saves a third-line clip through the naming sheet, as a learner would. */

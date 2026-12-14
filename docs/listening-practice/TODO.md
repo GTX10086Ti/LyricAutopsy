@@ -452,14 +452,14 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 26 — Save a clip from a song’s lexeme context
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Make 保存 available from 精听 under a lexeme occurrence and store the clip in the same song library used by lyric rows and review.
 
 ### Acceptance criteria
-- [ ] Open the second occurrence of a repeated word from a song’s lexeme card. Adjust A/B, open 保存 and cancel. The draft survives and no clip appears (P03, P04).
-- [ ] Confirm an edited name once. After reopening the song, 练习片段 contains one new clip with the right song, line, occurrence, original text and exact range. 练这一段 restores that range.
-- [ ] Save a different text selection from that card. Its stored text and UTF-16 span match the selection without inheriting an unrelated occurrence. Verify original playback, familiarity and review history are unchanged (P03, P10).
+- [x] Open the second occurrence of a repeated word from a song’s lexeme card. Adjust A/B, open 保存 and cancel. The draft survives and no clip appears (P03, P04).
+- [x] Confirm an edited name once. After reopening the song, 练习片段 contains one new clip with the right song, line, occurrence, original text and exact range. 练这一段 restores that range.
+- [x] Save a different text selection from that card. Its stored text and UTF-16 span match the selection without inheriting an unrelated occurrence. Verify original playback, familiarity and review history are unchanged (P03, P10).
 
 ---
 

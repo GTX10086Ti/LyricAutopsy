@@ -495,7 +495,10 @@ internal fun PracticeContextCard(
                     endMs = endMs,
                     source = clipSource,
                     estimated = selected?.estimated ?: false,
-                    occurrenceId = selected?.occurrenceId ?: clipOccurrenceId,
+                    // A text selection is authoritative: an untimed or unlisted
+                    // token has no occurrence and must not silently inherit the
+                    // card's first one. Only a free range uses the host's context.
+                    occurrenceId = if (selected != null) selected.occurrenceId else clipOccurrenceId,
                     utf16Start = selected?.utf16Start ?: clipUtf16Start,
                     utf16End = selected?.utf16End ?: clipUtf16End,
                     selectedText = selected?.text?.takeIf { it.isNotBlank() } ?: clipSelectedText,

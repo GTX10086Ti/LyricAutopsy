@@ -866,6 +866,7 @@ fun TrackDetailScreen(
         playbackState,
         track.trackId,
         practiceWordTimingSource,
+        practiceClipDao,
     ) {
         PracticeHost(
             uri = audioUri,
@@ -882,6 +883,11 @@ fun TrackDetailScreen(
             trackDurationMs = practiceDurationMs,
             waveformLoader = practiceWaveformLoader,
             waveformRepository = waveformRepository,
+            // Ticket 26: saving under a lexeme occurrence writes to the same
+            // song clip library as the lyric rows and review. The chosen
+            // occurrence/text span is filled in per card by LexemeContextExpansion.
+            clipDao = practiceClipDao,
+            clipSource = PRACTICE_CLIP_SOURCE_SONG,
             showMarkers = canPlayAudio &&
                 (playbackState as? PlaybackState.PlayingMain)?.trackId == track.trackId,
         )
