@@ -112,6 +112,35 @@ class ReviewDetailContextsTest {
         )
     }
 
+    /** Ticket 32: the chosen context's own duration travels with its audio. */
+    @Test
+    fun `audio states carry the recording duration of each context`() = runBlocking {
+        val rows = listOf(
+            context(occurrenceId = 1L, trackId = 1L),
+            context(occurrenceId = 2L, trackId = 2L),
+        )
+        val source = object : TrackMediaSourceDataSource {
+            override fun observeMediaSource(trackId: Long) = flowOf(
+                MediaSourceEntity(
+                    trackId = trackId,
+                    sourceKind = "LOCAL_FILE",
+                    locator = "content://audio/$trackId",
+                    healthState = MediaHealthState.HEALTHY.storageKey,
+                    permissionState = "GRANTED",
+                    permissionDetail = null,
+                    createdAt = 0L,
+                ),
+            )
+        }
+
+        val states = observeReviewTrackAudio(
+            flowOf(rows), source, flowOf(mapOf(1L to 8_000L, 2L to 40_000L)),
+        ).first()
+
+        assertEquals(ReviewTrackAudio.Available("content://audio/1", 8_000L), states[1L])
+        assertEquals(ReviewTrackAudio.Available("content://audio/2", 40_000L), states[2L])
+    }
+
     @Test
     fun `audio states follow the context list and cover every distinct track`() = runBlocking {
         val rows = listOf(

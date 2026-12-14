@@ -50,6 +50,7 @@ import com.lyricautopsy.app.usercontent.UserContentRepository
 import com.lyricautopsy.app.usercontent.effectiveMeaning
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -68,6 +69,8 @@ internal fun ReviewDetailAnswer(
     modifier: Modifier = Modifier,
     userContentRepository: UserContentRepository? = null,
     mediaSourceDataSource: TrackMediaSourceDataSource? = null,
+    /** Ticket 32: each context's recording duration, from the library row. */
+    trackDurations: Flow<Map<Long, Long>> = flowOf(emptyMap()),
     playback: PlaybackController? = null,
     mixedReview: Boolean = false,
     /** Ticket 08 seam: the same global store song detail uses; default is app-wide. */
@@ -91,8 +94,8 @@ internal fun ReviewDetailAnswer(
     val contexts by remember(contextsFlow, languageTag) {
         contextsFlow.map { rows -> orderReviewContexts(rows, languageTag) }
     }.collectAsState(initial = emptyList())
-    val audio by remember(contextsFlow, mediaSourceDataSource) {
-        observeReviewTrackAudio(contextsFlow, mediaSourceDataSource)
+    val audio by remember(contextsFlow, mediaSourceDataSource, trackDurations) {
+        observeReviewTrackAudio(contextsFlow, mediaSourceDataSource, trackDurations)
     }.collectAsState(initial = emptyMap())
     val userContent by remember(userContentRepository, lexemeId) {
         observeReviewUserContent(userContentRepository, lexemeId)
@@ -234,6 +237,7 @@ internal fun ReviewDetailAnswer(
         }
 
         contexts.forEach { context ->
+            val chosenAudio = audio[context.trackId] as? ReviewTrackAudio.Available
             ReviewDetailContextCard(
                 context = context,
                 audio = audio[context.trackId],
@@ -241,8 +245,13 @@ internal fun ReviewDetailAnswer(
                 previewing = previewingLineId == context.lyricLineId,
                 resolvedMeaning = displayMeaning,
                 practiceHost = PracticeHost(
-                    uri = (audio[context.trackId] as? ReviewTrackAudio.Available)?.uri,
-                    audioAvailable = audio[context.trackId] is ReviewTrackAudio.Available,
+                    uri = chosenAudio?.uri,
+                    audioAvailable = chosenAudio != null,
+                    // Ticket 32: marking and full-scale editing use this
+                    // context's recording, never the parked main player.
+                    trackDurationMs = chosenAudio?.durationMs,
+                    showMarkers = chosenAudio != null &&
+                        (playbackState as? PlaybackState.PlayingMain)?.trackId == context.trackId,
                     playback = playback,
                     preferenceStore = practiceStore,
                     preferencesTransfer = practicePreferencesTransfer,

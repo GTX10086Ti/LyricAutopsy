@@ -40,6 +40,7 @@ import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 /**
  * S4 review home: one language at a time by default, mixed review only as an
@@ -272,6 +273,16 @@ fun ReviewHomeScreen(
             }
         }
     }
+    // Ticket 32: the duration belongs to the context's own recording. The
+    // library is the same source song detail uses, so a relink refresh here
+    // changes bounds without ever rewriting a saved range.
+    val trackDurations: Flow<Map<Long, Long>> = remember(library) {
+        library?.map { tracks ->
+            tracks.mapNotNull { track ->
+                track.durationMs?.takeIf { it > 0L }?.let { track.trackId to it }
+            }.toMap()
+        } ?: flowOf(emptyMap())
+    }
 
     Column(
         modifier = modifier
@@ -355,6 +366,7 @@ fun ReviewHomeScreen(
                     contextsFlow = contextsFlow,
                     userContentRepository = userContentRepository,
                     mediaSourceDataSource = mediaSourceDataSource,
+                    trackDurations = trackDurations,
                     playback = playback,
                     practicePreferencesStore = practicePreferencesStore,
                     practiceClipDao = practiceClipDao,

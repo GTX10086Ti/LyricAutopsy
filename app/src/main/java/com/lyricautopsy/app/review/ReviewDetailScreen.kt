@@ -104,6 +104,8 @@ fun ReviewDetailScreen(
     contextsFlow: Flow<List<ReviewLexemeContext>> = flowOf(emptyList()),
     userContentRepository: UserContentRepository? = null,
     mediaSourceDataSource: TrackMediaSourceDataSource? = null,
+    /** Ticket 32: recording durations for this answer's cross-song contexts. */
+    trackDurations: Flow<Map<Long, Long>> = flowOf(emptyMap()),
     playback: PlaybackController? = null,
     mixedReview: Boolean = false,
     practicePreferencesStore: PracticePreferencesStore? = null,
@@ -224,6 +226,7 @@ fun ReviewDetailScreen(
             contextsFlow = contextsFlow,
             userContentRepository = userContentRepository,
             mediaSourceDataSource = mediaSourceDataSource,
+            trackDurations = trackDurations,
             playback = playback,
             mixedReview = mixedReview,
             practicePreferencesStore = practicePreferencesStore,

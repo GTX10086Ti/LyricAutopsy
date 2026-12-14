@@ -530,14 +530,14 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 32 — Use the chosen recording’s full range in context cards
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Offer 全曲范围 and 回到本句 in lexeme and revealed review editors. Use the chosen recording’s duration consistently for marking, direct entry, dragging, playback and saving.
 
 ### Acceptance criteria
-- [ ] With an 8 s song parked, open a review context from a 40 s recording. Toggle the full scale, extend a selection past 8 s and return to the local scale. Preserve A/B, focus and playback position. Repeat from a lexeme card (P07, P10).
-- [ ] Reject an end beyond 40 s, enforce the 50 ms minimum and verify the saved clip reopens exactly. The same valid mark during song playback gives the same result in lyric and lexeme editors (P06, P07).
-- [ ] With unknown duration, allow local editing and withhold the full scale until duration is known. Relinking refreshes bounds without rewriting stored ranges (P11, P20).
+- [x] With an 8 s song parked, open a review context from a 40 s recording. Toggle the full scale, extend a selection past 8 s and return to the local scale. Preserve A/B, focus and playback position. Repeat from a lexeme card (P07, P10).
+- [x] Reject an end beyond 40 s, enforce the 50 ms minimum and verify the saved clip reopens exactly. The same valid mark during song playback gives the same result in lyric and lexeme editors (P06, P07).
+- [x] With unknown duration, allow local editing and withhold the full scale until duration is known. Relinking refreshes bounds without rewriting stored ranges (P11, P20).
 
 ---
 

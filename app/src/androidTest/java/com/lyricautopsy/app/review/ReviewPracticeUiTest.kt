@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -21,14 +22,17 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.data.Familiarity
+import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_REVIEW
 import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.MediaSourceEntity
@@ -70,6 +74,7 @@ class ReviewPracticeUiTest {
 
     private val repository = FakeReviewRepository()
     private val playback = FakePracticePlayback()
+
     private val results = mutableListOf<ReviewFinalResult>()
     private val userContent = CountingUserContentRepository()
     private lateinit var store: PracticePreferencesStore
@@ -458,11 +463,104 @@ class ReviewPracticeUiTest {
         assertEquals(0, userContent.familiarityWrites)
     }
 
+    /** Ticket 32 / P06, P07, P10, P11, P20. */
+    @Test
+    fun chosenRecordingBoundsTheContextEditorWithoutTouchingTheParkedSong() {
+        val clipDao = FakePracticeClipDao()
+        playback.mainPosition = 4_000L
+        playback.mainDuration = 8_000L
+        playback.state.value = PlaybackState.PlayingMain(10L, 4_000L)
+        setHome(
+            clipDao = clipDao,
+            library = flowOf(
+                listOf(
+                    libraryTrack(10L, 8_000L),
+                    libraryTrack(20L, 40_000L),
+                ),
+            ),
+        )
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+        composeRule.onNodeWithTag("review302_practice_expand").performClick()
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_full_range"))
+
+        // The 8 s parked song must not cap the 40 s chosen recording.
+        composeRule.onNodeWithTag("review302_practice_full_range")
+            .assertTextEquals("全曲范围").performClick()
+            .assertTextEquals("回到本句")
+        fun setEnd(value: String) {
+            val tag = "review302_practice_end_time_input"
+            composeRule.onNodeWithTag("review_detail").performScrollToNode(hasTestTag(tag))
+            composeRule.onNodeWithTag(tag).performClick()
+            composeRule.onNodeWithTag(tag).performTextClearance()
+            composeRule.onNodeWithTag(tag).performTextInput(value)
+            composeRule.onNodeWithTag(tag).performImeAction()
+            composeRule.waitForIdle()
+        }
+        setEnd("39.000")
+        composeRule.onNodeWithTag("review302_practice_start_time_input")
+            .assertTextContains("00:07.200")
+        composeRule.onNodeWithTag("review302_practice_end_time_input")
+            .assertTextContains("00:39.000")
+        composeRule.onNodeWithTag("review302_practice_end_time").assertIsSelected()
+
+        // Returning to the local scale keeps A/B, focus and the parked song.
+        composeRule.onNodeWithTag("review302_practice_full_range")
+            .performScrollTo().performClick().assertTextEquals("全曲范围")
+        composeRule.onNodeWithTag("review302_practice_start_time_input")
+            .assertTextContains("00:07.200")
+        composeRule.onNodeWithTag("review302_practice_end_time_input")
+            .assertTextContains("00:39.000")
+        composeRule.onNodeWithTag("review302_practice_end_time").assertIsSelected()
+        assertEquals(PlaybackState.PlayingMain(10L, 4_000L), playback.state.value)
+        assertEquals(4_000L, playback.mainPositionMs())
+
+        // An end beyond the chosen recording is rejected; minimum length holds.
+        setEnd("41.000")
+        composeRule.onNodeWithTag("review302_practice_time_error")
+            .assertTextContains("时间不能超过音频时长", substring = true)
+        assertEquals(39_000L, endpointMs("review302_practice_end_time"))
+
+        // Marking uses the chosen song's clock, not the main player's duration.
+        playback.mainPosition = 41_000L
+        playback.state.value = PlaybackState.PlayingMain(20L, 41_000L)
+        composeRule.onNodeWithTag("review302_practice_mark_b").performScrollTo().performClick()
+        composeRule.onNodeWithTag("review302_practice_mark_error")
+            .assertTextContains("标记超出音频时长", substring = true)
+        playback.mainPosition = 7_230L
+        playback.state.value = PlaybackState.PlayingMain(20L, 7_230L)
+        composeRule.onNodeWithTag("review302_practice_mark_b").performClick()
+        composeRule.onNodeWithTag("review302_practice_mark_error")
+            .assertTextContains("终点需比起点至少晚", substring = true)
+        playback.mainPosition = 12_345L
+        playback.state.value = PlaybackState.PlayingMain(20L, 12_345L)
+        composeRule.onNodeWithTag("review302_practice_mark_b").performClick()
+        assertEquals(12_345L, endpointMs("review302_practice_end_time"))
+        assertEquals(12_345L, playback.mainPositionMs())
+
+        // Saving persists the exact marked range without changing review state.
+        composeRule.onNodeWithTag("review302_practice_save").performScrollTo().performClick()
+        composeRule.onNodeWithTag("review302_practice_save_name").performTextClearance()
+        composeRule.onNodeWithTag("review302_practice_save_name").performTextInput("full scale")
+        composeRule.onNodeWithTag("review302_practice_save_confirm").performClick()
+        composeRule.waitForIdle()
+        val saved = clipDao.all.single()
+        assertEquals(7_200L, saved.startMs)
+        assertEquals(12_345L, saved.endMs)
+        assertEquals(0, results.size)
+    }
+
+    private fun endpointMs(tag: String): Long = composeRule.onNodeWithTag(tag)
+        .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+        .current.toLong()
+
     private fun setHome(
         narrowAndLargeText: Boolean = false,
         clipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
         wordTimings: List<PracticeWordTiming> = emptyList(),
         wordTimingSource: PracticeWordTimingSource? = null,
+        library: Flow<List<LibraryTrack>>? = null,
     ) {
         val media = FakeMedia(repository.contexts.value)
         composeRule.setContent {
@@ -479,6 +577,7 @@ class ReviewPracticeUiTest {
                             ?: PracticeWordTimingSource { wordTimings },
                         now = { clock },
                         onFinalResult = { results += it },
+                        library = library,
                     )
                 }
             }
@@ -493,6 +592,19 @@ class ReviewPracticeUiTest {
         composeRule.waitForIdle()
     }
 }
+
+private fun libraryTrack(trackId: Long, durationMs: Long) = LibraryTrack(
+    trackId = trackId,
+    externalUuid = "uuid-$trackId",
+    title = "Song $trackId",
+    artist = "Artist",
+    durationMs = durationMs,
+    primaryLanguage = "en",
+    isMixedLanguage = false,
+    sourceFingerprint = "fingerprint-$trackId",
+    mediaHealthState = MediaHealthState.HEALTHY.storageKey,
+    audioLocator = null,
+)
 
 /** Ticket 29: the second "go" of the research fixture, per song. */
 private fun goContext(
@@ -591,6 +703,8 @@ private class FakePracticePlayback : PlaybackController {
     override val state = MutableStateFlow<PlaybackState>(PlaybackState.Idle)
     val requests = mutableListOf<PreviewRequest>()
     var stopCalls = 0
+    var mainPosition = 0L
+    var mainDuration = 8_000L
 
     override fun previewLine(request: PreviewRequest) {
         requests += request
@@ -626,7 +740,8 @@ private class FakePracticePlayback : PlaybackController {
     override fun retryPreview() = Unit
     override fun restoreMainIfAppropriate() = Unit
     override fun release() = Unit
-    override fun mainPositionMs(): Long = 0L
+    override fun mainPositionMs(): Long = mainPosition
+    override fun mainDurationMs(): Long = mainDuration
     override fun previewPositionMs(): Long? = null
     override fun isMainPlaying(): Boolean = false
     override fun isPreviewPlaying(): Boolean = state.value is PlaybackState.Previewing

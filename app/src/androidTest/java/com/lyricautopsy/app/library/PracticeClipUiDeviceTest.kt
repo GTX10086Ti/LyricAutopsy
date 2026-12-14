@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -961,6 +962,80 @@ class PracticeClipUiDeviceTest {
         assertEquals(PlaybackPurpose.PRACTICE, original.purpose)
     }
 
+    /** Ticket 32 / P07, P10, P11, P20: the lexeme card follows its recording. */
+    @Test
+    fun lexemeFullRangeFollowsRelinkedDurationAndReopensTheExactClip() {
+        audioDuration.value = null
+        setContent(
+            lyricLines = listOf(goLine()),
+            lexemes = listOf(repeatedGo(301L, 0, 2), repeatedGo(302L, 3, 5)),
+            initialLexemeId = 30L,
+            includeDurationFlow = true,
+            wordTimings = goTimings(),
+        )
+        composeRule.onNodeWithTag("lexeme30_practice_expand").performClick()
+
+        // Unknown duration keeps local editing but withholds the full scale.
+        composeRule.onNodeWithTag("lexeme30_practice_full_range").assertDoesNotExist()
+        setLexemeEndpoint("lexeme30_practice_start_time_input", "12.400")
+        composeRule.onNodeWithTag("lexeme30_practice_end_time_input")
+            .assertTextContains("00:14.000")
+
+        // Relink refreshes bounds without rewriting the stored/draft range.
+        audioDuration.value = 40_000L
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lexeme30_practice_start_time_input")
+            .assertTextContains("00:12.400")
+        composeRule.onNodeWithTag("lexeme30_practice_end_time_input")
+            .assertTextContains("00:14.000")
+        composeRule.onNodeWithTag("lexeme30_practice_full_range")
+            .assertTextEquals("全曲范围").performClick().assertTextEquals("回到本句")
+        setLexemeEndpoint("lexeme30_practice_end_time_input", "39.000")
+        composeRule.onNodeWithTag("lexeme30_practice_full_range")
+            .performScrollTo().performClick().assertTextEquals("全曲范围")
+        composeRule.onNodeWithTag("lexeme30_practice_start_time_input")
+            .assertTextContains("00:12.400")
+        composeRule.onNodeWithTag("lexeme30_practice_end_time_input")
+            .assertTextContains("00:39.000")
+
+        // Marking uses the chosen song's clock and its 40 s bound.
+        playback.mainPosition = 41_000L
+        playback.state.value = PlaybackState.PlayingMain(7L, 41_000L)
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme30_practice_mark_b"))
+        composeRule.onNodeWithTag("lexeme30_practice_mark_b").performClick()
+        composeRule.onNodeWithTag("lexeme30_practice_mark_error")
+            .assertTextContains("标记超出音频时长", substring = true)
+        playback.mainPosition = 12_420L
+        playback.state.value = PlaybackState.PlayingMain(7L, 12_420L)
+        composeRule.onNodeWithTag("lexeme30_practice_mark_b").performClick()
+        composeRule.onNodeWithTag("lexeme30_practice_mark_error")
+            .assertTextContains("终点需比起点至少晚", substring = true)
+        playback.mainPosition = 30_000L
+        playback.state.value = PlaybackState.PlayingMain(7L, 30_000L)
+        composeRule.onNodeWithTag("lexeme30_practice_mark_b").performClick()
+        composeRule.onNodeWithTag("lexeme30_practice_end_time_input")
+            .assertTextContains("00:30.000")
+
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme30_practice_save"))
+        composeRule.onNodeWithTag("lexeme30_practice_save").performClick()
+        composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextClearance()
+        composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextInput("relinked full")
+        composeRule.onNodeWithTag("lexeme30_practice_save_confirm").performClick()
+        composeRule.waitForIdle()
+        val saved = clips.all.single()
+        assertEquals(12_400L, saved.startMs)
+        assertEquals(30_000L, saved.endMs)
+
+        composeRule.onNodeWithTag("mode_lyrics").performClick()
+        openClipList()
+        composeRule.onNodeWithTag("practice_clip_reopen_${saved.id}").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:12.400")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:30.000")
+    }
+
     /**
      * Ticket 26 / P03, P10: a text selection from the same lexeme card keeps
      * its own span and does not inherit the card's first occurrence. The only
@@ -1285,6 +1360,7 @@ class PracticeClipUiDeviceTest {
         override val state = MutableStateFlow<PlaybackState>(PlaybackState.Idle)
         val requests = mutableListOf<PreviewRequest>()
         var duration = 18_000L
+        var mainPosition = 0L
 
         override fun previewLine(request: PreviewRequest) {
             requests += request
@@ -1319,7 +1395,7 @@ class PracticeClipUiDeviceTest {
         override fun retryPreview() = Unit
         override fun restoreMainIfAppropriate() = Unit
         override fun release() = Unit
-        override fun mainPositionMs(): Long = 0L
+        override fun mainPositionMs(): Long = mainPosition
         override fun mainDurationMs(): Long = duration
         override fun previewPositionMs(): Long? = null
         override fun isMainPlaying(): Boolean = false
