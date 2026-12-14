@@ -74,6 +74,7 @@ import com.lyricautopsy.app.library.GrammarHintView
 import com.lyricautopsy.app.library.PracticeWaveformRepository
 import com.lyricautopsy.app.library.TrackDetailIdentity
 import com.lyricautopsy.app.library.TrackDetailScreen
+import com.lyricautopsy.app.library.fileWaveformEnvelopeStore
 import com.lyricautopsy.app.library.sharedPreferencesWaveformRevisionStore
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
@@ -160,12 +161,16 @@ fun LyricAutopsyApp(
     // recording here, so switching context reuses the envelope. The revision
     // store is the local SharedPreferences counter a relink bumps, and the
     // probe rechecks access before any prepared peak is reused (P20).
+    // Ticket 23 / P19: the envelope store keeps prepared peaks across a process
+    // restart in the private cache, so reopening an accessible recording is a
+    // cache hit instead of a full decode.
     val applicationContext = LocalContext.current.applicationContext
     val practiceWaveformRepository = remember(applicationContext) {
         PracticeWaveformRepository(
             loader = AndroidPracticeWaveformLoader(applicationContext),
             revisions = sharedPreferencesWaveformRevisionStore(applicationContext),
             probe = AndroidRecordingAccessProbe(applicationContext),
+            store = fileWaveformEnvelopeStore(applicationContext),
         )
     }
     var selectedDestination by rememberSaveable {

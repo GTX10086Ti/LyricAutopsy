@@ -223,6 +223,13 @@ const val DEFAULT_WAVEFORM_CACHE_ENTRIES = 3
  *
  * The repository never starts playback and never seeks the main player: it only
  * derives peaks, so choosing another song elsewhere cannot move audio.
+ *
+ * Ticket 23 / P19, P20: peaks also survive the process. When a [store] is
+ * supplied, a preparation reads the recording's stored envelope before decoding
+ * and publishes a fresh decode back to it, so reopening an accessible recording
+ * after a restart shows peaks without decoding again. The store is disposable:
+ * the access probe still runs first (a revoked grant can never be answered from
+ * the cache), and anything the store cannot validate is rebuilt.
  */
 class PracticeWaveformRepository(
     private val loader: PracticeWaveformLoader,
@@ -230,6 +237,8 @@ class PracticeWaveformRepository(
     private val probe: RecordingAccessProbe = RecordingAccessProbe.TRUST_LOADER,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val cacheCapacity: Int = DEFAULT_WAVEFORM_CACHE_ENTRIES,
+    /** Ticket 23: null keeps this repository memory-only, as it was before the ticket. */
+    private val store: WaveformEnvelopeStore? = null,
 ) : PracticeWaveformLoader {
 
     private class PreparedJob(
@@ -340,7 +349,8 @@ class PracticeWaveformRepository(
 
     /**
      * Ticket 22: forget prepared peaks for [uri] without moving its revision —
-     * the recording itself is unchanged (e.g. an explicit cache clear).
+     * the recording itself is unchanged (e.g. an explicit cache clear). Ticket
+     * 23: the stored envelope for [uri] is dropped too.
      */
     fun invalidate(uri: String) {
         dropPrepared(uri)
@@ -366,7 +376,7 @@ class PracticeWaveformRepository(
             val result = CompletableDeferred<PracticeWaveformLoadResult>()
             val work = scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    val loaded = decode(identity, generation)
+                    val loaded = prepareEnvelope(identity, generation)
                     result.complete(loaded)
                 } catch (cancelled: CancellationException) {
                     result.cancel(cancelled)
@@ -390,11 +400,25 @@ class PracticeWaveformRepository(
         }
     }
 
-    private suspend fun decode(
+    /**
+     * Ticket 23 / P19: the shared preparation behind one job.
+     *
+     * The stored envelope is consulted first — the identity, and therefore the
+     * recording's current accessibility, was already confirmed by [identityOf]
+     * before this job existed — so a restart reopens the passage without
+     * touching the decoder. Only a miss decodes, and only a decode publishes, so
+     * a cache hit never rewrites what it just read.
+     */
+    private suspend fun prepareEnvelope(
         identity: RecordingIdentity,
         generation: Long,
     ): PracticeWaveformLoadResult {
-        val loaded = loader.load(identity.uri)
+        val stored = storedEnvelope(identity)
+        val loaded = if (stored != null) {
+            PracticeWaveformLoadResult.Ready(stored)
+        } else {
+            loader.load(identity.uri)
+        }
         if (!isCurrent(identity.uri, generation)) return loaded
         synchronized(lock) {
             when (loaded) {
@@ -409,7 +433,70 @@ class PracticeWaveformRepository(
                 }
             }
         }
+        if (stored == null && loaded is PracticeWaveformLoadResult.Ready) {
+            publish(identity, loaded.envelope, generation)
+        }
         return loaded
+    }
+
+    /**
+     * Ticket 23: a stored envelope for exactly this identity, or null. Reading
+     * is never allowed to fail a preparation: a cache that cannot be read is
+     * simply a cache miss that the decoder answers.
+     */
+    private suspend fun storedEnvelope(identity: RecordingIdentity): WaveformEnvelope? {
+        val store = store ?: return null
+        return try {
+            store.read(identity)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Ticket 23 / P20: publish a fresh decode, but never stale peaks.
+     *
+     * A superseded job (a relink bumped this recording's generation) stores
+     * nothing. A relink that lands *while* the write runs is caught afterwards:
+     * the entry just written describes the previous bytes, so it is dropped
+     * again. Dropping is always safe — the worst case is one rebuild — whereas
+     * keeping it would show peaks of audio that is no longer there. A write that
+     * fails leaves the in-memory envelope untouched and is not reported to the
+     * editor: peaks are disposable, the draft is not.
+     */
+    private suspend fun publish(
+        identity: RecordingIdentity,
+        envelope: WaveformEnvelope,
+        generation: Long,
+    ) {
+        val store = store ?: return
+        if (!isCurrent(identity.uri, generation)) return
+        val published = try {
+            store.write(identity, envelope)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (published && !isCurrent(identity.uri, generation)) {
+            deleteStored(identity.uri)
+        }
+    }
+
+    /** Ticket 23: drops a stored entry off the caller's thread; a miss is harmless. */
+    private fun deleteStored(uri: String) {
+        val store = store ?: return
+        scope.launch {
+            try {
+                store.delete(uri)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Unit
+            }
+        }
     }
 
     /** Ticket 22: a superseded decode's late result is never published. */
@@ -444,6 +531,9 @@ class PracticeWaveformRepository(
         stale?.work?.cancel()
         stale?.result?.cancel()
         _changes.value = _changes.value + 1L
+        // Ticket 23: the stored entry goes with the in-memory one, so a relinked
+        // or explicitly cleared recording cannot be answered from the cache.
+        deleteStored(uri)
     }
 
     /** Ticket 22: one prepared envelope for [uri] regardless of identity (tests). */

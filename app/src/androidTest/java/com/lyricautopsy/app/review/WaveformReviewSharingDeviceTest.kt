@@ -62,6 +62,9 @@ class WaveformReviewSharingDeviceTest {
     )
     private lateinit var preferencesStore: SharedPreferencesPracticePreferencesStore
     private lateinit var waveformRepository: PracticeWaveformRepository
+    private val probe = RecordingAccessProbe {
+        RecordingAccess.Accessible(RecordingMetadata(sizeBytes = 1_000L, lastModifiedMs = 5L))
+    }
 
     @Before
     fun setUp() {
@@ -71,13 +74,49 @@ class WaveformReviewSharingDeviceTest {
             Context.MODE_PRIVATE,
         )
         preferencesStore = SharedPreferencesPracticePreferencesStore(prefs)
-        waveformRepository = PracticeWaveformRepository(
-            loader = loader,
-            probe = RecordingAccessProbe {
-                RecordingAccess.Accessible(RecordingMetadata(sizeBytes = 1_000L, lastModifiedMs = 5L))
-            },
-        )
+        waveformRepository = PracticeWaveformRepository(loader = loader, probe = probe)
         playback.state.value = PlaybackState.MainPaused(trackId = 99L, positionMs = 5_000L)
+    }
+
+    /**
+     * Ticket 23 / P19: a revealed answer is one more context for the same
+     * recording. After a restart — a fresh repository over the same private
+     * cache — it reopens the stored peaks without decoding the recording again.
+     */
+    @Test
+    fun aRevealedAnswerReopensTheStoredPeaksAfterARestart() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val cacheRoot = java.io.File(context.cacheDir, "waveform-review-${System.nanoTime()}")
+        val seeding = PracticeWaveformRepository(
+            loader = CountingWaveformLoader(mapOf(EARLIER_URI to impulseEnvelope(atMs = 3_000L))),
+            probe = probe,
+            store = com.lyricautopsy.app.library.FileWaveformEnvelopeStore(cacheRoot),
+        )
+        runBlocking {
+            assertTrue(
+                seeding.prepare(EARLIER_URI) is PracticeWaveformLoadResult.Ready,
+            )
+        }
+
+        val restartedLoader = CountingWaveformLoader(emptyMap())
+        val restarted = PracticeWaveformRepository(
+            loader = restartedLoader,
+            probe = probe,
+            store = com.lyricautopsy.app.library.FileWaveformEnvelopeStore(cacheRoot),
+        )
+        reviewRepository.contexts.value = listOf(
+            reviewContext(occurrenceId = 301L, trackId = 10L, title = "Earlier Song"),
+        )
+        setHome(restarted)
+        openAnswer()
+        expandPractice(301L)
+        awaitStatus("review301")
+
+        assertTrue(
+            "a revealed answer reopens the stored peaks without a decode",
+            restartedLoader.calls.isEmpty(),
+        )
+        composeRule.onNodeWithTag("review301_practice_waveform_status").assertIsDisplayed()
     }
 
     @Test
@@ -143,7 +182,7 @@ class WaveformReviewSharingDeviceTest {
 
     // ---- shell and fixtures ---------------------------------------------------
 
-    private fun setHome() {
+    private fun setHome(repository: PracticeWaveformRepository = waveformRepository) {
         composeRule.setContent {
             MaterialTheme {
                 ReviewHomeScreen(
@@ -151,7 +190,7 @@ class WaveformReviewSharingDeviceTest {
                     mediaSourceDataSource = FakeReviewMedia(),
                     playback = playback,
                     practicePreferencesStore = preferencesStore,
-                    practiceWaveformRepository = waveformRepository,
+                    practiceWaveformRepository = repository,
                     now = { 1_000L },
                 )
             }
