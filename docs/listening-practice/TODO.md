@@ -417,3 +417,163 @@ Every ticket in this list was `done` at this checkpoint: Tickets 18–21 landed 
 **P19 timings (logged by `PracticeWaveformRestartDeviceTest`).** Cache hits performed **zero** decoder calls: cold open after a restart 338/358/387 ms, line switch 256/257/334 ms, line switch back 401/403 ms, lexeme context 520/533/535 ms. A reclaimed or truncated entry decoded once and republished; a replacement at the same URI decoded once and never read the old entry. No MediaCodec trace is available on this emulator, so a cache hit is evidenced by the decoder not being invoked at all, and by the peak columns being pixel-identical before and after the restart (89 == 89) — the device-trace half of Ticket 23's second criterion remains unrecorded.
 
 **Flake found and fixed in this pass.** Three `TrackDetailPlaybackUiTest` cases (`p06…`, `dragAndNudge…`, `stepsPersist…`) failed only in the full-class run, each showing a range clamped to 8 000 ms (`7950` = 8 000 − 50) even though the song's duration was 40 000 ms. A probe proved the cause: while a practice audition is audible, the position source resolves to the song's track, so `practiceDurationMs` adopted the *main player's* duration (the fake reports 8 000 ms) and the editor clamped A/B to 0–8 000. The 330 ms debounced audition fired before the assertions only when the device was loaded. Practice bounds now prefer the song's own duration and let the player supply only a missing one, so an audition can no longer shrink the editable range; `stepsPersist…` now compares the preview count before and after reset instead of assuming no earlier edit auditioned. No assertion was relaxed, and `PracticeClipUiDeviceTest`'s two neighbor-readability checks now scroll the line into view first, because the immediately available waveform makes the editor taller.
+
+---
+
+## Review follow-up — Tickets 24–35
+
+These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The regression records above describe that checkpoint. Tickets 34 and 35 track the outstanding device trace and process restart checks from Tickets 03.1, 22 and 23. Record new results separately and leave any unverified criterion open.
+
+## Ticket 24 — Keep the interrupted song paused after a later lyric preview
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Preserve the parked song and position across practice requests. A later 原句 preview must not inherit permission to resume the song.
+
+### Acceptance criteria
+- [ ] Start a song at 9.876 s, audition a selection, close 精听 and let 原句 finish on the same song. Verify the main player stays paused. Explicit resume returns to 9.876 s (P09).
+- [ ] Repeat after stopping a loop during a gap and after practicing another song in review. Late events never resume the song or replace its parked position (P08–P10).
+- [ ] Cover the sequence in the playback policy, coordinator and app shell. An ordinary one-shot preview that directly interrupts a playing song still resumes it on natural completion.
+
+---
+
+## Ticket 25 — Honor the repeat plan when 精听 is collapsed
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Give 单句循环 the same full-line playback plan with the editor closed or open. Keep the active selection independent of the full line.
+
+### Acceptance criteria
+- [ ] Set 0.5×, three plays and equal gaps. Tap 单句循环 on a 1.2 s line before expanding 精听. Verify three full-line plays, two 2.4 s waits and a quiet finish using playback requests and a controlled clock (P08).
+- [ ] Repeat with a narrower draft open. Both paths use the normalized line, show pass progress and allow stopping during playback or silence. Verify one play and unlimited repeats as well.
+- [ ] Stop during a gap or select another row. No queued pass returns. 原句 remains a normal-speed one-shot and neither full-line action changes A/B (P03, P09).
+
+---
+
+## Ticket 26 — Save a clip from a song’s lexeme context
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Make 保存 available from 精听 under a lexeme occurrence and store the clip in the same song library used by lyric rows and review.
+
+### Acceptance criteria
+- [ ] Open the second occurrence of a repeated word from a song’s lexeme card. Adjust A/B, open 保存 and cancel. The draft survives and no clip appears (P03, P04).
+- [ ] Confirm an edited name once. After reopening the song, 练习片段 contains one new clip with the right song, line, occurrence, original text and exact range. 练这一段 restores that range.
+- [ ] Save a different text selection from that card. Its stored text and UTF-16 span match the selection without inheriting an unrelated occurrence. Verify original playback, familiarity and review history are unchanged (P03, P10).
+
+---
+
+## Ticket 27 — Recover Enhanced LRC word times with file and line offsets
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Recover text spans from the original LRC while retaining the recording times established during import. Apply each existing offset exactly once.
+
+### Acceptance criteria
+- [ ] Use the [repeated “go” fixture](RESEARCH.md) with a separate `[offset:+500]` header. The second “go” displays and auditions 12.850–13.300 s. Without the header it remains 12.350–12.800 s (P04).
+- [ ] Cover negative file offsets and combined file and line offsets. Check newly imported and previously stored lyrics after reopening, without reimport or changes to line identities, source text or normalized playback.
+- [ ] If the stored times cannot be reliably matched to the displayed text, keep manual selection available and omit unsupported word boundaries (P05).
+
+---
+
+## Ticket 28 — Combine timed phrases and words in lyric order
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Determine a two-tap selection from the positions in the original lyric, independent of where phrase chips appear in the editor.
+
+### Acceptance criteria
+- [ ] For “one two three”, time “one two” at 1.000–2.000 s and “three” at 2.100–2.800 s. Tap the phrase and word in both orders. Verify the selected text, display and playback request span 1.000–2.800 s, with no 50 ms fallback (P04).
+- [ ] Test two taps on one phrase, overlapping units and repeated words. Use the outer text boundaries and their supported times. Missing or contradictory bounds preserve the current range and invite manual editing (P05).
+- [ ] Exercise the gesture during a loop. Only the new selection restarts. A manual edit ends the pending gesture and reset restores the line (P03, P08).
+
+---
+
+## Ticket 29 — Restore timed words in lexeme and review cards
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 27
+- **What to build:** Use the chosen occurrence’s original lyric data and validated external annotations in 逐词拼选 across song detail, lexeme cards and revealed answers.
+
+### Acceptance criteria
+- [ ] In all three entry points, tap the second “go” from Ticket 27 and verify identical text, occurrence and requested times. Repeat with a different song parked in the main player (P04, P10).
+- [ ] Import a matched annotation, reopen the app and verify the same interval, source and estimate label wherever that line appears. An ambiguous line-level clip supplies no word timing (P13).
+- [ ] Switch between two songs with identical lyric text and different timings in a revealed answer. Each uses its own recording and times. The recall prompt stays free of clues and the pending judgment is unchanged (P09, P10).
+
+---
+
+## Ticket 30 — Select omitted characters in unspaced Japanese lyrics
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Let learners select text between recognized occurrences even when the original line contains no spaces.
+
+### Acceptance criteria
+- [ ] For `私は残って` with only `私` and `残って` recognized, select `は` independently at UTF-16 range [1, 2). Also cover omitted text at either edge and a line with no recognized occurrences (P04).
+- [ ] Verify an adjacent supplementary character stays intact, the sung form remains selectable and repeated characters retain their own positions. Keep translations outside the selection.
+- [ ] An untimed selection suggests the selected text as the clip name, preserves A/B and starts no audio. A reliable timing for the same span enables exact audition (P04, P05).
+
+---
+
+## Ticket 31 — Apply an alternative timing from 逐词拼选
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 29
+- **What to build:** Let learners audition competing timings and explicitly choose one for the current selection in any practice context.
+
+### Acceptance criteria
+- [ ] Give one occurrence two different timings. Show the bounds, source and estimate status of each. Auditioning either leaves the draft untouched (P13).
+- [ ] Choose the alternative. The editor updates A/B and the selected timing. 试听, 循环 and 保存 use that range. Switching layouts preserves it and subsequent manual edits remain possible (P02–P04).
+- [ ] Verify choosing a timing creates no clip by itself and changes neither candidate, existing clips nor the lyric timeline. Reimporting the same file adds no duplicates (P13).
+
+---
+
+## Ticket 32 — Use the chosen recording’s full range in context cards
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Offer 全曲范围 and 回到本句 in lexeme and revealed review editors. Use the chosen recording’s duration consistently for marking, direct entry, dragging, playback and saving.
+
+### Acceptance criteria
+- [ ] With an 8 s song parked, open a review context from a 40 s recording. Toggle the full scale, extend a selection past 8 s and return to the local scale. Preserve A/B, focus and playback position. Repeat from a lexeme card (P07, P10).
+- [ ] Reject an end beyond 40 s, enforce the 50 ms minimum and verify the saved clip reopens exactly. The same valid mark during song playback gives the same result in lyric and lexeme editors (P06, P07).
+- [ ] With unknown duration, allow local editing and withhold the full scale until duration is known. Relinking refreshes bounds without rewriting stored ranges (P11, P20).
+
+---
+
+## Ticket 33 — Keep Compact options collapsible and verify reset during playback
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Put speed, repeat count, gap and automatic audition behind the Compact options control. Exercise the real settings reset path through the app shell.
+
+### Acceptance criteria
+- [ ] Compact initially shows the range, slider, audition, loop, save and reset without the option rows. Expand options, change all four settings and collapse them. The draft and focus stay intact and global settings agree (P01, P02).
+- [ ] From Compact, reset preferences through the production settings UI while a loop is waiting in a gap. Verify Waveform and all defaults return, A/B and clips survive, and the parked song stays paused. Advance a controlled clock beyond the gap and verify no next pass (P02, P08, P12).
+- [ ] Replace the reset test’s callback counter with assertions on visible settings and playback requests. Also cover a pending boundary audition and a reset when Waveform is already selected.
+
+---
+
+## Ticket 34 — Make lyric and practice controls reachable at narrow widths
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 31, Ticket 32, Ticket 33
+- **What to build:** Give custom lyric rows and actions distinct [48 dp touch targets](../ui-enhancement/SPEC.md#L88) and complete the outstanding visual checks from Ticket 03.1.
+
+### Acceptance criteria
+- [ ] Verify adjacent single-line rows and 原句, 单句循环 and 精听 each have an independently operable target at least 48 dp wide and high. Tapping near a boundary activates only the intended control (P14, P15).
+- [ ] Compare collapsed and expanded screenshots with the storyboard at 360 dp in both themes and at 1.0× and 1.3× text. Record the comparisons, including a long Japanese lyric, the single action row and Compact options open and closed.
+- [ ] Check spoken names, focus, separate endpoint actions, timing choices, full-range toggle, stop and save. Verify vertical scrolling and active input reachability with the keyboard open in all three layouts (P14).
+
+---
+
+## Ticket 35 — Verify waveform reuse across a real offline restart
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Complete the device evidence for Tickets 22 and 23. Keep the existing repository recreation tests as separate automated coverage.
+
+### Acceptance criteria
+- [ ] On a device with media tracing, prepare a real recording from an empty cache. Record time to first visible peaks on cold open, line change, lexeme context and revealed review. Capture the initial decode and verify reuse across contexts (P18, P19).
+- [ ] Terminate the app process, preserve its cache and relaunch offline. Confirm a new process, record time to first visible peaks and compare the same passage. A device media trace must confirm the cache hit avoids another full decode (P19).
+- [ ] Evict the entry and repeat. Verify the trace shows a rebuild and the original peaks, clips and preferences return. Record device, build, timings, trace references and any unavailable checks separately from the earlier regression record.
