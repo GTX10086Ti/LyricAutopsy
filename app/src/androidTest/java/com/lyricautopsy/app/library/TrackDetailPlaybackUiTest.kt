@@ -639,12 +639,14 @@ class TrackDetailPlaybackUiTest {
     }
 
     @Test
-    fun openingPracticeStopsAnOrdinaryPreviewSoItsStopActionIsNotHidden() {
+    fun openingPracticeStopsTheCollapsedSingleLineLoopSoItsStopActionIsNotHidden() {
         setDetailContent()
         scrollToLyricAction("single_line_loop_1")
         composeRule.onNodeWithTag("single_line_loop_1").performClick()
         composeRule.waitForIdle()
-        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, controller.previewCalls.last().purpose)
+        // Ticket 25: the collapsed loop is a planned PRACTICE request of the
+        // full line, so opening 精听 must still stop it rather than hide it.
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
         controller.resetCalls()
 
         composeRule.onNodeWithTag("practice_expand_1").performClick()
@@ -761,12 +763,136 @@ class TrackDetailPlaybackUiTest {
         composeRule.waitForIdle()
 
         assertEquals(true, controller.previewCalls.last().loop)
-        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, controller.previewCalls.last().purpose)
+        // Ticket 25: the collapsed loop is a planned practice request now.
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
         assertEquals(1_000L, controller.previewCalls.last().startMs)
         assertEquals(3_000L, controller.previewCalls.last().endMs)
         scrollToLyricAction("preview_status")
         composeRule.onNodeWithTag("preview_status")
             .assertTextContains("预览中：循环", substring = true)
+    }
+
+    /**
+     * Ticket 25: 精听 collapsed must send the same planned full-line request the
+     * open editor sends, show its pass progress and stay stoppable while the
+     * learner is speaking.
+     */
+    @Test
+    fun collapsedSingleLineLoopSendsTheStoredFullLinePlanAndShowsItsProgress() {
+        practicePrefsStore.setSpeed(0.5f)
+        practicePrefsStore.setRepeatCount(3)
+        practicePrefsStore.setGapMs(-1L)
+        setDetailContent()
+
+        scrollToLyricAction("single_line_loop_1")
+        composeRule.onNodeWithTag("single_line_loop_1").performClick()
+        composeRule.waitForIdle()
+
+        // One normalized full-line practice request, never an endless
+        // normal-speed LYRIC_PREVIEW of the draft A/B range.
+        assertEquals(1, controller.previewCalls.size)
+        val call = controller.previewCalls.single()
+        assertEquals(PlaybackPurpose.PRACTICE, call.purpose)
+        assertEquals(1L, call.lineId)
+        assertEquals(1_000L, call.startMs)
+        assertEquals(3_000L, call.endMs)
+        assertTrue(call.loop)
+        assertEquals(0.5f, call.speed)
+        assertEquals(3, call.repeatCount)
+        assertEquals(3, call.totalPasses)
+        assertEquals(-1L, call.gapMs)
+
+        // The same action row stops the plan while a pass is playing.
+        controller.resetCalls()
+        composeRule.onNodeWithTag("single_line_loop_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, controller.stopPreviewCalls)
+        assertTrue("stopping never queues another pass", controller.previewCalls.isEmpty())
+        controller.resetCalls()
+
+        // Pass 2 of 3 just ended: the learner speaks, so no audio is playing.
+        publishFullLineWait(pass = 2, waitingGapMs = 2_400L)
+        composeRule.onNodeWithTag("single_line_loop_1").assertTextContains("单句循环：开")
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("single_line_loop_progress_1"))
+        composeRule.onNodeWithTag("single_line_loop_progress_1")
+            .assertIsDisplayed()
+            .assertTextContains("0.5× · 2 / 3 次", substring = true)
+            .assertTextContains("跟读留白 2.400s", substring = true)
+
+        // The same action row stops the plan during the silence.
+        scrollToLyricAction("single_line_loop_1")
+        composeRule.onNodeWithTag("single_line_loop_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, controller.stopPreviewCalls)
+        assertTrue("stopping never queues another pass", controller.previewCalls.isEmpty())
+        composeRule.onNodeWithTag("single_line_loop_progress_1").assertDoesNotExist()
+
+        // Selecting another row stops the plan the same way.
+        publishFullLineWait(pass = 1, waitingGapMs = 0L)
+        controller.resetCalls()
+        scrollToLyricAction("lyric_line_2")
+        composeRule.onNodeWithTag("lyric_line_2").performClick()
+        composeRule.waitForIdle()
+        assertTrue(controller.stopPreviewCalls >= 1)
+        assertTrue("a selection change never queues a late pass", controller.previewCalls.isEmpty())
+        composeRule.onNodeWithTag("single_line_loop_progress_1").assertDoesNotExist()
+    }
+
+    /**
+     * Ticket 25: both full-line actions ignore the draft A/B, so a narrower
+     * selection open in 精听 must not narrow the loop plan.
+     */
+    @Test
+    fun singleLineLoopUsesTheFullLineWithANarrowerDraftOpen() {
+        practicePrefsStore.setSpeed(0.5f)
+        practicePrefsStore.setRepeatCount(3)
+        practicePrefsStore.setGapMs(-1L)
+        // Only the draft matters here, so the edits stay silent.
+        practicePrefsStore.setAutoAudition(false)
+        setDetailContent()
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_end_time")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(2_500f) }
+        composeRule.onNodeWithTag("practice_start_time")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(1_500f) }
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:01.500", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:02.500", substring = true)
+        controller.resetCalls()
+
+        composeRule.onNodeWithTag("single_line_loop_1").performClick()
+        composeRule.waitForIdle()
+        val expanded = controller.previewCalls.single()
+        assertEquals(PlaybackPurpose.PRACTICE, expanded.purpose)
+        assertEquals(1_000L, expanded.startMs)
+        assertEquals(3_000L, expanded.endMs)
+        assertEquals(0.5f, expanded.speed)
+        assertEquals(3, expanded.repeatCount)
+        assertEquals(-1L, expanded.gapMs)
+        // The loop never rewrites the draft A/B.
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:01.500", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:02.500", substring = true)
+
+        // Collapsing 精听 and repeating sends the very same full-line plan.
+        composeRule.runOnIdle { controller.state.value = PlaybackState.Idle }
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_editor_1").assertDoesNotExist()
+        controller.resetCalls()
+        composeRule.onNodeWithTag("single_line_loop_1").performClick()
+        composeRule.waitForIdle()
+        val collapsed = controller.previewCalls.single()
+        assertEquals(PlaybackPurpose.PRACTICE, collapsed.purpose)
+        assertEquals(1_000L, collapsed.startMs)
+        assertEquals(3_000L, collapsed.endMs)
+        assertTrue(collapsed.loop)
+        assertEquals(0.5f, collapsed.speed)
+        assertEquals(3, collapsed.repeatCount)
+        assertEquals(-1L, collapsed.gapMs)
     }
 
     @Test
@@ -1752,6 +1878,30 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("stop_practice_1").assertIsEnabled()
         composeRule.onNodeWithTag("stop_practice_1").performClick()
         assertEquals(1, controller.stopPreviewCalls)
+    }
+
+    /**
+     * Ticket 25: publishes the state the policy produces while the collapsed
+     * full-line plan plays a pass or waits for the learner's speaking turn.
+     */
+    private fun publishFullLineWait(pass: Int, waitingGapMs: Long) {
+        composeRule.runOnIdle {
+            controller.state.value = PlaybackState.Previewing(
+                lineId = 1L,
+                loop = true,
+                startMs = 1_000L,
+                endMs = 3_000L,
+                purpose = PlaybackPurpose.PRACTICE,
+                speed = 0.5f,
+                repeatCount = 3,
+                pass = pass,
+                totalPasses = 3,
+                waiting = waitingGapMs > 0L,
+                gapWaitMs = waitingGapMs,
+                gapMs = -1L,
+            )
+        }
+        composeRule.waitForIdle()
     }
 
     private fun openEditorSettings() {
