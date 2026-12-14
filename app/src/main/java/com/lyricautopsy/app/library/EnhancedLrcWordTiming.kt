@@ -3,6 +3,8 @@ package com.lyricautopsy.app.library
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.lyricimport.LrcParseOutcome
 import com.lyricautopsy.app.lyricimport.LrcParser
+import com.lyricautopsy.app.lyricimport.ParsedLyricLine
+import kotlin.math.abs
 
 internal const val ENHANCED_LRC_SOURCE = "增强 LRC"
 
@@ -18,23 +20,36 @@ internal const val ENHANCED_LRC_SOURCE = "增强 LRC"
  * Each inline time marks the start of the text that follows it. Its end is the
  * next inline time; only the last segment may borrow the line's normalized end,
  * and only when that end is a real boundary after the segment starts.
+ *
+ * A file-level `[offset:+/-N]` header is a separate LRC line, so re-parsing a
+ * single [LyricLineEntity.rawText] cannot see it. The stored raw and normalized
+ * line starts do carry it. The difference between that re-parsed line start
+ * and the stored raw start is the missing file offset; the difference between
+ * the stored raw and normalized starts is an existing correction layer. Both
+ * are folded into one shift, applied exactly once, so a `<+N>` line offset
+ * already handled by [LrcParser] is never applied a second time.
  */
 object EnhancedLrcWordTimingSource : PracticeWordTimingSource {
     override fun timingsFor(line: LyricLineEntity): List<PracticeWordTiming> {
         val raw = line.rawText.takeIf { it.isNotBlank() } ?: return emptyList()
         val outcome = LrcParser.parse(raw)
         if (outcome !is LrcParseOutcome.Success) return emptyList()
-        val parsed = outcome.result.lines.firstOrNull { it.startTimeMs == line.rawStartTimeMs }
-            ?: outcome.result.lines.firstOrNull()
-            ?: return emptyList()
-        // The displayed original must agree with the source, including spelling.
-        if (parsed.text != line.normalizedText) return emptyList()
+        val parsed = chooseSourceLine(
+            candidates = outcome.result.lines.filter { it.text == line.normalizedText },
+            line = line,
+        ) ?: return emptyList()
+
+        val normalizedShiftMs = line.startTimeMs - line.rawStartTimeMs
+        val fileOffsetMs = line.rawStartTimeMs - parsed.startTimeMs
+        val shiftMs = normalizedShiftMs + fileOffsetMs
+
         val ranges = parsed.inlineTextRanges?.takeIf { it.isNotEmpty() } ?: return emptyList()
 
         return ranges.mapIndexedNotNull { index, range ->
-            val nextStart = ranges.getOrNull(index + 1)?.timeMs
-                ?: line.endTimeMs.takeIf { it > range.timeMs }
-            val startMs = (range.timeMs).coerceAtLeast(line.startTimeMs)
+            val timeMs = range.timeMs + shiftMs
+            val nextStart = ranges.getOrNull(index + 1)?.timeMs?.plus(shiftMs)
+                ?: line.endTimeMs.takeIf { it > timeMs }
+            val startMs = timeMs.coerceAtLeast(line.startTimeMs)
             val endMs = nextStart?.coerceAtLeast(startMs) ?: return@mapIndexedNotNull null
             if (endMs <= startMs) return@mapIndexedNotNull null
             PracticeWordTiming(
@@ -46,5 +61,32 @@ object EnhancedLrcWordTimingSource : PracticeWordTimingSource {
                 candidateId = "enhanced-lrc-$index",
             )
         }
+    }
+
+    /**
+     * A source line can carry several `[mm:ss.xx]` timestamps, and a file
+     * offset shifts all of them, so an exact raw-start match is not always
+     * possible. The stored inline layer is the import-time record of the same
+     * tags; agreeing deltas identify the right occurrence without changing any
+     * stored value. Anything else falls back to the nearest source line.
+     */
+    private fun chooseSourceLine(
+        candidates: List<ParsedLyricLine>,
+        line: LyricLineEntity,
+    ): ParsedLyricLine? {
+        if (candidates.isEmpty()) return null
+        candidates.firstOrNull { it.startTimeMs == line.rawStartTimeMs }?.let { return it }
+        val storedInline = runCatching {
+            LyricLineImportMapper.deserializeInlineTimingMs(line.inlineTimingMs)
+        }.getOrDefault(emptyList())
+        if (storedInline.isNotEmpty()) {
+            candidates.firstOrNull { candidate ->
+                candidate.inlineTimingMs.size == storedInline.size &&
+                    candidate.inlineTimingMs.zip(storedInline).all { (source, imported) ->
+                        imported - source == line.rawStartTimeMs - candidate.startTimeMs
+                    }
+            }?.let { return it }
+        }
+        return candidates.minByOrNull { abs(line.rawStartTimeMs - it.startTimeMs) }
     }
 }
