@@ -667,6 +667,52 @@ class TrackDetailPlaybackUiTest {
     }
 
     @Test
+    fun originalLineAfterClosingPracticeKeepsTheSongParkedAtItsPosition() {
+        controller.position = 9_876L
+        controller.playTrack(trackId = 7L, uri = "content://media/t05-track")
+        setDetailContent()
+
+        // The first practice request pauses the playing song once.
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_audition").performClick()
+        composeRule.waitForIdle()
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+
+        // Closing 精听 stops practice audio and parks the song at 9.876 s; the
+        // practice-owned snapshot never grants a resume.
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.waitForIdle()
+        assertTrue(controller.stopPreviewCalls >= 1)
+        controller.showParkedSong(trackId = 7L, resumePositionMs = 9_876L, wasPlaying = false)
+        controller.resetCalls()
+
+        // 原句 is now an ordinary preview of the same song.
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, controller.previewCalls.last().purpose)
+
+        // Ticket 24: letting that preview finish must not restart or move the
+        // parked song; only an explicit play may resume it.
+        controller.showParkedSong(trackId = 7L, resumePositionMs = 9_876L, wasPlaying = false)
+        composeRule.waitForIdle()
+
+        assertEquals(0, controller.playTrackCalls)
+        assertEquals(0, controller.restoreMainCalls)
+        assertEquals(
+            PlaybackState.MainPausedForPreview(7L, 9_876L, wasPlaying = false),
+            controller.state.value,
+        )
+        scrollToLyricAction("main_play_pause")
+        composeRule.onNodeWithTag("main_play_pause")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("播放整曲")
+        composeRule.onNodeWithTag("main_play_state")
+            .assertTextContains("全曲：已暂停（0:09.876）", substring = true)
+    }
+
+    @Test
     fun rotationRestoresThePracticeDraftWithoutStartingPlayback() {
         val restorationTester = StateRestorationTester(composeRule)
         restorationTester.setContent {
@@ -2505,6 +2551,8 @@ class TrackDetailPlaybackUiTest {
         var lastRetryUri: String? = null
         var retryPreviewCalls = 0
             private set
+        var restoreMainCalls = 0
+            private set
         var position = 0L
         var duration = 8_000L
 
@@ -2514,7 +2562,21 @@ class TrackDetailPlaybackUiTest {
             playTrackCalls = 0
             retryMainCalls = 0
             retryPreviewCalls = 0
+            restoreMainCalls = 0
             previewCalls.clear()
+        }
+
+        /**
+         * Ticket 24: shows the policy's parked result so the shell's own
+         * reaction is what the test observes. Practice lost the resume
+         * permission, so the song must stay paused at its parked position.
+         */
+        fun showParkedSong(trackId: Long, resumePositionMs: Long, wasPlaying: Boolean) {
+            state.value = PlaybackState.MainPausedForPreview(
+                trackId = trackId,
+                resumePositionMs = resumePositionMs,
+                wasPlaying = wasPlaying,
+            )
         }
 
         override fun playTrack(trackId: Long, uri: String) {
@@ -2597,7 +2659,9 @@ class TrackDetailPlaybackUiTest {
             }
         }
 
-        override fun restoreMainIfAppropriate() = Unit
+        override fun restoreMainIfAppropriate() {
+            restoreMainCalls += 1
+        }
 
         override fun release() {
             releaseCalls += 1

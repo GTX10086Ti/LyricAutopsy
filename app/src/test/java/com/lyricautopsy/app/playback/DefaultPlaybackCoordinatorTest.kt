@@ -196,10 +196,53 @@ class DefaultPlaybackCoordinatorTest {
 
         assertFalse(coordinator.isMainPlaying())
         assertEquals(20_000L, factory.main.position)
+        // Ticket 24: practice owns the audio, so the parked snapshot keeps the
+        // position but never the permission to resume the song by itself.
         assertEquals(
-            PlaybackState.MainPausedForPreview(TRACK, 20_000L, wasPlaying = true),
+            PlaybackState.MainPausedForPreview(TRACK, 20_000L, wasPlaying = false),
             coordinator.state.value,
         )
+    }
+
+    @Test
+    fun practiceAuditionThenALaterOriginalPreviewEndStaysPausedUntilExplicitPlay() {
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 9_876L
+        val practice = PreviewRequest(
+            trackId = TRACK,
+            lineId = LINE_1,
+            uri = URI,
+            startMs = 1_000L,
+            endMs = 3_000L,
+            loop = false,
+            purpose = PlaybackPurpose.PRACTICE,
+        )
+
+        coordinator.previewLine(practice)
+        factory.preview?.end()
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 9_876L, wasPlaying = false),
+            coordinator.state.value,
+        )
+
+        // 原句 after closing 精听: same song, same parked position, and no
+        // inherited resume permission.
+        coordinator.previewLine(TRACK, URI, LINE_2, 3_000L, 5_000L, loop = false)
+        factory.preview?.end()
+
+        assertFalse(coordinator.isMainPlaying())
+        assertEquals(9_876L, factory.main.position)
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 9_876L, wasPlaying = false),
+            coordinator.state.value,
+        )
+
+        // Explicit play is the only resume and returns to the parked position.
+        coordinator.playTrack(TRACK, URI)
+
+        assertTrue(coordinator.isMainPlaying())
+        assertEquals(9_876L, factory.main.position)
+        assertEquals(PlaybackState.PlayingMain(TRACK, 9_876L), coordinator.state.value)
     }
 
     @Test

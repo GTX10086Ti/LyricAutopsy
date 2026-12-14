@@ -36,12 +36,14 @@ class PracticeRepeatPlaybackTest {
         assertEquals(3, (policy.state as PlaybackState.Previewing).pass)
 
         assertEquals(listOf(PlaybackCommand.FinishPreview), policy.previewEnded())
+        // Ticket 24: a practice loop parks the song at its position without
+        // granting an automatic resume; only an explicit play returns there.
         assertEquals(
-            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = true),
+            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = false),
             policy.state,
         )
-        // It ends parked; only an explicit request may resume the song.
-        assertEquals(listOf(PlaybackCommand.PlayMain(42_000L)), policy.restoreMain())
+        assertEquals(42_000L, policy.snapshot?.positionMs)
+        assertTrue(policy.restoreMain().isEmpty())
     }
 
     @Test
@@ -70,7 +72,7 @@ class PracticeRepeatPlaybackTest {
         assertEquals(1, state.totalPasses)
         assertEquals(listOf(PlaybackCommand.FinishPreview), policy.previewEnded())
         assertEquals(
-            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = true),
+            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = false),
             policy.state,
         )
     }
@@ -84,7 +86,9 @@ class PracticeRepeatPlaybackTest {
 
         assertTrue(policy.previewEnded().isEmpty())
         assertFalse(policy.state is PlaybackState.Previewing)
-        assertEquals(listOf(PlaybackCommand.PlayMain(42_000L)), policy.restoreMain())
+        // The song stays parked at its position; a stop never resumes it.
+        assertTrue(policy.restoreMain().isEmpty())
+        assertEquals(42_000L, policy.snapshot?.positionMs)
     }
 
     @Test
@@ -125,7 +129,7 @@ class PracticeRepeatPlaybackTest {
         preview.end()
         preview.end()
         assertEquals(
-            PlaybackState.MainPausedForPreview(TRACK, 0L, wasPlaying = true),
+            PlaybackState.MainPausedForPreview(TRACK, 0L, wasPlaying = false),
             coordinator.state.value,
         )
         assertTrue(preview.released)
