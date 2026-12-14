@@ -2,6 +2,7 @@ package com.lyricautopsy.app.library
 
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricTimingSource
+import com.lyricautopsy.app.lyricimport.LrcParseOutcome
 import com.lyricautopsy.app.lyricimport.LrcParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -119,6 +120,119 @@ class EnhancedLrcWordTimingTest {
             line.normalizedText, emptyList(), timings,
         )
         assertTrue("untimed portion remains selectable manually", tokenization.hasUntimedText)
+        assertTrue(tokenization.tokens.single { it.text == "first" }.startMs == null)
+    }
+
+    /**
+     * A real import stores the `[offset:]` header on its own source line, so a
+     * lyric line's [LyricLineEntity.rawText] never carries the file offset. The
+     * stored raw/normalized starts do carry it, exactly as a reopened library
+     * would. No reimport happens in any of these cases.
+     */
+    private fun storedLineWithFileHeader(
+        fileHeader: String,
+        rawLine: String,
+        expectedStartMs: Long,
+        expectedEndMs: Long,
+        text: String = "go go home",
+    ): LyricLineEntity {
+        val parsed = (LrcParser.parse("$fileHeader\n$rawLine") as? LrcParseOutcome.Success)
+            ?.result?.lines?.firstOrNull() ?: throw AssertionError("parse failed")
+        assertEquals(expectedStartMs, parsed.startTimeMs)
+        assertEquals(text, parsed.text)
+        return existingSongLine(raw = rawLine, text = text).copy(
+            rawStartTimeMs = parsed.startTimeMs,
+            startTimeMs = parsed.startTimeMs,
+            endTimeMs = expectedEndMs,
+            inlineTimingMs = LyricLineImportMapper.serializeInlineTimingMs(parsed.inlineTimingMs),
+        )
+    }
+
+    @Test
+    fun separateFileOffsetHeaderIsAppliedOnceToRecoveredWordTimes() {
+        val raw = "[00:12.00]<00:12.00>go <00:12.35>go <00:12.80>home"
+        val line = storedLineWithFileHeader("[offset:+500]", raw, 12_500L, 14_500L)
+
+        val timings = EnhancedLrcWordTimingSource.timingsFor(line)
+        val second = timings.single { it.utf16Start == 3 && it.utf16End == 5 }
+        assertEquals(12_850L, second.startMs)
+        assertEquals(13_300L, second.endMs)
+        assertEquals(3, timings.size)
+    }
+
+    @Test
+    fun negativeFileOffsetShiftsRecoveredWordTimesEarlier() {
+        val raw = "[00:12.00]<00:12.00>go <00:12.35>go <00:12.80>home"
+        val line = storedLineWithFileHeader("[offset:-500]", raw, 11_500L, 13_500L)
+
+        val second = EnhancedLrcWordTimingSource.timingsFor(line)
+            .single { it.utf16Start == 3 && it.utf16End == 5 }
+        assertEquals(11_850L, second.startMs)
+        assertEquals(12_300L, second.endMs)
+    }
+
+    @Test
+    fun combinedFileAndLineOffsetsAreAppliedExactlyOnce() {
+        val raw = "[00:12.00]<+250><00:12.00>go <00:12.35>go <00:12.80>home"
+        val line = storedLineWithFileHeader("[offset:-500]", raw, 11_750L, 13_750L)
+
+        val second = EnhancedLrcWordTimingSource.timingsFor(line)
+            .single { it.utf16Start == 3 && it.utf16End == 5 }
+        assertEquals(12_100L, second.startMs)
+        assertEquals(12_550L, second.endMs)
+    }
+
+    @Test
+    fun headerInsideRawTextIsNeverAppliedTwice() {
+        val raw = "[offset:+500][00:12.00]<00:12.00>go <00:12.35>go <00:12.80>home"
+        val line = existingSongLine(raw = raw).copy(
+            rawStartTimeMs = 12_500L, startTimeMs = 12_500L, endTimeMs = 14_500L,
+        )
+
+        val second = EnhancedLrcWordTimingSource.timingsFor(line)
+            .single { it.utf16Start == 3 && it.utf16End == 5 }
+        assertEquals(12_850L, second.startMs)
+        assertEquals(13_300L, second.endMs)
+    }
+
+    @Test
+    fun reopenedLyricsWithFileOffsetKeepIdentityAndRecoverTheSameTimes() {
+        val raw = "[00:12.00]<00:12.00>go <00:12.35>go <00:12.80>home"
+        val line = storedLineWithFileHeader("[offset:+500]", raw, 12_500L, 14_500L)
+        val before = line.copy()
+
+        val firstPass = EnhancedLrcWordTimingSource.timingsFor(line)
+        assertEquals(firstPass, EnhancedLrcWordTimingSource.timingsFor(line))
+        assertEquals(before, line)
+        assertEquals(12_500L, line.startTimeMs)
+        assertEquals("go go home", line.normalizedText)
+        assertEquals("en|go go home|1", line.lineKey)
+        assertEquals(12_850L, firstPass.single { it.utf16Start == 3 }.startMs)
+    }
+
+    @Test
+    fun unreliableMappingWithFileOffsetKeepsManualSelectionOnly() {
+        val raw = "[00:12.00]<00:12.00>go <00:12.35>go <00:12.80>home"
+        val mismatched = storedLineWithFileHeader("[offset:+500]", raw, 12_500L, 14_500L)
+            .copy(normalizedText = "go GO home")
+
+        assertTrue(EnhancedLrcWordTimingSource.timingsFor(mismatched).isEmpty())
+        val tokenization = tokenizePracticeWords(mismatched.normalizedText, emptyList(), emptyList())
+        assertTrue(tokenization.hasUntimedText)
+        assertTrue(tokenization.tokens.none { it.timed })
+    }
+
+    @Test
+    fun partiallyTimedLineWithFileOffsetOmitsUnsupportedBoundaries() {
+        val raw = "[00:12.00]first <00:12.35>second"
+        val line = storedLineWithFileHeader("[offset:+500]", raw, 12_500L, 14_500L, text = "first second")
+
+        val timings = EnhancedLrcWordTimingSource.timingsFor(line)
+        assertEquals(1, timings.size)
+        assertEquals(6, timings.single().utf16Start)
+        assertEquals(12_850L, timings.single().startMs)
+        val tokenization = tokenizePracticeWords(line.normalizedText, emptyList(), timings)
+        assertTrue(tokenization.hasUntimedText)
         assertTrue(tokenization.tokens.single { it.text == "first" }.startMs == null)
     }
 

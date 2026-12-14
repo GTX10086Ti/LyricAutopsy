@@ -465,14 +465,14 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 27 — Recover Enhanced LRC word times with file and line offsets
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Recover text spans from the original LRC while retaining the recording times established during import. Apply each existing offset exactly once.
 
 ### Acceptance criteria
-- [ ] Use the [repeated “go” fixture](RESEARCH.md) with a separate `[offset:+500]` header. The second “go” displays and auditions 12.850–13.300 s. Without the header it remains 12.350–12.800 s (P04).
-- [ ] Cover negative file offsets and combined file and line offsets. Check newly imported and previously stored lyrics after reopening, without reimport or changes to line identities, source text or normalized playback.
-- [ ] If the stored times cannot be reliably matched to the displayed text, keep manual selection available and omit unsupported word boundaries (P05).
+- [x] Use the [repeated “go” fixture](RESEARCH.md) with a separate `[offset:+500]` header. The second “go” displays and auditions 12.850–13.300 s. Without the header it remains 12.350–12.800 s (P04).
+- [x] Cover negative file offsets and combined file and line offsets. Check newly imported and previously stored lyrics after reopening, without reimport or changes to line identities, source text or normalized playback.
+- [x] If the stored times cannot be reliably matched to the displayed text, keep manual selection available and omit unsupported word boundaries (P05).
 
 ---
 

@@ -2135,6 +2135,42 @@ class TrackDetailPlaybackUiTest {
         assertEquals(14_000L, controller.previewCalls.last().endMs)
     }
 
+    /**
+     * Ticket 27: a real import keeps `[offset:+500]` on its own source line, so
+     * the stored lyric line has only the inline-tagged text in `rawText` while
+     * its raw/normalized starts already carry the file offset.
+     */
+    private fun enhancedLrcLinesWithFileOffset() = listOf(
+        line(order = 1, text = "First line", start = 1_000L, end = 3_000L),
+        line(order = 2, text = "Neighbor line", start = 3_000L, end = 5_000L),
+        line(order = 3, text = "go go home", start = 12_500L, end = 14_500L).copy(
+            rawText = "[00:12.00]<00:12.00>go <00:12.35>go <00:12.80>home",
+            rawStartTimeMs = 12_500L,
+            inlineTimingMs = "12500,12850,13300",
+        ),
+    )
+
+    @Test
+    fun fileOffsetHeaderIsAppliedOnceToRecoveredWordDisplayAndAudition() {
+        setDetailContentWithRecoveredLrc(enhancedLrcLinesWithFileOffset())
+        openRecoveredWords()
+        composeRule.onNodeWithTag("practice_word_1").assertTextContains("go", substring = true)
+
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_850L, controller.previewCalls.last().startMs)
+        assertEquals(13_300L, controller.previewCalls.last().endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+
+        // Original-line playback keeps the normalized interval from import.
+        controller.resetCalls()
+        composeRule.onNodeWithTag("original_line_3").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_500L, controller.previewCalls.last().startMs)
+        assertEquals(14_500L, controller.previewCalls.last().endMs)
+    }
+
     @Test
     fun recoveredWordSurvivesReopenAndManualAdjustment() {
         val restorationTester = StateRestorationTester(composeRule)
