@@ -5,7 +5,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -168,8 +171,13 @@ class PracticePreferencesTransferDeviceTest {
         assertEquals(0, layoutApplyCalls)
     }
 
+    /**
+     * Ticket 33: the reset contract is what the learner can see, not how many
+     * times a cancellation callback fired. Playback-request assertions for the
+     * same reset live in TrackDetailPlaybackUiTest, through the app shell.
+     */
     @Test
-    fun resetRestoresAllDefaultsAndCancelsOnlyWhenLayoutChanges() {
+    fun resetRestoresAllDefaultsShownInTheSheet() {
         store.setLayout(PracticeLayout.WORDS)
         store.setDragStepMs(200L)
         store.setNudgeStepMs(50L)
@@ -179,8 +187,23 @@ class PracticePreferencesTransferDeviceTest {
         store.setAutoAudition(false)
         setDialog(store)
 
+        composeRule.onNodeWithTag("practice_settings_layout_selector")
+            .assertTextContains("逐词拼选", substring = true)
+        composeRule.onNodeWithTag("practice_settings_speed_0.5").assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_count_3").assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_gap_-1").assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_auto").assertIsOff()
+
         composeRule.onNodeWithTag("practice_settings_reset").performScrollTo().performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_settings_layout_selector")
+            .assertTextContains("波形选段", substring = true)
+        composeRule.onNodeWithTag("practice_settings_drag_1000").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_fine_200").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_speed_1").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_count_0").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_gap_0").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_auto").performScrollTo().assertIsOn()
         assertPreferences(
             store.preferences.value,
             PracticeLayout.WAVEFORM,
@@ -191,11 +214,24 @@ class PracticePreferencesTransferDeviceTest {
             0L,
             true,
         )
-        assertEquals(1, layoutApplyCalls)
 
+        // A second reset with Waveform already selected leaves the same visible
+        // defaults; there is no layout change to cancel.
         composeRule.onNodeWithTag("practice_settings_reset").performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertEquals(1, layoutApplyCalls)
+        composeRule.onNodeWithTag("practice_settings_layout_selector")
+            .assertTextContains("波形选段", substring = true)
+        composeRule.onNodeWithTag("practice_settings_speed_1").performScrollTo().assertIsSelected()
+        assertPreferences(
+            store.preferences.value,
+            PracticeLayout.WAVEFORM,
+            1_000L,
+            200L,
+            1f,
+            0,
+            0L,
+            true,
+        )
     }
 
     private fun setDialog(value: SharedPreferencesPracticePreferencesStore) {

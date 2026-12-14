@@ -744,6 +744,8 @@ internal fun PracticeContextCard(
                 onChangeSpeed = preferenceStore::setSpeed,
                 onChangeRepeatCount = preferenceStore::setRepeatCount,
                 onChangeGapMs = preferenceStore::setGapMs,
+                autoAudition = preferences.autoAudition,
+                onChangeAutoAudition = preferenceStore::setAutoAudition,
                 pass = preview?.takeIf { it.purpose == PlaybackPurpose.PRACTICE }?.pass ?: 1,
                 totalPasses = preview?.takeIf { it.purpose == PlaybackPurpose.PRACTICE }
                     ?.totalPasses ?: preferences.repeatCount,

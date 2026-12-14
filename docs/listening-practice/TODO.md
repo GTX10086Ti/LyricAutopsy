@@ -543,14 +543,14 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 33 — Keep Compact options collapsible and verify reset during playback
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Put speed, repeat count, gap and automatic audition behind the Compact options control. Exercise the real settings reset path through the app shell.
 
 ### Acceptance criteria
-- [ ] Compact initially shows the range, slider, audition, loop, save and reset without the option rows. Expand options, change all four settings and collapse them. The draft and focus stay intact and global settings agree (P01, P02).
-- [ ] From Compact, reset preferences through the production settings UI while a loop is waiting in a gap. Verify Waveform and all defaults return, A/B and clips survive, and the parked song stays paused. Advance a controlled clock beyond the gap and verify no next pass (P02, P08, P12).
-- [ ] Replace the reset test’s callback counter with assertions on visible settings and playback requests. Also cover a pending boundary audition and a reset when Waveform is already selected.
+- [x] Compact initially shows the range, slider, audition, loop, save and reset without the option rows. Expand options, change all four settings and collapse them. The draft and focus stay intact and global settings agree (P01, P02).
+- [x] From Compact, reset preferences through the production settings UI while a loop is waiting in a gap. Verify Waveform and all defaults return, A/B and clips survive, and the parked song stays paused. Advance a controlled clock beyond the gap and verify no next pass (P02, P08, P12).
+- [x] Replace the reset test’s callback counter with assertions on visible settings and playback requests. Also cover a pending boundary audition and a reset when Waveform is already selected.
 
 ---
 
