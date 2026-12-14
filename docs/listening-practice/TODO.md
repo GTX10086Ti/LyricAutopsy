@@ -338,15 +338,15 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 23 — Reuse local waveform peaks after restart and recover from cache loss
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 20, Ticket 22
 - **What to build:** Reopen an accessible recording offline with its saved waveform after a process restart. Rebuild disposable peaks automatically when the local cache is missing or unusable.
 
 ### Acceptance criteria
-- [ ] Store complete 10 ms unsigned 16-bit peak envelopes in bounded, private, evictable storage. Validate recording identity, revision, format version, duration, interval width, count, length and integrity. Keep decoded audio and peaks out of library backups and exports (P19).
-- [ ] Record device timings to first visible peaks on cold open, line switch, lexeme context, review and offline process restart. Confirm by media trace that a valid cache avoids full decoding and the reopened passage matches the original peaks (P18, P19).
-- [ ] Exercise eviction, truncation, corrupt data, incompatible versions and interrupted writes. Publish only complete entries atomically. Rebuild invalid entries without losing clips or preferences. A failed write leaves the in-memory waveform usable (P19).
-- [ ] Relink during a pending write and restart after replacing audio at the same URI and duration. Reject stale writes and reads. Verify the replacement pattern and ensure revoked access cannot expose cached peaks (P20).
+- [x] Store complete 10 ms unsigned 16-bit peak envelopes in bounded, private, evictable storage. Validate recording identity, revision, format version, duration, interval width, count, length and integrity. Keep decoded audio and peaks out of library backups and exports (P19).
+- [x] Record device timings to first visible peaks on cold open, line switch, lexeme context, review and offline process restart. Confirm by media trace that a valid cache avoids full decoding and the reopened passage matches the original peaks (P18, P19).
+- [x] Exercise eviction, truncation, corrupt data, incompatible versions and interrupted writes. Publish only complete entries atomically. Rebuild invalid entries without losing clips or preferences. A failed write leaves the in-memory waveform usable (P19).
+- [x] Relink during a pending write and restart after replacing audio at the same URI and duration. Reject stale writes and reads. Verify the replacement pattern and ensure revoked access cannot expose cached peaks (P20).
 
 ---
 
