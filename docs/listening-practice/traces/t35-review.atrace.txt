@@ -1,0 +1,12 @@
+# atrace excerpt - t35-review
+# device: MuMu V2241A (API 35), app process 43270
+# capture: atrace --async_start -a com.lyricautopsy.app -b 8192 sched freq
+#          atrace --async_dump -b 8192   (>130k ftrace lines; the raw dump stays
+#          out of the repo, only the app's own sections are kept here)
+#
+# t35:measure  B/E span around one context's time to first visible peaks
+# t35:decode   S/F async span around one PracticeWaveformLoader.load call
+#              (async because the loader suspends on Dispatchers.IO)
+
+topsyTestRunner-43283  [cpu 000] 13295.272015  B  t35:measure
+topsyTestRunner-43283  [cpu 001] 13295.480453  E  t35:measure

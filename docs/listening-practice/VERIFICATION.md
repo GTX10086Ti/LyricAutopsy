@@ -32,3 +32,53 @@ Results below are recorded separately from the P01–P20 joint regression in
 - Both themes use the same structure and remain legible; no control depends on color alone (selected chips also carry selection semantics and border/weight).
 - **Residual visual risk:** 回到顶部 floats at the bottom end and, at some scroll positions (notably Compact with options open), overlaps part of 保存. Scrolling a little further moves 保存 out from under it; the automated keyboard/scroll tests confirm the editor remains reachable. This is recorded rather than hidden; it does not block the ticket's 48 dp and reachability criteria.
 - Lower controls can look cut at the bottom edge of the initial viewport. That is the scroll boundary, not a fixed inner height; the keyboard tests move the list and bring the active input back.
+
+## Ticket 35 — real recording, real process restart and trace availability
+
+Full detail: [device evidence record](traces/ticket35-device-evidence.md). Harness:
+`Ticket35WaveformRestartDeviceTest`, four methods run in four separate instrumented
+invocations with `adb shell am force-stop com.lyricautopsy.app` between them.
+
+**Recording and cache**
+
+- Real 18 s, 48 kHz mono 16-bit WAV (1 728 044 bytes) with full-scale impulses at
+  7, 9 and 13 s; production `AndroidPracticeWaveformLoader`, production file
+  envelope store, access probe and revision store. Cache starts empty.
+- Four run sequence reproduced: seed (pid 42742), force-stop, song-detail restart
+  (43004), force-stop, review restart (43270), force-stop, eviction (43527).
+  The verify methods refuse to run in the seed's own pid.
+
+| Phase | Context | First peaks | Decoder calls | Peak column |
+| --- | --- | --- | --- | --- |
+| Seed, empty cache | cold open (one 40 ms decode) | 422 ms | 1 | 89 |
+| Seed | line change | 332 ms | 1 total | 233 |
+| Seed | lexeme context | 367 ms | 1 total | 89 |
+| New process | cold open | 417 ms | **0** | 89 |
+| New process | line change | 335 ms | **0** | 233 |
+| New process | lexeme context | 358 ms | **0** | 89 |
+| New process | revealed review | 208 ms | **0** | 79 |
+| New process after eviction | cold open (one 47 ms rebuild) | 418 ms | **1** | 89 |
+
+- Stored and decoded arrays are identical: 1 800 × 10 ms intervals with peaks only
+  at intervals 700, 900 and 1 300. Entry size 3 736 B before and after; the evicted
+  entry is republished byte-for-byte at the same size. The saved clip
+  `Ticket 35 passage` (7 000–9 000 ms) and preferences (`waveform`, 0.75×, 3
+  passes) survive the rebuild.
+
+**Trace evidence and the limit**
+
+- App-level device ATRACE (`atrace --async_start -a com.lyricautopsy.app`) brackets
+  every measure and every `PracticeWaveformLoader.load`. Excerpts:
+  [seed](traces/t35-seed.atrace.txt) has 3 measures and **1** decode span;
+  [cache hit](traces/t35-cachehit.atrace.txt) has 3 measures and **0** decode spans;
+  [review](traces/t35-review.atrace.txt) has 1 measure and **0** decode spans;
+  [rebuild](traces/t35-rebuild.atrace.txt) has 1 measure and **1** decode span.
+- **Unavailable:** MediaCodec/MediaExtractor-level tracing. MuMu exposes no
+  `media`/`codec` atrace category, no ATRACE ftrace event group, 0 codec/media/
+  extractor ftrace events, and no `android.media.*` Perfetto source (see
+  [probe output](traces/t35-trace-availability.txt)). The fixture is raw PCM, so it
+  never configures MediaCodec. The media-codec half of P19's trace check therefore
+  remains **open** and needs a device with media tracing.
+- Offline behaviour is exercised as "no network is required" rather than by
+  toggling connectivity: the recording, cache and database are local files and the
+  run makes no network call. Audible playback was not evaluated.
