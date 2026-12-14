@@ -551,6 +551,52 @@ class ReviewPracticeUiTest {
         assertEquals(0, results.size)
     }
 
+    /**
+     * Ticket 34: the context card's 全曲范围 control keeps a 48 dp target at a
+     * narrow window with enlarged text, exactly like the lyric row's sibling
+     * control, and still toggles its own label without recording a judgement.
+     */
+    @Test
+    fun contextCardFullRangeControlKeepsA48DpTargetAtNarrowLargeText() {
+        playback.mainPosition = 4_000L
+        playback.mainDuration = 8_000L
+        playback.state.value = PlaybackState.PlayingMain(10L, 4_000L)
+        setHome(
+            narrowAndLargeText = true,
+            library = flowOf(
+                listOf(
+                    libraryTrack(10L, 8_000L),
+                    libraryTrack(20L, 40_000L),
+                ),
+            ),
+        )
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_expand"))
+        composeRule.onNodeWithTag("review302_practice_expand").performClick()
+        composeRule.waitForIdle()
+
+        val tag = "review302_practice_full_range"
+        composeRule.onNodeWithTag("review_detail").performScrollToNode(hasTestTag(tag))
+        val node = composeRule.onNodeWithTag(tag).fetchSemanticsNode()
+        assertTrue(
+            "$tag is ${node.boundsInRoot.width}px x ${node.boundsInRoot.height}px, " +
+                "expected at least 48dp x 48dp",
+            node.boundsInRoot.width >= 48f - 0.5f && node.boundsInRoot.height >= 48f - 0.5f,
+        )
+
+        composeRule.onNodeWithTag(tag)
+            .assertTextEquals("全曲范围").performClick()
+            .assertTextEquals("回到本句")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(tag)
+            .performClick()
+            .assertTextEquals("全曲范围")
+        composeRule.waitForIdle()
+        assertEquals("practice never records a judgement", 0, results.size)
+    }
+
     private fun endpointMs(tag: String): Long = composeRule.onNodeWithTag(tag)
         .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
         .current.toLong()

@@ -2,7 +2,6 @@ package com.lyricautopsy.app.data
 
 import androidx.room.Dao
 import androidx.room.Query
-import androidx.room.RoomWarnings
 import androidx.room.Transaction
 import com.lyricautopsy.app.interop.InteropExportSnapshot
 import com.lyricautopsy.app.review.ReviewLexemeContext
@@ -24,8 +23,13 @@ interface InteropExportDao {
     /**
      * Every occurrence's cross-song context, with the same projection and stable
      * order rule as T12's `observeLexemeContexts`, but without its lexeme filter.
+     *
+     * Ticket 29 raw LRC evidence (`lineRawText`, `lineRawStartMs`,
+     * `lineRawEndMs`, `lineInlineTimingMs`, `lineTimingSource`) travels with the
+     * projection: an interop/backup consumer must be able to recover the same
+     * timed words as song detail, so the raw and normalized layers both cross
+     * this seam instead of being dropped and silently re-derived.
      */
-    @SuppressWarnings(RoomWarnings.CURSOR_MISMATCH)
     @Query(
         "SELECT o.id AS occurrenceId, o.lexemeId AS lexemeId, " +
             "o.lyricLineId AS lyricLineId, ll.lineOrder AS lineOrder, " +
@@ -36,7 +40,10 @@ interface InteropExportDao {
             "l.baseMeaning AS baseMeaning, l.meaningSource AS meaningSource, " +
             "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance, " +
             "ll.normalizedText AS lineText, ll.startTimeMs AS lineStartMs, " +
-            "ll.endTimeMs AS lineEndMs, t.id AS trackId, t.title AS trackTitle " +
+            "ll.endTimeMs AS lineEndMs, ll.rawText AS lineRawText, " +
+            "ll.rawStartTimeMs AS lineRawStartMs, ll.rawEndTimeMs AS lineRawEndMs, " +
+            "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource, " +
+            "t.id AS trackId, t.title AS trackTitle " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +

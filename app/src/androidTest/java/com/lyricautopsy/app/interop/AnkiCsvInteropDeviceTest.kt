@@ -87,6 +87,74 @@ class AnkiCsvInteropDeviceTest {
         assertEquals(eventCountBefore, database.reviewEventDao().events().size)
     }
 
+    /**
+     * Ticket 29: the export projection must carry the original lyric's raw LRC
+     * evidence, so a backup/migration consumer can recover the same timed words
+     * instead of re-deriving them from the normalized layer alone. The stable
+     * order and one-row-per-occurrence contract are unchanged.
+     */
+    @Test
+    fun exportedContextCarriesTheRawLrcEvidenceWithoutDuplicateRows() = runBlocking {
+        val lexemeId = seedLexeme()
+        val raw = "[00:12.00]<00:12.00>go <00:12.35>go <00:12.80>home"
+        val inlineTiming = "12500,12850,13300"
+        val lineId = seedTrackAndLine(
+            title = "Song LRC",
+            lyricText = "go go home",
+            rawText = raw,
+            rawStartTimeMs = 12_500L,
+            rawEndTimeMs = 14_500L,
+            startTimeMs = 12_500L,
+            endTimeMs = 14_500L,
+            inlineTimingMs = inlineTiming,
+            timingSource = LyricTimingSource.DERIVED.storageKey,
+        )
+        // Inserted out of text order on purpose: the projection orders by offset.
+        database.lexemeDao().insertOccurrences(
+            listOf(
+                OccurrenceEntity(
+                    lexemeId = lexemeId,
+                    lyricLineId = lineId,
+                    language = "en",
+                    surface = "go",
+                    utf16Start = 3,
+                    utf16End = 5,
+                    contextualMeaning = null,
+                    provenance = null,
+                    createdAt = NOW,
+                ),
+                OccurrenceEntity(
+                    lexemeId = lexemeId,
+                    lyricLineId = lineId,
+                    language = "en",
+                    surface = "go",
+                    utf16Start = 0,
+                    utf16End = 2,
+                    contextualMeaning = null,
+                    provenance = null,
+                    createdAt = NOW,
+                ),
+            ),
+        )
+
+        val contexts = database.interopExportDao().contexts()
+
+        assertEquals("one row per occurrence, never duplicated", 2, contexts.size)
+        assertEquals("the stable ORDER BY is unchanged", listOf(0, 3), contexts.map { it.utf16Start })
+        contexts.forEach { context ->
+            assertEquals(lexemeId, context.lexemeId)
+            assertEquals(lineId, context.lyricLineId)
+            assertEquals("the raw source line crosses the export seam", raw, context.lineRawText)
+            assertEquals(12_500L, context.lineRawStartMs)
+            assertEquals(14_500L, context.lineRawEndMs)
+            assertEquals("the import-time inline layer crosses the export seam", inlineTiming, context.lineInlineTimingMs)
+            assertEquals(LyricTimingSource.DERIVED.storageKey, context.lineTimingSource)
+            assertEquals("go go home", context.lineText)
+            assertEquals(12_500L, context.lineStartMs)
+            assertEquals(14_500L, context.lineEndMs)
+        }
+    }
+
     @Test
     fun songScopedExportKeepsSharedLexemeOnlyInSelectedSongsContext() = runBlocking {
         val sharedLexemeId = seedLexeme()
@@ -177,6 +245,13 @@ class AnkiCsvInteropDeviceTest {
     private suspend fun seedTrackAndLine(
         title: String = "Song A",
         lyricText: String = "她说 \"stay\", 然后离开\r\n又回来",
+        rawText: String = lyricText,
+        rawStartTimeMs: Long = 1_000L,
+        rawEndTimeMs: Long? = null,
+        startTimeMs: Long = 1_000L,
+        endTimeMs: Long = 2_000L,
+        inlineTimingMs: String? = null,
+        timingSource: String = LyricTimingSource.DERIVED.storageKey,
     ): Long {
         val trackId = database.trackDao().insertTrack(
             TrackEntity(
@@ -195,16 +270,16 @@ class AnkiCsvInteropDeviceTest {
                 LyricLineEntity(
                     trackId = trackId,
                     lineOrder = 1,
-                    rawStartTimeMs = 1_000L,
-                    rawEndTimeMs = null,
+                    rawStartTimeMs = rawStartTimeMs,
+                    rawEndTimeMs = rawEndTimeMs,
                     rawLineNumber = 1,
-                    rawText = lineText,
-                    startTimeMs = 1_000L,
-                    endTimeMs = 2_000L,
-                    timingSource = LyricTimingSource.DERIVED.storageKey,
+                    rawText = rawText,
+                    startTimeMs = startTimeMs,
+                    endTimeMs = endTimeMs,
+                    timingSource = timingSource,
                     normalizedText = lineText,
                     language = "en",
-                    inlineTimingMs = null,
+                    inlineTimingMs = inlineTimingMs,
                     validityState = LyricLineValidityState.VALID.storageKey,
                 ),
             ),

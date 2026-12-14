@@ -249,6 +249,39 @@ class EnhancedLrcWordTimingTest {
     }
 
     /**
+     * P05: a line that the raw source and the stored inline layer cannot
+     * identify is left untimed. A repeated `[mm:ss]` source line produces two
+     * candidates with the same text, and a stored inline layer that agrees with
+     * neither must not borrow the nearest occurrence's timestamps: that would
+     * silently attach another line's word times to this one.
+     */
+    @Test
+    fun ambiguousRepeatedTimestampsWithDisagreeingInlineLayerStayUntimed() {
+        val raw = "[00:12.00][00:30.00]<00:12.50>go <00:13.00>go"
+        val parsed = (LrcParser.parse(raw) as com.lyricautopsy.app.lyricimport.LrcParseOutcome.Success)
+            .result.lines
+        assertEquals(2, parsed.size)
+        assertEquals(listOf(12_000L, 30_000L), parsed.map { it.startTimeMs })
+        assertTrue(parsed.all { it.text == "go go" })
+
+        val ambiguous = existingSongLine(raw = raw, text = "go go").copy(
+            // Neither candidate starts here, and the stored layer matches neither.
+            rawStartTimeMs = 12_500L,
+            startTimeMs = 12_500L,
+            endTimeMs = 14_500L,
+            inlineTimingMs = "12400,12900",
+        )
+
+        assertTrue(
+            "an unidentifiable source line must not borrow another occurrence's word times",
+            EnhancedLrcWordTimingSource.timingsFor(ambiguous).isEmpty(),
+        )
+        val tokenization = tokenizePracticeWords(ambiguous.normalizedText, emptyList(), emptyList())
+        assertTrue("manual selection stays available", tokenization.hasUntimedText)
+        assertTrue(tokenization.tokens.none { it.timed })
+    }
+
+    /**
      * Ticket 29: a lexeme card and a revealed answer do not display the raw LRC
      * line, but their identity-preserving projection must still carry the
      * original text-to-time evidence so the same second "go" is recoverable.

@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -684,7 +686,11 @@ internal fun PracticeContextCard(
                 ) {
                     TextButton(
                         onClick = { fullRange = !fullRange },
-                        modifier = Modifier.testTag("${tagPrefix}_practice_full_range"),
+                        modifier = Modifier
+                            // Ticket 34: the same 48 dp target as the lyric row's control.
+                            .heightIn(min = 48.dp)
+                            .widthIn(min = 48.dp)
+                            .testTag("${tagPrefix}_practice_full_range"),
                     ) {
                         Text(if (fullRange) "回到本句" else "全曲范围")
                     }

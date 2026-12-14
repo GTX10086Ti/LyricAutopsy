@@ -4,7 +4,6 @@ import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.lyricimport.LrcParseOutcome
 import com.lyricautopsy.app.lyricimport.LrcParser
 import com.lyricautopsy.app.lyricimport.ParsedLyricLine
-import kotlin.math.abs
 
 internal const val ENHANCED_LRC_SOURCE = "增强 LRC"
 
@@ -68,7 +67,8 @@ object EnhancedLrcWordTimingSource : PracticeWordTimingSource {
      * offset shifts all of them, so an exact raw-start match is not always
      * possible. The stored inline layer is the import-time record of the same
      * tags; agreeing deltas identify the right occurrence without changing any
-     * stored value. Anything else falls back to the nearest source line.
+     * stored value. Anything else stays unidentified (P05): falling back to the
+     * nearest source line would silently attach another occurrence's times.
      */
     private fun chooseSourceLine(
         candidates: List<ParsedLyricLine>,
@@ -87,6 +87,7 @@ object EnhancedLrcWordTimingSource : PracticeWordTimingSource {
                     }
             }?.let { return it }
         }
-        return candidates.minByOrNull { abs(line.rawStartTimeMs - it.startTimeMs) }
+        // Unsupported boundary: no timing rather than a nearest-guess attachment.
+        return null
     }
 }

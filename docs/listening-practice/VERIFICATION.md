@@ -30,7 +30,7 @@ Results below are recorded separately from the P01–P20 joint regression in
 - At 1.0× the Waveform editor (layout selector, A/B times, slider, nudge buttons, audition, loop, save and reset) fits within the scrollable area. At 1.3× the long Japanese line wraps to five lines and the lower editor controls move below the viewport; vertical scrolling reveals them without moving A/B or focus.
 - Compact hides speed, repeat count, gap and automatic audition behind 跟读选项. Opening it pushes the speed rows below the fold at 360 dp; scrolling reveals them. This matches the storyboard's compact intent of keeping the range and primary actions first.
 - Both themes use the same structure and remain legible; no control depends on color alone (selected chips also carry selection semantics and border/weight).
-- **Residual visual risk:** 回到顶部 floats at the bottom end and, at some scroll positions (notably Compact with options open), overlaps part of 保存. Scrolling a little further moves 保存 out from under it; the automated keyboard/scroll tests confirm the editor remains reachable. This is recorded rather than hidden; it does not block the ticket's 48 dp and reachability criteria.
+- **Floating 回到顶部:** it stays at the spec-defined bottom end and, at some scroll positions (notably Compact with options open), overlaps part of 保存. The review follow-up added `Ticket34TouchTargetDeviceTest.saveStaysTappableWhenReturnToTopFloatsOverTheOpenEditor`, which reproduces the overlap, scrolls until the bounds are clear, then clicks 保存 and asserts the naming sheet. The control remains genuinely reachable; the captured screenshot intentionally shows the overlapping offset.
 - Lower controls can look cut at the bottom edge of the initial viewport. That is the scroll boundary, not a fixed inner height; the keyboard tests move the list and bring the active input back.
 
 ## Ticket 35 — real recording, real process restart and trace availability
@@ -77,8 +77,10 @@ invocations with `adb shell am force-stop com.lyricautopsy.app` between them.
   `media`/`codec` atrace category, no ATRACE ftrace event group, 0 codec/media/
   extractor ftrace events, and no `android.media.*` Perfetto source (see
   [probe output](traces/t35-trace-availability.txt)). The fixture is raw PCM, so it
-  never configures MediaCodec. The media-codec half of P19's trace check therefore
-  remains **open** and needs a device with media tracing.
+  never configures MediaCodec. The media-codec half of P19's trace check is
+  **unverified on this emulator**; it needs a device with media tracing. The
+  ticket is closed with that explicit hardware exception, while the cache-hit
+  behaviour itself is proven by the app-level zero-decode trace and peak identity.
 - Offline behaviour is exercised as "no network is required" rather than by
   toggling connectivity: the recording, cache and database are local files and the
   run makes no network call. Audible playback was not evaluated.
