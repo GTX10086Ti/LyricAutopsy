@@ -392,7 +392,7 @@ All 18 original tickets through Ticket 17 were `done` at this checkpoint. The fi
 
 ## P01–P20 joint regression
 
-All 23 tickets were `done` at this checkpoint: Tickets 18–21 landed in the earlier sessions, Ticket 22 in `f733393` and Ticket 23 in `1139efb`. The pass below ran the whole instrumented suite together, after both commits.
+Every ticket in this list was `done` at this checkpoint: Tickets 18–21 landed in the earlier sessions, Ticket 22 in `f733393` and Ticket 23 in `1139efb`. The pass below ran the whole instrumented suite together, after both commits.
 
 **Result (2026-12-14, MuMu 127.0.0.1:16384, `V2362A`, Android 15):**
 
