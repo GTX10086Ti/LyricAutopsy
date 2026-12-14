@@ -2077,6 +2077,102 @@ class TrackDetailPlaybackUiTest {
         assertEquals(12_800L, controller.previewCalls.last().endMs)
     }
 
+    // ---- Ticket 28: combine timed phrases and words in lyric order --------
+
+    /**
+     * "one two" is a phrase chip appended AFTER the "three" word chip. The
+     * gesture must use text position, not chip order, in either tap order.
+     */
+    private fun oneTwoThreeTimings() = listOf(
+        PracticeWordTiming(0, 7, 1_000L, 2_000L, source = "外部标注"),
+        PracticeWordTiming(8, 13, 2_100L, 2_800L, source = "增强 LRC"),
+    )
+
+    @Test
+    fun phraseChipAndWordInEitherOrderSelectAndPlayTheOuterRange() {
+        openWordsOnRememberLine(text = "one two three", wordTimings = oneTwoThreeTimings())
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_3").assertTextContains("one two", substring = true)
+        composeRule.onNodeWithTag("practice_word_2").assertTextContains("three", substring = true)
+
+        composeRule.onNodeWithTag("practice_word_3").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1_000L, controller.previewCalls.last().startMs)
+        assertEquals(2_000L, controller.previewCalls.last().endMs)
+        composeRule.onNodeWithTag("practice_word_2").performClick()
+        composeRule.waitForIdle()
+        val combined = controller.previewCalls.last()
+        assertEquals(PlaybackPurpose.PRACTICE, combined.purpose)
+        assertEquals(1_000L, combined.startMs)
+        assertEquals(2_800L, combined.endMs)
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:01.000", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:02.800", substring = true)
+
+        composeRule.onNodeWithTag("practice_word_2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_word_3").performClick()
+        composeRule.waitForIdle()
+        val reversed = controller.previewCalls.last()
+        assertEquals(1_000L, reversed.startMs)
+        assertEquals(2_800L, reversed.endMs)
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:01.000", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:02.800", substring = true)
+    }
+
+    @Test
+    fun aWordTapDuringALoopRestartsOnlyTheNewSelection() {
+        openWordsOnRememberLine(text = "one two three", wordTimings = oneTwoThreeTimings())
+        composeRule.onNodeWithTag("practice_loop").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        controller.resetCalls()
+
+        composeRule.onNodeWithTag("practice_word_2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_word_3").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(2, controller.previewCalls.size)
+        controller.previewCalls.forEach { assertTrue("every tap restarts a loop", it.loop) }
+        val restarted = controller.previewCalls.last()
+        assertEquals(PlaybackPurpose.PRACTICE, restarted.purpose)
+        assertEquals(1_000L, restarted.startMs)
+        assertEquals(2_800L, restarted.endMs)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:02.800", substring = true)
+    }
+
+    @Test
+    fun manualEditEndsThePendingGestureAndResetRestoresTheLine() {
+        openWordsOnRememberLine(text = "one two three", wordTimings = oneTwoThreeTimings())
+        controller.resetCalls()
+
+        composeRule.onNodeWithTag("practice_word_2").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2_100L, controller.previewCalls.last().startMs)
+        assertEquals(2_800L, controller.previewCalls.last().endMs)
+
+        composeRule.onNodeWithTag("practice_end_time").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_plus").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_word_3").performClick()
+        composeRule.waitForIdle()
+        assertEquals("a manual edit ended the pending tap", 1_000L, controller.previewCalls.last().startMs)
+        assertEquals(2_000L, controller.previewCalls.last().endMs)
+
+        composeRule.onNodeWithTag("practice_reset").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:07.200", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:10.800", substring = true)
+        composeRule.onNodeWithTag("practice_words_hint")
+            .assertTextContains("点词选段", substring = true)
+    }
+
     /** Ticket 13: production default recovers from rawText; no injected source. */
     private fun setDetailContentWithRecoveredLrc(lines: List<LyricLineEntity>) {
         controller.duration = 18_000L

@@ -126,4 +126,143 @@ class PracticeWordGestureTest {
         assertTrue(result.hint.contains("估计"))
         assertTrue(result.gesture.selection!!.estimated)
     }
+
+    // ---- Ticket 28: order two taps by original lyric position ------------
+
+    /** tokenizePracticeWords appends the phrase chip AFTER the word chips. */
+    private fun oneTwoThreeTokens() = listOf(
+        PracticeWordToken("one", 0, 3, 1L, source = "增强 LRC"),
+        PracticeWordToken("two", 4, 7, 2L, source = "增强 LRC"),
+        PracticeWordToken("three", 8, 13, 3L, 2_100L, 2_800L, source = "增强 LRC"),
+        PracticeWordToken("one two", 0, 7, null, 1_000L, 2_000L, source = "外部标注"),
+    )
+
+    @Test
+    fun phraseChipAndWordInEitherOrderSpanThePhraseStartThroughTheWordEnd() {
+        val line = "one two three"
+        val tokens = oneTwoThreeTokens()
+
+        val phraseThenWord = applyPracticeWordTap(
+            applyPracticeWordTap(PracticeWordGesture(), 3, tokens, line).gesture,
+            2,
+            tokens,
+            line,
+        )
+        assertEquals("one two three", phraseThenWord.gesture.selection?.text)
+        assertEquals(0, phraseThenWord.gesture.selection?.utf16Start)
+        assertEquals(13, phraseThenWord.gesture.selection?.utf16End)
+        assertEquals(1_000L, phraseThenWord.startMs)
+        assertEquals(2_800L, phraseThenWord.endMs)
+        assertTrue(phraseThenWord.audition)
+
+        val wordThenPhrase = applyPracticeWordTap(
+            applyPracticeWordTap(PracticeWordGesture(), 2, tokens, line).gesture,
+            3,
+            tokens,
+            line,
+        )
+        assertEquals("one two three", wordThenPhrase.gesture.selection?.text)
+        assertEquals(1_000L, wordThenPhrase.startMs)
+        assertEquals(2_800L, wordThenPhrase.endMs)
+        assertTrue(wordThenPhrase.audition)
+    }
+
+    @Test
+    fun twoTapsOnOnePhraseCompleteOneUnitAndDoNotCreateAFallbackRange() {
+        val line = "one two three"
+        val tokens = oneTwoThreeTokens()
+
+        val result = applyPracticeWordTap(
+            applyPracticeWordTap(PracticeWordGesture(), 3, tokens, line).gesture,
+            3,
+            tokens,
+            line,
+        )
+        assertEquals("one two", result.gesture.selection?.text)
+        assertEquals(1_000L, result.startMs)
+        assertEquals(2_000L, result.endMs)
+        assertEquals(-1, result.gesture.anchorTokenIndex)
+        assertFalse(result.gesture.selection!!.rangeOverridden)
+    }
+
+    @Test
+    fun overlappingUnitsUseTheOuterTextBoundariesAndTheirSupportedTimes() {
+        val line = "one two three"
+        val tokens = listOf(
+            PracticeWordToken("one", 0, 3),
+            PracticeWordToken("two", 4, 7, 2L, 1_500L, 1_800L, source = "增强 LRC"),
+            PracticeWordToken("three", 8, 13),
+            PracticeWordToken("one two three", 0, 13, null, 1_000L, 3_000L, source = "外部标注"),
+        )
+
+        val result = applyPracticeWordTap(
+            applyPracticeWordTap(PracticeWordGesture(), 3, tokens, line).gesture,
+            1,
+            tokens,
+            line,
+        )
+        assertEquals("one two three", result.gesture.selection?.text)
+        assertEquals(0, result.gesture.selection?.utf16Start)
+        assertEquals(13, result.gesture.selection?.utf16End)
+        assertEquals(1_000L, result.startMs)
+        assertEquals("the outer end comes from the phrase, not the contained word", 3_000L, result.endMs)
+    }
+
+    @Test
+    fun repeatedWordsAreCombinedByPositionEvenWhenThePhraseChipIsLast() {
+        val line = "go go home"
+        val tokens = listOf(
+            PracticeWordToken("go", 0, 2, 1L, 1_000L, 1_500L, source = "增强 LRC"),
+            PracticeWordToken("go", 3, 5, 2L, 1_600L, 2_000L, source = "增强 LRC"),
+            PracticeWordToken("home", 6, 10, 3L, 2_100L, 2_800L, source = "增强 LRC"),
+            PracticeWordToken("go go", 0, 5, null, 1_000L, 2_000L, source = "外部标注"),
+        )
+
+        val result = applyPracticeWordTap(
+            applyPracticeWordTap(PracticeWordGesture(), 1, tokens, line).gesture,
+            3,
+            tokens,
+            line,
+        )
+        assertEquals("go go", result.gesture.selection?.text)
+        assertEquals(0, result.gesture.selection?.utf16Start)
+        assertEquals(5, result.gesture.selection?.utf16End)
+        assertEquals(1_000L, result.startMs)
+        assertEquals(2_000L, result.endMs)
+    }
+
+    @Test
+    fun missingOrContradictoryBoundsReturnNullTimesAndInviteManualEditing() {
+        val line = "one two three"
+        val untimed = listOf(
+            PracticeWordToken("one", 0, 3),
+            PracticeWordToken("two", 4, 7, 2L, 1_500L, 1_800L, source = "增强 LRC"),
+        )
+        val missing = applyPracticeWordTap(
+            applyPracticeWordTap(PracticeWordGesture(), 0, untimed, line).gesture,
+            1,
+            untimed,
+            line,
+        )
+        assertNull("a missing start boundary invents no time", missing.startMs)
+        assertNull(missing.endMs)
+        assertFalse(missing.audition)
+        assertEquals("one two", missing.gesture.selection?.text)
+        assertTrue(missing.hint.contains("手动"))
+
+        val contradictory = listOf(
+            PracticeWordToken("one two", 0, 7, null, 2_100L, 2_800L, source = "外部标注"),
+            PracticeWordToken("three", 8, 13, 3L, 1_000L, 2_000L, source = "增强 LRC"),
+        )
+        val inverted = applyPracticeWordTap(
+            applyPracticeWordTap(PracticeWordGesture(), 0, contradictory, line).gesture,
+            1,
+            contradictory,
+            line,
+        )
+        assertNull("a start after the end is contradictory, not a 50 ms clip", inverted.startMs)
+        assertNull(inverted.endMs)
+        assertFalse(inverted.audition)
+        assertTrue(inverted.hint.contains("手动"))
+    }
 }
