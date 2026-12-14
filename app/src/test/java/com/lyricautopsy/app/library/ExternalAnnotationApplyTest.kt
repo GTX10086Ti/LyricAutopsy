@@ -229,6 +229,45 @@ class ExternalAnnotationApplyTest {
         assertEquals("manual", dao.all.single().name)
     }
 
+    /**
+     * Ticket 29: an imported clip feeds the word layout only for its own
+     * song/line, keeps estimate status, and an ambiguous line-level clip never
+     * invents a word boundary. This is the source each practice host composes.
+     */
+    @Test
+    fun annotationWordTimingIsScopedToItsSongAndLineAndKeepsEstimate() {
+        val external = { uuid: String, trackId: Long, lineId: Long, text: String,
+                         utf16Start: Int?, start: Long, end: Long, estimated: Boolean ->
+            PracticeClipEntity(
+                externalUuid = uuid, trackId = trackId, lyricLineId = lineId,
+                lineKey = "en|$text|1", lineOrder = 1,
+                contextText = "go go home", occurrenceId = null,
+                utf16Start = utf16Start, utf16End = utf16Start?.plus(text.length),
+                selectedText = text, name = text, startMs = start, endMs = end,
+                source = PRACTICE_CLIP_SOURCE_EXTERNAL, estimated = estimated, createdAt = 1L,
+            )
+        }
+        val source = annotationClipWordTimingSource(
+            listOf(
+                external("a", 7L, 1L, "go", 3, 2_600L, 3_000L, true),
+                external("b", 8L, 2L, "go", 3, 3_600L, 4_000L, false),
+                // Unresolved excerpt: no occurrence span, so no word timing.
+                external("c", 7L, 1L, "home", null, 2_100L, 2_500L, false),
+            ),
+            PracticeWordTimingSource.Empty,
+        )
+
+        val own = source.timingsFor(lines[0])
+        assertEquals(1, own.size)
+        assertEquals(3, own.single().utf16Start)
+        assertEquals(2_600L, own.single().startMs)
+        assertEquals(3_000L, own.single().endMs)
+        assertTrue(own.single().estimated)
+        assertEquals(PRACTICE_CLIP_SOURCE_EXTERNAL, own.single().source)
+        assertTrue("another song's clip never appears here",
+            source.timingsFor(lines[1]).isEmpty())
+    }
+
     /** In-memory DAO with the same failure-injection seam as the device double. */
     private class InMemoryTicket16Dao : com.lyricautopsy.app.data.PracticeClipDao {
         private var rows = listOf<PracticeClipEntity>()

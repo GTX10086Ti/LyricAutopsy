@@ -247,4 +247,41 @@ class EnhancedLrcWordTimingTest {
         assertEquals(91L, line.lyricLineId)
         assertEquals("en|go go home|1", line.lineKey)
     }
+
+    /**
+     * Ticket 29: a lexeme card and a revealed answer do not display the raw LRC
+     * line, but their identity-preserving projection must still carry the
+     * original text-to-time evidence so the same second "go" is recoverable.
+     */
+    @Test
+    fun occurrenceProjectionKeepsTheOriginalLrcWordTimes() {
+        val stored = storedLineWithFileHeader(
+            "[offset:+500]",
+            "[00:12.00]<00:12.00>go <00:12.35>go <00:12.80>home",
+            12_500L, 14_500L,
+        )
+        val projected = practiceLineOf(
+            trackId = stored.trackId,
+            lyricLineId = stored.lyricLineId,
+            lineOrder = stored.lineOrder,
+            language = stored.language,
+            lineText = stored.normalizedText,
+            startMs = stored.startTimeMs,
+            endMs = stored.endTimeMs,
+            rawText = stored.rawText,
+            rawStartTimeMs = stored.rawStartTimeMs,
+            rawEndTimeMs = stored.rawEndTimeMs,
+            inlineTimingMs = stored.inlineTimingMs,
+            timingSource = stored.timingSource,
+        )
+
+        assertEquals(stored.trackId, projected.trackId)
+        assertEquals(stored.lyricLineId, projected.lyricLineId)
+        assertEquals("go go home", projected.normalizedText)
+        val second = EnhancedLrcWordTimingSource.timingsFor(projected)
+            .single { it.utf16Start == 3 && it.utf16End == 5 }
+        assertEquals(12_850L, second.startMs)
+        assertEquals(13_300L, second.endMs)
+        assertEquals(ENHANCED_LRC_SOURCE, second.source)
+    }
 }

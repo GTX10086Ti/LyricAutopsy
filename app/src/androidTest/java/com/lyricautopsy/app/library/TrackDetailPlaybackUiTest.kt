@@ -43,6 +43,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LineLexeme
+import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_EXTERNAL
+import com.lyricautopsy.app.data.PracticeClipEntity
 import com.lyricautopsy.app.data.LyricLineContext
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.LyricLineEntity
@@ -57,6 +59,7 @@ import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
+import com.lyricautopsy.app.testing.FakePracticeClipDao
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -2265,6 +2268,134 @@ class TrackDetailPlaybackUiTest {
         composeRule.waitForIdle()
         assertEquals(12_500L, controller.previewCalls.last().startMs)
         assertEquals(14_500L, controller.previewCalls.last().endMs)
+    }
+
+    /**
+     * Ticket 29: the lexeme card uses the chosen occurrence's original lyric
+     * data, so the second "go" recovered from a stored file offset requests the
+     * same interval as the lyric row (P04) — even with another song parked.
+     */
+    @Test
+    fun lexemeCardRecoversTheSameSecondGoAsTheLyricRow() {
+        val stored = enhancedLrcLinesWithFileOffset()[2]
+        controller.playTrack(trackId = 90L, uri = "content://media/other-track")
+        setLexemeWordsContent(
+            lines = listOf(stored),
+            lexemes = listOf(goLexemeRow(line = stored)),
+        )
+
+        composeRule.onNodeWithTag("lexeme_expanded").assertIsDisplayed()
+        composeRule.onNodeWithTag("lexeme11_practice_expand").performClick()
+        composeRule.waitForIdle()
+        controller.resetCalls()
+        composeRule.onNodeWithTag("lexeme11_practice_word_1").performClick()
+        composeRule.waitForIdle()
+
+        val call = controller.previewCalls.last()
+        assertEquals(stored.trackId, call.trackId)
+        assertEquals(stored.lyricLineId, call.lineId)
+        assertEquals(12_850L, call.startMs)
+        assertEquals(13_300L, call.endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, call.purpose)
+        composeRule.onNodeWithTag("lexeme11_practice_word_1")
+            .assertTextContains("go", substring = true)
+        assertTrue("a parked song is never resumed by a word audition",
+            controller.state.value is PlaybackState.Previewing)
+    }
+
+    /**
+     * Ticket 29 / P13: a matched external annotation follows the same line into
+     * a lexeme card; its interval, external source and estimate label are shown
+     * there, and an ambiguous line-level clip supplies no word timing.
+     */
+    @Test
+    fun lexemeCardUsesMatchedAnnotationTimingAndOmitsAnAmbiguousClip() {
+        // Plain line: no recovered LRC timing competes with the annotation.
+        val stored = line(order = 3, text = "go go home", start = 12_500L, end = 14_500L)
+        val clips = FakePracticeClipDao()
+        kotlinx.coroutines.runBlocking {
+            clips.insert(externalGoClip(
+                uuid = "matched", trackId = stored.trackId, lyricLineId = stored.lyricLineId,
+                start = 12_900L, end = 13_250L, estimated = true, utf16Start = 3,
+            ))
+            // No occurrence span: a line-level excerpt must never bind a word.
+            clips.insert(externalGoClip(
+                uuid = "ambiguous", trackId = stored.trackId, lyricLineId = stored.lyricLineId,
+                start = 12_950L, end = 13_200L, estimated = false, utf16Start = null,
+            ))
+        }
+        setLexemeWordsContent(
+            lines = listOf(stored),
+            lexemes = listOf(goLexemeRow(line = stored)),
+            clipDao = clips,
+        )
+
+        composeRule.onNodeWithTag("lexeme11_practice_expand").performClick()
+        composeRule.waitForIdle()
+        controller.resetCalls()
+        composeRule.onNodeWithTag("lexeme11_practice_word_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_900L, controller.previewCalls.last().startMs)
+        assertEquals(13_250L, controller.previewCalls.last().endMs)
+        composeRule.onNodeWithTag("lexeme11_practice_word_1")
+            .assertTextContains("估计", substring = true)
+            .assertTextContains("外部标注", substring = true)
+    }
+
+    private fun externalGoClip(
+        uuid: String,
+        trackId: Long,
+        lyricLineId: Long,
+        start: Long,
+        end: Long,
+        estimated: Boolean,
+        utf16Start: Int?,
+    ) = PracticeClipEntity(
+        externalUuid = uuid, trackId = trackId, lyricLineId = lyricLineId,
+        lineKey = "en|go go home|1", lineOrder = 3, contextText = "go go home",
+        occurrenceId = null, utf16Start = utf16Start,
+        utf16End = utf16Start?.plus(2), selectedText = "go", name = "go",
+        startMs = start, endMs = end, source = PRACTICE_CLIP_SOURCE_EXTERNAL,
+        estimated = estimated, createdAt = 1L,
+    )
+
+    private fun goLexemeRow(line: LyricLineEntity) = LineLexeme(
+        occurrenceId = 111L, lexemeId = 11L, lyricLineId = line.lyricLineId,
+        lineOrder = line.lineOrder, language = "en", surface = "go",
+        utf16Start = 3, utf16End = 5, normalizedForm = "go", displayForm = "go",
+        partOfSpeech = "noun", ipa = null, reading = null,
+        baseMeaning = "去", meaningSource = "DICTIONARY",
+        contextualMeaning = null, provenance = null,
+        lineText = line.normalizedText, lineStartMs = line.startTimeMs,
+        lineEndMs = line.endTimeMs,
+        lineRawText = line.rawText, lineRawStartMs = line.rawStartTimeMs,
+        lineRawEndMs = line.rawEndTimeMs, lineInlineTimingMs = line.inlineTimingMs,
+        lineTimingSource = line.timingSource,
+    )
+
+    private fun setLexemeWordsContent(
+        lines: List<LyricLineEntity>,
+        lexemes: List<LineLexeme>,
+        clipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
+    ) {
+        practicePrefsStore.setLayout(PracticeLayout.WORDS)
+        composeRule.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = identity().copy(initialLexemeId = 11L),
+                    lyricLineDataSource = FakeLyricLineDataSource(lines),
+                    onBack = {},
+                    mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
+                    playback = controller,
+                    lexemeDataSource = FakeLexemeDataSource(lexemes),
+                    sessionShuffleSeed = 1L,
+                    practicePreferencesStore = practicePrefsStore,
+                    practiceClipDao = clipDao,
+                    practiceWaveformLoader = defaultWaveformLoader,
+                )
+            }
+        }
+        composeRule.waitForIdle()
     }
 
     @Test

@@ -353,10 +353,65 @@ class ReviewPracticeUiTest {
         assertEquals(0, results.size)
     }
 
+    /**
+     * Ticket 29: two revealed contexts share the same lyric text but carry
+     * different original LRC timings. Each card must recover its own second
+     * "go", use its own recording and leave the recall prompt and pending
+     * judgement untouched (P09, P10).
+     */
+    @Test
+    fun revealedAnswerKeepsEachSongsOwnSecondGoTimingAndItsPendingJudgement() {
+        store.setLayout(com.lyricautopsy.app.library.PracticeLayout.WORDS)
+        repository.contexts.value = listOf(
+            goContext(
+                occurrenceId = 401L, trackId = 10L, lyricLineId = 501L,
+                title = "Song A", startMs = 12_500L, endMs = 14_500L,
+                rawStartTimeMs = 12_500L, inlineTimingMs = "12500,12850,13300",
+            ),
+            goContext(
+                occurrenceId = 402L, trackId = 20L, lyricLineId = 601L,
+                title = "Song B", startMs = 22_500L, endMs = 24_500L,
+                rawStartTimeMs = 22_500L, inlineTimingMs = "22500,22850,23300",
+            ),
+        )
+
+        setHome(wordTimingSource = com.lyricautopsy.app.library.EnhancedLrcWordTimingSource)
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        // The recall page shows no lyric and no practice affordance.
+        composeRule.onNodeWithTag("review_recall_lexeme").assertIsDisplayed()
+        composeRule.onNodeWithTag("review401_practice_expand").assertDoesNotExist()
+        composeRule.onNodeWithText("go go home").assertDoesNotExist()
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+
+        fun tapSecondGoAndAssert(occurrenceId: Long, trackId: Long, lineId: Long, start: Long) {
+            val expandTag = "review${occurrenceId}_practice_expand"
+            composeRule.onNodeWithTag(expandTag).performScrollTo().performClick()
+            composeRule.waitForIdle()
+            val wordTag = "review${occurrenceId}_practice_word_1"
+            composeRule.onNodeWithTag("review_detail").performScrollToNode(hasTestTag(wordTag))
+            composeRule.onNodeWithTag(wordTag).assertTextContains("go", substring = true)
+            composeRule.onNodeWithTag(wordTag).performClick()
+            composeRule.waitForIdle()
+            val request = playback.requests.last()
+            assertEquals(trackId, request.trackId)
+            assertEquals(lineId, request.lineId)
+            assertEquals(start, request.startMs)
+            assertEquals(start + 450L, request.endMs)
+            assertEquals(PlaybackPurpose.PRACTICE, request.purpose)
+        }
+
+        tapSecondGoAndAssert(401L, 10L, 501L, 12_850L)
+        tapSecondGoAndAssert(402L, 20L, 601L, 22_850L)
+
+        assertEquals("practice never records a judgement", 0, results.size)
+        assertEquals(0, userContent.familiarityWrites)
+    }
+
     private fun setHome(
         narrowAndLargeText: Boolean = false,
         clipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
         wordTimings: List<PracticeWordTiming> = emptyList(),
+        wordTimingSource: PracticeWordTimingSource? = null,
     ) {
         val media = FakeMedia(repository.contexts.value)
         composeRule.setContent {
@@ -369,7 +424,8 @@ class ReviewPracticeUiTest {
                         playback = playback,
                         practicePreferencesStore = store,
                         practiceClipDao = clipDao,
-                        practiceWordTimingSource = PracticeWordTimingSource { wordTimings },
+                        practiceWordTimingSource = wordTimingSource
+                            ?: PracticeWordTimingSource { wordTimings },
                         now = { clock },
                         onFinalResult = { results += it },
                     )
@@ -386,6 +442,46 @@ class ReviewPracticeUiTest {
         composeRule.waitForIdle()
     }
 }
+
+/** Ticket 29: the second "go" of the research fixture, per song. */
+private fun goContext(
+    occurrenceId: Long,
+    trackId: Long,
+    lyricLineId: Long,
+    title: String,
+    startMs: Long,
+    endMs: Long,
+    rawStartTimeMs: Long,
+    inlineTimingMs: String,
+): ReviewLexemeContext = ReviewLexemeContext(
+    occurrenceId = occurrenceId,
+    lexemeId = 3L,
+    lyricLineId = lyricLineId,
+    lineOrder = 3,
+    languageTag = "en",
+    surface = "go",
+    utf16Start = 3,
+    utf16End = 5,
+    normalizedForm = "go",
+    displayForm = "go",
+    partOfSpeech = "verb",
+    ipa = null,
+    reading = null,
+    baseMeaning = "去",
+    meaningSource = "DICTIONARY",
+    contextualMeaning = null,
+    provenance = "DICTIONARY",
+    lineText = "go go home",
+    lineStartMs = startMs,
+    lineEndMs = endMs,
+    lineRawText = "[00:12.00]<00:12.00>go <00:12.35>go <00:12.80>home",
+    lineRawStartMs = rawStartTimeMs,
+    lineRawEndMs = null,
+    lineInlineTimingMs = inlineTimingMs,
+    lineTimingSource = com.lyricautopsy.app.data.LyricTimingSource.DERIVED.storageKey,
+    trackId = trackId,
+    trackTitle = title,
+)
 
 private fun context(
     occurrenceId: Long,

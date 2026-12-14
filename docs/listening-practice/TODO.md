@@ -491,14 +491,14 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 29 — Restore timed words in lexeme and review cards
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 27
 - **What to build:** Use the chosen occurrence’s original lyric data and validated external annotations in 逐词拼选 across song detail, lexeme cards and revealed answers.
 
 ### Acceptance criteria
-- [ ] In all three entry points, tap the second “go” from Ticket 27 and verify identical text, occurrence and requested times. Repeat with a different song parked in the main player (P04, P10).
-- [ ] Import a matched annotation, reopen the app and verify the same interval, source and estimate label wherever that line appears. An ambiguous line-level clip supplies no word timing (P13).
-- [ ] Switch between two songs with identical lyric text and different timings in a revealed answer. Each uses its own recording and times. The recall prompt stays free of clues and the pending judgment is unchanged (P09, P10).
+- [x] In all three entry points, tap the second “go” from Ticket 27 and verify identical text, occurrence and requested times. Repeat with a different song parked in the main player (P04, P10).
+- [x] Import a matched annotation, reopen the app and verify the same interval, source and estimate label wherever that line appears. An ambiguous line-level clip supplies no word timing (P13).
+- [x] Switch between two songs with identical lyric text and different timings in a revealed answer. Each uses its own recording and times. The recall prompt stays free of clues and the pending judgment is unchanged (P09, P10).
 
 ---
 

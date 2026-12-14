@@ -48,6 +48,16 @@ data class ReviewLexemeContext(
     @ColumnInfo(name = "lineText") val lineText: String = "",
     @ColumnInfo(name = "lineStartMs") val lineStartMs: Long = 0L,
     @ColumnInfo(name = "lineEndMs") val lineEndMs: Long = 0L,
+    /**
+     * Ticket 29: the original lyric's raw evidence travels with the review
+     * context so a revealed answer recovers the same timed words as song detail
+     * without a second query. Blank/default values keep legacy strings editable.
+     */
+    @ColumnInfo(name = "lineRawText") val lineRawText: String? = null,
+    @ColumnInfo(name = "lineRawStartMs") val lineRawStartMs: Long? = null,
+    @ColumnInfo(name = "lineRawEndMs") val lineRawEndMs: Long? = null,
+    @ColumnInfo(name = "lineInlineTimingMs") val lineInlineTimingMs: String? = null,
+    @ColumnInfo(name = "lineTimingSource") val lineTimingSource: String? = null,
     @ColumnInfo(name = "trackId") val trackId: Long,
     @ColumnInfo(name = "trackTitle") val trackTitle: String?,
 )

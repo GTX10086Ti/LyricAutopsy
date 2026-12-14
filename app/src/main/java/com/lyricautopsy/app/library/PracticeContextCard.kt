@@ -55,26 +55,38 @@ internal fun practiceLineOf(
     trackId: Long,
     lyricLineId: Long,
     lineOrder: Int,
-    language: String,
+    language: String?,
     lineText: String,
     startMs: Long,
     endMs: Long,
+    /**
+     * Ticket 29: the occurrence projection keeps the original lyric's raw
+     * evidence. Enhanced-LRC recovery needs [rawText] with its inline tags and
+     * the stored raw start to reconstruct the file/line offsets; word selection
+     * in a lexeme or review card must see the same times as the lyric row.
+     * Defaults keep previews and tests that have no raw LRC source editable.
+     */
+    rawText: String = lineText,
+    rawStartTimeMs: Long = startMs,
+    rawEndTimeMs: Long? = null,
+    inlineTimingMs: String? = null,
+    timingSource: String = com.lyricautopsy.app.data.LyricTimingSource.DERIVED.storageKey,
 ): LyricLineEntity = LyricLineEntity(
     lyricLineId = lyricLineId,
     trackId = trackId,
     lineOrder = lineOrder,
-    rawStartTimeMs = startMs,
-    rawEndTimeMs = null,
+    rawStartTimeMs = rawStartTimeMs,
+    rawEndTimeMs = rawEndTimeMs,
     rawLineNumber = lineOrder,
-    rawText = lineText,
+    rawText = rawText,
     startTimeMs = startMs,
     endTimeMs = endMs,
-    timingSource = com.lyricautopsy.app.data.LyricTimingSource.DERIVED.storageKey,
+    timingSource = timingSource,
     normalizedText = lineText,
     language = language,
-    inlineTimingMs = null,
+    inlineTimingMs = inlineTimingMs,
     validityState = com.lyricautopsy.app.data.LyricLineValidityState.VALID.storageKey,
-    lineKey = LineKey.of(language, lineText, 1),
+    lineKey = LineKey.of(language.orEmpty(), lineText, 1),
 )
 
 /**
@@ -273,8 +285,20 @@ internal fun PracticeContextCard(
         } else emptyList()
         (fromLexemes + fromHost).distinctBy { listOf(it.occurrenceId, it.utf16Start, it.utf16End) }
     }
-    val tokenization = remember(line.normalizedText, wordOccurrences, wordTimingSource) {
-        tokenizePracticeWords(line.normalizedText, wordOccurrences, wordTimingSource.timingsFor(line))
+    // Ticket 29: the same validated source as the lyric row — recovered LRC
+    // plus annotation clips scoped by this context's song and line. clips are
+    // observed by line.trackId above, so a revealed answer with two songs uses
+    // each recording's own confirmed timings. Unresolved line-level clips carry
+    // no occurrence span and are excluded by annotationClipWordTimingSource.
+    val effectiveWordTimingSource = remember(clips, wordTimingSource) {
+        annotationClipWordTimingSource(clips, wordTimingSource)
+    }
+    val tokenization = remember(line.normalizedText, wordOccurrences, effectiveWordTimingSource) {
+        tokenizePracticeWords(
+            line.normalizedText,
+            wordOccurrences,
+            effectiveWordTimingSource.timingsFor(line),
+        )
     }
     val wordTokens = tokenization.tokens
     val wordCandidates = remember(wordTokens, wordGesture) {

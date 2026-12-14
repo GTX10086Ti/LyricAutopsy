@@ -866,11 +866,12 @@ fun TrackDetailScreen(
         playbackState,
         track.trackId,
         practiceWordTimingSource,
+        effectiveWordTimingSource,
         practiceClipDao,
     ) {
         PracticeHost(
             uri = audioUri,
-            wordTimingSource = practiceWordTimingSource,
+            wordTimingSource = effectiveWordTimingSource,
             audioAvailable = canPlayAudio,
             playback = playback,
             preferenceStore = preferenceStore,
@@ -1423,7 +1424,7 @@ fun TrackDetailScreen(
                 waveformLoader = practiceWaveformLoader,
                 waveformRepository = waveformRepository,
                 onSelectPracticeLayout = ::selectPracticeLayout,
-                wordTimingSource = practiceWordTimingSource,
+                wordTimingSource = effectiveWordTimingSource,
                 wordGesture = songWordGesture,
                 wordHint = songWordHint,
                 wordTokenization = songWordTokenization,
@@ -2539,6 +2540,14 @@ private fun LexemeContextExpansion(
                     lineText = occurrence.lineText,
                     startMs = occurrence.lineStartMs,
                     endMs = occurrence.lineEndMs,
+                    // Ticket 29: the chosen occurrence's original LRC evidence,
+                    // not a re-derived copy, drives timed-word recovery here.
+                    rawText = occurrence.lineRawText ?: occurrence.lineText,
+                    rawStartTimeMs = occurrence.lineRawStartMs ?: occurrence.lineStartMs,
+                    rawEndTimeMs = occurrence.lineRawEndMs,
+                    inlineTimingMs = occurrence.lineInlineTimingMs,
+                    timingSource = occurrence.lineTimingSource
+                        ?: com.lyricautopsy.app.data.LyricTimingSource.DERIVED.storageKey,
                 ),
                 contextKey = "lexeme_${lexeme.lexemeId}_${occurrence.occurrenceId}",
                 tagPrefix = "lexeme${lexeme.lexemeId}",
@@ -4344,9 +4353,15 @@ internal fun PracticeCompactEditor(
                                     Column {
                                         Text(token.text, style = MaterialTheme.typography.bodySmall)
                                         if (token.timed) {
+                                            val timingLabel = buildString {
+                                                append(formatPracticeDuration(token.endMs!! - token.startMs!!))
+                                                if (token.estimated) append(" · 估计")
+                                                // Ticket 29: make provenance visible on every
+                                                // card, including revealed answers.
+                                                if (token.source.isNotBlank()) append(" · ${token.source}")
+                                            }
                                             Text(
-                                                formatPracticeDuration(token.endMs!! - token.startMs!!) +
-                                                    if (token.estimated) " · 估计" else "",
+                                                timingLabel,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = colors.onSurfaceVariant,
                                             )
