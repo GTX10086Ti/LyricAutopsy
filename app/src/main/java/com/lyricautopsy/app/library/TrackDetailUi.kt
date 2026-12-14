@@ -1475,6 +1475,8 @@ fun TrackDetailScreen(
                 onChangePracticeSpeed = { preferenceStore.setSpeed(it) },
                 onChangePracticeRepeatCount = { preferenceStore.setRepeatCount(it) },
                 onChangePracticeGapMs = { preferenceStore.setGapMs(it) },
+                practiceAutoAudition = practicePreferences.autoAudition,
+                onChangePracticeAutoAudition = { preferenceStore.setAutoAudition(it) },
                 onOpenPracticeSettings = ::openPracticeSettings,
                 onMarkPracticeEndpoint = { endEndpoint ->
                     // Read the coordinator's live absolute clock only while this
@@ -3194,6 +3196,8 @@ private fun LyricLineBrowser(
     onChangePracticeSpeed: (Float) -> Unit,
     onChangePracticeRepeatCount: (Int) -> Unit,
     onChangePracticeGapMs: (Long) -> Unit,
+    practiceAutoAudition: Boolean,
+    onChangePracticeAutoAudition: (Boolean) -> Unit,
     onOpenPracticeSettings: () -> Unit,
     onMarkPracticeEndpoint: (Boolean) -> Unit,
     onPracticeFocusEnd: (Boolean) -> Unit,
@@ -3377,6 +3381,8 @@ private fun LyricLineBrowser(
                             onChangePracticeSpeed = onChangePracticeSpeed,
                             onChangePracticeRepeatCount = onChangePracticeRepeatCount,
                             onChangePracticeGapMs = onChangePracticeGapMs,
+                            practiceAutoAudition = practiceAutoAudition,
+                            onChangePracticeAutoAudition = onChangePracticeAutoAudition,
                             onOpenPracticeSettings = onOpenPracticeSettings,
                             onMarkPracticeEndpoint = onMarkPracticeEndpoint,
                             onPracticeFocusEnd = onPracticeFocusEnd,
@@ -3657,6 +3663,8 @@ private fun LyricLineRow(
     onChangePracticeSpeed: (Float) -> Unit,
     onChangePracticeRepeatCount: (Int) -> Unit,
     onChangePracticeGapMs: (Long) -> Unit,
+    practiceAutoAudition: Boolean,
+    onChangePracticeAutoAudition: (Boolean) -> Unit,
     onOpenPracticeSettings: () -> Unit,
     onMarkPracticeEndpoint: (Boolean) -> Unit,
     onPracticeFocusEnd: (Boolean) -> Unit,
@@ -3954,6 +3962,8 @@ private fun LyricLineRow(
                             onChangeSpeed = onChangePracticeSpeed,
                             onChangeRepeatCount = onChangePracticeRepeatCount,
                             onChangeGapMs = onChangePracticeGapMs,
+                            autoAudition = practiceAutoAudition,
+                            onChangeAutoAudition = onChangePracticeAutoAudition,
                             pass = practicePass,
                             totalPasses = practiceTotalPasses,
                             waitingGapMs = waitingGapMs,
@@ -4108,6 +4118,9 @@ internal fun PracticeCompactEditor(
     onChangeSpeed: (Float) -> Unit,
     onChangeRepeatCount: (Int) -> Unit,
     onChangeGapMs: (Long) -> Unit,
+    /** Ticket 33: the same global preference the settings sheet edits. */
+    autoAudition: Boolean = true,
+    onChangeAutoAudition: (Boolean) -> Unit = {},
     pass: Int,
     totalPasses: Int,
     waitingGapMs: Long,
@@ -4845,65 +4858,104 @@ internal fun PracticeCompactEditor(
                     ) { Text("保存") }
                 }
             }
-            // Compact keeps the repeat settings inline in its options area.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text("速度", style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant)
-                PracticePreferences.SPEED_CHOICES.forEach { value ->
-                    FilterChip(
-                        selected = value == speed,
-                        onClick = { onChangeSpeed(value) },
-                        label = {
-                            Text("${formatPracticeSpeed(value)}×",
-                                style = MaterialTheme.typography.labelSmall)
+            // Ticket 33 / P01–P02: Compact folds speed, repeats, gaps and
+            // automatic audition behind one control. The other layouts keep
+            // their playback choices inline. Every chip edits the same global
+            // preference the settings sheet observes.
+            val compactOptionsCollapsible = layout == PracticeLayout.COMPACT
+            var optionsExpanded by remember(line.lyricLineId) { mutableStateOf(false) }
+            if (compactOptionsCollapsible) {
+                TextButton(
+                    onClick = { optionsExpanded = !optionsExpanded },
+                    modifier = Modifier.testTag(editorTag("practice_options_toggle"))
+                        .semantics {
+                            contentDescription = if (optionsExpanded) {
+                                "跟读选项，已展开"
+                            } else {
+                                "跟读选项，已收起"
+                            }
+                            stateDescription = if (optionsExpanded) "已展开" else "已收起"
                         },
-                        modifier = Modifier.weight(1f)
-                            .testTag(editorTag("practice_speed_${formatPracticeSpeed(value)}")),
-                    )
+                ) {
+                    PracticeGlyph(if (optionsExpanded) "chevron" else "chevron_down")
+                    Text("跟读选项", style = MaterialTheme.typography.labelSmall)
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text("循环", style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant)
-                PracticePreferences.REPEAT_COUNT_CHOICES.forEach { value ->
-                    FilterChip(
-                        selected = value == repeatCount,
-                        onClick = { onChangeRepeatCount(value) },
-                        label = {
-                            Text(formatRepeatCount(value),
-                                style = MaterialTheme.typography.labelSmall)
-                        },
-                        modifier = Modifier.weight(1f)
-                            .testTag(editorTag("practice_count_$value")),
-                    )
+            if (!compactOptionsCollapsible || optionsExpanded) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("速度", style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant)
+                    PracticePreferences.SPEED_CHOICES.forEach { value ->
+                        FilterChip(
+                            selected = value == speed,
+                            onClick = { onChangeSpeed(value) },
+                            label = {
+                                Text("${formatPracticeSpeed(value)}×",
+                                    style = MaterialTheme.typography.labelSmall)
+                            },
+                            modifier = Modifier.weight(1f)
+                                .testTag(editorTag("practice_speed_${formatPracticeSpeed(value)}")),
+                        )
+                    }
                 }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text("留白", style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant)
-                PracticePreferences.GAP_CHOICES.forEach { value ->
-                    FilterChip(
-                        selected = value == gapMs,
-                        onClick = { onChangeGapMs(value) },
-                        label = {
-                            Text(formatPracticeGap(value),
-                                style = MaterialTheme.typography.labelSmall)
-                        },
-                        modifier = Modifier.weight(1f)
-                            .testTag(editorTag("practice_gap_$value")),
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("循环", style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant)
+                    PracticePreferences.REPEAT_COUNT_CHOICES.forEach { value ->
+                        FilterChip(
+                            selected = value == repeatCount,
+                            onClick = { onChangeRepeatCount(value) },
+                            label = {
+                                Text(formatRepeatCount(value),
+                                    style = MaterialTheme.typography.labelSmall)
+                            },
+                            modifier = Modifier.weight(1f)
+                                .testTag(editorTag("practice_count_$value")),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("留白", style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant)
+                    PracticePreferences.GAP_CHOICES.forEach { value ->
+                        FilterChip(
+                            selected = value == gapMs,
+                            onClick = { onChangeGapMs(value) },
+                            label = {
+                                Text(formatPracticeGap(value),
+                                    style = MaterialTheme.typography.labelSmall)
+                            },
+                            modifier = Modifier.weight(1f)
+                                .testTag(editorTag("practice_gap_$value")),
+                        )
+                    }
+                }
+                if (compactOptionsCollapsible) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("微调后自动试听", style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant)
+                        Switch(
+                            checked = autoAudition,
+                            onCheckedChange = onChangeAutoAudition,
+                            modifier = Modifier.testTag(editorTag("practice_auto")),
+                        )
+                    }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,

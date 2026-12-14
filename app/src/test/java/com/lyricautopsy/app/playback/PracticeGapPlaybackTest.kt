@@ -82,6 +82,38 @@ class PracticeGapPlaybackTest {
         assertFalse(coordinator.isMainPlaying())
     }
 
+    /**
+     * Ticket 33: a reset while a compact loop waits in its equal-duration gap
+     * stops practice audio. Advancing the controlled clock past the wait must
+     * not release another pass or resume the parked song.
+     */
+    @Test
+    fun resetDuringGapLeavesNoPassAfterTheControlledClockAdvances() {
+        val scheduler = ManualGapScheduler()
+        val factory = RecordingEngineFactory()
+        val coordinator = DefaultPlaybackCoordinator(factory, gapScheduler = scheduler)
+        coordinator.playTrack(TRACK, URI)
+        coordinator.previewLine(practiceLoop(gapMs = -1L))
+        factory.preview!!.end()
+        assertEquals(2_400L, scheduler.waitMs)
+        val staleTimer = scheduler.callback!!
+        val parked = PlaybackState.MainPausedForPreview(TRACK, 0L, wasPlaying = false)
+
+        // The production reset path stops practice when the layout returns to
+        // Waveform; the draft and repeat choices are not part of this seam.
+        coordinator.stopPreview()
+
+        // The controlled clock moves beyond the 2.4 s wait and releases the
+        // already-scheduled timer. Neither it nor a live wait may replay.
+        staleTimer()
+        scheduler.elapse()
+        assertEquals(parked, coordinator.state.value)
+        assertNull(scheduler.waitMs)
+        assertEquals(1, scheduler.scheduleCount)
+        assertFalse(coordinator.isPreviewPlaying())
+        assertFalse(coordinator.isMainPlaying())
+    }
+
     @Test
     fun stopDuringGapThenALaterOriginalPreviewEndNeverResumesTheSong() {
         val scheduler = ManualGapScheduler()

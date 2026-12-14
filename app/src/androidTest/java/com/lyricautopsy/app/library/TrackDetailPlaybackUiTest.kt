@@ -25,6 +25,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -2673,7 +2674,9 @@ class TrackDetailPlaybackUiTest {
 
         // A manual edit after the choice still moves only the focused endpoint.
         composeRule.onNodeWithTag("practice_end_time").performClick()
-        composeRule.onNodeWithTag("practice_plus").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_plus").performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("practice_end_time_input")
             .assertTextContains("00:08.900", substring = true)
@@ -2812,6 +2815,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_layout_selector").performScrollTo().performClick()
         composeRule.onNodeWithTag("practice_layout_option_compact").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_options_toggle").performScrollTo().performClick()
 
         assertTrue("layout switch stops practice audio", controller.stopPreviewCalls > stopsBeforeSwitch)
         assertEquals("switching starts no audio", callsBeforeSwitch, controller.previewCalls.size)
@@ -2870,6 +2874,198 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_settings_done").performClick()
         composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
         composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.000")
+    }
+
+    /**
+     * Ticket 33 / P01–P02: Compact starts with only the primary controls. The
+     * four playback preferences live behind one toggle and remain the very
+     * same values the global settings sheet edits.
+     */
+    @Test
+    fun compactKeepsOptionsCollapsedUntilExpandedAndSharesEveryChoice() {
+        practicePrefsStore.setLayout(PracticeLayout.COMPACT)
+        setDetailContent(clipDao = FakePracticeClipDao())
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
+
+        listOf(
+            "practice_range_slider", "practice_audition", "practice_loop",
+            "practice_save", "practice_reset", "practice_start_time_input",
+            "practice_end_time_input",
+        ).forEach { composeRule.onNodeWithTag(it).assertExists() }
+        listOf("practice_speed_0.5", "practice_count_3", "practice_gap_1000", "practice_auto")
+            .forEach { composeRule.onNodeWithTag(it).assertDoesNotExist() }
+
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.000")
+        composeRule.onNodeWithTag("practice_options_toggle").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("practice_speed_0.5").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_count_3").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_gap_1000").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_auto").performScrollTo().assertIsOn()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_auto").assertIsOff()
+        assertEquals(0.5f, practicePrefsStore.preferences.value.speed)
+        assertEquals(3, practicePrefsStore.preferences.value.repeatCount)
+        assertEquals(1_000L, practicePrefsStore.preferences.value.gapMs)
+        assertFalse(practicePrefsStore.preferences.value.autoAudition)
+
+        composeRule.onNodeWithTag("practice_options_toggle").performScrollTo().performClick()
+        listOf("practice_speed_0.5", "practice_count_3", "practice_gap_1000", "practice_auto")
+            .forEach { composeRule.onNodeWithTag(it).assertDoesNotExist() }
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.000")
+        // Focus survived the collapse: minus still moves only the end.
+        composeRule.onNodeWithTag("practice_minus").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:02.800")
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
+
+        openEditorSettings()
+        composeRule.onNodeWithTag("practice_settings_speed_0.5").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_count_3").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_gap_1000").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_auto").performScrollTo().assertIsOff()
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
+    }
+
+    /**
+     * Ticket 33 / P02, P08, P12: resetting from the real settings sheet while a
+     * compact loop waits in its gap stops the queued pass, restores every
+     * default in the visible controls and leaves the draft, clips and parked
+     * song untouched.
+     */
+    @Test
+    fun resettingPreferencesDuringAGapFromCompactStopsTheLoopAndKeepsTheDraftAndClips() {
+        val clipDao = FakePracticeClipDao()
+        kotlinx.coroutines.runBlocking {
+            clipDao.insert(externalGoClip(
+                uuid = "ticket33", trackId = 7L, lyricLineId = 3L,
+                start = 7_945L, end = 8_625L, estimated = false, utf16Start = null,
+            ))
+        }
+        practicePrefsStore.setLayout(PracticeLayout.COMPACT)
+        practicePrefsStore.setSpeed(0.5f)
+        practicePrefsStore.setRepeatCount(3)
+        practicePrefsStore.setGapMs(-1L)
+        controller.parkedAfterStop = PlaybackState.MainPausedForPreview(
+            trackId = 7L, resumePositionMs = 9_876L, wasPlaying = false,
+        )
+        setDetailContent(clipDao = clipDao)
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_plus").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.200")
+        composeRule.onNodeWithTag("practice_loop").performScrollTo().performClick()
+        assertTrue(controller.previewCalls.last().loop)
+        assertEquals(-1L, controller.previewCalls.last().gapMs)
+        // The loop now sits in a 2.4 s speaking wait.
+        controller.state.value = PlaybackState.Previewing(
+            lineId = 1L,
+            loop = true,
+            startMs = 1_000L,
+            endMs = 3_200L,
+            purpose = PlaybackPurpose.PRACTICE,
+            speed = 0.5f,
+            repeatCount = 3,
+            pass = 1,
+            totalPasses = 3,
+            gapMs = -1L,
+            waiting = true,
+            gapWaitMs = 2_400L,
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_duration").performScrollTo()
+            .assertTextContains("跟读留白", substring = true)
+
+        val stopsBeforeReset = controller.stopPreviewCalls
+        val previewCountBeforeReset = controller.previewCalls.size
+        openEditorSettings()
+        composeRule.onNodeWithTag("practice_settings_reset").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Waveform and every default are back, visible in the real settings UI.
+        composeRule.onNodeWithTag("practice_settings_layout_selector")
+            .assertTextContains("波形选段", substring = true)
+        composeRule.onNodeWithTag("practice_settings_speed_1").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_count_0").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_gap_0").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_auto").performScrollTo().assertIsOn()
+        assertEquals(PracticeLayout.WAVEFORM, practicePrefsStore.preferences.value.layout)
+        assertEquals(1f, practicePrefsStore.preferences.value.speed)
+        assertEquals(0, practicePrefsStore.preferences.value.repeatCount)
+        assertEquals(0L, practicePrefsStore.preferences.value.gapMs)
+        assertTrue(practicePrefsStore.preferences.value.autoAudition)
+
+        assertTrue("the waiting loop was stopped", controller.stopPreviewCalls > stopsBeforeReset)
+        assertEquals("reset starts no audio", previewCountBeforeReset, controller.previewCalls.size)
+        assertEquals("the parked song is never resumed by a reset", 0, controller.restoreMainCalls)
+        assertEquals(0, controller.playTrackCalls)
+        assertEquals(
+            PlaybackState.MainPausedForPreview(7L, 9_876L, wasPlaying = false),
+            controller.state.value,
+        )
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
+
+        // Draft and clips survive; the layout returned to Waveform.
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.200")
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_practice_clips").performClick()
+        composeRule.onNodeWithTag("practice_clips_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("共 1 个练习片段").assertIsDisplayed()
+        assertEquals(1, clipDao.all.size)
+    }
+
+    /**
+     * Ticket 33 / P02, P09, P12: reset cancels a queued boundary audition and
+     * only interrupts playback when it actually changes the layout.
+     */
+    @Test
+    fun resetCancelsPendingAuditionAndOnlyStopsPlaybackWhenLayoutChanges() {
+        val audition = BoundaryAuditionScheduler(debounceMs = 60_000L)
+        practicePrefsStore.setLayout(PracticeLayout.COMPACT)
+        practicePrefsStore.setSpeed(0.5f)
+        setDetailContent(
+            identity = identity().copy(trackDurationMs = 20_000L),
+            audition = audition,
+        )
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_audition").performClick()
+        composeRule.waitForIdle()
+        controller.resetCalls()
+
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_plus").performClick()
+        assertTrue(audition.hasPending())
+
+        openEditorSettings()
+        composeRule.onNodeWithTag("practice_settings_reset").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertFalse("reset cancels the pending boundary audition", audition.hasPending())
+        assertEquals("reset starts no playback", 0, controller.previewCalls.size)
+        assertTrue("a layout change stops practice audio", controller.stopPreviewCalls > 0)
+        composeRule.onNodeWithTag("practice_settings_layout_selector")
+            .assertTextContains("波形选段", substring = true)
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
+
+        // Reset while Waveform is already selected cancels nothing at all.
+        practicePrefsStore.setSpeed(0.75f)
+        controller.resetCalls()
+        openEditorSettings()
+        composeRule.onNodeWithTag("practice_settings_speed_0.75").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_reset").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("an unchanged layout cancels nothing", 0, controller.stopPreviewCalls)
+        assertEquals("reset starts no playback", 0, controller.previewCalls.size)
+        composeRule.onNodeWithTag("practice_settings_speed_1").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_settings_done").performClick()
     }
 
     private class StubWaveformLoader(
@@ -3107,6 +3303,8 @@ class TrackDetailPlaybackUiTest {
             private set
         var position = 0L
         var duration = 8_000L
+        /** Models the coordinator's parked result when practice stops. */
+        var parkedAfterStop: PlaybackState? = null
 
         fun resetCalls() {
             stopPreviewCalls = 0
@@ -3207,7 +3405,7 @@ class TrackDetailPlaybackUiTest {
             if (state.value is PlaybackState.Previewing ||
                 (state.value as? PlaybackState.Error)?.stage == PlaybackStage.PREVIEW
             ) {
-                state.value = PlaybackState.Idle
+                state.value = parkedAfterStop ?: PlaybackState.Idle
             }
         }
 
