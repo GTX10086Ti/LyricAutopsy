@@ -151,6 +151,17 @@ private data class Span(val start: Int, val end: Int) : Comparable<Span> {
         compareValuesBy(this, other, { it.start }, { it.end })
 }
 
+/** One chip per code point in [from, to), never splitting a surrogate pair. */
+private fun addCodePointSpans(text: String, from: Int, to: Int, into: MutableList<Span>) {
+    var offset = from.coerceAtLeast(0)
+    val end = to.coerceAtMost(text.length)
+    while (offset < end) {
+        val next = text.offsetByCodePoints(offset, 1)
+        into += Span(offset, next)
+        offset = next
+    }
+}
+
 /** Lyric-position order for two tap targets, independent of their chip index. */
 private fun compareWordSpans(a: PracticeWordToken, b: PracticeWordToken): Int =
     compareValuesBy(a, b, { it.utf16Start }, { it.utf16End })
@@ -174,37 +185,29 @@ internal fun tokenizePracticeWords(
             (occurrence.surface.isBlank() ||
                 lineText.substring(occurrence.utf16Start, occurrence.utf16End) == occurrence.surface)
     }
-    val wordSpans = Regex("\\S+").findAll(lineText).map { Span(it.range.first, it.range.last + 1) }.toList()
+    // A line written without separators is one \S+ run. Treating that run as a
+    // single word hides every character a language pack skipped, so unspaced
+    // lines use the occurrence-plus-gap path instead of the whitespace path.
+    val hasSeparators = lineText.any { it.isWhitespace() }
+    val wordSpans = if (hasSeparators) {
+        Regex("\\S+").findAll(lineText).map { Span(it.range.first, it.range.last + 1) }.toList()
+    } else emptyList()
     val occurrenceSpans = validOccurrences.map { Span(it.utf16Start, it.utf16End) }
     val baseSpans = buildList {
         addAll(wordSpans)
         addAll(occurrenceSpans)
-        if (wordSpans.isEmpty()) {
-            // Unspaced scripts: keep the characters between known occurrences
-            // selectable so particles skipped by a pack remain practiceable.
-            if (occurrenceSpans.isEmpty()) {
-                var offset = 0
-                while (offset < lineText.length) {
-                    val next = lineText.offsetByCodePoints(offset, 1)
-                    add(Span(offset, next))
-                    offset = next
-                }
-            } else {
-                var cursor = 0
-                occurrenceSpans.sorted().forEach { span ->
-                    val gap = lineText.substring(cursor, span.start).trim()
-                    if (gap.isNotEmpty()) {
-                        val start = cursor + lineText.substring(cursor, span.start).indexOf(gap.first())
-                        add(Span(start, start + gap.length))
-                    }
-                    cursor = span.end
-                }
-                val tail = lineText.substring(cursor).trim()
-                if (tail.isNotEmpty()) {
-                    val start = cursor + lineText.substring(cursor).indexOf(tail.first())
-                    add(Span(start, start + tail.length))
-                }
+        if (!hasSeparators) {
+            // Unspaced scripts: every character between (and beside) a known
+            // occurrence stays selectable. Walk gaps by code point so an
+            // adjacent supplementary character keeps its surrogate pair.
+            // cursor only moves forward, so overlapping occurrences cannot
+            // produce a backwards substring or drop a trailing gap.
+            var cursor = 0
+            occurrenceSpans.sorted().forEach { span ->
+                addCodePointSpans(lineText, cursor, span.start, this)
+                cursor = maxOf(cursor, span.end)
             }
+            addCodePointSpans(lineText, cursor, lineText.length, this)
         }
     }.distinct().sorted()
 
