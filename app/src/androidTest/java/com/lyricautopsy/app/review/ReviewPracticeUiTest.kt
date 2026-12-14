@@ -56,7 +56,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -497,6 +501,141 @@ class ReviewPracticeUiTest {
         assertEquals(0, userContent.familiarityWrites)
     }
 
+    /**
+     * Ticket 37 / P09, P10: a collapsed context card starting 原句 must cancel
+     * another card's queued boundary audition, without touching the parked
+     * song or the provisional judgement. A fresh edit on the first card still
+     * auditions once after its own debounce.
+     */
+    @Test
+    fun aCollapsedContextOriginalPlaybackCancelsAnotherCardsPendingAudition() {
+        // Controlled clock: a 60 s debounce keeps card A's audition pending
+        // until the handoff, so no real sleep is required.
+        val audition = BoundaryAuditionScheduler(debounceMs = 60_000L)
+        playback.mainPosition = 9_876L
+        setHome(audition = audition)
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+
+        // Card A (song 10) expanded: nudge the end to queue an audition.
+        composeRule.onNodeWithTag("review301_practice_expand")
+            .performScrollTo().performClick()
+        composeRule.onNodeWithTag("review301_practice_end_time").performClick()
+        composeRule.onNodeWithTag("review301_practice_plus").performClick()
+        assertTrue(audition.hasPending())
+        val staleToken = audition.pendingToken()!!
+        playback.requests.clear()
+
+        // Card B (song 20) stays collapsed and presses 原句. Contexts are
+        // ordered by trackId, so index 1 is occurrence 302 / track 20.
+        composeRule.onAllNodesWithTag("review_context_play")[1]
+            .performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // A's queued audition is invalidated before B's request goes out.
+        assertFalse(audition.hasPending())
+        assertNull(audition.consume(staleToken, Long.MAX_VALUE))
+        assertEquals(1, playback.requests.size)
+        val b = playback.requests.single()
+        assertEquals(20L, b.trackId)
+        assertEquals(601L, b.lineId)
+        assertEquals(7_200L, b.startMs)
+        assertEquals(10_800L, b.endMs)
+        assertFalse(b.loop)
+        assertEquals(PlaybackPurpose.PRACTICE, b.purpose)
+
+        // Parked song stays paused at its original position; rating stays pending.
+        assertEquals(9_876L, playback.mainPosition)
+        assertEquals(0, results.size)
+        assertEquals(0, userContent.familiarityWrites)
+        composeRule.onNodeWithTag("review_detail_pending_note")
+            .performScrollTo().assertIsDisplayed()
+
+        // Return to A: a fresh edit queues a new, live audition token even
+        // though the previous card's cleanup already ran.
+        composeRule.onNodeWithTag("review301_practice_end_time")
+            .performScrollTo().performClick()
+        composeRule.onNodeWithTag("review301_practice_plus").performClick()
+        val freshToken = audition.pendingToken()!!
+        assertTrue(freshToken != staleToken)
+        assertNotNull(audition.consume(freshToken, Long.MAX_VALUE))
+        assertEquals(0, results.size)
+    }
+
+    /**
+     * Ticket 37 / P08, P09: a collapsed context card starting 单句循环 with a
+     * finite plan and a speaking gap cancels another card's pending audition.
+     * Only the loop's planned passes play; stopping in the gap leaves both
+     * cards quiet even after the clock advances past the old audition deadline.
+     */
+    @Test
+    fun aCollapsedContextLoopCancelsPendingAuditionAndStopKeepsBothQuiet() {
+        val audition = BoundaryAuditionScheduler(debounceMs = 60_000L)
+        store.setSpeed(0.5f)
+        store.setRepeatCount(3)
+        store.setGapMs(-1L)
+        setHome(audition = audition)
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+
+        // Card A (context 301) expanded: nudge the end to queue an audition.
+        composeRule.onNodeWithTag("review301_practice_expand")
+            .performScrollTo().performClick()
+        composeRule.onNodeWithTag("review301_practice_end_time").performClick()
+        composeRule.onNodeWithTag("review301_practice_plus").performClick()
+        assertTrue(audition.hasPending())
+        val staleToken = audition.pendingToken()!!
+        playback.requests.clear()
+
+        // Card B (context 302) stays collapsed and starts 单句循环.
+        composeRule.onNodeWithTag("review302_practice_loop_line")
+            .performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertFalse(audition.hasPending())
+        assertNull(audition.consume(staleToken, Long.MAX_VALUE))
+        assertEquals(1, playback.requests.size)
+        val loop = playback.requests.single()
+        assertEquals(20L, loop.trackId)
+        assertEquals(601L, loop.lineId)
+        assertEquals(7_200L, loop.startMs)
+        assertEquals(10_800L, loop.endMs)
+        assertTrue(loop.loop)
+        assertEquals(0.5f, loop.speed)
+        assertEquals(3, loop.repeatCount)
+        assertEquals(-1L, loop.gapMs)
+        assertEquals(0, results.size)
+
+        // Publish a speaking gap for B's line, then stop it there.
+        composeRule.runOnIdle {
+            playback.state.value = PlaybackState.Previewing(
+                lineId = 601L,
+                loop = true,
+                startMs = 7_200L,
+                endMs = 10_800L,
+                purpose = PlaybackPurpose.PRACTICE,
+                speed = 0.5f,
+                repeatCount = 3,
+                pass = 2,
+                totalPasses = 3,
+                waiting = true,
+                gapWaitMs = 7_200L,
+                gapMs = -1L,
+            )
+        }
+        composeRule.waitForIdle()
+        playback.requests.clear()
+        val stopCallsBefore = playback.stopCalls
+        composeRule.onAllNodesWithTag("review_context_play")[1]
+            .performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(playback.stopCalls > stopCallsBefore)
+        assertTrue("stopping never queues another pass", playback.requests.isEmpty())
+        assertFalse(audition.hasPending())
+        assertNull(audition.consume(staleToken, Long.MAX_VALUE))
+        assertEquals(0, results.size)
+    }
+
     /** Ticket 32 / P06, P07, P10, P11, P20. */
     @Test
     fun chosenRecordingBoundsTheContextEditorWithoutTouchingTheParkedSong() {
@@ -641,6 +780,7 @@ class ReviewPracticeUiTest {
         wordTimings: List<PracticeWordTiming> = emptyList(),
         wordTimingSource: PracticeWordTimingSource? = null,
         library: Flow<List<LibraryTrack>>? = null,
+        audition: BoundaryAuditionScheduler? = null,
     ) {
         val media = FakeMedia(repository.contexts.value)
         composeRule.setContent {
@@ -658,6 +798,7 @@ class ReviewPracticeUiTest {
                         now = { clock },
                         onFinalResult = { results += it },
                         library = library,
+                        boundaryAuditionScheduler = audition,
                     )
                 }
             }
