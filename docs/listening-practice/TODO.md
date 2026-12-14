@@ -582,3 +582,45 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 **Verification:** [timings, restart and trace record](VERIFICATION.md#ticket-35--real-recording-real-process-restart-and-trace-availability) · [full device evidence](traces/ticket35-device-evidence.md).
 **Unavailable check:** MuMu exposes no MediaCodec/MediaExtractor trace source, and the PCM fixture never configures MediaCodec. The cache-hit and review runs are evidenced by app-level ATRACE decode spans (0), zero loader calls and identical peak arrays; a MediaCodec session trace still needs a device that exposes `media`/`codec` tracing.
+
+---
+
+## Review follow-up — Tickets 36–38
+
+## Ticket 36 — Prevent word playback outside a replacement recording
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Check word and phrase timings against the chosen recording’s known duration before applying or auditioning them. Use the same check in song, lexeme and revealed review editors. Keep unavailable timings intact so restoring the recording makes them usable again.
+
+### Acceptance criteria
+- [ ] Import a 12.000–13.000 s word and relink to an 8 s recording. Verify the clip list explains the unavailable range. In each Words editor, tapping that word leaves A/B unchanged, explains the problem and sends no playback request, including for 7.950–8.000 s (P05, P11).
+- [ ] Give one occurrence a valid timing ending at 8.000 s and an alternative spanning 7.800–8.200 s. Verify the valid timing plays exactly. The unavailable alternative cannot be auditioned or applied. Manual editing remains usable (P04, P13).
+- [ ] Restore the longer recording and verify the original timings work without reimport. Check stored clip identities and ranges before and after relinking. Cover unknown duration becoming known and a different song parked in the player (P10, P11, P20).
+
+---
+
+## Ticket 37 — Cancel a pending audition when another card starts playback
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Coordinate pending boundary auditions across cards. Starting 原句 or 单句循环 on a collapsed card must cancel the previous card’s queued audition before the new playback starts. Keep the new request safe from cleanup by the previous card.
+
+### Acceptance criteria
+- [ ] With a controlled clock, nudge card A at 0 ms and press 原句 on collapsed card B at 200 ms. Advance past 330 ms. Verify B plays its full line once, uninterrupted, with no late request from A (P09).
+- [ ] Repeat with 单句循环 on B and a finite plan with a speaking gap. Verify only B’s planned passes play. Stop during the gap and advance beyond it to confirm neither card restarts (P08, P09).
+- [ ] Exercise the handoff in song lexeme contexts and a revealed review answer with two songs. Verify the parked song stays paused at its original position and the pending rating remains unchanged. Return to A and verify a fresh edit still auditions once after 330 ms (P09, P10).
+
+---
+
+## Ticket 38 — Distinguish repeated words during annotation import
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Compare resolved passages by song, lyric line and UTF-16 span in both preview and confirmation. Use exact excerpt text as a fallback when a span is unavailable. Recompute duplicate and alternative decisions after the learner changes a match.
+
+### Acceptance criteria
+- [ ] In “go go home”, assign 12.000–12.350 s to the first “go” and 12.350–12.800 s to the second. Preview and confirm both by default in either row order. Verify two additions, zero omissions, duplicates or rejections, and exact playback for each word after reopening (P04, P13).
+- [ ] Compare against a saved first occurrence and import the second. Verify it remains distinct even with identical time bounds. Reimport both with the same matches and ranges and verify two duplicates and no new clips (P13).
+- [ ] Change the second row’s match to the first occurrence. An identical interval is a duplicate and a different interval requires explicit inclusion as an alternative. Switch back and verify the preview counts and confirmed result agree (P13).
+- [ ] Extend `ExternalAnnotationApplyTest` and the import UI coverage. Preserve existing manual clips and text-only duplicate handling. An unresolved line-level clip must never supply timing to either word (P03, P13).
