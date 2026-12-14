@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -3708,7 +3709,7 @@ private fun LyricLineRow(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = 48.dp)
                         .padding(horizontal = 9.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(9.dp),
@@ -3735,6 +3736,9 @@ private fun LyricLineRow(
                     modifier = Modifier
                         .matchParentSize()
                         .selectable(selected = false, role = Role.Button, onClick = onClick)
+                        .semantics {
+                            contentDescription = "第 ${line.lineOrder} 句，${line.normalizedText}"
+                        }
                         .testTag("lyric_line_${line.lineOrder}"),
                 )
             }
@@ -3766,6 +3770,9 @@ private fun LyricLineRow(
                 modifier = Modifier
                     .matchParentSize()
                     .selectable(selected = true, role = Role.Button, onClick = onClick)
+                    .semantics {
+                        contentDescription = "第 ${line.lineOrder} 句，${line.normalizedText}"
+                    }
                     .testTag("lyric_line_${line.lineOrder}"),
             )
             Column(
@@ -3803,7 +3810,9 @@ private fun LyricLineRow(
                                 horizontal = 4.dp,
                                 vertical = 0.dp,
                             ),
-                            modifier = Modifier.heightIn(min = 32.dp).testTag("practice_full_range"),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                                .widthIn(min = 48.dp)
+                                .testTag("practice_full_range"),
                         ) {
                             PracticeGlyph(
                                 "zoom",
@@ -4025,7 +4034,8 @@ internal fun PracticeLineAction(
     val foreground = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = modifier
-            .heightIn(min = 36.dp)
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
             .background(background, RoundedCornerShape(50))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = if (selected) 12.dp else 6.dp, vertical = 7.dp),
@@ -4625,7 +4635,7 @@ internal fun PracticeCompactEditor(
                     onClick = { nudge(-1L) },
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.heightIn(min = 40.dp).testTag(editorTag("practice_minus")).semantics {
+                    modifier = Modifier.heightIn(min = 48.dp).testTag(editorTag("practice_minus")).semantics {
                         contentDescription = "${if (focusEnd) "终点" else "起点"}减 $nudgeStepSeconds"
                     },
                 ) { Text("−$nudgeStepText", style = MaterialTheme.typography.labelSmall) }
@@ -4816,7 +4826,7 @@ internal fun PracticeCompactEditor(
                     onClick = { nudge(1L) },
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.heightIn(min = 40.dp).testTag(editorTag("practice_plus")).semantics {
+                    modifier = Modifier.heightIn(min = 48.dp).testTag(editorTag("practice_plus")).semantics {
                         contentDescription = "${if (focusEnd) "终点" else "起点"}加 $nudgeStepSeconds"
                     },
                 ) { Text("+$nudgeStepText", style = MaterialTheme.typography.labelSmall) }
@@ -4833,13 +4843,15 @@ internal fun PracticeCompactEditor(
                     onClick = onPlay, enabled = enabled && safeEnd - safeStart >= 50L,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f).testTag(editorTag("practice_audition")),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        .testTag(editorTag("practice_audition")),
                 ) { PracticeGlyph("play", colors.onPrimary); Text("试听") }
                 Button(
                     onClick = onLoop, enabled = enabled && safeEnd - safeStart >= 50L,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.surfaceContainerHighest, contentColor = colors.onSurface),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f).testTag(editorTag("practice_loop")),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        .testTag(editorTag("practice_loop")),
                 ) { PracticeGlyph("loop"); Text("循环") }
                 if (playing) SecondaryStudyButton(
                     onClick = onStop,
@@ -4854,7 +4866,8 @@ internal fun PracticeCompactEditor(
                             contentColor = colors.onSurface,
                         ),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag(editorTag("practice_save")),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .testTag(editorTag("practice_save")),
                     ) { Text("保存") }
                 }
             }
@@ -4867,7 +4880,9 @@ internal fun PracticeCompactEditor(
             if (compactOptionsCollapsible) {
                 TextButton(
                     onClick = { optionsExpanded = !optionsExpanded },
-                    modifier = Modifier.testTag(editorTag("practice_options_toggle"))
+                    modifier = Modifier.heightIn(min = 48.dp)
+                        .widthIn(min = 48.dp)
+                        .testTag(editorTag("practice_options_toggle"))
                         .semantics {
                             contentDescription = if (optionsExpanded) {
                                 "跟读选项，已展开"
@@ -5032,6 +5047,7 @@ private fun PracticeEndpoint(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clickable(onClick = onFocus)
             .semantics {
                 role = Role.Button
