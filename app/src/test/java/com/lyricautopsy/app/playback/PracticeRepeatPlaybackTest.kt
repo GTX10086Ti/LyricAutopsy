@@ -153,6 +153,37 @@ class PracticeRepeatPlaybackTest {
         assertFalse(coordinator.isMainPlaying())
     }
 
+    /**
+     * Ticket 25: with 精听 collapsed, 单句循环 sends the chosen plan too, so a
+     * one-play preference is a single full-line pass that parks the song and an
+     * unlimited preference never finishes by itself.
+     */
+    @Test
+    fun collapsedFullLineLoopHonoursOnePlayAndUnlimitedPlans() {
+        val onePlay = PreviewPolicy()
+        onePlay.startPreview(
+            practiceLoop(repeatCount = 1),
+            MainPlaybackInfo(TRACK, 42_000L, true),
+        )
+        val planned = onePlay.state as PlaybackState.Previewing
+        assertEquals(1, planned.pass)
+        assertEquals(1, planned.totalPasses)
+        assertEquals(listOf(PlaybackCommand.FinishPreview), onePlay.previewEnded())
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = false),
+            onePlay.state,
+        )
+
+        val unlimited = PreviewPolicy()
+        unlimited.startPreview(practiceLoop(repeatCount = 0), main = null)
+        repeat(4) {
+            assertEquals(listOf(PlaybackCommand.ReplayPreview), unlimited.previewEnded())
+        }
+        val running = unlimited.state as PlaybackState.Previewing
+        assertEquals(5, running.pass)
+        assertEquals(0, running.totalPasses)
+    }
+
     private fun practiceLoop(
         loop: Boolean = true,
         repeatCount: Int = 3,

@@ -439,14 +439,14 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 25 — Honor the repeat plan when 精听 is collapsed
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Give 单句循环 the same full-line playback plan with the editor closed or open. Keep the active selection independent of the full line.
 
 ### Acceptance criteria
-- [ ] Set 0.5×, three plays and equal gaps. Tap 单句循环 on a 1.2 s line before expanding 精听. Verify three full-line plays, two 2.4 s waits and a quiet finish using playback requests and a controlled clock (P08).
-- [ ] Repeat with a narrower draft open. Both paths use the normalized line, show pass progress and allow stopping during playback or silence. Verify one play and unlimited repeats as well.
-- [ ] Stop during a gap or select another row. No queued pass returns. 原句 remains a normal-speed one-shot and neither full-line action changes A/B (P03, P09).
+- [x] Set 0.5×, three plays and equal gaps. Tap 单句循环 on a 1.2 s line before expanding 精听. Verify three full-line plays, two 2.4 s waits and a quiet finish using playback requests and a controlled clock (P08).
+- [x] Repeat with a narrower draft open. Both paths use the normalized line, show pass progress and allow stopping during playback or silence. Verify one play and unlimited repeats as well.
+- [x] Stop during a gap or select another row. No queued pass returns. 原句 remains a normal-speed one-shot and neither full-line action changes A/B (P03, P09).
 
 ---
 

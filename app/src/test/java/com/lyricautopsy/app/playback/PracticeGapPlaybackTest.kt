@@ -144,8 +144,83 @@ class PracticeGapPlaybackTest {
         assertTrue(policy.previewEnded().isEmpty())
     }
 
+    /**
+     * Ticket 25: with 精听 collapsed, 单句循环 now sends the same planned
+     * full-line practice request the open editor sends. One 1.2 s line at 0.5x
+     * is a 2.4 s wall-clock pass, so three passes leave two equal 2.4 s waits,
+     * the final pass has no wait and the interrupted song stays parked.
+     */
+    @Test
+    fun collapsedFullLineLoopMakesThreePassesWithTwoEqualWaitsAndParksTheSong() {
+        val scheduler = ManualGapScheduler()
+        val factory = RecordingEngineFactory()
+        val coordinator = DefaultPlaybackCoordinator(factory, gapScheduler = scheduler)
+        coordinator.playTrack(TRACK, URI)
+
+        coordinator.previewLine(collapsedFullLineLoop())
+        val preview = factory.preview!!
+        assertEquals(0.5f, preview.appliedSpeed)
+        assertFalse("practice passes are counted, not engine-looped", preview.loop)
+        assertEquals(ClipRange(1_000L, 2_200L), preview.clip)
+        assertEquals(1, (coordinator.state.value as PlaybackState.Previewing).pass)
+
+        preview.end()
+        assertEquals(2_400L, scheduler.waitMs)
+        assertTrue((coordinator.state.value as PlaybackState.Previewing).waiting)
+        scheduler.elapse()
+        assertEquals(2, (coordinator.state.value as PlaybackState.Previewing).pass)
+        assertTrue("the same engine replays the planned pass", preview.playing)
+
+        preview.end()
+        assertEquals(2_400L, scheduler.waitMs)
+        scheduler.elapse()
+        assertEquals(3, (coordinator.state.value as PlaybackState.Previewing).pass)
+
+        preview.end()
+        // The last pass finishes quietly: no gap is scheduled afterwards.
+        assertEquals(2, scheduler.scheduleCount)
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 0L, wasPlaying = false),
+            coordinator.state.value,
+        )
+        assertTrue(preview.released)
+        assertFalse(coordinator.isPreviewPlaying())
+        assertFalse(coordinator.isMainPlaying())
+    }
+
+    /**
+     * Ticket 25: stopping the collapsed plan while the learner is speaking must
+     * drop the queued pass, and the stopped loop's late timer stays inert.
+     */
+    @Test
+    fun collapsedLoopStoppedDuringTheWaitNeverStartsAQueuedPass() {
+        val scheduler = ManualGapScheduler()
+        val factory = RecordingEngineFactory()
+        val coordinator = DefaultPlaybackCoordinator(factory, gapScheduler = scheduler)
+        coordinator.playTrack(TRACK, URI)
+        coordinator.previewLine(collapsedFullLineLoop())
+        val preview = factory.preview!!
+        preview.end()
+        val staleTimer = scheduler.callback!!
+
+        coordinator.stopPreview()
+        staleTimer()
+
+        assertEquals(1, scheduler.scheduleCount)
+        assertNull(scheduler.waitMs)
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 0L, wasPlaying = false),
+            coordinator.state.value,
+        )
+        assertTrue(preview.released)
+        assertFalse(preview.playing)
+        assertFalse(coordinator.isPreviewPlaying())
+    }
+
     private fun List<PlaybackCommand>.singleGap(): PlaybackCommand.SchedulePracticeGap =
         single() as PlaybackCommand.SchedulePracticeGap
+
+    private fun collapsedFullLineLoop() = practiceLoop(gapMs = -1L)
 
     private fun practiceLoop(
         gapMs: Long,
@@ -166,15 +241,23 @@ class PracticeGapPlaybackTest {
     private class ManualGapScheduler : PracticeGapScheduler {
         var waitMs: Long? = null
         var callback: (() -> Unit)? = null
+        var scheduleCount: Int = 0
+            private set
 
         override fun schedule(waitMs: Long, onElapsed: () -> Unit) {
             this.waitMs = waitMs
             this.callback = onElapsed
+            scheduleCount += 1
         }
 
         override fun cancel() {
             waitMs = null
             callback = null
+        }
+
+        /** The controlled clock: only a test can make a speaking wait elapse. */
+        fun elapse() {
+            callback?.invoke()
         }
     }
 
@@ -193,14 +276,19 @@ class PracticeGapPlaybackTest {
         override var listener: PlaybackEngineListener? = null
         override val isPreview: Boolean get() = true
         var clip: ClipRange? = null
+        var loop = false
         var playing = false
+        var appliedSpeed = 1f
 
         override fun prepare(uri: String, clip: ClipRange?, loop: Boolean) {
             this.clip = clip
+            this.loop = loop
             playing = false
         }
 
-        override fun setSpeed(speed: Float) = Unit
+        override fun setSpeed(speed: Float) {
+            appliedSpeed = speed
+        }
         var released = false
         override fun play() { playing = true }
         override fun pause() { playing = false }

@@ -1617,6 +1617,11 @@ fun TrackDetailScreen(
                     if (loopAlreadyPlaying) {
                         stopPracticeAudio()
                     } else if (audioUri != null && canPlayAudio && isPreviewable(line)) {
+                        // Ticket 25: 单句循环 honours the same plan whether or not
+                        // the editor is open. It is a practice request of the
+                        // normalized full line, never the draft A/B range, so a
+                        // collapsed loop also parks the song instead of looping
+                        // forever at normal speed.
                         playback?.previewLine(
                             PreviewRequest(
                                 trackId = track.trackId,
@@ -1625,7 +1630,10 @@ fun TrackDetailScreen(
                                 startMs = line.startTimeMs,
                                 endMs = line.endTimeMs,
                                 loop = true,
-                                purpose = PlaybackPurpose.LYRIC_PREVIEW,
+                                purpose = PlaybackPurpose.PRACTICE,
+                                speed = practicePreferences.speed,
+                                repeatCount = practicePreferences.repeatCount,
+                                gapMs = practicePreferences.gapMs,
                             ),
                         )
                     }
@@ -3802,6 +3810,29 @@ private fun LyricLineRow(
                                 contentDescription = if (practiceExpanded) "精听，已展开" else "精听，已收起"
                                 expanded = practiceExpanded
                             },
+                    )
+                }
+                // Ticket 25: a full-line plan runs with 精听 closed too, so the
+                // pass count and the speaking wait stay next to the same action
+                // row that keeps the stop affordance; no second row is added.
+                if (!practiceExpanded && loopEnabled) {
+                    val passText = if (practiceTotalPasses == 0) {
+                        "$practicePass / ∞ 次"
+                    } else {
+                        "$practicePass / $practiceTotalPasses 次"
+                    }
+                    val waitText = if (waitingGapMs > 0L) {
+                        " · 跟读留白 ${formatPracticeDuration(waitingGapMs)}"
+                    } else {
+                        ""
+                    }
+                    Text(
+                        text = "${formatPracticeSpeed(practiceSpeed)}× · $passText$waitText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag(
+                            "single_line_loop_progress_${line.lineOrder}",
+                        ),
                     )
                 }
                 if (!previewEnabled && invalidTiming) {
