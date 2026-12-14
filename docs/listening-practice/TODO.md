@@ -504,14 +504,14 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 30 — Select omitted characters in unspaced Japanese lyrics
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Let learners select text between recognized occurrences even when the original line contains no spaces.
 
 ### Acceptance criteria
-- [ ] For `私は残って` with only `私` and `残って` recognized, select `は` independently at UTF-16 range [1, 2). Also cover omitted text at either edge and a line with no recognized occurrences (P04).
-- [ ] Verify an adjacent supplementary character stays intact, the sung form remains selectable and repeated characters retain their own positions. Keep translations outside the selection.
-- [ ] An untimed selection suggests the selected text as the clip name, preserves A/B and starts no audio. A reliable timing for the same span enables exact audition (P04, P05).
+- [x] For `私は残って` with only `私` and `残って` recognized, select `は` independently at UTF-16 range [1, 2). Also cover omitted text at either edge and a line with no recognized occurrences (P04).
+- [x] Verify an adjacent supplementary character stays intact, the sung form remains selectable and repeated characters retain their own positions. Keep translations outside the selection.
+- [x] An untimed selection suggests the selected text as the clip name, preserves A/B and starts no audio. A reliable timing for the same span enables exact audition (P04, P05).
 
 ---
 

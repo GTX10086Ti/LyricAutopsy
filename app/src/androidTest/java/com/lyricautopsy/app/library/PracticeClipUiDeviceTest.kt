@@ -684,6 +684,129 @@ class PracticeClipUiDeviceTest {
         assertEquals(10_800L, playback.requests.last().endMs)
     }
 
+    /**
+     * Ticket 30 / P04, P05: an unspaced Japanese line keeps the particle a
+     * pack skipped as its own selectable chip. The untimed tap suggests the
+     * particle as the clip name, changes neither A nor B and starts no audio.
+     */
+    @Test
+    fun omittedParticleInUnspacedJapaneseLineIsSelectableUntimedWithoutTouchingRange() {
+        prefsStore.setLayout(PracticeLayout.WORDS)
+        val jpLine = clipLine(3, "私は残って", 7_200L, 10_800L).copy(
+            language = "ja",
+            // A translation beside the original must stay outside the selection.
+            rawText = "[raw]私は残って/我会留下来",
+            normalizedText = "私は残って",
+        )
+        setContent(
+            lyricLines = listOf(jpLine),
+            lexemes = jpOccurrences(),
+        )
+        selectLine(3)
+        openEditor(3)
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_word_0"))
+        composeRule.onNodeWithTag("practice_word_0").assertTextContains("私")
+        composeRule.onNodeWithTag("practice_word_1").assertTextContains("は")
+        composeRule.onNodeWithTag("practice_word_2").assertTextContains("残って")
+
+        playback.requests.clear()
+        composeRule.onNodeWithTag("practice_word_1").performClick()
+        composeRule.waitForIdle()
+        assertTrue("an untimed particle starts no audio", playback.requests.isEmpty())
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:07.200")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:10.800")
+
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_save"))
+        composeRule.onNodeWithTag("practice_save").performClick()
+        composeRule.onNodeWithTag("practice_save_name").assertTextContains("は")
+        composeRule.onNodeWithTag("practice_save_confirm").performClick()
+        composeRule.waitForIdle()
+
+        val saved = clips.all.single()
+        assertEquals("は", saved.selectedText)
+        assertEquals(1, saved.utf16Start)
+        assertEquals(2, saved.utf16End)
+        assertNull(saved.occurrenceId)
+        assertEquals("私は残って", saved.contextText)
+        assertEquals("は", saved.name)
+        assertEquals(7_200L, saved.startMs)
+        assertEquals(10_800L, saved.endMs)
+    }
+
+    /**
+     * Ticket 30 / P04, P05: the same omitted particle with a reliable timing
+     * auditions exactly that span; no time is inferred from neighbouring words.
+     */
+    @Test
+    fun omittedParticleWithReliableTimingAuditionsItsExactRange() {
+        prefsStore.setLayout(PracticeLayout.WORDS)
+        val jpLine = clipLine(3, "私は残って", 7_200L, 10_800L).copy(language = "ja")
+        setContent(
+            lyricLines = listOf(jpLine),
+            lexemes = jpOccurrences(),
+            wordTimings = listOf(
+                PracticeWordTiming(1, 2, 8_000L, 8_500L, source = "增强 LRC"),
+            ),
+        )
+        selectLine(3)
+        openEditor(3)
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_word_1"))
+        playback.requests.clear()
+        composeRule.onNodeWithTag("practice_word_1").performClick()
+        composeRule.waitForIdle()
+
+        val request = playback.requests.last()
+        assertEquals(8_000L, request.startMs)
+        assertEquals(8_500L, request.endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, request.purpose)
+        composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:08.000")
+        composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.500")
+
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_save"))
+        composeRule.onNodeWithTag("practice_save").performClick()
+        composeRule.onNodeWithTag("practice_save_name").assertTextContains("は")
+        composeRule.onNodeWithTag("practice_save_confirm").performClick()
+        composeRule.waitForIdle()
+        val saved = clips.all.single()
+        assertEquals("は", saved.selectedText)
+        assertEquals(1, saved.utf16Start)
+        assertEquals(2, saved.utf16End)
+        assertEquals(8_000L, saved.startMs)
+        assertEquals(8_500L, saved.endMs)
+    }
+
+    private fun jpOccurrences() = listOf(
+        jpLexeme(401L, 0, 1, "私"),
+        jpLexeme(402L, 2, 5, "残って"),
+    )
+
+    private fun jpLexeme(occurrenceId: Long, start: Int, end: Int, surface: String) = LineLexeme(
+        occurrenceId = occurrenceId,
+        lexemeId = 40L,
+        lyricLineId = 3L,
+        lineOrder = 3,
+        language = "ja",
+        surface = surface,
+        utf16Start = start,
+        utf16End = end,
+        normalizedForm = surface,
+        displayForm = surface,
+        partOfSpeech = "particle",
+        ipa = null,
+        reading = null,
+        baseMeaning = null,
+        meaningSource = null,
+        contextualMeaning = null,
+        provenance = null,
+        lineText = "私は残って",
+        lineStartMs = 7_200L,
+        lineEndMs = 10_800L,
+    )
+
     /** Ticket 13: the production default recovers timings from rawText alone. */
     private fun setContentWithRecoveredLrc(rows: List<LyricLineEntity>) {
         composeRule.setContent {

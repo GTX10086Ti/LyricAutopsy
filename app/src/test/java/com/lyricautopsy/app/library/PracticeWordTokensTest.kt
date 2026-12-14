@@ -152,4 +152,119 @@ class PracticeWordTokensTest {
         assertNull("a source form that disagrees with the original is ignored", result.tokens[1].occurrenceId)
         assertEquals("go", result.tokens[1].text)
     }
+
+    // ---- Ticket 30: omitted characters in unspaced lines -----------------
+
+    @Test
+    fun omittedParticleBetweenUnspacedOccurrencesIsSelectableAtItsOwnPosition() {
+        val result = tokenizePracticeWords(
+            "私は残って",
+            listOf(
+                PracticeWordOccurrence(71L, 0, 1, "私"),
+                PracticeWordOccurrence(72L, 2, 5, "残って"),
+            ),
+        )
+
+        val particle = result.tokens.single { it.text == "は" }
+        assertEquals(1, particle.utf16Start)
+        assertEquals(2, particle.utf16End)
+        assertNull("an omitted particle is not an occurrence", particle.occurrenceId)
+        assertNull("no inferred time for an untimed particle", particle.startMs)
+        assertTrue(result.hasUntimedText)
+        assertEquals(0, result.tokens.single { it.text == "私" }.utf16Start)
+        assertEquals(2, result.tokens.single { it.text == "残って" }.utf16Start)
+        assertTrue("a translation never enters the chips", result.tokens.none { it.text.contains("留") })
+    }
+
+    @Test
+    fun omittedTextAtBothEdgesOfAnUnspacedLineIsSelectable() {
+        val result = tokenizePracticeWords(
+            "あ私は残ってね",
+            listOf(
+                PracticeWordOccurrence(81L, 1, 2, "私"),
+                PracticeWordOccurrence(82L, 3, 6, "残って"),
+            ),
+        )
+
+        val leading = result.tokens.single { it.text == "あ" }
+        assertEquals(0, leading.utf16Start)
+        assertEquals(1, leading.utf16End)
+        assertNull(leading.occurrenceId)
+        val trailing = result.tokens.single { it.text == "ね" }
+        assertEquals(6, trailing.utf16Start)
+        assertEquals(7, trailing.utf16End)
+        assertNull(trailing.occurrenceId)
+    }
+
+    @Test
+    fun unspacedLineWithoutOccurrencesExposesEveryCodePoint() {
+        val result = tokenizePracticeWords("私は残って")
+
+        assertEquals(listOf("私", "は", "残", "っ", "て"), result.tokens.map { it.text })
+        assertEquals(listOf(0, 1, 2, 3, 4), result.tokens.map { it.utf16Start })
+        assertEquals(listOf(1, 2, 3, 4, 5), result.tokens.map { it.utf16End })
+        assertTrue(result.tokens.all { !it.timed && it.occurrenceId == null })
+        assertTrue(result.hasUntimedText)
+    }
+
+    @Test
+    fun supplementaryCharacterNextToAnOmittedParticleKeepsItsSurrogatePair() {
+        val result = tokenizePracticeWords(
+            "は🎵残って",
+            listOf(PracticeWordOccurrence(91L, 3, 6, "残って")),
+        )
+
+        val music = result.tokens.single { it.text == "🎵" }
+        assertEquals(1, music.utf16Start)
+        assertEquals(3, music.utf16End)
+        val particle = result.tokens.single { it.utf16Start == 0 }
+        assertEquals("は", particle.text)
+        assertEquals(1, particle.utf16End)
+        assertEquals(3, result.tokens.single { it.occurrenceId == 91L }.utf16Start)
+        assertFalse("a surrogate pair is never split into two chips", result.tokens.any {
+            it.text.length == 1 && it.text.toCharArray()[0].isHighSurrogate()
+        })
+    }
+
+    @Test
+    fun adjacentAndOverlappingUnspacedOccurrencesNeverRewindTheGapCursor() {
+        val adjacent = tokenizePracticeWords(
+            "私は",
+            listOf(
+                PracticeWordOccurrence(131L, 0, 1, "私"),
+                PracticeWordOccurrence(132L, 1, 2, "は"),
+            ),
+        )
+        assertEquals(listOf("私", "は"), adjacent.tokens.map { it.text })
+
+        val overlapping = tokenizePracticeWords(
+            "私は残",
+            listOf(
+                PracticeWordOccurrence(141L, 0, 1, "私"),
+                PracticeWordOccurrence(142L, 0, 2, "私は"),
+            ),
+        )
+        assertTrue(overlapping.tokens.any { it.text == "私" && it.occurrenceId == 141L })
+        assertTrue(overlapping.tokens.any { it.text == "私は" && it.occurrenceId == 142L })
+        assertEquals("残", overlapping.tokens.last().text)
+    }
+
+    @Test
+    fun repeatedOmittedCharactersKeepTheirOwnUtf16Positions() {
+        val result = tokenizePracticeWords(
+            "私はは残って",
+            listOf(
+                PracticeWordOccurrence(101L, 0, 1, "私"),
+                PracticeWordOccurrence(102L, 3, 6, "残って"),
+            ),
+        )
+
+        val particles = result.tokens.filter { it.text == "は" }
+        assertEquals(2, particles.size)
+        assertEquals(1, particles[0].utf16Start)
+        assertEquals(2, particles[0].utf16End)
+        assertEquals(2, particles[1].utf16Start)
+        assertEquals(3, particles[1].utf16End)
+        assertTrue(particles.all { it.occurrenceId == null && !it.timed })
+    }
 }
