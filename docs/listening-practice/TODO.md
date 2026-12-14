@@ -387,3 +387,33 @@ All 18 original tickets through Ticket 17 were `done` at this checkpoint. The fi
 **Flake found and fixed in this pass.** The first joint run failed 2 of 517, both in `MainActivityTest` and both reproduced green when that class ran alone — asynchronous flows (search results, review contexts) had no wait before the assertion, and the loaded device outran the 5 s timeout. `searchControlsAndEmptyStateStayReachableAtNormalAndLargeFontScale` now waits 15 s for the search result row, and `openingLyricFromPendingReviewReturnsToSameJudgementAndCommitsOnce` waits for the context card before scrolling to it. No assertion was relaxed; the second full run was 517/517.
 
 **Code review.** The feature-wide two-axis review (spec + standards) against `ca1716d` produced one real defect, fixed in `4c875c7`: `DefaultPlaybackCoordinator.previewLine()` labelled the parked main player with the preview request's track instead of `mainTrackId`, so practising another song's context from a revealed answer destroyed the parked "was playing" state. Three JVM tests now cover the cross-song case, including a negative run that fails without the fix.
+
+---
+
+## P01–P20 joint regression
+
+All 23 tickets were `done` at this checkpoint: Tickets 18–21 landed in the earlier sessions, Ticket 22 in `f733393` and Ticket 23 in `1139efb`. The pass below ran the whole instrumented suite together, after both commits.
+
+**Result (2026-12-14, MuMu 127.0.0.1:16384, `V2362A`, Android 15):**
+
+| Command | Result |
+| --- | --- |
+| `:app:connectedDebugAndroidTest` (all 539 instrumented tests) | 539/539 passed |
+| `:app:testDebugUnitTest` | 903 passed, 0 failed |
+| `:app:lintDebug` | clean |
+| `:app:compileDebugKotlin` + `:app:compileDebugAndroidTestKotlin` | clean |
+
+**Walkthrough coverage for the follow-up tickets** — each row names the tests that exercise it in the joint run:
+
+| ID | Covered by |
+| --- | --- |
+| P15 | `lastLineAndNavigationControlsAreReachableAtOneAndOnePointThreeScale` (line 30 stays selected and visible before any scroll, 回到顶部 appears only while content is above, hides after returning to the controls), `selectingALineShowsOneActionRowWithoutStartingAudio`, `previewingAnotherLineMakesItTheCurrentLine`, `lexemeDeepLinkScrollsToAndExpandsTheRequestedCardInAFullList` |
+| P16 | `contextCardEndsAfterTheNextLineAndShowsNoTimingDiagnostics`, `unselectedLinesAreReadableNeighborsWithoutPlaybackButtons`, `invalidTimingLineDisablesPreviewAndStatesWhy`, `unusableLyricTimingCanBeBoundManuallyWhenRecordingDurationIsKnown` |
+| P17 | `aSlowDecodeKeepsDraggingExactEntryAuditionAndSaveUsable`, `aLateWaveformAppearsWithoutMovingFocusDraftOrGeometry`, `switchingLayoutDuringASlowDecodeKeepsTheDraftAndReusesTheRunningDecode`, `aStalledDecodeExplainsTheFallbackAndKeepsTheWaveformPreference` |
+| P18 | `monoImpulsesDecodeAtOneAndThreeSeconds`, `stereoLeftOnlyAndRightOnlyImpulsesKeepTheirOwnTimes`, `theFullSongViewKeepsTheImpulseOnThePlayheadClock`, `aDecodedEnvelopeRendersReadyAndItsPeakSharesThePlayheadClock`, `genuineSilenceIsReadyWithZeroPeaks`, `aHeaderOnlyWavFailsInsteadOfReportingAWaveform` |
+| P19 | `waveformPreferredPreparesFirstAndOneDecodeIsReusedAcrossLinesAndLexemes`, `anotherPreferredLayoutWaitsForExplicitDemand`, `anotherSongDecodesItsOwnPeaksWhileTheMainPlayerStaysParked`, `aRestartedProcessShowsStoredPeaksOnColdOpenAndLineSwitch`, `aRestartedProcessReopensTheLexemeContextFromTheCache`, `aRevealedAnswerReopensTheStoredPeaksAfterARestart`, `aReclaimedEntryIsDecodedAgainAndRepublished`, `aTruncatedEntryIsDecodedAgainAndRepublished` |
+| P20 | `relinkingTheSameUriDecodesTheNewBytesAndNeverShowsTheOldPeaks`, `revokedAccessHidesPreparedPeaksAndKeepsTheSavedClip`, `relinkCancelsStaleWaveformDecodeAndKeepsTheChosenLayoutAndRange`, `aReplacementAtTheSameUriIsNeverReadFromTheCache`, `revokedAccessHidesAValidCacheEntry`, `playableRelinkRefreshesDurationStopsStaleAudioAndKeepsRanges`, `shorterReplacementExplainsOutOfBoundsClipAndRestoreMakesItPlayableAgain`, `missingAudioExplainsWhyAndKeepsBrowsingRenameRemoveAndRelinkAvailable` |
+
+**P19 timings (logged by `PracticeWaveformRestartDeviceTest`).** Cache hits performed **zero** decoder calls: cold open after a restart 338/358/387 ms, line switch 256/257/334 ms, line switch back 401/403 ms, lexeme context 520/533/535 ms. A reclaimed or truncated entry decoded once and republished; a replacement at the same URI decoded once and never read the old entry. No MediaCodec trace is available on this emulator, so a cache hit is evidenced by the decoder not being invoked at all, and by the peak columns being pixel-identical before and after the restart (89 == 89) — the device-trace half of Ticket 23's second criterion remains unrecorded.
+
+**Flake found and fixed in this pass.** Three `TrackDetailPlaybackUiTest` cases (`p06…`, `dragAndNudge…`, `stepsPersist…`) failed only in the full-class run, each showing a range clamped to 8 000 ms (`7950` = 8 000 − 50) even though the song's duration was 40 000 ms. A probe proved the cause: while a practice audition is audible, the position source resolves to the song's track, so `practiceDurationMs` adopted the *main player's* duration (the fake reports 8 000 ms) and the editor clamped A/B to 0–8 000. The 330 ms debounced audition fired before the assertions only when the device was loaded. Practice bounds now prefer the song's own duration and let the player supply only a missing one, so an audition can no longer shrink the editable range; `stepsPersist…` now compares the preview count before and after reset instead of assuming no earlier edit auditioned. No assertion was relaxed, and `PracticeClipUiDeviceTest`'s two neighbor-readability checks now scroll the line into view first, because the immediately available waveform makes the editor taller.
