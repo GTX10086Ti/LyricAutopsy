@@ -358,6 +358,40 @@ class ReviewPracticeUiTest {
         assertEquals(0, results.size)
     }
 
+    /**
+     * Ticket 36: the revealed review card uses the chosen occurrence's own
+     * recording duration. A word timed past it is explained, changes neither
+     * A/B nor the pending rating and sends no playback request (P11, P20).
+     */
+    @Test
+    fun revealedAnswerWordBeyondTheChosenRecordingIsBlocked() {
+        store.setLayout(PracticeLayout.WORDS)
+        setHome(
+            library = flowOf(
+                listOf(libraryTrack(10L, 8_000L), libraryTrack(20L, 8_000L)),
+            ),
+            wordTimings = listOf(
+                PracticeWordTiming(8, 14, 12_000L, 13_000L, source = "外部标注"),
+            ),
+        )
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_expand"))
+        composeRule.onNodeWithTag("review302_practice_expand").performClick()
+        composeRule.onNodeWithTag("review_detail")
+            .performScrollToNode(hasTestTag("review302_practice_word_2"))
+        playback.requests.clear()
+
+        composeRule.onNodeWithTag("review302_practice_word_2").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, playback.requests.size)
+        composeRule.onNodeWithTag("review302_practice_words_hint")
+            .assertTextContains("超出当前录音时长", substring = true)
+        assertEquals("practice never records a judgement", 0, results.size)
+    }
+
     /** Ticket 31: the same explicit choice works on a revealed answer. */
     @Test
     fun revealedAnswerCanChooseACompetingTimingWithoutSubmittingARating() {

@@ -753,12 +753,29 @@ fun TrackDetailScreen(
      */
     val practiceDurationMs = track.trackDurationMs?.takeIf { it > 0L }
         ?: playbackDurationMs.takeIf { it > 0L }
+    // Ticket 36: word/phrase timings are checked against the recording this
+    // song currently points at. A relink refreshes recordingDurationMs without
+    // rewriting any stored time; only when that source is unknown do we fall
+    // back to the duration already used by the editor. A different song parked
+    // in the player can never supply the bounds here on its own.
+    val wordRangeDurationMs = recordingDurationMs?.takeIf { it > 0L }
+        ?: practiceDurationMs
 
     /** Ticket 12: a word tap auditions the exact unit without guessing times. */
     fun auditionWordRange(start: Long, end: Long, loop: Boolean) {
         cancelBoundaryAudition()
+        // Ticket 36: check before any clamp so a 12–13 s word on an 8 s
+        // recording is never trimmed to 7.950–8.000 s and sounded. A/B stay
+        // put, the problem is explained, and no playback request is sent.
+        val availability = checkPracticeWordRangeAgainstDuration(
+            start, end, wordRangeDurationMs,
+        )
+        if (!availability.available) {
+            availability.reason?.let { songWordHint = it }
+            return
+        }
         if (playback == null || audioUri == null || practiceLineId == 0L) return
-        val max = practiceDurationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val max = wordRangeDurationMs ?: Long.MAX_VALUE
         if (max < 50L) return
         val safeStart = start.coerceIn(0L, max - 50L)
         val safeEnd = end.coerceIn(safeStart + 50L, max)
@@ -785,6 +802,14 @@ fun TrackDetailScreen(
 
     fun auditionWordCandidate(candidate: PracticeWordCandidate) {
         cancelBoundaryAudition()
+        // Ticket 36: an alternative outside this recording cannot be auditioned.
+        val availability = checkPracticeWordRangeAgainstDuration(
+            candidate.startMs, candidate.endMs, wordRangeDurationMs,
+        )
+        if (!availability.available) {
+            availability.reason?.let { songWordHint = it }
+            return
+        }
         if (playback == null || audioUri == null || practiceLineId == 0L) return
         // A competing candidate is only played; the draft range stays put.
         playback.previewLine(
@@ -811,12 +836,21 @@ fun TrackDetailScreen(
      */
     fun chooseSongWordCandidate(candidate: PracticeWordCandidate) {
         cancelBoundaryAudition()
+        // Ticket 36: an alternative outside this recording cannot be applied;
+        // the selection, A/B and every stored timing stay untouched.
+        val availability = checkPracticeWordRangeAgainstDuration(
+            candidate.startMs, candidate.endMs, wordRangeDurationMs,
+        )
+        if (!availability.available) {
+            availability.reason?.let { songWordHint = it }
+            return
+        }
         val chosen = applyPracticeWordCandidate(songWordGesture, candidate)
         songWordGesture = chosen
         val selection = chosen.selection ?: return
         val chosenStart = selection.startMs ?: return
         val chosenEnd = selection.endMs ?: return
-        val max = practiceDurationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val max = wordRangeDurationMs ?: Long.MAX_VALUE
         if (max >= 50L) {
             practiceStartMs = chosenStart.coerceIn(0L, max - 50L)
             practiceEndMs = chosenEnd.coerceIn(practiceStartMs + 50L, max)

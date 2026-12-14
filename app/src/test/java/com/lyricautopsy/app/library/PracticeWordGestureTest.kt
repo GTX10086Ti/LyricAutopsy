@@ -329,4 +329,72 @@ class PracticeWordGestureTest {
 
         assertEquals(empty, applyPracticeWordCandidate(empty, alternative))
     }
+
+    // ---- Ticket 36: word times against the chosen recording's duration ----
+
+    @Test
+    fun aWordBeyondAKnownDurationHasNoPlayableRangeAndExplainsWhy() {
+        // Import a 12.000–13.000 s word, then relink to an 8.000 s recording.
+        val check = checkPracticeWordRangeAgainstDuration(12_000L, 13_000L, 8_000L)
+
+        assertFalse("no playable range may remain", check.available)
+        assertNotNull(check.reason)
+        assertTrue(check.reason!!.contains("超出"))
+        assertTrue("the explanation names the current recording", check.reason!!.contains("00:08.000"))
+        assertTrue("the explanation keeps the original time visible", check.reason!!.contains("00:13.000"))
+    }
+
+    @Test
+    fun aClampedEdgeIsNeverTreatedAsAPlayableRange() {
+        // The 12–13 s word must not be trimmed to 7.950–8.000 s and sounded.
+        val check = checkPracticeWordRangeAgainstDuration(12_000L, 13_000L, 8_000L)
+
+        assertFalse("a clamped 7.950–8.000 edge must never play", check.available)
+    }
+
+    @Test
+    fun aRangeEndingExactlyAtTheKnownDurationStaysAvailableAndExact() {
+        val check = checkPracticeWordRangeAgainstDuration(7_500L, 8_000L, 8_000L)
+
+        assertTrue(check.available)
+        assertNull(check.reason)
+    }
+
+    @Test
+    fun anAlternativeCrossingTheKnownDurationIsUnavailableWhileTheValidOnePlays() {
+        val alternative = checkPracticeWordRangeAgainstDuration(7_800L, 8_200L, 8_000L)
+        val valid = checkPracticeWordRangeAgainstDuration(7_600L, 8_000L, 8_000L)
+
+        assertFalse("7.800–8.200 cannot be auditioned or applied", alternative.available)
+        assertNotNull(alternative.reason)
+        assertTrue(valid.available)
+        assertNull(valid.reason)
+    }
+
+    @Test
+    fun anUnknownDurationKeepsTheCurrentBoundedManuallyBehaviour() {
+        val check = checkPracticeWordRangeAgainstDuration(12_000L, 13_000L, null)
+
+        assertTrue("unknown duration is not a reason to block", check.available)
+        assertNull(check.reason)
+    }
+
+    @Test
+    fun restoringTheLongerRecordingMakesTheStoredTimingUsableAgain() {
+        val shorter = checkPracticeWordRangeAgainstDuration(12_000L, 13_000L, 8_000L)
+        val restored = checkPracticeWordRangeAgainstDuration(12_000L, 13_000L, 13_500L)
+
+        assertFalse(shorter.available)
+        assertTrue("no reimport and no rewrite: the same times become valid", restored.available)
+        assertNull(restored.reason)
+    }
+
+    @Test
+    fun aStartBeyondTheDurationAndAnUntimedTextAreHandled() {
+        assertFalse(checkPracticeWordRangeAgainstDuration(9_000L, 10_000L, 8_000L).available)
+
+        val untimed = checkPracticeWordRangeAgainstDuration(null, null, 8_000L)
+        assertFalse(untimed.available)
+        assertNull("untimed text keeps the existing manual hint, not a range error", untimed.reason)
+    }
 }

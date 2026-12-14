@@ -345,6 +345,18 @@ internal fun PracticeContextCard(
 
     fun auditionWordRange(requestedStart: Long, requestedEnd: Long, loop: Boolean) {
         cancelAudition()
+        // Ticket 36: check the stored timing against this card's recording
+        // before any clamp. An out-of-range word is never trimmed into a
+        // playable edge; A/B stay put, the problem is explained and no request
+        // reaches the player. The time itself is left untouched so restoring
+        // the longer recording makes it usable again.
+        val availability = checkPracticeWordRangeAgainstDuration(
+            requestedStart, requestedEnd, duration,
+        )
+        if (!availability.available) {
+            availability.reason?.let { wordHint = it }
+            return
+        }
         if (!canPlayAudio) return
         val max = duration ?: Long.MAX_VALUE
         if (max < 50L) return
@@ -383,6 +395,14 @@ internal fun PracticeContextCard(
 
     fun auditionWordCandidate(candidate: PracticeWordCandidate) {
         cancelAudition()
+        // Ticket 36: an alternative outside this recording cannot be auditioned.
+        val availability = checkPracticeWordRangeAgainstDuration(
+            candidate.startMs, candidate.endMs, duration,
+        )
+        if (!availability.available) {
+            availability.reason?.let { wordHint = it }
+            return
+        }
         if (!canPlayAudio) return
         // Auditioning an alternative never overwrites the learner's own range.
         playback?.previewLine(
@@ -409,6 +429,15 @@ internal fun PracticeContextCard(
      */
     fun chooseWordCandidate(candidate: PracticeWordCandidate) {
         cancelAudition()
+        // Ticket 36: an alternative outside this recording cannot be applied;
+        // the selection, A/B and every stored timing stay untouched.
+        val availability = checkPracticeWordRangeAgainstDuration(
+            candidate.startMs, candidate.endMs, duration,
+        )
+        if (!availability.available) {
+            availability.reason?.let { wordHint = it }
+            return
+        }
         val chosen = applyPracticeWordCandidate(wordGesture, candidate)
         wordGesture = chosen
         val selection = chosen.selection ?: return
