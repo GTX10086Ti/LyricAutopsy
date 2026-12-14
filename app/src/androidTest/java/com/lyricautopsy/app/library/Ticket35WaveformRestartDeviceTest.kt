@@ -230,6 +230,7 @@ class Ticket35WaveformRestartDeviceTest {
         val seed = loadSeed()
         val uri = seed.require("uri")
         assumeNewProcess(seed)
+        assumeSeededPreferences(seed)
         assertTrue("the seed published an entry", store.fileFor(uri).isFile)
         val entryBytes = store.fileFor(uri).length()
 
@@ -304,6 +305,7 @@ class Ticket35WaveformRestartDeviceTest {
         val seed = loadSeed()
         val uri = seed.require("uri")
         assumeNewProcess(seed)
+        assumeSeededPreferences(seed)
 
         val loader = CountingRecordingLoader(AndroidPracticeWaveformLoader(context))
         val repository = productionRepository(loader)
@@ -344,6 +346,7 @@ class Ticket35WaveformRestartDeviceTest {
         val seed = loadSeed()
         val uri = seed.require("uri")
         assumeNewProcess(seed)
+        assumeSeededPreferences(seed)
         assertTrue("the entry exists before eviction", store.fileFor(uri).isFile)
         val entryBytes = store.fileFor(uri).length()
         // P19: the platform reclaimed the disposable entry while the app was not
@@ -700,6 +703,31 @@ class Ticket35WaveformRestartDeviceTest {
             "run this method in a fresh invocation after " +
                 "adb shell am force-stop com.lyricautopsy.app",
             seed.requireLong("prepare.pid") != android.os.Process.myPid().toLong(),
+        )
+    }
+
+    /**
+     * Ticket 35: the verify methods read the **production** preference file, so
+     * their evidence is only meaningful while it still holds what the prepare
+     * method seeded. Another suite in a class-wide run can reset those global
+     * preferences while the evidence file survives; that is a missing
+     * precondition, not a cache regression, so the method is skipped with the
+     * scripted sequence to rerun instead of failing on a foreign value.
+     */
+    private fun assumeSeededPreferences(seed: Properties) {
+        val expectedSpeed = seed.require("prepare.speed").toFloat()
+        val expectedRepeatCount = seed.requireInt("prepare.repeatCount")
+        val now = preferences.preferences.value
+        Assume.assumeTrue(
+            "global practice preferences no longer match the seed " +
+                "(speed=${now.speed}, repeatCount=${now.repeatCount}, layout=${now.layout}; " +
+                "expected speed=$expectedSpeed, repeatCount=$expectedRepeatCount, " +
+                "layout=${PracticeLayout.WAVEFORM}). Another suite reset them — rerun the " +
+                "scripted sequence: prepare → force-stop → song detail → force-stop → " +
+                "review → force-stop → eviction, one Gradle invocation each.",
+            now.layout == PracticeLayout.WAVEFORM &&
+                now.speed == expectedSpeed &&
+                now.repeatCount == expectedRepeatCount,
         )
     }
 

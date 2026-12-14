@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -22,10 +23,12 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.unit.Density
@@ -49,6 +52,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -207,6 +211,73 @@ class Ticket34TouchTargetDeviceTest {
         composeRule.onNodeWithTag("stop_practice_3")
             .performScrollTo().assertIsDisplayed().assertIsEnabled()
         assertAtLeast48("stop_practice_3")
+    }
+
+    /**
+     * Ticket 34 / P14: the floating 回到顶部 control keeps its spec-defined
+     * bottom-right place, so 保存 must stay genuinely reachable — visible,
+     * not covered, and clickable — in the tallest state (Compact, options open).
+     */
+    @Test
+    fun saveStaysTappableWhenReturnToTopFloatsOverTheOpenEditor() {
+        preferenceStore.setLayout(PracticeLayout.COMPACT)
+        setContent()
+        selectJapaneseLine()
+        composeRule.onNodeWithTag("practice_expand_3").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_options_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val body = composeRule.onNodeWithTag("lyric_study_body")
+        body.performScrollToNode(hasTestTag("practice_save"))
+        assertTrue(
+            "the floating 回到顶部 control is present while the editor is open",
+            composeRule.onAllNodesWithTag("back_to_top").fetchSemanticsNodes().isNotEmpty(),
+        )
+        // Reproduce the reported offset: a small scroll back leaves 保存 under the
+        // floating control instead of above it.
+        var nudges = 0
+        while (!saveOverlapsBackToTop() && nudges < 60) {
+            body.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -8f) }
+            composeRule.waitForIdle()
+            nudges += 1
+        }
+        assertTrue(
+            "a small scroll left 保存 clear of the floating control " +
+                "(save=${composeRule.onAllNodesWithTag("practice_save").fetchSemanticsNodes()})",
+            saveOverlapsBackToTop(),
+        )
+
+        var attempts = 0
+        while (saveOverlapsBackToTop() && attempts < 60) {
+            body.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 24f) }
+            composeRule.waitForIdle()
+            attempts += 1
+        }
+
+        assertFalse(
+            "保存 must not stay behind the floating 回到顶部 control",
+            saveOverlapsBackToTop(),
+        )
+        composeRule.onNodeWithTag("practice_save").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_save_dialog").assertIsDisplayed()
+    }
+
+    private fun saveOverlapsBackToTop(): Boolean {
+        val back = composeRule.onAllNodesWithTag("back_to_top")
+            .fetchSemanticsNodes()
+            .firstOrNull()
+            ?: return false
+        if (composeRule.onAllNodesWithTag("practice_save").fetchSemanticsNodes().isEmpty()) {
+            return false
+        }
+        val save = composeRule.onNodeWithTag("practice_save").fetchSemanticsNode().boundsInRoot
+        val floating = back.boundsInRoot
+        return save.left < floating.right &&
+            floating.left < save.right &&
+            save.top < floating.bottom &&
+            floating.top < save.bottom
     }
 
     private fun setContent() {
