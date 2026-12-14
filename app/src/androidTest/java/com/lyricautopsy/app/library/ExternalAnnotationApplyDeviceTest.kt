@@ -161,6 +161,59 @@ class ExternalAnnotationApplyDeviceTest {
         assertTrue("the alternative must be distinct", clips.all.any { it.startMs == 9_500L })
     }
 
+    /**
+     * Ticket 31 / P13: choosing one of two imported timings is a draft-only
+     * act. It writes no clip, edits neither candidate or the lyric line, and a
+     * reimport of the very same file still collapses to zero new rows.
+     */
+    @Test
+    fun choosingATimingLeavesCandidatesAndClipsIntactAndReimportStaysIdempotent() {
+        prefs.setLayout(PracticeLayout.WORDS)
+        setContent()
+        openImport()
+        // Include the alternative so "name" carries two competing timings.
+        composeRule.onNodeWithTag("external_row_include_3").performScrollTo().performClick()
+        composeRule.onNodeWithTag("external_apply").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val before = clips.all
+        assertEquals(4, before.size)
+
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_2"))
+        composeRule.onNodeWithTag("lyric_line_2").performClick()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_expand_2"))
+        composeRule.onNodeWithTag("practice_expand_2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_word_2"))
+        composeRule.onNodeWithTag("practice_word_2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_word_candidate_choose_0"))
+        composeRule.onNodeWithTag("practice_word_candidate_choose_0").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("choosing must not write a clip", before, clips.all)
+
+        playback.requests.clear()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("original_line_2"))
+        composeRule.onNodeWithTag("original_line_2").performClick()
+        composeRule.waitForIdle()
+        assertEquals(7_200L, playback.requests.last().startMs)
+        assertEquals(10_800L, playback.requests.last().endMs)
+
+        nextRead = ExternalAnnotationFileRead.Text(applyJson())
+        openImport()
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 0 · 跳过 0 · 重复 4 · 无效 1", substring = true)
+        composeRule.onNodeWithTag("external_apply").assertIsNotEnabled()
+        assertEquals(before.map { it.externalUuid }.toSet(),
+            clips.all.map { it.externalUuid }.toSet())
+        assertEquals(4, clips.all.size)
+    }
+
     @Test
     fun failedWriteLeavesClipsAndSelectableTimingUnchanged() {
         prefs.setLayout(PracticeLayout.WORDS)

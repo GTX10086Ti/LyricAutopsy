@@ -517,14 +517,14 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 31 — Apply an alternative timing from 逐词拼选
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 29
 - **What to build:** Let learners audition competing timings and explicitly choose one for the current selection in any practice context.
 
 ### Acceptance criteria
-- [ ] Give one occurrence two different timings. Show the bounds, source and estimate status of each. Auditioning either leaves the draft untouched (P13).
-- [ ] Choose the alternative. The editor updates A/B and the selected timing. 试听, 循环 and 保存 use that range. Switching layouts preserves it and subsequent manual edits remain possible (P02–P04).
-- [ ] Verify choosing a timing creates no clip by itself and changes neither candidate, existing clips nor the lyric timeline. Reimporting the same file adds no duplicates (P13).
+- [x] Give one occurrence two different timings. Show the bounds, source and estimate status of each. Auditioning either leaves the draft untouched (P13).
+- [x] Choose the alternative. The editor updates A/B and the selected timing. 试听, 循环 and 保存 use that range. Switching layouts preserves it and subsequent manual edits remain possible (P02–P04).
+- [x] Verify choosing a timing creates no clip by itself and changes neither candidate, existing clips nor the lyric timeline. Reimporting the same file adds no duplicates (P13).
 
 ---
 

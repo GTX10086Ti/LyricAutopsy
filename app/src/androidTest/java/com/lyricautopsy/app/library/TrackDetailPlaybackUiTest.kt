@@ -1960,6 +1960,7 @@ class TrackDetailPlaybackUiTest {
         wordTimings: List<PracticeWordTiming> = rememberNameTimings(),
         lexemes: List<LineLexeme> = emptyList(),
         text: String = "remember your name",
+        clipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
     ) {
         controller.duration = 18_000L
         practicePrefsStore.setLayout(PracticeLayout.WORDS)
@@ -1971,6 +1972,7 @@ class TrackDetailPlaybackUiTest {
             ),
             lexemes = lexemes,
             wordTimings = wordTimings,
+            clipDao = clipDao,
         )
         scrollToLyricAction("lyric_line_3")
         composeRule.onNodeWithTag("lyric_line_3").performClick()
@@ -2551,6 +2553,141 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.625", substring = true)
     }
 
+    // ---- Ticket 31: choose one of two timings for one occurrence --------
+
+    /** One phrase chip carries the primary and one competing timing. */
+    private fun competingRememberTimings() = listOf(
+        PracticeWordTiming(0, 18, 7_945L, 8_625L, false, "增强 LRC", "primary"),
+        PracticeWordTiming(0, 18, 7_900L, 8_700L, true, "外部标注", "alternative"),
+    )
+
+    @Test
+    fun candidateRowShowsBothTimingsAndAuditionLeavesTheDraftUntouched() {
+        openWordsOnRememberLine(wordTimings = competingRememberTimings())
+        composeRule.onNodeWithTag("practice_word_3").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // The first tap uses the primary; the second timing is listed with its
+        // own bounds, provenance and estimate flag.
+        composeRule.onNodeWithTag("practice_word_3").assertTextContains("增强 LRC", substring = true)
+        composeRule.onNodeWithTag("practice_word_candidate_detail_0")
+            .assertTextContains("00:07.900", substring = true)
+            .assertTextContains("00:08.700", substring = true)
+            .assertTextContains("外部标注", substring = true)
+            .assertTextContains("估计", substring = true)
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:07.945", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:08.625", substring = true)
+
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_candidate_0").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(7_900L, controller.previewCalls.last().startMs)
+        assertEquals(8_700L, controller.previewCalls.last().endMs)
+        assertEquals(PlaybackPurpose.AUDITION, controller.previewCalls.last().purpose)
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:07.945", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:08.625", substring = true)
+        composeRule.onNodeWithTag("practice_word_candidate_detail_0")
+            .assertTextContains("00:07.900", substring = true)
+    }
+
+    @Test
+    fun choosingAnAlternativeUpdatesDraftPlaybackAndSaveWithoutCreatingAClip() {
+        val clipDao = FakePracticeClipDao()
+        openWordsOnRememberLine(wordTimings = competingRememberTimings(), clipDao = clipDao)
+        composeRule.onNodeWithTag("practice_word_3").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, clipDao.all.size)
+
+        composeRule.onNodeWithTag("practice_word_candidate_choose_0")
+            .performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Choosing itself is a draft-only action: no clip, no candidate edit.
+        assertEquals("choosing creates no clip", 0, clipDao.all.size)
+        composeRule.onNodeWithTag("practice_word_candidate_choose_0").assertTextEquals("已选")
+        composeRule.onNodeWithTag("practice_word_candidate_detail_0")
+            .assertTextContains("00:07.900", substring = true)
+            .assertTextContains("外部标注", substring = true)
+        composeRule.onNodeWithTag("practice_word_3").assertTextContains("增强 LRC", substring = true)
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:07.900", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:08.700", substring = true)
+
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(7_900L, controller.previewCalls.last().startMs)
+        assertEquals(8_700L, controller.previewCalls.last().endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+        composeRule.onNodeWithTag("practice_loop").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(true, controller.previewCalls.last().loop)
+        assertEquals(7_900L, controller.previewCalls.last().startMs)
+        assertEquals(8_700L, controller.previewCalls.last().endMs)
+
+        composeRule.onNodeWithTag("practice_save").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_save_range")
+            .assertTextContains("00:07.900", substring = true)
+            .assertTextContains("00:08.700", substring = true)
+        composeRule.onNodeWithTag("practice_save_name").performTextClearance()
+        composeRule.onNodeWithTag("practice_save_name").performTextInput("chosen")
+        composeRule.onNodeWithTag("practice_save_confirm").performClick()
+        composeRule.waitForIdle()
+        assertEquals("only the explicit 保存 writes a clip", 1, clipDao.all.size)
+        val saved = clipDao.all.single()
+        assertEquals(7_900L, saved.startMs)
+        assertEquals(8_700L, saved.endMs)
+        assertTrue("the chosen estimate status is saved", saved.estimated)
+        // The original lyric line was never rewritten.
+        controller.resetCalls()
+        composeRule.onNodeWithTag("original_line_3").performScrollTo().performClick()
+        assertEquals(7_200L, controller.previewCalls.last().startMs)
+        assertEquals(10_800L, controller.previewCalls.last().endMs)
+    }
+
+    @Test
+    fun chosenCandidateSurvivesLayoutSwitchAndManualEditsStillWork() {
+        openWordsOnRememberLine(wordTimings = competingRememberTimings())
+        composeRule.onNodeWithTag("practice_word_3").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_word_candidate_choose_0")
+            .performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        listOf("compact", "waveform", "words").forEach { key ->
+            chooseLayout(key)
+            composeRule.onNodeWithTag("practice_start_time_input")
+                .assertTextContains("00:07.900", substring = true)
+            composeRule.onNodeWithTag("practice_end_time_input")
+                .assertTextContains("00:08.700", substring = true)
+        }
+        // The candidate row belongs to Words; both timings survive the trip.
+        composeRule.onNodeWithTag("practice_word_candidate_detail_0")
+            .assertTextContains("00:07.900", substring = true)
+            .assertTextContains("外部标注", substring = true)
+        composeRule.onNodeWithTag("practice_word_candidate_choose_0").assertTextEquals("已选")
+
+        // A manual edit after the choice still moves only the focused endpoint.
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_plus").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:08.900", substring = true)
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:07.900", substring = true)
+        // Neither competing timing nor the lyric row was rewritten.
+        composeRule.onNodeWithTag("practice_word_candidate_detail_0")
+            .assertTextContains("00:08.700", substring = true)
+        controller.resetCalls()
+        composeRule.onNodeWithTag("original_line_3").performScrollTo().performClick()
+        assertEquals(7_200L, controller.previewCalls.last().startMs)
+        assertEquals(10_800L, controller.previewCalls.last().endMs)
+    }
+
     @Test
     fun wordSelectionSurvivesStateRestorationWithoutStartingAudio() {
         val restorationTester = StateRestorationTester(composeRule)
@@ -2755,6 +2892,7 @@ class TrackDetailPlaybackUiTest {
         loader: PracticeWaveformLoader? = null,
         lexemes: List<LineLexeme> = emptyList(),
         wordTimings: List<PracticeWordTiming> = emptyList(),
+        clipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
     ) {
         composeRule.setContent {
             MaterialTheme {
@@ -2770,6 +2908,7 @@ class TrackDetailPlaybackUiTest {
                     practiceWaveformLoader = loader ?: defaultWaveformLoader,
                     lexemeDataSource = FakeLexemeDataSource(lexemes),
                     practiceWordTimingSource = PracticeWordTimingSource { wordTimings },
+                    practiceClipDao = clipDao,
                 )
             }
         }

@@ -112,6 +112,13 @@ data class PracticeWordSelection(
     val occurrenceId: Long? = null,
     /** A manual boundary edit after the tap: no tap is pending any more. */
     val rangeOverridden: Boolean = false,
+    /**
+     * Ticket 31: the id of the competing timing explicitly chosen for this
+     * text span. Empty until a learner picks one; it travels with the draft
+     * across layouts and rotation, and never changes the timings it chose
+     * from (P13).
+     */
+    val candidateId: String = "",
 ) : Serializable {
     val timed: Boolean get() = startMs != null && endMs != null
 
@@ -145,6 +152,32 @@ data class PracticeWordTapResult(
     val audition: Boolean,
     val hint: String,
 )
+
+/**
+ * Ticket 31: apply a competing timing to the selection the learner already
+ * made. Only the time, estimate, source and chosen-candidate id change — the
+ * occurrence id, the UTF-16 span and the original text are the selection and
+ * stay put. This is a pure gesture transition: it writes no clip, edits no
+ * timing source and leaves both inputs untouched (P13). The caller mirrors
+ * the resulting time into the shared editor draft so 试听, 循环 and 保存 use it.
+ */
+fun applyPracticeWordCandidate(
+    gesture: PracticeWordGesture,
+    candidate: PracticeWordCandidate,
+): PracticeWordGesture {
+    val selection = gesture.selection ?: return gesture
+    return gesture.copy(
+        anchorTokenIndex = -1,
+        selection = selection.copy(
+            startMs = candidate.startMs,
+            endMs = candidate.endMs,
+            estimated = candidate.estimated,
+            source = candidate.source,
+            candidateId = candidate.id,
+            rangeOverridden = false,
+        ),
+    )
+}
 
 private data class Span(val start: Int, val end: Int) : Comparable<Span> {
     override fun compareTo(other: Span): Int =

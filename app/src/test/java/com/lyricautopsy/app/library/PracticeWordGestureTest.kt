@@ -3,6 +3,7 @@ package com.lyricautopsy.app.library
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -264,5 +265,68 @@ class PracticeWordGestureTest {
         assertNull(inverted.endMs)
         assertFalse(inverted.audition)
         assertTrue(inverted.hint.contains("手动"))
+    }
+
+    // ---- Ticket 31: choose a competing timing ---------------------------
+
+    private val alternative = PracticeWordCandidate(
+        id = "annotation-b", startMs = 7_900L, endMs = 8_700L,
+        estimated = true, source = "外部标注",
+    )
+
+    @Test
+    fun choosingACandidateUpdatesOnlyTheSelectedTiming() {
+        val original = applyPracticeWordTap(PracticeWordGesture(), 0, tokens, line).gesture
+
+        val chosen = applyPracticeWordCandidate(original, alternative).selection!!
+
+        assertEquals(7_900L, chosen.startMs)
+        assertEquals(8_700L, chosen.endMs)
+        assertTrue(chosen.estimated)
+        assertEquals("外部标注", chosen.source)
+        assertEquals("annotation-b", chosen.candidateId)
+        // The occurrence and the UTF-16 text span are the learner's selection,
+        // not the candidate's; choosing a time must not move either.
+        assertEquals(original.selection!!.utf16Start, chosen.utf16Start)
+        assertEquals(original.selection!!.utf16End, chosen.utf16End)
+        assertEquals("remember", chosen.text)
+        assertEquals(1L, chosen.occurrenceId)
+    }
+
+    @Test
+    fun choosingACandidateIsPureAndEndsThePendingSecondTap() {
+        val original = applyPracticeWordTap(PracticeWordGesture(), 0, tokens, line).gesture
+        val unchangedCandidate = alternative.copy()
+
+        val chosen = applyPracticeWordCandidate(original, alternative)
+
+        assertEquals(unchangedCandidate, alternative)
+        assertEquals(7_945L, original.selection!!.startMs)
+        assertEquals(0, original.anchorTokenIndex)
+        assertNotSame(original, chosen)
+        assertEquals(-1, chosen.anchorTokenIndex)
+    }
+
+    @Test
+    fun aManualEditAfterChoosingKeepsTheChosenTimingAndText() {
+        val chosen = applyPracticeWordCandidate(
+            applyPracticeWordTap(PracticeWordGesture(), 0, tokens, line).gesture,
+            alternative,
+        )
+
+        val edited = chosen.afterManualEdit()
+
+        assertTrue(edited.selection!!.rangeOverridden)
+        assertEquals(7_900L, edited.selection!!.startMs)
+        assertEquals(8_700L, edited.selection!!.endMs)
+        assertEquals("annotation-b", edited.selection!!.candidateId)
+        assertEquals("remember", edited.selection!!.text)
+    }
+
+    @Test
+    fun choosingWithoutASelectionKeepsTheGestureUntouched() {
+        val empty = PracticeWordGesture()
+
+        assertEquals(empty, applyPracticeWordCandidate(empty, alternative))
     }
 }
