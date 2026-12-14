@@ -133,6 +133,12 @@ internal data class PracticeHost(
     val clipSelectedText: String? = null,
     /** Ticket 11 seam: deterministic/failing waveform source for tests. */
     val waveformLoader: PracticeWaveformLoader? = null,
+    /**
+     * Ticket 22: the app-wide preparation seam. The revealed answer reuses the
+     * recording song detail already prepared instead of decoding it again;
+     * null keeps previews/tests on a card-scoped instance.
+     */
+    val waveformRepository: PracticeWaveformRepository? = null,
     /** Ticket 12: validated word timings; empty until a reliable mapping exists. */
     val wordTimingSource: PracticeWordTimingSource = EnhancedLrcWordTimingSource,
     val lineLexemes: List<LineLexeme> = emptyList(),
@@ -149,6 +155,7 @@ internal fun PracticeContextCard(
     previewingThisLine: Boolean = false,
     originalLinePlayTag: String? = null,
     waveformLoader: PracticeWaveformLoader? = null,
+    waveformRepository: PracticeWaveformRepository? = null,
 ) {
     PracticeContextCard(
         line = line,
@@ -174,6 +181,7 @@ internal fun PracticeContextCard(
         previewingThisLine = previewingThisLine,
         originalLinePlayTag = originalLinePlayTag,
         waveformLoader = waveformLoader ?: host.waveformLoader,
+        waveformRepository = waveformRepository ?: host.waveformRepository,
         wordTimingSource = host.wordTimingSource,
         lineLexemes = host.lineLexemes,
     )
@@ -215,6 +223,8 @@ internal fun PracticeContextCard(
     previewingThisLine: Boolean = false,
     originalLinePlayTag: String? = null,
     waveformLoader: PracticeWaveformLoader? = null,
+    /** Ticket 22: the shared preparation seam; null keeps a card-scoped one. */
+    waveformRepository: PracticeWaveformRepository? = null,
     wordTimingSource: PracticeWordTimingSource = EnhancedLrcWordTimingSource,
     lineLexemes: List<LineLexeme> = emptyList(),
 ) {
@@ -646,6 +656,7 @@ internal fun PracticeContextCard(
                 audioUri = uri,
                 playheadMs = waveformPlayheadMs,
                 waveformLoader = waveformLoader,
+                waveformRepository = waveformRepository,
                 onSelectLayout = ::selectPracticeLayout,
                 layoutTagPrefix = "${tagPrefix}_practice_layout",
                 speed = preferences.speed,

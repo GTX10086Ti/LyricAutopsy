@@ -272,6 +272,12 @@ internal fun waveformColumnCount(widthPx: Float, columnWidthPx: Float): Int =
 /** Why a recording could not supply a waveform; shown with a local fallback. */
 enum class WaveformFailure {
     NO_SOURCE,
+    /**
+     * Ticket 22 / P11: the recording exists in the library but cannot be
+     * opened right now — a revoked grant or a missing document. Prepared peaks
+     * must not be shown for it.
+     */
+    ACCESS_REVOKED,
     DECODE_FAILED,
     TIMED_OUT,
     UNSUPPORTED,
@@ -284,6 +290,8 @@ enum class WaveformFailure {
 /** The chosen layout stays selected; only the visual detail is unavailable. */
 internal fun waveformFallbackMessage(failure: WaveformFailure): String = when (failure) {
     WaveformFailure.NO_SOURCE -> "暂无可读取的录音，波形不可用；滑杆、时间输入和播放仍可使用。"
+    WaveformFailure.ACCESS_REVOKED ->
+        "录音读取权限已失效或文件暂时不可用，波形已隐藏；滑杆、时间输入、片段和播放仍可使用。"
     WaveformFailure.DECODE_FAILED -> "录音波形解码失败；滑杆、时间输入和播放仍可使用。"
     WaveformFailure.TIMED_OUT -> "波形解码较慢，已暂用普通滑杆；时间输入和播放仍可使用。"
     WaveformFailure.UNSUPPORTED -> "该录音格式无法生成波形；滑杆、时间输入和播放仍可使用。"

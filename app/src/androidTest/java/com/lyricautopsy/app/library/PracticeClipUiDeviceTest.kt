@@ -177,6 +177,10 @@ class PracticeClipUiDeviceTest {
         assertEquals(10_800L, original.endMs)
         assertEquals(PlaybackPurpose.PRACTICE, original.purpose)
         assertEquals(1f, original.speed)
+        // The editor above grew while the waveform arrived; the neighbor is
+        // still readable once scrolled into view (P03).
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_text_2"))
         composeRule.onNodeWithTag("lyric_line_text_2").assertIsDisplayed()
     }
 
@@ -384,6 +388,8 @@ class PracticeClipUiDeviceTest {
             .fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString() }
         assertEquals(listOf("refined", "transition"), names)
         composeRule.onNodeWithTag("practice_clips_back").performClick()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_text_2"))
         composeRule.onNodeWithTag("lyric_line_text_2").assertIsDisplayed()
     }
 
@@ -537,12 +543,13 @@ class PracticeClipUiDeviceTest {
     }
 
     /**
-     * Ticket 21 / P17, P02, P05: leaving Waveform cancels its decode, and the
-     * answer of the abandoned decode can never replace the active one.
+     * Ticket 21 + ticket 22 / P17, P02, P05: leaving Waveform keeps the shared
+     * decode alive (ticket 22 reuses it), the draft and range survive, and
+     * returning joins that same decode instead of starting a second one.
      */
     @Test
-    fun switchingLayoutDuringASlowDecodeKeepsTheDraftAndRejectsTheStaleResult() {
-        val loader = ControlledWaveformLoader(answersAfterCancellation = true)
+    fun switchingLayoutDuringASlowDecodeKeepsTheDraftAndReusesTheRunningDecode() {
+        val loader = ControlledWaveformLoader()
         setContent(loader = loader)
         selectLine(3)
         openEditor(3)
@@ -556,8 +563,8 @@ class PracticeClipUiDeviceTest {
         composeRule.onNodeWithTag("practice_layout_selector")
             .assertTextContains("紧凑滑杆", substring = true)
         assertTrue(
-            "leaving Waveform cancels its decode",
-            loader.cancelled.contains("content://clip-test/original"),
+            "leaving Waveform keeps the shared decode for the next context",
+            loader.cancelled.isEmpty(),
         )
         assertTrue(
             "Compact shows no waveform state slot",
@@ -568,26 +575,16 @@ class PracticeClipUiDeviceTest {
         composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.625")
         assertEquals(PracticeLayout.COMPACT, prefsStore.preferences.value.layout)
 
-        // Returning starts one fresh decode; the old one is still unanswered.
+        // Returning to Waveform joins the decode that is still running.
         composeRule.onNodeWithTag("practice_layout_selector").performScrollTo().performClick()
         composeRule.onNodeWithTag("practice_layout_option_waveform").performClick()
         composeRule.waitForIdle()
-        assertEquals(2, loader.calls().size)
+        assertEquals("returning reuses the running decode", 1, loader.calls().size)
         composeRule.onNodeWithTag("practice_waveform_loading").assertIsDisplayed()
         composeRule.onNodeWithTag("practice_waveform_status").assertDoesNotExist()
 
-        // The superseded decode answers late: it must not flip the active state.
+        // The active decode delivers once, and the draft range survived.
         loader.release(0)
-        composeRule.waitUntil(5_000L) {
-            loader.delivered.contains("content://clip-test/original")
-        }
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("practice_waveform_loading").assertIsDisplayed()
-        composeRule.onNodeWithTag("practice_waveform_status").assertDoesNotExist()
-
-        // The active decode still delivers, and the draft range survived.
-        loader.release(1)
         composeRule.waitUntil(5_000L) {
             composeRule.onAllNodesWithTag("practice_waveform_status")
                 .fetchSemanticsNodes().isNotEmpty()
