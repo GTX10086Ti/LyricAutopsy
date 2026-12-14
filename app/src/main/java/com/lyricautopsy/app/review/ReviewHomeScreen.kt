@@ -80,6 +80,11 @@ fun ReviewHomeScreen(
     /** Ticket 12 seam: validated word timings for the revealed answer. */
     practiceWordTimingSource: com.lyricautopsy.app.library.PracticeWordTimingSource =
         com.lyricautopsy.app.library.EnhancedLrcWordTimingSource,
+    /**
+     * Ticket 22: the same preparation seam song detail uses, so a recording
+     * prepared for 学歌 is reopened in review without a second decode.
+     */
+    practiceWaveformRepository: com.lyricautopsy.app.library.PracticeWaveformRepository? = null,
     onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
     onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
     onFocusedDestinationChanged: (Boolean) -> Unit = {},
@@ -354,6 +359,7 @@ fun ReviewHomeScreen(
                     practicePreferencesStore = practicePreferencesStore,
                     practiceClipDao = practiceClipDao,
                     practiceWordTimingSource = practiceWordTimingSource,
+                    practiceWaveformRepository = practiceWaveformRepository,
                     mixedReview = current.queue.mode == ReviewQueueMode.MIXED,
                     onBackToLyrics = onOpenReviewLyricLine,
                     onOpenGrammarPack = onOpenReviewGrammarPack,

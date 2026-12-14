@@ -324,15 +324,15 @@ Apply **P14** to every new control. Check both themes, a narrow screen, standard
 
 ## Ticket 22 — Share waveform preparation across contexts and protect recording changes
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 21
 - **What to build:** Prepare the current recording once in the background and reuse it across lyric lines, lexeme occurrences and revealed review answers. Show only the recording belonging to the chosen context.
 
 ### Acceptance criteria
-- [ ] With Waveform preferred, begin when the current song has a playable source. With another preference, wait for explicit demand. Switching lines or layouts during preparation preserves useful work. Verify the eventual waveform appears for the active passage (P17, P19).
-- [ ] Use a device trace to verify the same recording can be reopened in a lexeme context and review without restarting a full decode. Choose a different song in review and verify its distinct peaks while the main player stays parked (P09, P10, P19).
-- [ ] Refresh recording identity on every successful relink, including the same URI and duration. Use available size and modification metadata to detect changes. Replace a recording with a distinct impulse pattern during loading and after completion. Cancel superseded work and reject late results (P20).
-- [ ] Recheck access before reuse. Revoking permission hides stale peaks and explains unavailable audio. Saved clip names, associations and ranges survive both revocation and relinking (P11, P20).
+- [x] With Waveform preferred, begin when the current song has a playable source. With another preference, wait for explicit demand. Switching lines or layouts during preparation preserves useful work. Verify the eventual waveform appears for the active passage (P17, P19).
+- [x] Use a device trace to verify the same recording can be reopened in a lexeme context and review without restarting a full decode. Choose a different song in review and verify its distinct peaks while the main player stays parked (P09, P10, P19).
+- [x] Refresh recording identity on every successful relink, including the same URI and duration. Use available size and modification metadata to detect changes. Replace a recording with a distinct impulse pattern during loading and after completion. Cancel superseded work and reject late results (P20).
+- [x] Recheck access before reuse. Revoking permission hides stale peaks and explains unavailable audio. Saved clip names, associations and ranges survive both revocation and relinking (P11, P20).
 
 ---
 

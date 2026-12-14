@@ -1239,6 +1239,9 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_start_time_input").performImeAction()
         assertEquals(1_234L, endpointMs("practice_start_time"))
 
+        // A completed edit may have queued its own audition; this test is about
+        // reset preserving the range, not about that sound.
+        val previewCallsBeforeReset = controller.previewCalls.size
         openEditorSettings()
         composeRule.onNodeWithTag("practice_settings_reset").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -1248,7 +1251,11 @@ class TrackDetailPlaybackUiTest {
         assertEquals(1_234L, endpointMs("practice_start_time"))
         assertEquals(3_000L, endpointMs("practice_end_time"))
         composeRule.onNodeWithTag("practice_minus").assertTextContains("−0.2s")
-        assertEquals(0, controller.previewCalls.size)
+        assertEquals(
+            "reset starts no new audio",
+            previewCallsBeforeReset,
+            controller.previewCalls.size,
+        )
     }
 
     @Test

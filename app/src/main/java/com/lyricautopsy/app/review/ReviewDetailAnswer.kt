@@ -10,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -78,6 +79,12 @@ internal fun ReviewDetailAnswer(
     /** Ticket 12 seam: validated word timings for this answer's song. */
     practiceWordTimingSource: com.lyricautopsy.app.library.PracticeWordTimingSource =
         com.lyricautopsy.app.library.EnhancedLrcWordTimingSource,
+    /**
+     * Ticket 22: the app-wide preparation seam. The revealed answer reopens the
+     * recording song detail already prepared (P19) instead of decoding it
+     * again; null keeps previews/tests on a card-scoped instance.
+     */
+    practiceWaveformRepository: com.lyricautopsy.app.library.PracticeWaveformRepository? = null,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
 ) {
@@ -102,6 +109,15 @@ internal fun ReviewDetailAnswer(
         ?.takeIf { it.stage == PlaybackStage.PREVIEW }
     val scope = rememberCoroutineScope()
     val practiceStore = rememberPracticePreferencesStore(practicePreferencesStore)
+    val practicePreferences by practiceStore.preferences.collectAsState()
+    // Ticket 22 / P17: with Waveform preferred, prepare the recording of the
+    // context this answer shows first, so expanding 精听 reuses it. Another
+    // preferred layout waits for the editor to ask for peaks.
+    LaunchedEffect(practiceWaveformRepository, audio, practicePreferences.layout) {
+        val source = contexts.firstOrNull()
+            ?.let { (audio[it.trackId] as? ReviewTrackAudio.Available)?.uri }
+        practiceWaveformRepository?.prewarm(source, practicePreferences.layout)
+    }
     var activePracticeKey by rememberSaveable { mutableStateOf<String?>(null) }
     val requestPracticeOwnership: (String) -> Unit = remember {
         { key -> activePracticeKey = key }
@@ -238,6 +254,7 @@ internal fun ReviewDetailAnswer(
                     clipUtf16End = context.utf16End,
                     clipSelectedText = context.surface,
                     wordTimingSource = practiceWordTimingSource,
+                    waveformRepository = practiceWaveformRepository,
                 ),
                 onBackToLyrics = onBackToLyrics,
                 onOpenGrammarPack = onOpenGrammarPack,

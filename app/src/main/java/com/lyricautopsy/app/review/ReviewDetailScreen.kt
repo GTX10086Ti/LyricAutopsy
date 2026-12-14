@@ -113,6 +113,8 @@ fun ReviewDetailScreen(
     /** Ticket 12 seam: validated word timings for the revealed answer. */
     practiceWordTimingSource: com.lyricautopsy.app.library.PracticeWordTimingSource =
         com.lyricautopsy.app.library.EnhancedLrcWordTimingSource,
+    /** Ticket 22: the app-wide preparation seam handed to the revealed answer. */
+    practiceWaveformRepository: com.lyricautopsy.app.library.PracticeWaveformRepository? = null,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
     notices: List<ReviewNotice> = emptyList(),
@@ -228,6 +230,7 @@ fun ReviewDetailScreen(
             practicePreferencesTransfer = practicePreferencesTransfer,
             practiceClipDao = practiceClipDao,
             practiceWordTimingSource = practiceWordTimingSource,
+            practiceWaveformRepository = practiceWaveformRepository,
             onBackToLyrics = onBackToLyrics,
             onOpenGrammarPack = onOpenGrammarPack,
         )

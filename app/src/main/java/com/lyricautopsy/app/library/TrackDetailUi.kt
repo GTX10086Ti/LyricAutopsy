@@ -330,6 +330,13 @@ fun TrackDetailScreen(
     practiceClipDao: PracticeClipDao? = null,
     /** Ticket 11 seam: tests inject a deterministic/failing peak source. */
     practiceWaveformLoader: PracticeWaveformLoader? = null,
+    /**
+     * Ticket 22 seam: the app shell injects one process-scoped repository so a
+     * lyric line, a lexeme occurrence and a revealed review answer reuse the
+     * same prepared recording. Null keeps previews and device tests on a
+     * screen-scoped instance built from [practiceWaveformLoader].
+     */
+    practiceWaveformRepository: PracticeWaveformRepository? = null,
     /** Ticket 12 seam: validated word timings for the Words layout. */
     practiceWordTimingSource: PracticeWordTimingSource = EnhancedLrcWordTimingSource,
     /** Ticket 14 seam: tests can observe copied prompts; production uses the platform clipboard. */
@@ -458,6 +465,19 @@ fun TrackDetailScreen(
     val preferenceStore = rememberPracticePreferencesStore(practicePreferencesStore)
     val practicePreferences by preferenceStore.preferences.collectAsState()
     var showPracticeSettings by remember(track.trackId) { mutableStateOf(false) }
+    // Ticket 22: the app shell hands in one repository; without it this screen
+    // still owns exactly one preparation seam instead of one per editor, so
+    // switching lyric lines or lexeme contexts reuses the same envelope.
+    val applicationContext = LocalContext.current.applicationContext
+    val waveformRepository = remember(
+        practiceWaveformRepository,
+        practiceWaveformLoader,
+        applicationContext,
+    ) {
+        practiceWaveformRepository ?: PracticeWaveformRepository(
+            loader = practiceWaveformLoader ?: AndroidPracticeWaveformLoader(applicationContext),
+        )
+    }
     var showExternalAnnotation by remember(track.trackId) { mutableStateOf(false) }
     // Ticket 14: occurrences are read only while the external screen is open;
     // lyrics mode keeps its original one-line query untouched.
@@ -663,6 +683,13 @@ fun TrackDetailScreen(
         }
         previousAudioUri = audioUri
     }
+    // Ticket 22 / P17, P19: with Waveform preferred, prepare this song's
+    // recording as soon as it has a playable source, without waiting for the
+    // editor to expand. Any other preferred layout stays idle until the editor
+    // itself demands peaks, so a compact-only learner never pays for a decode.
+    LaunchedEffect(waveformRepository, audioUri, practicePreferences.layout, canPlayAudio) {
+        if (canPlayAudio) waveformRepository.prewarm(audioUri, practicePreferences.layout)
+    }
     // Manual full-song playback, a user pause, stop and audio failures all
     // invalidate a queued boundary audition (P09).
     LaunchedEffect(playbackState) {
@@ -717,7 +744,14 @@ fun TrackDetailScreen(
             },
         )
     }
-    val practiceDurationMs = playbackDurationMs.takeIf { it > 0L } ?: track.trackDurationMs
+    /**
+     * Ticket 22 / P20: the practice bounds must not shrink while a preview is
+     * playing. A preview briefly reports the player's own duration, but the
+     * song's duration is the one the learner edits against; the player only
+     * supplies a duration the library does not know.
+     */
+    val practiceDurationMs = track.trackDurationMs?.takeIf { it > 0L }
+        ?: playbackDurationMs.takeIf { it > 0L }
 
     /** Ticket 12: a word tap auditions the exact unit without guessing times. */
     fun auditionWordRange(start: Long, end: Long, loop: Boolean) {
@@ -847,6 +881,7 @@ fun TrackDetailScreen(
             },
             trackDurationMs = practiceDurationMs,
             waveformLoader = practiceWaveformLoader,
+            waveformRepository = waveformRepository,
             showMarkers = canPlayAudio &&
                 (playbackState as? PlaybackState.PlayingMain)?.trackId == track.trackId,
         )
@@ -1380,6 +1415,7 @@ fun TrackDetailScreen(
                 practiceAudioUri = audioUri,
                 waveformPlayheadMs = waveformPlayheadMs,
                 waveformLoader = practiceWaveformLoader,
+                waveformRepository = waveformRepository,
                 onSelectPracticeLayout = ::selectPracticeLayout,
                 wordTimingSource = practiceWordTimingSource,
                 wordGesture = songWordGesture,
@@ -3092,6 +3128,8 @@ private fun LyricLineBrowser(
     practiceAudioUri: String?,
     waveformPlayheadMs: Long?,
     waveformLoader: PracticeWaveformLoader?,
+    /** Ticket 22: the screen's one preparation seam, shared by every line. */
+    waveformRepository: PracticeWaveformRepository?,
     onSelectPracticeLayout: (PracticeLayout) -> Unit,
     practiceSpeed: Float,
     practiceRepeatCount: Int,
@@ -3259,6 +3297,7 @@ private fun LyricLineBrowser(
                             practiceAudioUri = practiceAudioUri,
                             waveformPlayheadMs = waveformPlayheadMs,
                             waveformLoader = waveformLoader,
+                            waveformRepository = waveformRepository,
                             onSelectPracticeLayout = onSelectPracticeLayout,
                             wordTokens = wordTokenization.tokens,
                             wordHint = wordHint,
@@ -3550,6 +3589,8 @@ private fun LyricLineRow(
     practiceAudioUri: String?,
     waveformPlayheadMs: Long?,
     waveformLoader: PracticeWaveformLoader?,
+    /** Ticket 22: the screen's one preparation seam, shared by every line. */
+    waveformRepository: PracticeWaveformRepository?,
     onSelectPracticeLayout: (PracticeLayout) -> Unit,
     practiceSpeed: Float,
     practiceRepeatCount: Int,
@@ -3822,6 +3863,7 @@ private fun LyricLineRow(
                             audioUri = practiceAudioUri,
                             playheadMs = waveformPlayheadMs,
                             waveformLoader = waveformLoader,
+                            waveformRepository = waveformRepository,
                             onSelectLayout = onSelectPracticeLayout,
                             speed = practiceSpeed,
                             repeatCount = practiceRepeatCount,
@@ -4011,6 +4053,13 @@ internal fun PracticeCompactEditor(
     audioUri: String? = null,
     playheadMs: Long? = null,
     waveformLoader: PracticeWaveformLoader? = null,
+    /**
+     * Ticket 22: the process-scoped preparation seam shared by song detail, a
+     * lexeme context and a revealed review answer. Null keeps previews and
+     * single-editor tests on a screen-scoped instance built from
+     * [waveformLoader] (or the real decoder), so no test needs a Hilt graph.
+     */
+    waveformRepository: PracticeWaveformRepository? = null,
     onSelectLayout: ((PracticeLayout) -> Unit)? = null,
     layoutTagPrefix: String = "practice_layout",
     /** Ticket 12: chips cut from the original lyric line at UTF-16 positions. */
@@ -4027,16 +4076,36 @@ internal fun PracticeCompactEditor(
 ) {
     fun editorTag(name: String): String = if (tagPrefix.isEmpty()) name else "${tagPrefix}_$name"
     val applicationContext = LocalContext.current.applicationContext
-    val loader = waveformLoader ?: remember(applicationContext) {
-        AndroidPracticeWaveformLoader(applicationContext)
+    // Ticket 22: one preparation seam for this recording. An injected
+    // repository is the app-wide one, so a lyric line, a lexeme occurrence and
+    // a revealed review answer all reuse the same prepared envelope; without
+    // one the editor keeps a screen-scoped instance over the same loader.
+    val repository = waveformRepository ?: remember(waveformLoader, applicationContext) {
+        PracticeWaveformRepository(
+            loader = waveformLoader ?: AndroidPracticeWaveformLoader(applicationContext),
+        )
     }
-    // A source change or a switch away from Waveform cancels the old decode.
-    // The state is keyed by both, so a late result from a relinked recording
-    // can never draw over the new one; the preference itself is untouched.
-    var waveformState by remember(audioUri, layout) {
+    val recordingChanges by repository.changes.collectAsState()
+    // Ticket 22 / P20: a card that moves to a different recording — a relink in
+    // the library, or a replacement behind the same locator — supersedes the
+    // decode of the previous one. The old codec is released and its late answer
+    // is dropped instead of lingering for a recording nothing will show.
+    var previousAudioUri by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(audioUri) {
+        val previous = previousAudioUri
+        previousAudioUri = audioUri
+        if (previous != null && previous != audioUri) repository.invalidate(previous)
+    }
+    // A source change, a layout switch or a relinked recording restarts the
+    // wait. The repository answers an already prepared recording without a
+    // second decode and refuses peaks when the recording cannot be opened any
+    // more, so the state is keyed by all three and a late result from a
+    // superseded identity can never draw over the current one. The layout
+    // preference itself is untouched.
+    var waveformState by remember(audioUri, layout, recordingChanges) {
         mutableStateOf<PracticeWaveformState>(PracticeWaveformState.Idle)
     }
-    LaunchedEffect(audioUri, layout) {
+    LaunchedEffect(audioUri, layout, recordingChanges) {
         if (layout != PracticeLayout.WAVEFORM) {
             waveformState = PracticeWaveformState.Idle
             return@LaunchedEffect
@@ -4052,8 +4121,7 @@ internal fun PracticeCompactEditor(
         // Ticket 21: a slow decode stays a decode. After 2.5 s the wording says
         // it is still coming; the draft, focus, geometry and playback are not
         // part of this state, so none of them is touched here.
-        val result = loadPracticeWaveform(
-            loader = loader,
+        val result = repository.prepare(
             uri = source,
             onContinuedLoading = {
                 waveformState = PracticeWaveformState.Loading(continued = true)

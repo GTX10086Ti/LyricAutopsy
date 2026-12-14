@@ -26,6 +26,12 @@ import javax.inject.Singleton
 class TrackImportRepositoryImpl @Inject constructor(
     private val dataSource: TrackLibraryDataSource,
     private val audioImportEnvironment: AudioImportEnvironment,
+    /**
+     * Ticket 22 / P20: the waveform revision counter. A relink keeps the same
+     * URI and duration often enough that the locator alone cannot tell the new
+     * bytes from the old ones, so every successful relink moves this forward.
+     */
+    private val waveformRevisions: WaveformRevisionStore = InMemoryWaveformRevisionStore(),
 ) : TrackImportRepository {
     override val library: Flow<List<LibraryTrack>> = dataSource.observeLibrary()
         .map { tracks ->
@@ -132,6 +138,9 @@ class TrackImportRepositoryImpl @Inject constructor(
                     permissionDetail = null,
                 )
                 dataSource.updateMediaSource(relinked)
+                // Ticket 22: bumped on every success, including a relink that
+                // keeps the same locator and duration.
+                waveformRevisions.bump(draft.uriString)
                 return TrackRelinkResult.Success(trackId = trackId, healthState = healthState)
             }
             AudioUriPermissionState.NotPersistable -> {

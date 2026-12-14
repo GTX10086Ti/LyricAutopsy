@@ -38,6 +38,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -67,9 +68,13 @@ import com.lyricautopsy.app.data.UserContentDao
 import com.lyricautopsy.app.lexicon.BackfillResult
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
+import com.lyricautopsy.app.library.AndroidPracticeWaveformLoader
+import com.lyricautopsy.app.library.AndroidRecordingAccessProbe
 import com.lyricautopsy.app.library.GrammarHintView
+import com.lyricautopsy.app.library.PracticeWaveformRepository
 import com.lyricautopsy.app.library.TrackDetailIdentity
 import com.lyricautopsy.app.library.TrackDetailScreen
+import com.lyricautopsy.app.library.sharedPreferencesWaveformRevisionStore
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.migration.MigrationExportControls
@@ -150,6 +155,19 @@ fun LyricAutopsyApp(
     /** Ticket 09: one clip store for song detail and revealed review answers. */
     practiceClipDao: PracticeClipDao? = null,
 ) {
+    // Ticket 22 / P17, P19: one preparation seam for the whole app. Song detail,
+    // a lexeme context and a revealed review answer all prepare the same
+    // recording here, so switching context reuses the envelope. The revision
+    // store is the local SharedPreferences counter a relink bumps, and the
+    // probe rechecks access before any prepared peak is reused (P20).
+    val applicationContext = LocalContext.current.applicationContext
+    val practiceWaveformRepository = remember(applicationContext) {
+        PracticeWaveformRepository(
+            loader = AndroidPracticeWaveformLoader(applicationContext),
+            revisions = sharedPreferencesWaveformRevisionStore(applicationContext),
+            probe = AndroidRecordingAccessProbe(applicationContext),
+        )
+    }
     var selectedDestination by rememberSaveable {
         mutableStateOf(PrimaryDestination.SongLearning)
     }
@@ -528,6 +546,7 @@ fun LyricAutopsyApp(
                     practiceClipDao = practiceClipDao,
                     // Ticket 10: the library row owns the validated SAF relink
                     // flow. Returning there keeps every saved clip untouched.
+                    practiceWaveformRepository = practiceWaveformRepository,
                     onRelinkAudio = {
                         val title = openTrack.title
                         openTrack = TrackDetailIdentity(trackId = 0L)
@@ -581,6 +600,10 @@ fun LyricAutopsyApp(
                         reviewMediaSourceDataSource = trackMediaSourceDataSource,
                         reviewPlayback = playbackController,
                         practiceClipDao = practiceClipDao,
+                        practiceWaveformRepository = practiceWaveformRepository,
+                        // Ticket 22 / P20: a relink supersedes the decode that
+                        // is still running for the old bytes.
+                        onAudioRelinked = { uri -> practiceWaveformRepository.invalidate(uri) },
                         onOpenReviewLyricLine = { context -> openReviewLine(context) },
                         onOpenReviewGrammarPack = {
                             unavailableMessage = "语法提示尚未生成：请稍后导入 Grammar Pack。"
@@ -773,6 +796,10 @@ private fun DestinationScreen(
     reviewMediaSourceDataSource: TrackMediaSourceDataSource? = null,
     reviewPlayback: PlaybackController? = null,
     practiceClipDao: PracticeClipDao? = null,
+    /** Ticket 22: the app-wide preparation seam shared with song detail. */
+    practiceWaveformRepository: PracticeWaveformRepository? = null,
+    /** Ticket 22: reports the relinked locator so its decode is superseded. */
+    onAudioRelinked: (String) -> Unit = {},
     onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
     onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
     onReviewSessionFocused: (Boolean) -> Unit = {},
@@ -795,6 +822,7 @@ private fun DestinationScreen(
                 languagePackRepository = languagePackRepository,
                 onOpenTrack = onOpenTrack,
                 grammarPackStateSource = grammarPackStateSource,
+                onAudioRelinked = onAudioRelinked,
             )
         } else {
             ReviewHomeScreen(
@@ -805,6 +833,7 @@ private fun DestinationScreen(
                 mediaSourceDataSource = reviewMediaSourceDataSource,
                 playback = reviewPlayback,
                 practiceClipDao = practiceClipDao,
+                practiceWaveformRepository = practiceWaveformRepository,
                 onOpenReviewLyricLine = onOpenReviewLyricLine,
                 onOpenReviewGrammarPack = onOpenReviewGrammarPack,
                 onFocusedDestinationChanged = onReviewSessionFocused,
