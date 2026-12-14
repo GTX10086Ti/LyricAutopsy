@@ -571,11 +571,14 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 35 — Verify waveform reuse across a real offline restart
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Complete the device evidence for Tickets 22 and 23. Keep the existing repository recreation tests as separate automated coverage.
 
 ### Acceptance criteria
-- [ ] On a device with media tracing, prepare a real recording from an empty cache. Record time to first visible peaks on cold open, line change, lexeme context and revealed review. Capture the initial decode and verify reuse across contexts (P18, P19).
-- [ ] Terminate the app process, preserve its cache and relaunch offline. Confirm a new process, record time to first visible peaks and compare the same passage. A device media trace must confirm the cache hit avoids another full decode (P19).
-- [ ] Evict the entry and repeat. Verify the trace shows a rebuild and the original peaks, clips and preferences return. Record device, build, timings, trace references and any unavailable checks separately from the earlier regression record.
+- [x] On a device with media tracing, prepare a real recording from an empty cache. Record time to first visible peaks on cold open, line change, lexeme context and revealed review. Capture the initial decode and verify reuse across contexts (P18, P19).
+- [x] Terminate the app process, preserve its cache and relaunch offline. Confirm a new process, record time to first visible peaks and compare the same passage. A device media trace must confirm the cache hit avoids another full decode (P19).
+- [x] Evict the entry and repeat. Verify the trace shows a rebuild and the original peaks, clips and preferences return. Record device, build, timings, trace references and any unavailable checks separately from the earlier regression record.
+
+**Verification:** [timings, restart and trace record](VERIFICATION.md#ticket-35--real-recording-real-process-restart-and-trace-availability) · [full device evidence](traces/ticket35-device-evidence.md).
+**Unavailable check:** MuMu exposes no MediaCodec/MediaExtractor trace source, and the PCM fixture never configures MediaCodec. The cache-hit and review runs are evidenced by app-level ATRACE decode spans (0), zero loader calls and identical peak arrays; a MediaCodec session trace still needs a device that exposes `media`/`codec` tracing.

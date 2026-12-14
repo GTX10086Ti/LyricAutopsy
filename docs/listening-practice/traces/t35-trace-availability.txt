@@ -1,0 +1,53 @@
+# Ticket 35 - which device trace sources exist on this emulator
+# captured: 2026-12-14T14:18:03Z (UTC)
+
+$ adb shell getprop ro.build.fingerprint
+vivo/PD2241/PD2241:15/V417IR/1407:user/release-keys
+
+$ adb shell getprop ro.build.version.sdk
+35
+$ adb shell getprop ro.product.model / ro.product.cpu.abi
+V2241A
+x86_64
+
+$ adb shell atrace --list_categories | grep -iE 'media|codec|audio|video'
+       audio - Audio
+       video - Video
+
+$ adb shell 'atrace --list_categories | wc -l'
+35
+
+$ adb shell 'ls /sys/kernel/tracing/events | grep -i atrace'
+(no match: the kernel exposes no atrace event group)
+
+$ adb shell 'ls /sys/kernel/tracing/events | wc -l'
+98
+
+$ adb shell 'cat /sys/kernel/tracing/available_events | grep -icE "codec|media|extractor"'
+0
+
+$ adb shell 'cat /sys/kernel/tracing/available_tracers'
+function_graph function nop
+
+$ adb shell perfetto --version
+Perfetto v48.1 (N/A)
+
+$ adb shell 'perfetto --query-raw | strings | grep -o "android\.[a-z_.]*" | sort -u' | head -30
+android.game_interventions
+android.heapprofd
+android.inputmethod
+android.java_hprof
+android.java_hprof.oom
+android.log
+android.packages_list
+android.polled_state
+android.power
+android.protolog
+android.sdk_sysprop_guard
+android.statsd
+android.surfaceflinger.frame
+android.surfaceflinger.frametimeline
+android.surfaceflinger.layers
+android.system_property
+android.systemui
+android.wm.shell.transition
