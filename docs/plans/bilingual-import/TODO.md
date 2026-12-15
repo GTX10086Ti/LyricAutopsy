@@ -116,15 +116,16 @@
 
 ## Ticket 07 — Split a single space only at a clear language boundary
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 06
 - **What to build:** Choose 单空格 · 语言边界 for a mixed-script file and keep normal English word spacing and ambiguous lines intact in preview, study and storage.
 - **Reference:** S2.01, S3.01 · Stories 16, 18, 21–24 · Database §4
+- **Evidence:** `SPACE_BOUNDARY` is a `LyricSplitRule` stored as `LYRIC_SPLIT_RULE_SPACE_BOUNDARY` with a null separator. `LrcRuleSplitter` applies it only when that rule is selected. It accepts one ASCII space when both sides have a single letter script and those scripts are a unique Latin↔Han transition. Punctuation and digits are skipped when classifying the letters beside the space. More than one candidate, no letter transition, or any Han+kana side stays whole, so `歌う うた` is not split. `Hold me close 抱紧我` keeps all three English words on the original and stores `抱紧我` as the translation; the reverse direction keeps the Han original first. The import rule row is generated from `LyricSplitRule.entries` and labels this choice 单空格 · 语言边界. Selecting it, or switching back to 不拆分, clears language confirmation and rebuilds the preview: the whole timed line returns and the translation count goes to zero. Verified on MuMu V2241A (Android 15/API 35, serial 127.0.0.1:16384): `./gradlew.bat --no-daemon :app:testDebugUnitTest --tests ReviewedLyricsTest --tests LyricImportPreferencesTest` → BUILD SUCCESSFUL; `./gradlew.bat --no-daemon :app:connectedDebugAndroidTest` for `BilingualSplitDeviceTest` and `LrcImportUiTest` → BUILD SUCCESSFUL (7 tests, 0 failed). The Room test reopens a saved version and checks the rule, null separator, exact source, content digest, raw row 2, normalized original, translation, and the competing line left whole. Frames S2.01, S3.01 · Stories 16, 18, 21–24 · Database §4. Deviations: device commands used `--no-daemon` because the Gradle daemon cannot spawn adb. Unverified: audible playback (out of scope). The reader layout is unchanged from Ticket 06.
 
 ### Acceptance criteria
-- [ ] Apply SPACE_BOUNDARY only when selected. Find a unique Latin/CJK transition at one ASCII space, ignoring adjacent punctuation and digits for script classification. Never infer a split between Han and kana.
-- [ ] Verify “Hold me close 抱紧我” retains all three English words. Cover the reverse script direction with the sung original first, multiple competing boundaries, punctuation, numbers, no transition and a missing translation.
-- [ ] Compare counts, raw row, normalized original, translation, language, offsets, digest and reopened Song. Switching back to NONE must restore the complete timed text and require confirmation again.
+- [x] Apply SPACE_BOUNDARY only when selected. Find a unique Latin/CJK transition at one ASCII space, ignoring adjacent punctuation and digits for script classification. Never infer a split between Han and kana.
+- [x] Verify “Hold me close 抱紧我” retains all three English words. Cover the reverse script direction with the sung original first, multiple competing boundaries, punctuation, numbers, no transition and a missing translation.
+- [x] Compare counts, raw row, normalized original, translation, language, offsets, digest and reopened Song. Switching back to NONE must restore the complete timed text and require confirmation again.
 
 ---
 

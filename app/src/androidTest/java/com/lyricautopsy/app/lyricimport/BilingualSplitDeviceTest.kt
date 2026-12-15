@@ -81,6 +81,50 @@ class BilingualSplitDeviceTest {
     }
 
     @Test
+    fun spaceBoundaryPersistsSeparatesTranslationsAndReopens() = runBlocking {
+        val dbName = newFileDatabaseName()
+        var database = openDatabase(dbName)
+        val source = "[ti:晚风]\n" +
+            "[00:12.00]Hold me close 抱紧我\n" +
+            "[00:17.00]Hello 世界 Goodbye\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "Fixture.flac",
+            lyricsFileName = "bilingual.lrc",
+            splitRule = "SPACE_BOUNDARY",
+        ).withLanguageConfirmation("en", false)
+        val bundle = bundleFor(reviewed)
+
+        val result = repository(database).persistReviewed(bundle, reviewed)
+        assertTrue(result is TrackImportResult.Saved)
+        val saved = result as TrackImportResult.Saved
+        val trackId = saved.trackId
+
+        suspend fun assertPersisted(db: LyricAutopsyDatabase) {
+            val version = db.lyricVersionDao().versionsForTrack(trackId).single()
+            assertEquals("SPACE_BOUNDARY", version.splitRule)
+            assertNull(version.separator)
+            assertEquals(reviewed.contentFingerprint, version.contentFingerprint)
+            assertEquals(source, db.lyricVersionSourceDao().readSource(version.versionUuid))
+
+            val lines = db.trackDao().observeLyricLines(trackId).first()
+            assertEquals(2, lines.size)
+            assertEquals("Hold me close", lines[0].normalizedText)
+            assertEquals("抱紧我", lines[0].translationText)
+            assertEquals(2, lines[0].translationRow)
+            assertEquals("[00:12.00]Hold me close 抱紧我", lines[0].rawText)
+            assertEquals("Hello 世界 Goodbye", lines[1].normalizedText)
+            assertNull(lines[1].translationText)
+            assertNull(lines[1].translationRow)
+        }
+
+        assertPersisted(database)
+        database.close()
+        database = openDatabase(dbName)
+        assertPersisted(database)
+    }
+
+    @Test
     fun customSplitPersistsTranslationsSeparatelyAndOnlyOriginalsEnterStudyMaterial() = runBlocking {
         val dbName = newFileDatabaseName()
         var database = openDatabase(dbName)

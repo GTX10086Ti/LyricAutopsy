@@ -24,6 +24,9 @@ const val LYRIC_SPLIT_RULE_SPACES = "SPACES"
 /** Split inline translations at the first valid literal separator. */
 const val LYRIC_SPLIT_RULE_CUSTOM = "CUSTOM"
 
+/** Split at a single ASCII space only when Latin and Han meet uniquely. */
+const val LYRIC_SPLIT_RULE_SPACE_BOUNDARY = "SPACE_BOUNDARY"
+
 /** Localized fallback when an import has no usable filename. */
 const val DEFAULT_LYRIC_VERSION_DISPLAY_NAME = "未命名歌词"
 

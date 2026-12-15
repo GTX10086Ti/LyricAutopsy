@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import android.view.ViewTreeObserver
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_CUSTOM
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_NONE
+import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_SPACE_BOUNDARY
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_SPACES
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_TAB
 import com.lyricautopsy.app.data.LibraryTrack
@@ -859,6 +860,7 @@ private fun splitRuleDisplayLabel(rule: String): String = when (rule) {
     LYRIC_SPLIT_RULE_TAB -> "制表符"
     LYRIC_SPLIT_RULE_SPACES -> "连续空格"
     LYRIC_SPLIT_RULE_CUSTOM -> "自定义分隔符"
+    LYRIC_SPLIT_RULE_SPACE_BOUNDARY -> "单空格 · 语言边界"
     else -> rule
 }
 

@@ -1,5 +1,7 @@
 package com.lyricautopsy.app.lyricimport
 
+import java.lang.Character.UnicodeScript
+
 /**
  * Splits one parsed lyric line from its preserved source before cleanup.
  *
@@ -128,6 +130,109 @@ internal object LrcRuleSplitter {
         LyricSplitRule.TAB -> findTabBoundary(view)
         LyricSplitRule.SPACES -> findSpaceRunBoundary(view)
         LyricSplitRule.CUSTOM -> findLiteralBoundary(view, separator.orEmpty())
+        LyricSplitRule.SPACE_BOUNDARY -> findUniqueLatinHanSpaceBoundary(view)
+    }
+
+    private enum class LetterScript {
+        LATIN,
+        HAN,
+        KANA,
+        OTHER,
+    }
+
+    private fun findUniqueLatinHanSpaceBoundary(view: String): Boundary? {
+        val candidates = mutableListOf<Int>()
+        var index = 1
+        while (index < view.length) {
+            if (view[index] == ' ' &&
+                view[index - 1] != ' ' &&
+                view.getOrNull(index + 1) != ' '
+            ) {
+                val leftSide = view.substring(0, index)
+                val rightSide = view.substring(index + 1)
+                val left = sideLetterScript(leftSide)
+                val right = sideLetterScript(rightSide)
+                val lastLetter = lastSignificantLetterScript(view, index - 1)
+                val firstLetter = firstSignificantLetterScript(view, index + 1)
+                if (left == lastLetter && right == firstLetter &&
+                    isLatinHanTransition(left, right)
+                ) {
+                    candidates += index
+                }
+            }
+            index += 1
+        }
+        if (candidates.size != 1) return null
+        val at = candidates.single()
+        return Boundary(at, at + 1)
+    }
+
+    private fun isLatinHanTransition(left: LetterScript?, right: LetterScript?): Boolean =
+        left != null && right != null &&
+            ((left == LetterScript.LATIN && right == LetterScript.HAN) ||
+                (left == LetterScript.HAN && right == LetterScript.LATIN))
+
+    /**
+     * Classifies one side of a candidate space when punctuation and digits are
+     * ignored. Mixed Han and kana, or Latin with either, yield null so Han-kana
+     * gaps never split and ambiguous sides stay whole.
+     */
+    private fun lastSignificantLetterScript(view: String, start: Int): LetterScript? {
+        var index = start
+        while (index >= 0) {
+            val char = view[index]
+            when {
+                char.isWhitespace() -> index -= 1
+                char.isDigit() || !char.isLetter() -> index -= 1
+                else -> return letterScriptOf(char)
+            }
+        }
+        return null
+    }
+
+    private fun firstSignificantLetterScript(view: String, start: Int): LetterScript? {
+        var index = start
+        while (index < view.length) {
+            val char = view[index]
+            when {
+                char.isWhitespace() -> return null
+                char.isDigit() || !char.isLetter() -> index += 1
+                else -> return letterScriptOf(char)
+            }
+        }
+        return null
+    }
+
+    private fun letterScriptOf(char: Char): LetterScript? = when (UnicodeScript.of(char.code)) {
+        UnicodeScript.LATIN -> LetterScript.LATIN
+        UnicodeScript.HAN -> LetterScript.HAN
+        UnicodeScript.HIRAGANA,
+        UnicodeScript.KATAKANA,
+        -> LetterScript.KANA
+        else -> LetterScript.OTHER
+    }
+
+    private fun sideLetterScript(side: String): LetterScript? {
+        var latin = false
+        var han = false
+        var kana = false
+        for (char in side) {
+            if (char.isWhitespace() || char.isDigit() || !char.isLetter()) continue
+            when (val script = letterScriptOf(char)) {
+                LetterScript.LATIN -> latin = true
+                LetterScript.HAN -> han = true
+                LetterScript.KANA -> kana = true
+                LetterScript.OTHER, null -> return null
+            }
+        }
+        if (!latin && !han && !kana) return null
+        if (latin && han) return null
+        if (han && kana) return null
+        return when {
+            latin -> LetterScript.LATIN
+            han -> LetterScript.HAN
+            else -> LetterScript.KANA
+        }
     }
 
     private fun findTabBoundary(view: String): Boundary? {
