@@ -87,10 +87,15 @@ class AudioImportDraftFactory @Inject constructor(
         } catch (_: RuntimeException) {
             null
         }
-        val mimeIsGeneric = mimeType.isNullOrBlank() || mimeType.equals("application/octet-stream", true) ||
-            mimeType.equals("binary/octet-stream", true)
-        if (!AudioImportMimeTypes.isAccepted(mimeType.orEmpty()) &&
-            !(mimeIsGeneric && AudioImportMimeTypes.hasAudioExtension(displayName))) {
+        val trimmedMime = mimeType?.trim().orEmpty()
+        val mimeIsGeneric = trimmedMime.isEmpty() ||
+            trimmedMime.equals("application/octet-stream", true) ||
+            trimmedMime.equals("binary/octet-stream", true) ||
+            trimmedMime == "*/*"
+        // Generic or missing MIME labels must not block a file whose actual
+        // stream opens and decodes; known non-audio MIME types still reject before
+        // probing. The stream checks below are the real gate.
+        if (!mimeIsGeneric && !AudioImportMimeTypes.isAccepted(trimmedMime)) {
             return AudioImportDraft(uriString, displayName, AudioUriPermissionState.Error("所选文件不是可识别的音频文件，请重新选择音频。"))
         }
 

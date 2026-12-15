@@ -82,6 +82,58 @@ class AudioImportUiTest {
     }
 
     @Test
+    fun getContentChooserContractsWrapOpenableGetContentIntents() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val audioChooser = GetContentAudioDocument().createIntent(
+            context,
+            AudioImportMimeTypes.ACCEPTED.toTypedArray(),
+        )
+        val lrcChooser = com.lyricautopsy.app.lyricimport.GetContentLrcDocument()
+            .createIntent(context, Unit)
+
+        assertEquals(Intent.ACTION_CHOOSER, audioChooser.action)
+        assertEquals(Intent.ACTION_CHOOSER, lrcChooser.action)
+        @Suppress("DEPRECATION")
+        val audioTarget = audioChooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        @Suppress("DEPRECATION")
+        val lrcTarget = lrcChooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals(Intent.ACTION_GET_CONTENT, audioTarget.action)
+        assertEquals(Intent.ACTION_GET_CONTENT, lrcTarget.action)
+        assertTrue(audioTarget.hasCategory(Intent.CATEGORY_OPENABLE))
+        assertTrue(lrcTarget.hasCategory(Intent.CATEGORY_OPENABLE))
+        assertEquals("audio/*", audioTarget.type)
+        assertEquals("text/*", lrcTarget.type)
+        assertTrue(audioTarget.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertTrue(lrcTarget.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertArrayEquals(
+            AudioImportMimeTypes.ACCEPTED.toTypedArray(),
+            audioTarget.getStringArrayExtra(Intent.EXTRA_MIME_TYPES),
+        )
+        val lrcMimes = lrcTarget.getStringArrayExtra(Intent.EXTRA_MIME_TYPES).orEmpty()
+        assertTrue("text/plain" in lrcMimes)
+        assertTrue("application/octet-stream" in lrcMimes)
+
+        val returned = Intent().setData(Uri.parse("content://helper/audio/1")).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val parsedAudio = GetContentAudioDocument().parseResult(
+            android.app.Activity.RESULT_OK,
+            returned,
+        )
+        val parsedLrc = com.lyricautopsy.app.lyricimport.GetContentLrcDocument().parseResult(
+            android.app.Activity.RESULT_OK,
+            returned,
+        )
+        assertEquals("content://helper/audio/1", parsedAudio?.uriString)
+        assertTrue(parsedAudio!!.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertEquals("content://helper/audio/1", parsedLrc?.uriString)
+        assertEquals(
+            null,
+            GetContentAudioDocument().parseResult(android.app.Activity.RESULT_CANCELED, returned),
+        )
+    }
+
+    @Test
     fun androidAudioValidationAcceptsDecodableWavAndRejectsFakeAudioBytes() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val validFile = java.io.File.createTempFile("valid-track", ".wav", context.cacheDir)

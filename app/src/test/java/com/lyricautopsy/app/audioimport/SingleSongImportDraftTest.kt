@@ -7,6 +7,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import androidx.compose.runtime.saveable.SaverScope
+import com.lyricautopsy.app.fileimport.ImportFileKind
+import com.lyricautopsy.app.fileimport.NO_OTHER_APP_HANDLER_MESSAGE
+import com.lyricautopsy.app.fileimport.PickerRoute
 
 class SingleSongImportDraftTest {
     private val persistedAudio = AudioImportDraft(
@@ -368,5 +371,142 @@ class SingleSongImportDraftTest {
         val restored = restoreDraft(draft)
         assertEquals(secondAudio, restored.audio)
         assertEquals(SingleSongImportStep.LYRICS, restored.step)
+    }
+
+    @Test
+    fun `pick requests carry route and ignore repeat launches while busy`() {
+        var draft = SingleSongImportDraft()
+        draft = draft.requestAudioPick(PickerRoute.OTHER_APP)
+        assertEquals(PickerRoute.OTHER_APP, draft.audioPendingRoute)
+        assertEquals(PickerRoute.SYSTEM, draft.lrcPendingRoute)
+        val token = draft.audioRequestId
+
+        val repeated = draft.requestAudioPick(PickerRoute.SYSTEM)
+        assertEquals(draft, repeated)
+        assertEquals(token, repeated.audioRequestId)
+        assertEquals(PickerRoute.OTHER_APP, repeated.audioPendingRoute)
+
+        draft = draft.beginAudioValidation()
+        draft = draft.completeAudioValidation(token, persistedAudio)
+        assertEquals(SingleSongImportStep.LYRICS, draft.step)
+
+        draft = draft.requestLrcPick(PickerRoute.OTHER_APP)
+        assertEquals(PickerRoute.OTHER_APP, draft.lrcPendingRoute)
+        assertEquals(PickerRoute.OTHER_APP, draft.audioPendingRoute)
+        val lrcToken = draft.lrcRequestId
+        draft = draft.beginLrcLoad()
+        val completed = draft.completeLrcLoad(
+            requestId = lrcToken,
+            uriString = "content://fixture/lrc/1",
+            fileName = "fixture.lrc",
+            rawText = validLrc,
+            suggestedLanguageTag = "en",
+            suggestedMixed = false,
+        )
+        assertEquals(SingleSongImportStep.REVIEW, completed.step)
+        assertEquals(PickerRoute.OTHER_APP, completed.lrcPendingRoute)
+    }
+
+    @Test
+    fun `fallback notice is stored in place and clears only on completion or rejection`() {
+        var draft = SingleSongImportDraft()
+        draft = draft.requestAudioPick(PickerRoute.SYSTEM, NO_OTHER_APP_HANDLER_MESSAGE)
+        assertEquals(NO_OTHER_APP_HANDLER_MESSAGE, draft.pickerNotice)
+        assertEquals(PickerRoute.SYSTEM, draft.audioPendingRoute)
+
+        draft = draft.cancelAudioPick()
+        assertEquals(NO_OTHER_APP_HANDLER_MESSAGE, draft.pickerNotice)
+        assertNull(draft.busy)
+        assertNull(draft.audio)
+
+        draft = draft.requestAudioPick(PickerRoute.SYSTEM)
+        assertNull(draft.pickerNotice)
+        draft = draft.beginAudioValidation()
+        draft = draft.failAudioValidation(draft.audioRequestId, "bad.flac：无法读取")
+        assertNull(draft.pickerNotice)
+        assertNull(draft.audio)
+        assertEquals(SingleSongImportStep.AUDIO, draft.step)
+
+        // A fallback notice on step 2 keeps the accepted audio card and step.
+        draft = draft.requestAudioPick(PickerRoute.SYSTEM)
+        draft = draft.beginAudioValidation()
+        draft = draft.completeAudioValidation(draft.audioRequestId, persistedAudio)
+        draft = draft.requestLrcPick(PickerRoute.SYSTEM, NO_OTHER_APP_HANDLER_MESSAGE)
+        draft = draft.cancelLrcPick()
+        assertEquals(persistedAudio, draft.audio)
+        assertEquals(SingleSongImportStep.LYRICS, draft.step)
+        assertEquals(NO_OTHER_APP_HANDLER_MESSAGE, draft.pickerNotice)
+    }
+
+    @Test
+    fun `route sheet opens only at its matching step and blocks navigation while open`() {
+        var draft = SingleSongImportDraft()
+        draft = draft.openRouteSheet(ImportFileKind.LYRICS)
+        assertNull(draft.routeSheetKind)
+        draft = draft.openRouteSheet(ImportFileKind.AUDIO)
+        assertEquals(ImportFileKind.AUDIO, draft.routeSheetKind)
+        assertEquals(draft, draft.goPreviousStep())
+        assertEquals(draft, draft.requestClose())
+        assertEquals(draft, draft.requestAudioPick())
+
+        val dismissed = draft.dismissRouteSheet()
+        assertNull(dismissed.routeSheetKind)
+        assertEquals(dismissed, dismissed.dismissRouteSheet())
+        assertEquals(SingleSongImportStep.AUDIO, dismissed.step)
+
+        var atLyrics = draftAtReview()
+        atLyrics = atLyrics.goPreviousStep()
+        atLyrics = atLyrics.openRouteSheet(ImportFileKind.LYRICS)
+        assertEquals(ImportFileKind.LYRICS, atLyrics.routeSheetKind)
+        assertEquals(atLyrics, atLyrics.openLanguageSheet())
+        assertEquals(atLyrics, atLyrics.continueToNextStep())
+    }
+
+    @Test
+    fun `saver round trips pending routes notice and route sheet`() {
+        var draft = draftAtReview()
+        draft = draft.goPreviousStep()
+        draft = draft.openRouteSheet(ImportFileKind.LYRICS)
+        val restoringSheet = restoreDraft(draft)
+        assertEquals(ImportFileKind.LYRICS, restoringSheet.routeSheetKind)
+        assertEquals(SingleSongImportStep.LYRICS, restoringSheet.step)
+
+        val withNotice = draft.dismissRouteSheet().copy(
+            audioPendingRoute = PickerRoute.OTHER_APP,
+            lrcPendingRoute = PickerRoute.SYSTEM,
+            pickerNotice = NO_OTHER_APP_HANDLER_MESSAGE,
+        )
+        val restored = restoreDraft(withNotice)
+        assertEquals(SingleSongImportStep.LYRICS, restored.step)
+        assertEquals(PickerRoute.OTHER_APP, restored.audioPendingRoute)
+        assertEquals(PickerRoute.SYSTEM, restored.lrcPendingRoute)
+        assertEquals(NO_OTHER_APP_HANDLER_MESSAGE, restored.pickerNotice)
+        assertNull(restored.routeSheetKind)
+        assertEquals(validLrc, restored.lrcRawText)
+    }
+
+    @Test
+    fun `stale picker token after cancel and relaunch cannot complete the new request`() {
+        var draft = SingleSongImportDraft()
+        draft = draft.requestAudioPick(PickerRoute.OTHER_APP)
+        val staleToken = draft.audioRequestId
+        draft = draft.cancelAudioPick()
+
+        draft = draft.requestAudioPick(PickerRoute.SYSTEM)
+        val currentToken = draft.audioRequestId
+        assertTrue(currentToken > staleToken)
+        draft = draft.beginAudioValidation()
+
+        // A late validation completion from the superseded token is ignored.
+        val staleCompletion = draft.completeAudioValidation(staleToken, persistedAudio)
+        assertNull(staleCompletion.audio)
+        assertEquals(SingleSongImportStep.AUDIO, staleCompletion.step)
+        assertEquals(ImportBusy.VALIDATING_AUDIO, staleCompletion.busy)
+        assertEquals(PickerRoute.SYSTEM, staleCompletion.audioPendingRoute)
+
+        val completed = draft.completeAudioValidation(currentToken, persistedAudio)
+        assertEquals(persistedAudio, completed.audio)
+        assertEquals(SingleSongImportStep.LYRICS, completed.step)
+        assertNull(completed.busy)
     }
 }

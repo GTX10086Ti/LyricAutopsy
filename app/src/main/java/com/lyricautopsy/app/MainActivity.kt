@@ -18,6 +18,7 @@ import com.lyricautopsy.app.data.PracticeClipDao
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.TrackLibraryDataSource
 import com.lyricautopsy.app.data.UserContentDao
+import com.lyricautopsy.app.fileimport.ImportRoutePreferencesStore
 import com.lyricautopsy.app.grammar.RoomGrammarPackStateSource
 import com.lyricautopsy.app.interop.AnkiCsvExportSource
 import com.lyricautopsy.app.lexicon.LexemeExtraction
@@ -120,6 +121,10 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var userContentDao: UserContentDao
 
+    /** Ticket 03: app-private route memory, separate from Room and grants. */
+    @Inject
+    lateinit var importRoutePreferencesStore: ImportRoutePreferencesStore
+
     /**
      * T14.10: built from the two read seams the app already injects, so the
      * grammar state needs no new Hilt binding and no screen-level query.
@@ -163,6 +168,7 @@ class MainActivity : ComponentActivity() {
                         migrationImportController,
                         trackLibraryDataSource,
                         practiceClipDao = practiceClipDao,
+                        importRoutePreferencesStore = importRoutePreferencesStore,
                     )
                 }
             }

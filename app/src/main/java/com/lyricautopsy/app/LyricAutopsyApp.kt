@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
 import com.lyricautopsy.app.audioimport.SongLearningScreen
 import com.lyricautopsy.app.baseline.BaselineContentProvider
+import com.lyricautopsy.app.fileimport.ImportRoutePreferencesStore
 import com.lyricautopsy.app.data.GrammarPackDao
 import com.lyricautopsy.app.grammar.GrammarPackState
 import com.lyricautopsy.app.grammar.GrammarPackStateSource
@@ -155,6 +156,8 @@ fun LyricAutopsyApp(
     grammarPackSink: ((String) -> Unit)? = null,
     /** Ticket 09: one clip store for song detail and revealed review answers. */
     practiceClipDao: PracticeClipDao? = null,
+    /** Ticket 03: last successful picker route per file kind (app-private prefs). */
+    importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
 ) {
     // Ticket 22 / P17, P19: one preparation seam for the whole app. Song detail,
     // a lexeme context and a revealed review answer all prepare the same
@@ -638,6 +641,7 @@ fun LyricAutopsyApp(
                             }
                         },
                         grammarPackStateSource = grammarPackStateSource,
+                        importRoutePreferencesStore = importRoutePreferencesStore,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxSize(),
@@ -813,6 +817,7 @@ private fun DestinationScreen(
     onOpenTrack: (LibraryTrack) -> Unit = {},
     /** T14.10: per-song grammar state badge source for the Song screen library. */
     grammarPackStateSource: GrammarPackStateSource? = null,
+    importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -835,6 +840,7 @@ private fun DestinationScreen(
                 grammarPackStateSource = grammarPackStateSource,
                 onAudioRelinked = onAudioRelinked,
                 onImportFlowFocusChanged = onImportFlowFocusChanged,
+                importRoutePreferencesStore = importRoutePreferencesStore,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {

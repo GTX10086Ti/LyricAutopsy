@@ -23,6 +23,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,6 +37,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -68,6 +74,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import android.view.ViewTreeObserver
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.fileimport.ImportFileKind
+import com.lyricautopsy.app.fileimport.PickerRoute
+import com.lyricautopsy.app.fileimport.displayLabel
 import com.lyricautopsy.app.language.TrackLanguageDetection
 import com.lyricautopsy.app.library.SongDisplayName
 import com.lyricautopsy.app.lyricimport.LrcParseResult
@@ -94,6 +103,13 @@ private fun ImportBusy.progressLabel(): String = when (this) {
     ImportBusy.SAVING -> "正在写入本机曲库..."
 }
 
+/** Model for the arrow-opened source sheet (storyboard S1.02 / S1.06). */
+data class RouteSheetUiState(
+    val kind: ImportFileKind,
+    val currentRoute: PickerRoute,
+    val otherAppHandlerLabel: String?,
+)
+
 @Composable
 internal fun SingleSongImportFlow(
     draft: SingleSongImportDraft,
@@ -117,14 +133,46 @@ internal fun SingleSongImportFlow(
     onConfirmDiscard: () -> Unit,
     onOpenSavedTrack: () -> Unit,
     onContinueImport: () -> Unit,
+    audioRoute: PickerRoute = PickerRoute.SYSTEM,
+    lrcRoute: PickerRoute = PickerRoute.SYSTEM,
+    routeSheetState: RouteSheetUiState? = null,
+    onOpenRouteSheet: (ImportFileKind) -> Unit = {},
+    onSelectRoute: (ImportFileKind, PickerRoute) -> Unit = { _, _ -> },
+    onDismissRouteSheet: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val success = draft.success
     val languageOpenerFocus = remember { FocusRequester() }
+    val routeOpenerFocus = remember { FocusRequester() }
     val view = LocalView.current
     var languageSheetWasOpen by remember { mutableStateOf(false) }
     var languageOpenerFocused by remember { mutableStateOf(false) }
     var pendingFocusReturn by remember { mutableStateOf(false) }
+    var routeSheetWasOpen by remember { mutableStateOf(false) }
+    var routeOpenerFocused by remember { mutableStateOf(false) }
+    var pendingRouteFocusReturn by remember { mutableStateOf(false) }
+    val routeSheetOpen = routeSheetState != null
+    LaunchedEffect(routeSheetOpen) {
+        if (routeSheetOpen) {
+            routeSheetWasOpen = true
+        } else if (routeSheetWasOpen) {
+            routeSheetWasOpen = false
+            pendingRouteFocusReturn = true
+            repeat(30) {
+                withFrameNanos { }
+                if (!routeOpenerFocused) {
+                    runCatching { routeOpenerFocus.requestFocus() }
+                }
+                if (routeOpenerFocused) {
+                    pendingRouteFocusReturn = false
+                    return@LaunchedEffect
+                }
+            }
+        }
+    }
+    LaunchedEffect(routeOpenerFocused) {
+        if (routeOpenerFocused) pendingRouteFocusReturn = false
+    }
     LaunchedEffect(draft.languageSheetOpen) {
         if (draft.languageSheetOpen) {
             languageSheetWasOpen = true
@@ -152,6 +200,9 @@ internal fun SingleSongImportFlow(
         val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
             if (hasFocus && pendingFocusReturn) {
                 runCatching { languageOpenerFocus.requestFocus() }
+            }
+            if (hasFocus && pendingRouteFocusReturn) {
+                runCatching { routeOpenerFocus.requestFocus() }
             }
         }
         view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
@@ -198,6 +249,7 @@ internal fun SingleSongImportFlow(
                     .testTag("import_scroll_body"),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                draft.pickerNotice?.let { notice -> PickerRouteNotice(notice) }
                 when (draft.step) {
                     SingleSongImportStep.AUDIO -> AudioStepContent(
                         draft = draft,
@@ -225,18 +277,30 @@ internal fun SingleSongImportFlow(
         FlowFooter(
             draft = draft,
             enabled = draft.busy == null,
+            audioRoute = audioRoute,
+            lrcRoute = lrcRoute,
             languageOpenerFocus = languageOpenerFocus,
+            routeOpenerFocus = routeOpenerFocus,
             onPickAudio = onPickAudio,
             onPickLyrics = onPickLyrics,
+            onOpenRouteSheet = onOpenRouteSheet,
             onContinue = onContinue,
             onConfirmLanguage = onConfirmLanguage,
             onOpenLanguageSheet = onOpenLanguageSheet,
             onConfirmImport = onConfirmImport,
             onRetryImport = onRetryImport,
             onLanguageOpenerFocusChanged = { languageOpenerFocused = it },
+            onRouteOpenerFocusChanged = { routeOpenerFocused = it },
         )
     }
 
+    if (routeSheetState != null) {
+        RouteSourceSheet(
+            state = routeSheetState,
+            onSelectRoute = onSelectRoute,
+            onDismiss = onDismissRouteSheet,
+        )
+    }
     if (draft.languageSheetOpen) {
         LanguageSheet(
             draft = draft,
@@ -801,15 +865,20 @@ private fun ImportErrorNotice(
 private fun FlowFooter(
     draft: SingleSongImportDraft,
     enabled: Boolean,
+    audioRoute: PickerRoute,
+    lrcRoute: PickerRoute,
     languageOpenerFocus: FocusRequester,
+    routeOpenerFocus: FocusRequester,
     onPickAudio: () -> Unit,
     onPickLyrics: () -> Unit,
+    onOpenRouteSheet: (ImportFileKind) -> Unit,
     onContinue: () -> Unit,
     onConfirmLanguage: () -> Unit,
     onOpenLanguageSheet: () -> Unit,
     onConfirmImport: () -> Unit,
     onRetryImport: () -> Unit,
     onLanguageOpenerFocusChanged: (Boolean) -> Unit,
+    onRouteOpenerFocusChanged: (Boolean) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -841,15 +910,18 @@ private fun FlowFooter(
         when (draft.step) {
             SingleSongImportStep.AUDIO -> {
                 if (draft.audio == null) {
-                    if (draft.busy == null) PickerSourceHint()
-                    PrimaryStudyButton(
-                        onClick = onPickAudio,
+                    if (draft.busy == null) PickerSourceHint("通过${audioRoute.displayLabel}打开")
+                    SplitPickerAction(
+                        label = "选择音频",
+                        tag = "select_audio",
+                        routeTag = "select_audio_route",
+                        routeDescription = "切换音频选择方式",
                         enabled = enabled,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("select_audio"),
-                    ) { Text("选择音频") }
+                        onPick = onPickAudio,
+                        onOpenRoutes = { onOpenRouteSheet(ImportFileKind.AUDIO) },
+                        routeOpenerFocus = routeOpenerFocus,
+                        onRouteOpenerFocusChanged = onRouteOpenerFocusChanged,
+                    )
                 } else {
                     PrimaryStudyButton(
                         onClick = onContinue,
@@ -863,15 +935,18 @@ private fun FlowFooter(
             }
             SingleSongImportStep.LYRICS -> {
                 if (draft.lrcRawText == null) {
-                    if (draft.busy == null) PickerSourceHint()
-                    PrimaryStudyButton(
-                        onClick = onPickLyrics,
+                    if (draft.busy == null) PickerSourceHint("通过${lrcRoute.displayLabel}打开")
+                    SplitPickerAction(
+                        label = "选择 LRC 歌词",
+                        tag = "select_lrc_lyrics",
+                        routeTag = "select_lrc_route",
+                        routeDescription = "切换歌词选择方式",
                         enabled = enabled,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("select_lrc_lyrics"),
-                    ) { Text("选择 LRC 歌词") }
+                        onPick = onPickLyrics,
+                        onOpenRoutes = { onOpenRouteSheet(ImportFileKind.LYRICS) },
+                        routeOpenerFocus = routeOpenerFocus,
+                        onRouteOpenerFocusChanged = onRouteOpenerFocusChanged,
+                    )
                 } else {
                     PrimaryStudyButton(
                         onClick = onContinue,
@@ -968,13 +1043,211 @@ private fun FlowFooter(
 }
 
 @Composable
-private fun PickerSourceHint() {
+private fun PickerSourceHint(text: String) {
     Text(
-        text = "通过系统选择器打开",
+        text = text,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.testTag("picker_source_hint"),
     )
+}
+
+@Composable
+private fun PickerRouteNotice(message: String) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("picker_route_notice")
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        )
+    }
+}
+
+/** A's split dock: primary file action plus an arrow that picks the source route. */
+@Composable
+private fun SplitPickerAction(
+    label: String,
+    tag: String,
+    routeTag: String,
+    routeDescription: String,
+    enabled: Boolean,
+    onPick: () -> Unit,
+    onOpenRoutes: () -> Unit,
+    routeOpenerFocus: FocusRequester,
+    onRouteOpenerFocusChanged: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PrimaryStudyButton(
+            onClick = onPick,
+            enabled = enabled,
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag(tag),
+        ) { Text(label) }
+        Button(
+            onClick = onOpenRoutes,
+            enabled = enabled,
+            contentPadding = PaddingValues(0.dp),
+            shape = MaterialTheme.shapes.medium,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+            modifier = Modifier
+                .size(48.dp)
+                .focusRequester(routeOpenerFocus)
+                .focusable()
+                .onFocusChanged { onRouteOpenerFocusChanged(it.isFocused) }
+                .testTag(routeTag)
+                .semantics { contentDescription = routeDescription },
+        ) {
+            Text(
+                text = "⌄",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RouteSourceSheet(
+    state: RouteSheetUiState,
+    onSelectRoute: (ImportFileKind, PickerRoute) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val title = if (state.kind == ImportFileKind.AUDIO) "选择音频的方式" else "选择歌词的方式"
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        modifier = Modifier.testTag("route_sheet"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("route_sheet_title")
+                        .semantics { heading() },
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("route_sheet_close")
+                        .semantics { contentDescription = "关闭" },
+                ) {
+                    Text("×", style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics {})
+                }
+            }
+            RouteOptionRow(
+                tag = "route_option_system",
+                label = "系统选择器",
+                detail = "Android 文件",
+                selected = state.currentRoute == PickerRoute.SYSTEM,
+                enabled = true,
+                onClick = { onSelectRoute(state.kind, PickerRoute.SYSTEM) },
+            )
+            val otherDetail = if (state.otherAppHandlerLabel != null) {
+                "选择可用的文件管理器 · ${state.otherAppHandlerLabel}"
+            } else {
+                "未安装兼容的文件管理器，请使用系统选择器"
+            }
+            RouteOptionRow(
+                tag = "route_option_other_app",
+                label = "其他应用",
+                detail = otherDetail,
+                selected = state.currentRoute == PickerRoute.OTHER_APP &&
+                    state.otherAppHandlerLabel != null,
+                enabled = state.otherAppHandlerLabel != null,
+                onClick = { onSelectRoute(state.kind, PickerRoute.OTHER_APP) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RouteOptionRow(
+    tag: String,
+    label: String,
+    detail: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val indicatorColor = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (enabled) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .testTag(tag),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = if (selected) "◉" else "○",
+                style = MaterialTheme.typography.titleMedium,
+                color = indicatorColor,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = label, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
 }
 
 @Composable

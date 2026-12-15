@@ -166,6 +166,9 @@ class ImportFlowScreenshotTest {
                     lrcImportInteractor = LrcImportInteractor(FakeLrcEnvironment()),
                     trackImporter = CountingTrackImporter(),
                     trackImportRepository = repository,
+                    importRoutePreferencesStore =
+                        com.lyricautopsy.app.fileimport.InMemoryImportRoutePreferencesStore(),
+                    pickerRouteResolver = FakePickerRouteResolver(),
                 )
             }
         }
