@@ -775,7 +775,7 @@ fun TrackDetailScreen(
         ?: practiceDurationMs
 
     /** Ticket 12: a word tap auditions the exact unit without guessing times. */
-    fun auditionWordRange(start: Long, end: Long, loop: Boolean) {
+    fun auditionWordRange(start: Long, end: Long, loop: Boolean, readyHint: String) {
         cancelBoundaryAudition()
         // Ticket 36: check before any clamp so a 12–13 s word on an 8 s
         // recording is never trimmed to 7.950–8.000 s and sounded. A/B stay
@@ -787,6 +787,9 @@ fun TrackDetailScreen(
             availability.reason?.let { songWordHint = it }
             return
         }
+        // P11: a successful audition restores the tap's normal hint, clearing
+        // any stale "out of range" explanation a rejected earlier tap left.
+        songWordHint = readyHint
         if (playback == null || audioUri == null || practiceLineId == 0L) return
         val max = wordRangeDurationMs ?: Long.MAX_VALUE
         if (max < 50L) return
@@ -824,6 +827,9 @@ fun TrackDetailScreen(
             availability.reason?.let { songWordHint = it }
             return
         }
+        // P11: this candidate is playable again; drop a stale "out of range"
+        // explanation left when the linked recording was shorter.
+        songWordHint = PRACTICE_WORD_HINT_START
         if (playback == null || audioUri == null || practiceLineId == 0L) return
         // A competing candidate is only played; the draft range stays put.
         claimPracticePlayback()
@@ -886,13 +892,16 @@ fun TrackDetailScreen(
         val lineText = contexts?.getOrNull(selectedIndex)?.current?.normalizedText.orEmpty()
         val result = applyPracticeWordTap(songWordGesture, index, songWordTokenization.tokens, lineText)
         songWordGesture = result.gesture
-        songWordHint = result.hint
         if (result.startMs != null && result.endMs != null) {
             val preview = playbackState as? PlaybackState.Previewing
             val looping = preview?.loop == true &&
                 preview.purpose == PlaybackPurpose.PRACTICE &&
                 preview.lineId == practiceLineId
-            auditionWordRange(result.startMs, result.endMs, looping)
+            auditionWordRange(result.startMs, result.endMs, looping, result.hint)
+        } else {
+            // No time to audition; the guard never runs, so set the tap's hint
+            // here (the stale out-of-range explanation must not survive).
+            songWordHint = result.hint
         }
     }
 
@@ -926,6 +935,10 @@ fun TrackDetailScreen(
     LaunchedEffect(recordingDurationMs) {
         if (previousRelinkDuration != recordingDurationMs) {
             cancelBoundaryAudition()
+            // P11: a relink can make previously rejected words playable again.
+            // Drop the stale "out of range" explanation instead of leaving a
+            // misleading error after the longer recording is restored.
+            songWordHint = PRACTICE_WORD_HINT_START
             if (playbackState is PlaybackState.Previewing) stopPracticeAudio()
         }
         previousRelinkDuration = recordingDurationMs
