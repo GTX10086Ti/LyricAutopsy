@@ -50,7 +50,7 @@ class SearchRepositoryTest {
         val dao = FakeSearchDao(
             tracks = listOf(TrackHit(10L, "Linger", "Band")),
             lines = listOf(
-                LyricLineHit(20L, 10L, "Song", 1, "Lingered here", "[raw]Lingered here"),
+                LyricLineHit(20L, 10L, "Song", 1, "Lingered here"),
             ),
             lexemes = listOf(
                 LexemeHit(30L, 10L, 20L, "linger", "linger", null, "lingered", "逗留"),

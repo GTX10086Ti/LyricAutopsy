@@ -296,6 +296,7 @@ internal fun PracticeContextCard(
     }
     val currentOwner by rememberUpdatedState(activePracticeKey)
     val currentPlaybackClaim by rememberUpdatedState(playbackClaim)
+    val ownsPractice = activePracticeKey == contextKey
 
     // Ticket 12: the text selection travels with the draft, not with a layout.
     var wordGesture by rememberSaveable(contextKey, stateSaver = practiceWordGestureSaver) {
@@ -516,11 +517,13 @@ internal fun PracticeContextCard(
     }
 
     LaunchedEffect(activePracticeKey) {
-        if (expanded && activePracticeKey != contextKey) {
+        if (activePracticeKey != contextKey) {
             // One card owns practice audio: switching to another context drops
             // this card's queue and its open editor without a late restart.
-            stopAudio()
-            expanded = false
+            if (expanded) {
+                stopAudio()
+                expanded = false
+            }
         }
     }
     LaunchedEffect(preferences.autoAudition) {
@@ -758,7 +761,7 @@ internal fun PracticeContextCard(
                 Text("精听")
             }
         }
-        if (expanded) {
+        if (expanded && ownsPractice) {
             // Ticket 32: the same two labels as the song's lyric editor, but
             // driven by this card's recording. With no known duration the
             // local scale is the only scale; editing stays available.

@@ -342,6 +342,33 @@ class LyricLineImportMapperTest {
         assertEquals(secondVersion.size, secondVersion.map { it.lineKey }.distinct().size)
     }
 
+    @Test
+    fun `reviewed split rows persist translations separately without changing originals or keys`() {
+        val reviewed = com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder.build(
+            sourceText = "[00:12.00]<00:12.20>Hold me close<00:12.60> | <00:13.00>抱紧我<00:13.50>\n" +
+                "[00:17.00]Let the streetlights lead us home\n",
+            audioFileName = "Fixture.flac",
+            lyricsFileName = "fixture.lrc",
+            splitRule = "CUSTOM",
+            separator = " | ",
+        ).withLanguageConfirmation("en", false)
+
+        val lines = LyricLineImportMapper.from(reviewed, durationMs = 60_000L, versionUuid = "version-a")
+
+        assertEquals(2, lines.size)
+        assertEquals("Hold me close", lines[0].normalizedText)
+        assertEquals("抱紧我", lines[0].translationText)
+        assertEquals(1, lines[0].translationRow)
+        assertEquals("[00:12.00]<00:12.20>Hold me close<00:12.60> | <00:13.00>抱紧我<00:13.50>", lines[0].rawText)
+        assertEquals("12200,12600", lines[0].inlineTimingMs)
+        assertEquals("en|Hold me close|1", lines[0].lineKey)
+        assertNull(lines[1].translationText)
+        assertNull(lines[1].translationRow)
+        assertEquals("Let the streetlights lead us home", lines[1].normalizedText)
+        assertEquals(17_000L, lines[0].endTimeMs)
+        assertTrue(lines.all { it.inlineRangesJson == null })
+    }
+
     private fun parsed(
         startTimeMs: Long,
         text: String,

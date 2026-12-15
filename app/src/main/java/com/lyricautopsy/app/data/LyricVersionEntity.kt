@@ -15,6 +15,15 @@ const val LEGACY_LYRIC_SPLIT_RULE = "LEGACY"
 /** First import rule: keep each timed original intact. */
 const val LYRIC_SPLIT_RULE_NONE = "NONE"
 
+/** Split inline translations at the first valid tab boundary. */
+const val LYRIC_SPLIT_RULE_TAB = "TAB"
+
+/** Split inline translations at the first run of two or more ASCII spaces. */
+const val LYRIC_SPLIT_RULE_SPACES = "SPACES"
+
+/** Split inline translations at the first valid literal separator. */
+const val LYRIC_SPLIT_RULE_CUSTOM = "CUSTOM"
+
 /** Localized fallback when an import has no usable filename. */
 const val DEFAULT_LYRIC_VERSION_DISPLAY_NAME = "未命名歌词"
 

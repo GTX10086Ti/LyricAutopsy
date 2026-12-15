@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +33,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -66,10 +71,13 @@ import com.lyricautopsy.app.library.statusText
 import com.lyricautopsy.app.lyricimport.GetContentLrcDocument
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.lyricimport.LrcLoadOutcome
+import com.lyricautopsy.app.lyricimport.LYRIC_IMPORT_PREFS_NAME
 import com.lyricautopsy.app.lyricimport.LrcSelectionResult
+import com.lyricautopsy.app.lyricimport.LyricImportPreferencesStore
 import com.lyricautopsy.app.lyricimport.OpenLrcDocument
 import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder
+import com.lyricautopsy.app.lyricimport.SharedPreferencesLyricImportPreferencesStore
 import com.lyricautopsy.app.trackbundle.TrackBundle
 import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.ui.PrimaryStudyButton
@@ -132,6 +140,8 @@ fun SongLearningScreen(
     onImportFlowFocusChanged: (Boolean) -> Unit = {},
     /** Last successful picker route per file kind; replaceable in tests. */
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
+    /** Last successfully saved lyric split rule and literal separator. */
+    lyricImportPreferencesStore: LyricImportPreferencesStore? = null,
     /** Android handler resolution seam; replaceable in tests. */
     pickerRouteResolver: PickerRouteResolver? = null,
     modifier: Modifier = Modifier,
@@ -140,6 +150,11 @@ fun SongLearningScreen(
     val routeStore = importRoutePreferencesStore ?: remember(appContext) {
         SharedPreferencesImportRoutePreferencesStore(
             appContext.getSharedPreferences(IMPORT_ROUTE_PREFS_NAME, Context.MODE_PRIVATE),
+        )
+    }
+    val lyricRuleStore = lyricImportPreferencesStore ?: remember(appContext) {
+        SharedPreferencesLyricImportPreferencesStore(
+            appContext.getSharedPreferences(LYRIC_IMPORT_PREFS_NAME, Context.MODE_PRIVATE),
         )
     }
     val routeResolver = pickerRouteResolver ?: remember(appContext) {
@@ -191,13 +206,22 @@ fun SongLearningScreen(
     // Build the immutable reviewed result from the preserved source and refresh
     // it when the audio/lyrics selection changes. Language confirmation only
     // updates the primary/mixed copy; rows, line languages and digest stay put.
-    val reviewedBase: ReviewedLyrics? = remember(draft.lrcRawText, draft.lrcFileName, draft.audio) {
+    val reviewedBase: ReviewedLyrics? = remember(
+        draft.lrcRawText,
+        draft.lrcFileName,
+        draft.audio,
+        draft.splitRule,
+        draft.customSeparator,
+    ) {
         val sourceText = draft.lrcRawText ?: return@remember null
+        if (draft.splitRuleError != null) return@remember null
         runCatching {
             ReviewedLyricsBuilder.build(
                 sourceText = sourceText,
                 audioFileName = draft.audio?.fileName ?: "",
                 lyricsFileName = draft.lrcFileName,
+                splitRule = draft.splitRule,
+                separator = draft.activeSeparator,
             )
         }.getOrNull()
     }
@@ -230,9 +254,14 @@ fun SongLearningScreen(
         sessionRun += 1
     }
 
+    fun rememberLastRule(base: SingleSongImportDraft): SingleSongImportDraft {
+        val saved = lyricRuleStore.preferences.value
+        return base.withRememberedRule(saved.splitRule, saved.separator)
+    }
+
     fun enterImportFlow() {
         cancelActiveJobs()
-        draft = draft.freshRun()
+        draft = rememberLastRule(draft.freshRun())
         flowActive = true
     }
 
@@ -244,7 +273,7 @@ fun SongLearningScreen(
 
     fun startAnotherImport() {
         cancelActiveJobs()
-        draft = draft.startAnotherImport()
+        draft = rememberLastRule(draft.startAnotherImport())
         flowActive = true
     }
 
@@ -534,7 +563,10 @@ fun SongLearningScreen(
         val languageTag = draft.languageTag ?: return
         val mixed = draft.mixedLanguage
         val reviewedForSave = reviewed ?: return
-        if (reviewedForSave.primaryLanguage != languageTag ||
+        if (draft.splitRuleError != null ||
+            reviewedForSave.splitRule != draft.splitRule ||
+            reviewedForSave.separator != draft.activeSeparator ||
+            reviewedForSave.primaryLanguage != languageTag ||
             reviewedForSave.isMixedLanguage != mixed
         ) {
             return
@@ -586,6 +618,12 @@ fun SongLearningScreen(
                 }
                 currentCoroutineContext().ensureActive()
                 if (draft.busy != ImportBusy.SAVING) return@launch
+                if (outcome is TrackImportResult.Saved) {
+                    lyricRuleStore.setRule(
+                        prepared.reviewed.splitRule,
+                        prepared.reviewed.separator,
+                    )
+                }
                 fun savedTitle(trackId: Long): String = SongDisplayName.title(
                     library?.firstOrNull { it.trackId == trackId }?.title ?: prepared.bundle.title,
                     audioFileName = audio.fileName,
@@ -632,7 +670,15 @@ fun SongLearningScreen(
         }
     }
 
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     fun handleBack() {
+        if (imeVisible) {
+            keyboardController?.hide()
+            focusManager.clearFocus()
+            return
+        }
         when {
             draft.discardConfirmOpen -> draft = draft.dismissDiscardConfirm()
             draft.routeSheetKind != null -> draft = draft.dismissRouteSheet()
@@ -763,6 +809,16 @@ fun SongLearningScreen(
             },
             onConfirmImport = { startSaving() },
             onRetryImport = { startSaving() },
+            onSelectSplitRule = { rule ->
+                val before = draft
+                draft = draft.selectSplitRule(rule)
+                if (before.splitRule != draft.splitRule) cachedReviewedImport = null
+            },
+            onChangeCustomSeparator = { value ->
+                val before = draft
+                draft = draft.changeCustomSeparator(value)
+                if (before.customSeparator != draft.customSeparator) cachedReviewedImport = null
+            },
             onDismissDiscard = { draft = draft.dismissDiscardConfirm() },
             onConfirmDiscard = { exitToLibrary() },
             onOpenSavedTrack = {

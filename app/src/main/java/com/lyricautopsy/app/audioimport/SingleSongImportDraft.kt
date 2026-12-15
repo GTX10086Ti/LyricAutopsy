@@ -2,8 +2,13 @@ package com.lyricautopsy.app.audioimport
 
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
+import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_CUSTOM
+import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_NONE
 import com.lyricautopsy.app.fileimport.ImportFileKind
 import com.lyricautopsy.app.fileimport.PickerRoute
+import com.lyricautopsy.app.lyricimport.LyricImportPreferences
+import com.lyricautopsy.app.lyricimport.LyricSplitRule
+import com.lyricautopsy.app.lyricimport.LyricSplitRules
 
 /** The three fixed steps of the guided single-Song import. */
 enum class SingleSongImportStep(val label: String) {
@@ -69,7 +74,18 @@ data class SingleSongImportDraft(
     val routeSheetKind: ImportFileKind? = null,
     /** In-place explanation such as the S1.06 missing-handler fallback notice. */
     val pickerNotice: String? = null,
+    /** File-wide split rule selected for this draft; starts at 不拆分 or remembered. */
+    val splitRule: String = LYRIC_SPLIT_RULE_NONE,
+    /** Exact literal CUSTOM separator text, preserved including intentional spaces. */
+    val customSeparator: String = "",
 ) {
+    /** The separator active for the current rule: CUSTOM only, otherwise null. */
+    val activeSeparator: String?
+        get() = if (splitRule == LYRIC_SPLIT_RULE_CUSTOM) customSeparator else null
+
+    /** Recoverable rule error such as a missing custom separator. */
+    val splitRuleError: String?
+        get() = LyricSplitRules.validationError(splitRule, activeSeparator)
     /** True when no accepted selection exists, so closing needs no discard dialog. */
     val isEmptyDraft: Boolean get() = audio == null && lrcRawText == null
 
@@ -299,6 +315,7 @@ data class SingleSongImportDraft(
     fun beginSaving(): SingleSongImportDraft =
         if (step == SingleSongImportStep.REVIEW && busy == null && success == null &&
             hasAcceptedAudio && hasAcceptedLyrics && languageTag != null && languageConfirmed &&
+            splitRuleError == null &&
             !languageSheetOpen && !discardConfirmOpen && routeSheetKind == null
         ) {
             copy(busy = ImportBusy.SAVING, saveError = null)
@@ -323,6 +340,50 @@ data class SingleSongImportDraft(
         } else {
             this
         }
+
+    /** Apply the last successfully saved rule and separator to a fresh flow. */
+    fun withRememberedRule(rule: String, separator: String?): SingleSongImportDraft {
+        val sanitized = LyricImportPreferences.sanitized(rule, separator)
+        return copy(
+            splitRule = sanitized.splitRule,
+            customSeparator = if (sanitized.splitRule == LYRIC_SPLIT_RULE_CUSTOM) {
+                sanitized.separator.orEmpty()
+            } else {
+                ""
+            },
+        )
+    }
+
+    /** Selecting a file-wide rule rebuilds preview later and invalidates language confirmation. */
+    fun selectSplitRule(rule: String): SingleSongImportDraft {
+        if (busy != null || success != null || step != SingleSongImportStep.REVIEW ||
+            discardConfirmOpen || languageSheetOpen || routeSheetKind != null
+        ) {
+            return this
+        }
+        val normalized = LyricSplitRule.fromStorageKey(rule)?.storageKey ?: return this
+        if (normalized == splitRule) return this
+        return copy(
+            splitRule = normalized,
+            languageConfirmed = false,
+            saveError = null,
+        )
+    }
+
+    /** Editing the literal CUSTOM separator also invalidates language confirmation. */
+    fun changeCustomSeparator(value: String): SingleSongImportDraft {
+        if (busy != null || success != null || step != SingleSongImportStep.REVIEW ||
+            discardConfirmOpen || languageSheetOpen || routeSheetKind != null ||
+            splitRule != LYRIC_SPLIT_RULE_CUSTOM || value == customSeparator
+        ) {
+            return this
+        }
+        return copy(
+            customSeparator = value,
+            languageConfirmed = false,
+            saveError = null,
+        )
+    }
 
     /** Success → 继续导入 returns to a fresh empty flow with fresh request tokens. */
     fun startAnotherImport(): SingleSongImportDraft = freshRun()
@@ -399,6 +460,8 @@ val SingleSongImportDraftSaver: Saver<SingleSongImportDraft, Any> =
                 draft.lrcPendingRoute.name,
                 draft.routeSheetKind?.name.orEmpty(),
                 draft.pickerNotice.orEmpty(),
+                draft.splitRule,
+                draft.customSeparator,
             )
         },
         restore = { values ->
@@ -462,6 +525,8 @@ val SingleSongImportDraftSaver: Saver<SingleSongImportDraft, Any> =
                 lrcPendingRoute = entryOrNull<PickerRoute>(value(33)) ?: PickerRoute.SYSTEM,
                 routeSheetKind = entryOrNull<ImportFileKind>(value(34)),
                 pickerNotice = value(35).takeIf { it.isNotEmpty() },
+                splitRule = value(36).ifEmpty { LYRIC_SPLIT_RULE_NONE },
+                customSeparator = value(37),
             )
         },
     )

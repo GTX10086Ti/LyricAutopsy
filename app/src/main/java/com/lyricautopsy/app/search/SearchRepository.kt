@@ -95,7 +95,7 @@ class SearchRepositoryImpl @Inject constructor(
                                     trackId = hit.trackId,
                                     lyricLineId = hit.lyricLineId,
                                 ),
-                                listOf(hit.text, hit.rawText),
+                                listOf(hit.text),
                             ),
                         )
                     }

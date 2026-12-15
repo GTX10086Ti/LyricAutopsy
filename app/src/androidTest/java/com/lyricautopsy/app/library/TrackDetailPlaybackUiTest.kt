@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -3217,6 +3219,83 @@ class TrackDetailPlaybackUiTest {
         }
     }
 
+    @Test
+    fun translationsRenderBelowOriginalsWithoutOwningIntervalsOrPracticeTargets() {
+        setDetailContent(
+            lines = listOf(
+                line(
+                    order = 1,
+                    text = "Hold me close",
+                    start = 1_000L,
+                    end = 3_000L,
+                    translationText = "抱紧我",
+                    translationRow = 1,
+                ),
+                line(
+                    order = 2,
+                    text = "Second line",
+                    start = 3_000L,
+                    end = 5_500L,
+                    translationText = "第二句",
+                    translationRow = 2,
+                ),
+                line(
+                    order = 3,
+                    text = "Third line",
+                    start = 5_500L,
+                    end = 8_000L,
+                    translationText = "第三句",
+                    translationRow = 3,
+                ),
+            ),
+        )
+
+        // 16 sp original, 14 sp secondary translation, 12 sp time.
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Hold me close")
+        composeRule.onNodeWithTag("current_lyric_translation").assertTextEquals("抱紧我")
+        assertEquals(16f, fontSizeSp("lyric_line_text_1"), 0.1f)
+        assertEquals(14f, fontSizeSp("lyric_line_translation_1"), 0.1f)
+        assertEquals(12f, fontSizeSp("lyric_line_time_1"), 0.1f)
+        scrollToLyricAction("lyric_line_2")
+        composeRule.onNodeWithTag("lyric_line_text_2").assertTextEquals("Second line")
+        composeRule.onNodeWithTag("lyric_line_translation_2").assertTextEquals("第二句")
+        assertEquals(16f, fontSizeSp("lyric_line_text_2"), 0.1f)
+        assertEquals(14f, fontSizeSp("lyric_line_translation_2"), 0.1f)
+        assertEquals(12f, fontSizeSp("lyric_line_time_2"), 0.1f)
+
+        // Tapping a visible translation neither changes selection nor starts audio.
+        controller.resetCalls()
+        composeRule.onNodeWithTag("lyric_line_translation_2").performTouchInput {
+            down(center)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, controller.previewCalls.size)
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Hold me close")
+        composeRule.onNodeWithTag("lyric_line_1").assertIsSelected()
+
+        // Only the original owns the interval and opens practice for this line.
+        composeRule.onNodeWithTag("lyric_line_2").performClick()
+        composeRule.onNodeWithTag("lyric_line_translation_2").performTouchInput {
+            down(center)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, controller.previewCalls.size)
+        composeRule.onNodeWithTag("original_line_2").performClick()
+        composeRule.waitForIdle()
+        val preview = controller.previewCalls.last()
+        assertEquals(2L, preview.lineId)
+        assertEquals(3_000L, preview.startMs)
+        assertEquals(5_500L, preview.endMs)
+        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, preview.purpose)
+
+        // Reader stays free of version labels and switchers.
+        composeRule.onAllNodesWithText("当前版本", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("歌词管理", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("版本", substring = true).assertCountEquals(0)
+    }
+
     private fun scrollToLyricAction(tag: String) {
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag(tag))
@@ -3234,6 +3313,13 @@ class TrackDetailPlaybackUiTest {
         line(order = 3, text = "Third line", start = 5_500L, end = 8_000L),
     )
 
+    private fun fontSizeSp(tag: String): Float {
+        val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        composeRule.onNodeWithTag(tag, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        return results.single().layoutInput.style.fontSize.value
+    }
+
     private fun line(
         order: Int,
         text: String,
@@ -3241,6 +3327,8 @@ class TrackDetailPlaybackUiTest {
         end: Long,
         invalid: Boolean = false,
         rawStart: Long = start,
+        translationText: String? = null,
+        translationRow: Int? = null,
     ) = LyricLineEntity(
         lyricLineId = order.toLong(),
         trackId = 7L,
@@ -3260,6 +3348,8 @@ class TrackDetailPlaybackUiTest {
         } else {
             LyricLineValidityState.VALID.storageKey
         },
+        translationText = translationText,
+        translationRow = translationRow,
     )
 
     private fun healthySource(
