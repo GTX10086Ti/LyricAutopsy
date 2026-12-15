@@ -340,6 +340,90 @@ class ReviewedLyricsTest {
     }
 
     @Test
+    fun `space boundary splits only at unique latin han transitions and ignores kana`() {
+        val holdMeClose = ReviewedLyricsBuilder.build(
+            sourceText = "[00:12.00]Hold me close 抱紧我\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SPACE_BOUNDARY",
+        )
+        assertEquals("SPACE_BOUNDARY", holdMeClose.splitRule)
+        assertNull(holdMeClose.separator)
+        assertEquals("Hold me close", holdMeClose.rows.single().normalizedOriginal)
+        assertEquals("抱紧我", holdMeClose.rows.single().translationText)
+        assertEquals(1, holdMeClose.rows.single().translationRow)
+
+        val reverse = ReviewedLyricsBuilder.build(
+            sourceText = "[00:12.00]抱紧我 Hold me close\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SPACE_BOUNDARY",
+        )
+        assertEquals("抱紧我", reverse.rows.single().normalizedOriginal)
+        assertEquals("Hold me close", reverse.rows.single().translationText)
+
+        val punctuation = ReviewedLyricsBuilder.build(
+            sourceText = "[00:01.00]Hello, 你好\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SPACE_BOUNDARY",
+        )
+        assertEquals("Hello,", punctuation.rows.single().normalizedOriginal)
+        assertEquals("你好", punctuation.rows.single().translationText)
+
+        val trackNumber = ReviewedLyricsBuilder.build(
+            sourceText = "[00:01.00]Track 2 第二首\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SPACE_BOUNDARY",
+        )
+        assertEquals("Track 2", trackNumber.rows.single().normalizedOriginal)
+        assertEquals("第二首", trackNumber.rows.single().translationText)
+
+        val competing = ReviewedLyricsBuilder.build(
+            sourceText = "[00:01.00]Hello 世界 Goodbye\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SPACE_BOUNDARY",
+        )
+        assertEquals("Hello 世界 Goodbye", competing.rows.single().normalizedOriginal)
+        assertNull(competing.rows.single().translationText)
+
+        val hanKana = ReviewedLyricsBuilder.build(
+            sourceText = "[00:01.00]歌う うた\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SPACE_BOUNDARY",
+        )
+        assertEquals("歌う うた", hanKana.rows.single().normalizedOriginal)
+        assertNull(hanKana.rows.single().translationText)
+
+        val englishOnly = ReviewedLyricsBuilder.build(
+            sourceText = "[00:01.00]Hold me close\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SPACE_BOUNDARY",
+        )
+        assertNull(englishOnly.rows.single().translationText)
+
+        val hanOnly = ReviewedLyricsBuilder.build(
+            sourceText = "[00:01.00]抱紧我\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SPACE_BOUNDARY",
+        )
+        assertNull(hanOnly.rows.single().translationText)
+
+        val noneKeepsWhole = ReviewedLyricsBuilder.build(
+            sourceText = "[00:12.00]Hold me close 抱紧我\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+        )
+        assertEquals("Hold me close 抱紧我", noneKeepsWhole.rows.single().normalizedOriginal)
+        assertNull(noneKeepsWhole.rows.single().translationText)
+    }
+
+    @Test
     fun `published digest vector and different rules with equal output share the digest`() {
         val tab = ReviewedLyricsBuilder.build(
             sourceText = "[00:12.00]Go\t走",
