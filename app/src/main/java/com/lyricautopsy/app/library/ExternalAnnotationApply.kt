@@ -55,44 +55,84 @@ data class ExternalApplyPlan(
 internal val ExternalAnnotationRow.canBeApplied: Boolean
     get() = usable || (repeatedInFileWith != null && issues.all { it.contains("重复") })
 
-/** Text identity of a passage: an occurrence's UTF-16 span, or a line-level excerpt. */
-private data class PassageKey(
+/**
+ * Ticket 38: identity of a resolved passage. The UTF-16 span wins whenever it
+ * is available; the exact excerpt is the fallback for line-level rows and for
+ * older/manual clips that carry no span. Two occurrences of "go" in one line
+ * therefore stay distinct, while a text-only clip still compares by its text.
+ */
+private data class PassageIdentity(
     val trackId: Long,
     val lyricLineId: Long,
-    val textKey: String,
-)
+    val utf16Start: Int?,
+    val utf16End: Int?,
+    val text: String,
+) {
+    val hasSpan: Boolean get() = utf16Start != null && utf16End != null
+}
 
-private data class ExactKey(
-    val passage: PassageKey,
+private data class PassageInterval(
+    val passage: PassageIdentity,
     val startMs: Long,
     val endMs: Long,
 )
 
-/**
- * A clip can be identified by its matched occurrence, its exact excerpt or
- * both. Older/manual clips may keep only the excerpt, so both identities are
- * compared: an imported row must not slip past a saved passage because one
- * side recorded the UTF-16 span and the other recorded only the text.
- */
-private fun PracticeClipEntity.passageKeys(): Set<PassageKey> {
-    val keys = mutableSetOf<PassageKey>()
-    if (utf16Start != null && utf16End != null) {
-        keys += PassageKey(trackId, lyricLineId, "occ:$utf16Start-$utf16End")
+/** Both spans present: they must match; otherwise the exact excerpt decides. */
+private fun samePassage(a: PassageIdentity, b: PassageIdentity): Boolean {
+    if (a.trackId != b.trackId || a.lyricLineId != b.lyricLineId) return false
+    return if (a.hasSpan && b.hasSpan) {
+        a.utf16Start == b.utf16Start && a.utf16End == b.utf16End
+    } else {
+        a.text == b.text
     }
-    if (!selectedText.isNullOrBlank()) {
-        keys += PassageKey(trackId, lyricLineId, "line:$selectedText")
-    }
-    return keys
 }
 
-private fun PracticeClipEntity.exactKeys(): Set<ExactKey> =
-    passageKeys().map { ExactKey(it, startMs, endMs) }.toSet()
+private fun sameInterval(a: PassageInterval, b: PassageInterval): Boolean =
+    a.startMs == b.startMs && a.endMs == b.endMs && samePassage(a.passage, b.passage)
+
+private fun PracticeClipEntity.passageInterval(): PassageInterval = PassageInterval(
+    PassageIdentity(trackId, lyricLineId, utf16Start, utf16End, selectedText.orEmpty()),
+    startMs,
+    endMs,
+)
+
+/**
+ * Ticket 38: rows that share a song, lyric line and excerpt and carry more
+ * than one occurrence get a stable default, so "go go home" adds both words
+ * without any learner input. Earlier audio maps to earlier occurrences, with
+ * the file index as a tiebreak, which keeps the result identical in either row
+ * order. A lone ambiguous row is left unresolved: the app must never silently
+ * bind the first occurrence. Explicit [matchChoices] always win, and are
+ * re-evaluated on every call so a changed match recomputes every verdict.
+ */
+private fun defaultMatchChoices(
+    rows: List<ExternalAnnotationRow>,
+    explicit: Map<Int, ExternalMatchChoice>,
+): Map<Int, ExternalMatchChoice> {
+    val result = explicit.toMutableMap()
+    rows.groupBy { row -> row.line to row.text }.values.forEach { group ->
+        val ambiguous = group.filter { it.matches.size > 1 }
+            .sortedWith(compareBy<ExternalAnnotationRow> { it.startMs ?: Long.MAX_VALUE }
+                .thenBy { it.index })
+        if (ambiguous.size < 2) return@forEach
+        ambiguous.forEachIndexed { ordinal, row ->
+            if (row.index !in result) {
+                result[row.index] = ExternalMatchChoice.Occurrence(
+                    ordinal.coerceAtMost(row.matches.lastIndex),
+                )
+            }
+        }
+    }
+    return result
+}
 
 /**
  * Builds the single confirmed write plan. Song scope, one-based lyric line,
- * matched occurrence-or-text and the absolute interval form the exact key:
- * collapse those, treat a different timing for the same passage as an
- * alternative and leave it out until the learner explicitly includes it.
+ * resolved UTF-16 span (or exact excerpt fallback) and the absolute interval
+ * form the exact key: collapse those, treat a different timing for the same
+ * passage as an alternative and leave it out until the learner explicitly
+ * includes it. Preview and confirmation both call this same pure function, so
+ * their counts and clips cannot diverge after a match change.
  */
 internal fun planExternalAnnotationApply(
     rows: List<ExternalAnnotationRow>,
@@ -104,10 +144,9 @@ internal fun planExternalAnnotationApply(
     matchChoices: Map<Int, ExternalMatchChoice> = emptyMap(),
     createdAt: Long = System.currentTimeMillis(),
 ): ExternalApplyPlan {
-    val savedExact = existingClips.flatMap { it.exactKeys() }.toSet()
-    val savedPassages = existingClips.flatMap { it.passageKeys() }.toSet()
-    val seenExact = mutableSetOf<ExactKey>()
-    val seenPassages = mutableSetOf<PassageKey>()
+    val saved = existingClips.map { it.passageInterval() }
+    val effectiveChoices = defaultMatchChoices(rows, matchChoices)
+    val accepted = mutableListOf<PassageInterval>()
 
     val decisions = mutableListOf<ExternalRowDecision>()
     val clips = mutableListOf<PracticeClipEntity>()
@@ -132,31 +171,28 @@ internal fun planExternalAnnotationApply(
                 } else {
                     val matchIndex = when {
                         row.matches.size == 1 -> 0
-                        else -> (matchChoices[row.index] as? ExternalMatchChoice.Occurrence)
+                        else -> (effectiveChoices[row.index] as? ExternalMatchChoice.Occurrence)
                             ?.matchIndex?.takeIf { it in row.matches.indices }
                     }
                     val match = matchIndex?.let { row.matches[it] }
-                    val passages = buildSet {
-                        if (match != null) {
-                            add(PassageKey(trackId, line.lyricLineId,
-                                "occ:${match.utf16Start}-${match.utf16End}"))
-                        }
-                        add(PassageKey(trackId, line.lyricLineId, "line:$text"))
-                    }
-                    val exacts = passages.map { ExactKey(it, start, end) }.toSet()
+                    val interval = PassageInterval(
+                        PassageIdentity(trackId, line.lyricLineId,
+                            match?.utf16Start, match?.utf16End, text),
+                        start, end,
+                    )
                     when {
-                        exacts.any { it in seenExact } -> ExternalRowDecision(
+                        accepted.any { sameInterval(it, interval) } -> ExternalRowDecision(
                             row, ExternalRowOutcome.DUPLICATE_FILE, "与文件中已包含行完全重复；未重复写入。",
                         )
-                        exacts.any { it in savedExact } -> ExternalRowDecision(
+                        saved.any { sameInterval(it, interval) } -> ExternalRowDecision(
                             row, ExternalRowOutcome.DUPLICATE_SAVED, "与已保存片段完全重复；未重复写入。",
                         )
-                        passages.any { it in seenPassages || it in savedPassages } -> {
+                        accepted.any { samePassage(it.passage, interval.passage) } ||
+                            saved.any { samePassage(it.passage, interval.passage) } -> {
                             if (row.index in includedAlternatives) {
                                 val clip = buildClip(line, row, text, match, start, end,
                                     createdAt + row.index)
-                                seenExact += exacts
-                                seenPassages += passages
+                                accepted += interval
                                 clips += clip
                                 ExternalRowDecision(
                                     row, ExternalRowOutcome.ADD, "已显式加入备选时间。", clip,
@@ -171,8 +207,7 @@ internal fun planExternalAnnotationApply(
                         else -> {
                             val clip = buildClip(line, row, text, match, start, end,
                                 createdAt + row.index)
-                            seenExact += exacts
-                            seenPassages += passages
+                            accepted += interval
                             clips += clip
                             ExternalRowDecision(row, ExternalRowOutcome.ADD, "将写入练习片段。", clip)
                         }

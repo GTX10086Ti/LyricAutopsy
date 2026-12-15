@@ -171,6 +171,131 @@ class ExternalAnnotationApplyTest {
         assertNull(lineLevel.clips.single().utf16Start)
     }
 
+    private fun goMatches() = listOf(
+        ExternalTextMatch(0, 2, 1, 2),
+        ExternalTextMatch(3, 5, 2, 2),
+    )
+
+    private fun goClip(
+        uuid: String,
+        start: Int?,
+        end: Int?,
+        from: Long,
+        to: Long,
+        source: String = PRACTICE_CLIP_SOURCE_EXTERNAL,
+    ) = PracticeClipEntity(
+        externalUuid = uuid, trackId = 7L, lyricLineId = 1L,
+        lineKey = "en|go go home|1", lineOrder = 1, contextText = "go go home",
+        occurrenceId = null, utf16Start = start, utf16End = end,
+        selectedText = "go", name = "go", startMs = from, endMs = to,
+        source = source, estimated = false, createdAt = 1L,
+    )
+
+    /**
+     * Ticket 38 / P04 + P13: the two "go" words share a line and an excerpt,
+     * but their UTF-16 spans make them distinct passages. Both must be added
+     * by default, in either file order, and each must keep its own word timing.
+     */
+    @Test
+    fun repeatedGoRowsDefaultToTwoDistinctAdditionsInEitherOrder() {
+        val first = row(1, 1, "go", 12_000, 12_350, matches = goMatches())
+        val second = row(2, 1, "go", 12_350, 12_800, matches = goMatches())
+        listOf(listOf(first, second), listOf(second, first)).forEach { rows ->
+            val result = plan(rows)
+            assertEquals(listOf(ExternalRowOutcome.ADD, ExternalRowOutcome.ADD),
+                result.decisions.map { it.outcome })
+            assertEquals(2, result.counts.added)
+            assertEquals(0, result.counts.omitted)
+            assertEquals(0, result.counts.duplicate)
+            assertEquals(0, result.counts.rejected)
+            assertEquals(setOf(0 to 2, 3 to 5),
+                result.clips.map { it.utf16Start to it.utf16End }.toSet())
+            val timings = annotationClipWordTimingSource(
+                result.clips, PracticeWordTimingSource.Empty,
+            ).timingsFor(lines[0])
+            assertEquals(2, timings.size)
+            assertEquals(12_000L, timings.single { it.utf16Start == 0 }.startMs)
+            assertEquals(12_350L, timings.single { it.utf16Start == 0 }.endMs)
+            assertEquals(12_350L, timings.single { it.utf16Start == 3 }.startMs)
+            assertEquals(12_800L, timings.single { it.utf16Start == 3 }.endMs)
+        }
+    }
+
+    /** Ticket 38 / P13: a saved first "go" cannot absorb the second, even at
+     * identical bounds; reimporting both then yields two duplicates. */
+    @Test
+    fun secondOccurrenceStaysDistinctFromSavedFirstAndReimportsAsTwoDuplicates() {
+        val savedFirst = goClip("saved-first", 0, 2, 12_000L, 12_350L)
+        val first = row(1, 1, "go", 12_000, 12_350, matches = goMatches())
+        val second = row(2, 1, "go", 12_000, 12_350, matches = goMatches())
+        val result = plan(listOf(first, second), existing = listOf(savedFirst))
+        assertEquals(ExternalRowOutcome.DUPLICATE_SAVED, result.decisions[0].outcome)
+        assertEquals(ExternalRowOutcome.ADD, result.decisions[1].outcome)
+        assertEquals(3, result.clips.single().utf16Start)
+
+        val explicitSecond = plan(listOf(first), existing = listOf(savedFirst),
+            choices = mapOf(1 to ExternalMatchChoice.Occurrence(1)))
+        assertEquals(ExternalRowOutcome.ADD, explicitSecond.decisions.single().outcome)
+
+        val reimport = plan(listOf(first, second),
+            existing = listOf(savedFirst, result.clips.single()))
+        assertEquals(0, reimport.clips.size)
+        assertEquals(2, reimport.counts.duplicate)
+    }
+
+    /** Ticket 38 / P13: changing a row's occurrence recomputes the verdict,
+     * and switching back restores the same counts and confirmed rows. */
+    @Test
+    fun changingAMatchRecomputesDuplicateAlternativeAndSwitchingBackAgrees() {
+        val first = row(1, 1, "go", 12_000, 12_350, matches = goMatches())
+        val secondSame = row(2, 1, "go", 12_000, 12_350, matches = goMatches())
+        val defaultPlan = plan(listOf(first, secondSame))
+        assertEquals(2, defaultPlan.counts.added)
+
+        val asFirst = plan(listOf(first, secondSame),
+            choices = mapOf(2 to ExternalMatchChoice.Occurrence(0)))
+        assertEquals(ExternalRowOutcome.DUPLICATE_FILE, asFirst.decisions[1].outcome)
+        assertEquals(1, asFirst.counts.added)
+        assertEquals(1, asFirst.counts.duplicate)
+
+        val switchedBack = plan(listOf(first, secondSame),
+            choices = mapOf(2 to ExternalMatchChoice.Occurrence(1)))
+        assertEquals(defaultPlan.counts, switchedBack.counts)
+        assertEquals(defaultPlan.decisions.map { it.outcome },
+            switchedBack.decisions.map { it.outcome })
+
+        val secondDifferent = row(2, 1, "go", 12_400, 12_800, matches = goMatches())
+        val alternative = plan(listOf(first, secondDifferent),
+            choices = mapOf(2 to ExternalMatchChoice.Occurrence(0)))
+        assertEquals(ExternalRowOutcome.ALTERNATIVE, alternative.decisions[1].outcome)
+        assertEquals(1, alternative.counts.omitted)
+        val included = plan(listOf(first, secondDifferent),
+            choices = mapOf(2 to ExternalMatchChoice.Occurrence(0)),
+            includedAlternatives = setOf(2))
+        assertEquals(2, included.counts.added)
+    }
+
+    /** Ticket 38 / P03 + P13: an unresolved line-level clip never supplies
+     * timing to either repeated word, and a manual clip stays timing-free. */
+    @Test
+    fun unresolvedLineLevelClipNeverFeedsEitherGoWord() {
+        val source = annotationClipWordTimingSource(
+            listOf(
+                goClip("first", 0, 2, 12_000L, 12_350L),
+                goClip("second", 3, 5, 12_350L, 12_800L),
+                goClip("line-level", null, null, 12_000L, 12_800L),
+                goClip("manual", 0, 2, 12_100L, 12_300L,
+                    source = com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_SONG),
+            ),
+            PracticeWordTimingSource.Empty,
+        )
+        val timings = source.timingsFor(lines[0])
+        assertEquals(2, timings.size)
+        assertEquals(setOf(0, 3), timings.map { it.utf16Start }.toSet())
+        assertTrue(timings.none { it.startMs == 12_000L && it.endMs == 12_800L })
+        assertTrue(timings.none { it.startMs == 12_100L })
+    }
+
     @Test
     fun omittedInvalidAndAlternativeRowsReportAllFourCounts() {
         val result = plan(

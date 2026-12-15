@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
@@ -290,6 +291,115 @@ class ExternalAnnotationApplyDeviceTest {
             "practice_clip_audition_${clips.all.single { it.name == "go" }.id}",
         ).performClick()
         assertEquals(2_000L, playback.requests.last().startMs)
+    }
+
+    /**
+     * Ticket 38 / P04 + P13: two "go" words are both added by default in
+     * either file order, and after reopening each word requests its own exact
+     * interval from the word selector.
+     */
+    @Test
+    fun repeatedGoImportAddsBothAndReopenedWordsPlayTheirExactRanges() =
+        assertRepeatedGoImportAddsBoth(reversed = false)
+
+    @Test
+    fun repeatedGoImportInEitherRowOrderAddsBoth() =
+        assertRepeatedGoImportAddsBoth(reversed = true)
+
+    private fun assertRepeatedGoImportAddsBoth(reversed: Boolean) {
+        prefs.setLayout(PracticeLayout.WORDS)
+        nextRead = ExternalAnnotationFileRead.Text(goJson(reversed))
+        setContent()
+        openImport()
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 2 · 跳过 0 · 重复 0 · 无效 0", substring = true)
+        composeRule.onNodeWithTag("external_apply").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val imported = clips.all
+        assertEquals(2, imported.size)
+        assertTrue(imported.all { it.name == "go" && it.source == PRACTICE_CLIP_SOURCE_EXTERNAL })
+        assertEquals(setOf(0 to 2, 3 to 5),
+            imported.map { it.utf16Start to it.utf16End }.toSet())
+        assertEquals(12_000L, imported.single { it.utf16Start == 0 }.startMs)
+        assertEquals(12_350L, imported.single { it.utf16Start == 0 }.endMs)
+        assertEquals(12_350L, imported.single { it.utf16Start == 3 }.startMs)
+        assertEquals(12_800L, imported.single { it.utf16Start == 3 }.endMs)
+
+        composeRule.onNodeWithTag("external_preview_close").performScrollTo().performClick()
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_1"))
+        composeRule.onNodeWithTag("lyric_line_1").performClick()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_expand_1"))
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.waitForIdle()
+
+        playback.requests.clear()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_word_0"))
+        composeRule.onNodeWithTag("practice_word_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals("first go keeps its own range", 12_000L, playback.requests.last().startMs)
+        assertEquals(12_350L, playback.requests.last().endMs)
+        // A second tap completes the single-unit gesture; the next tap starts fresh.
+        composeRule.onNodeWithTag("practice_word_0").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_word_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals("second go keeps its own range", 12_350L, playback.requests.last().startMs)
+        assertEquals(12_800L, playback.requests.last().endMs)
+    }
+
+    /** Ticket 38 / P13: changing the second row's match immediately changes
+     * the preview count and the eventual confirmed write, and switching back
+     * restores both. An identical interval duplicates; a different one needs
+     * explicit inclusion. */
+    @Test
+    fun changingTheSecondMatchRecomputesPreviewAndConfirmedCounts() {
+        nextRead = ExternalAnnotationFileRead.Text(goJson(false, secondStart = 12_400L,
+            secondEnd = 12_800L))
+        setContent()
+        openImport()
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 2 · 跳过 0 · 重复 0 · 无效 0", substring = true)
+
+        // Rebind the second row to the first occurrence: same passage, but this
+        // file gives it a different time, so it becomes an auditionable alternative.
+        composeRule.onNodeWithTag("external_row_2").performScrollTo()
+        composeRule.onNodeWithTag("external_row_match_2_0").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("external_row_match_2_0").assertIsSelected()
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 1 · 跳过 1 · 重复 0 · 无效 0", substring = true)
+        composeRule.onNodeWithTag("external_row_decision_2")
+            .assertTextContains("不同时间", substring = true)
+        composeRule.onNodeWithTag("external_row_include_2").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 2", substring = true)
+
+        composeRule.onNodeWithTag("external_row_match_2_1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 2 · 跳过 0 · 重复 0 · 无效 0", substring = true)
+        composeRule.onNodeWithTag("external_apply").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, clips.all.size)
+        assertEquals(setOf(0, 3), clips.all.map { it.utf16Start }.toSet())
+    }
+
+    private fun goJson(
+        reversed: Boolean,
+        secondStart: Long = 12_350L,
+        secondEnd: Long = 12_800L,
+    ): String {
+        val first = """{"line":1,"text":"go","startMs":12000,"endMs":12350}"""
+        val second = """{"line":1,"text":"go","startMs":$secondStart,"endMs":$secondEnd}"""
+        val segments = if (reversed) "$second,$first" else "$first,$second"
+        return """{"version":1,"segments":[$segments]}"""
     }
 
     private fun openImport() {
