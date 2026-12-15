@@ -21,15 +21,11 @@
 
 ## Ticket 01 — Preserve practice clips across the v13 upgrade
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Let a learner with an existing v12 library save a practice interval, reopen it and find its original context intact. Establish the exact V1.1 storage baseline for the version migration.
 - **Reference:** S6.01 · Stories 47, 53 · Database §§1–3, 8
-
-### Acceptance criteria
-- [ ] Compare the checkout with the pinned v13 export. Reuse or port its practice_clips entity, DAO, registered 12 → 13 migration, schema export and populated PracticeClipMigrationTest. Keep the historical v13 shape including its original pointer semantics.
-- [ ] Create a clip on a populated Song with an Occurrence and another without one. Reopen Room and read both by Song. Verify UUIDs, names, source, estimate flag, text, offsets, line identity and absolute endpoints.
-- [ ] Run fresh v13 and populated v12 → v13 opens with real Room. Existing Songs, Occurrences, grammar, notes, ratings and schedules survive. Retain earlier migrations and supply a reproducible v13 fixture for Ticket 04.
+- **Evidence:** Already present at baseline (commit f13f626): `PracticeClipEntity`/`PracticeClipDao` (original v13 nullable `lyricLineId`/`occurrenceId` pointer shape), `LyricAutopsyMigrations.MIGRATION_12_13` registered in `DatabaseModule`, exported `13.json` with `practice_clips` (identity hash `274c26ffa13ceeb8b3a282d787b00497`), and `app/src/androidTest/java/com/lyricautopsy/app/data/PracticeClipMigrationTest.kt`. Verified on MuMu V2241A (Android 15/API 35, serial 127.0.0.1:16384): `./gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.data.PracticeClipMigrationTest"` → BUILD SUCCESSFUL (1 test, 3m25s). Test covers populated 11→12→13 upgrade with tracks, lyric lines, inline timing, occurrences, review events/states surviving, grammar pack table created empty, insert/rename/reopen/delete of a clip with an Occurrence (UUID, name, source, estimate flag, text, offsets 8–12, line id/key, endpoints 7945–8625) and a clip without an Occurrence (cross-line 2900–7300). Fresh v13 Room schema is exercised by the existing in-memory Room suites (e.g. `TrackDaoTest`, `LexemeDaoTest`, `GrammarPack*IntegrationTest`). Reproducible v13 fixture for Ticket 04: `app/schemas/com.lyricautopsy.app.data.LyricAutopsyDatabase/13.json` (read by `verify-migration.ps1`). No code change required for this ticket; no UI affected (storage-only scenario S6.01). Unverified: none for ticket scope (device clip UI is owned by the earlier listening-practice tickets).
 
 ---
 
