@@ -83,6 +83,12 @@ fun SongLearningScreen(
     onOpenTrack: (LibraryTrack) -> Unit = {},
     /** T14.10: optional source for the per-song grammar state badge in the library. */
     grammarPackStateSource: GrammarPackStateSource? = null,
+    /**
+     * Ticket 22 / P20: the locator a successful relink produced. The caller
+     * supersedes the waveform decode prepared for the old bytes; the library,
+     * clips and lyric lines are not part of this signal.
+     */
+    onAudioRelinked: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var savedUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -229,9 +235,14 @@ fun SongLearningScreen(
             relinkFeedbackState = when (
                 val outcome = trackImportRepository.relinkMedia(trackId, draft)
             ) {
-                is TrackRelinkResult.Success -> ImportState.ActionSuccess(
-                    "已重新关联音频；歌词与学习数据保持不变。",
-                )
+                is TrackRelinkResult.Success -> {
+                    // Ticket 22: every successful relink refreshes the recording
+                    // identity, so no later context can reuse the old peaks.
+                    onAudioRelinked(draft.uriString)
+                    ImportState.ActionSuccess(
+                        "已重新关联音频；歌词与学习数据保持不变。",
+                    )
+                }
                 is TrackRelinkResult.Rejected -> ImportState.Failure(
                     stage = ImportStage.WRITING,
                     reason = outcome.reason,

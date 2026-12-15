@@ -7,16 +7,24 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lyricautopsy.app.data.LexemeDataSource
+import com.lyricautopsy.app.data.LineLexeme
 import com.lyricautopsy.app.data.LyricLineContext
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.LyricLineEntity
@@ -24,6 +32,7 @@ import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -86,6 +95,8 @@ class TrackDetailUiTest {
 
         selectLine(2)
 
+        // A row tap selects in place, so the card is asked for explicitly.
+        scrollToContextCard()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
         composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("First line")
         composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Third line")
@@ -93,22 +104,63 @@ class TrackDetailUiTest {
             .performScrollToNode(hasTestTag("lyric_line_2"))
         composeRule.onNodeWithTag("lyric_line_2").assertIsSelected()
         composeRule.onNodeWithTag("lyric_line_1").assertIsNotSelected()
+        // Only the selected row exposes the line's inline actions.
+        composeRule.onNodeWithTag("original_line_2").assertExists()
+        composeRule.onNodeWithTag("original_line_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("practice_expand_1").assertDoesNotExist()
     }
 
     @Test
-    fun contextCardRemainsReachableAfterSelectingADeepLine() {
+    fun selectingADeepLineKeepsItVisibleUntilTheLearnerReturnsToTheTop() {
         setDetailContent(lines = thirtyLines())
 
-        selectLine(30)
+        // Nothing sits above the viewport yet, so the return control is hidden.
+        composeRule.onNodeWithTag("back_to_top").assertDoesNotExist()
 
-        // The hierarchy card shares the scrollable body with the line list.
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_30"))
-        composeRule.onNodeWithTag("lyric_line_30").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_line_30").performClick()
+
+        // P15: the tap selects in place. Before any further scroll the tapped
+        // row is still on screen and still selected, and the card did not pull
+        // the learner away from the passage.
+        composeRule.onNodeWithTag("lyric_line_30").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithTag("lyric_context_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("original_line_30").assertExists()
+        composeRule.onNodeWithTag("back_to_top").assertIsDisplayed()
+
+        // Repeating the tap keeps the position and the selection.
+        composeRule.onNodeWithTag("lyric_line_30").performClick()
+        composeRule.onNodeWithTag("lyric_line_30").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithTag("back_to_top").assertIsDisplayed()
+
+        // A neighboring row takes over the selection, and only that row keeps
+        // the inline actions.
         composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("lyric_context_card"))
+            .performScrollToNode(hasTestTag("lyric_line_29"))
+        composeRule.onNodeWithTag("lyric_line_29").performClick()
+        composeRule.onNodeWithTag("lyric_line_29").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithTag("original_line_29").assertExists()
+        composeRule.onNodeWithTag("original_line_30").assertDoesNotExist()
+        composeRule.onNodeWithTag("back_to_top").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("back_to_top").performClick()
+
+        // The deliberate return shows the song controls above the card, hides
+        // the control again, and leaves the selection untouched.
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("back_to_top").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("main_play_pause").assertIsDisplayed()
+        composeRule.onNodeWithTag("mode_lyrics").assertIsDisplayed()
         composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Line 30")
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Line 29")
+        composeRule.onNodeWithTag("back_to_top").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_29"))
+        composeRule.onNodeWithTag("lyric_line_29").assertIsSelected()
+        composeRule.onNodeWithTag("lyric_line_30").assertIsNotSelected()
     }
 
     @Test
@@ -125,6 +177,7 @@ class TrackDetailUiTest {
         }
 
         selectLine(3)
+        scrollToContextCard()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
 
         // Re-import can drop lines while a deep line is still selected.
@@ -140,6 +193,7 @@ class TrackDetailUiTest {
         setDetailContent(lines = threeLines())
 
         selectLine(3)
+        scrollToContextCard()
 
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
         composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("Second line")
@@ -177,6 +231,10 @@ class TrackDetailUiTest {
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_30"))
         composeRule.onNodeWithTag("lyric_line_30").assertIsDisplayed().performClick()
+        // The selected row stays where it was tapped; the card is a separate,
+        // deliberate scroll for a learner who wants the hierarchy.
+        composeRule.onNodeWithTag("lyric_line_30").assertIsSelected()
+        scrollToContextCard()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Line 30")
         composeRule.onNodeWithTag("line_previous").assertIsEnabled()
         composeRule.onNodeWithTag("line_next").assertIsNotEnabled()
@@ -191,73 +249,31 @@ class TrackDetailUiTest {
     }
 
     @Test
-    fun timingLayerToggleSwitchesBetweenNormalizedAndRawValues() {
-        setDetailContent(lines = threeLines())
-
-        composeRule.onNodeWithTag("timing_layer_label").assertTextEquals("时间层：规范化时间")
-        composeRule.onNodeWithTag("normalized_start_time").assertTextEquals("规范化开始：0:01.000")
-        composeRule.onNodeWithTag("normalized_end_time").assertTextEquals("规范化结束：0:03.000")
-        composeRule.onNodeWithTag("raw_end_time").assertDoesNotExist()
-        composeRule.onNodeWithTag("timing_source_derived")
-            .assertTextEquals("结束时间来源：派生（非原始 LRC 行结束）")
-        // The wording names the real basis instead of always claiming "next line".
-        composeRule.onNodeWithTag("timing_derivation_basis")
-            .assertTextEquals("推导依据：由下一行开始时间推导")
-
-        composeRule.onNodeWithTag("toggle_raw_timing").performClick()
-
-        composeRule.onNodeWithTag("timing_layer_label").assertTextEquals("时间层：原始时间")
-        composeRule.onNodeWithTag("raw_start_time").assertTextEquals("原始开始：0:01.000")
-        composeRule.onNodeWithTag("raw_end_time").assertTextEquals("原始结束：无原始结束时间")
-        composeRule.onNodeWithTag("normalized_start_time").assertDoesNotExist()
-    }
-
-    @Test
-    fun lastDerivedLineExplainsTrackDurationBasis() {
-        setDetailContent(lines = threeLines(), trackDurationMs = 8_000L)
-
-        selectLine(3)
-
-        composeRule.onNodeWithTag("timing_source_derived").assertIsDisplayed()
-        composeRule.onNodeWithTag("timing_derivation_basis")
-            .assertTextEquals("推导依据：由曲目时长推导")
-    }
-
-    @Test
-    fun lineWithImportedEndKeepsRawTimingSource() {
-        setDetailContent(lines = threeLines())
-
-        selectLine(2)
-        composeRule.onNodeWithTag("toggle_raw_timing").performClick()
-
-        composeRule.onNodeWithTag("timing_source_raw").assertTextEquals("结束时间来源：原始")
-        composeRule.onNodeWithTag("raw_end_time").assertTextEquals("原始结束：0:05.500")
-        composeRule.onNodeWithTag("timing_source_derived").assertDoesNotExist()
-        // A raw end needs no derivation note.
-        composeRule.onNodeWithTag("timing_derivation_basis").assertDoesNotExist()
-    }
-
-    @Test
-    fun unknownTimingSourceIsStatedInsteadOfLookingRaw() {
+    fun rowStartTimeIsAlwaysTheNormalizedValue() {
+        // The LRC raw start is 3.000 s but the sung line starts at 3.200 s after
+        // normalization. The reading list must speak the normalized clock,
+        // because that is the interval the preview and the editor use.
         setDetailContent(
             lines = listOf(
+                lyricLine(order = 1, text = "First line", start = 1_000L, end = 3_000L),
                 lyricLine(
-                    order = 1,
-                    text = "Mystery",
-                    start = 1_000L,
-                    end = 3_000L,
-                    storageKey = "FUTURE_KIND",
+                    order = 2,
+                    text = "Second line",
+                    start = 3_200L,
+                    end = 5_500L,
+                    rawStart = 3_000L,
                 ),
+                lyricLine(order = 3, text = "Third line", start = 5_500L, end = 8_000L),
             ),
         )
 
-        composeRule.onNodeWithTag("timing_source_unknown")
-            .assertTextEquals("结束时间来源：来源未知")
-        composeRule.onNodeWithTag("timing_source_raw").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_2"))
+        composeRule.onNodeWithTag("lyric_line_time_2").assertTextEquals("0:03.200")
     }
 
     @Test
-    fun invalidTimingIsStatedInTextNotOnlyColor() {
+    fun invalidLineStaysReadableAndKeepsItsGuidanceBesideTheActions() {
         setDetailContent(
             lines = listOf(
                 lyricLine(
@@ -271,45 +287,75 @@ class TrackDetailUiTest {
         )
 
         composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("lyric_context_card"))
-        composeRule.onNodeWithTag("invalid_timing_warning")
-            .assertTextEquals("时间轴无效：请检查该行的原始 LRC 时间戳")
-            .assertIsDisplayed()
-        composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_1"))
+        // The line is still readable; only its playable slice is unavailable.
+        composeRule.onNodeWithTag("lyric_line_text_1").assertTextEquals("Broken")
         composeRule.onNodeWithTag("line_invalid_timing_1", useUnmergedTree = true)
             .assertTextEquals("时间轴无效")
+            .assertIsDisplayed()
+        // The card no longer repeats the diagnostic.
+        composeRule.onNodeWithTag("invalid_timing_warning").assertDoesNotExist()
+        // Opening 精听 keeps the actionable reason next to the disabled preview.
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("line_play_unavailable_1", useUnmergedTree = true)
+            .assertTextContains("时间轴无效，无法播放该句切片", substring = true)
     }
 
     @Test
-    fun wordTimingSummaryIsReadOnlyWithNoEditorControl() {
+    fun contextCardEndsAfterTheNextLineAndShowsNoTimingDiagnostics() {
         setDetailContent(
-            lines = listOf(
-                lyricLine(
-                    order = 1,
-                    text = "Stay",
-                    start = 1_000L,
-                    end = 1_800L,
-                    rawEnd = 1_800L,
-                    inlineTiming = "1300,1450,1600,1800",
-                ),
+            lines = threeLines(),
+            lexemes = listOf(
+                lineLexeme(lineId = 1L, lemma = "First", surface = "First", start = 0, end = 5),
             ),
         )
 
-        composeRule.onNodeWithTag("word_timing_summary")
-            .assertTextEquals("逐词时间：4 段（只读，未改写原始时间）")
-        // Read-only means no editing affordance exists at all, not just no label.
-        assertTrue(
-            composeRule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty(),
+        // First line: navigation is bounded on one side only.
+        composeRule.onNodeWithTag("line_previous").assertIsNotEnabled()
+        composeRule.onNodeWithTag("line_next").assertIsEnabled()
+        composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("（无上一句）")
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
+        composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Second line")
+        // Lexemes stay visible in the same card as the line they belong to.
+        composeRule.onNodeWithTag("line_lexeme_summary").assertTextEquals("本行词条（1 个）")
+        composeRule.onNodeWithTag("line_lexeme_First").assertTextEquals("First　—")
+
+        // P16: no layer label, mode chips, start/end details, provenance,
+        // derivation note or word timing summary anywhere in the card.
+        val removedTags = listOf(
+            "timing_layer_label",
+            "raw_start_time",
+            "raw_end_time",
+            "normalized_start_time",
+            "normalized_end_time",
+            "timing_source_raw",
+            "timing_source_derived",
+            "timing_source_unknown",
+            "timing_derivation_basis",
+            "word_timing_summary",
+            "toggle_normalized_timing",
+            "toggle_raw_timing",
+            "invalid_timing_warning",
         )
-        composeRule.onNodeWithTag("word_timing_editor").assertDoesNotExist()
-    }
+        removedTags.forEach { tag ->
+            composeRule.onAllNodesWithTag(tag, useUnmergedTree = true).assertCountEquals(0)
+        }
+        val cardTags = testTagsIn(
+            composeRule.onNodeWithTag("lyric_context_card", useUnmergedTree = true)
+                .fetchSemanticsNode(),
+        )
+        // The card's last rendered element is the next line itself.
+        assertEquals(listOf("next_lyric_line", "next_lyric_text"), cardTags.takeLast(2))
+        assertTrue(removedTags.none { it in cardTags })
 
-    @Test
-    fun lineWithoutWordTimingSaysNone() {
-        setDetailContent(lines = threeLines())
-
-        composeRule.onNodeWithTag("word_timing_summary").assertTextEquals("逐词时间：无")
+        // Last line: the same card, navigation bounded on the other side.
+        composeRule.onNodeWithTag("line_next").performClick()
+        composeRule.onNodeWithTag("line_next").performClick()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
+        composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("（无下一句）")
+        composeRule.onNodeWithTag("line_next").assertIsNotEnabled()
+        composeRule.onNodeWithTag("line_previous").assertIsEnabled()
     }
 
     @Test
@@ -343,6 +389,7 @@ class TrackDetailUiTest {
         lines: List<LyricLineEntity>,
         identity: TrackDetailIdentity = defaultIdentity(),
         trackDurationMs: Long? = identity.trackDurationMs,
+        lexemes: List<LineLexeme>? = null,
     ) {
         composeRule.setContent {
             MaterialTheme {
@@ -350,9 +397,20 @@ class TrackDetailUiTest {
                     track = identity.copy(trackDurationMs = trackDurationMs),
                     lyricLineDataSource = FakeLyricLineDataSource(lines),
                     onBack = {},
+                    lexemeDataSource = lexemes?.let { FakeLexemeDataSource(it) },
                 )
             }
         }
+    }
+
+    /** Depth-first test tags, so "the card ends after the next line" is checkable. */
+    private fun testTagsIn(
+        node: SemanticsNode,
+        into: MutableList<String> = mutableListOf(),
+    ): List<String> {
+        node.config.getOrNull(SemanticsProperties.TestTag)?.let(into::add)
+        node.children.forEach { child -> testTagsIn(child, into) }
+        return into
     }
 
     private fun defaultIdentity() = TrackDetailIdentity(
@@ -366,8 +424,14 @@ class TrackDetailUiTest {
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_$order"))
         composeRule.onNodeWithTag("lyric_line_$order").performClick()
-        // Selecting the line brings its context back into view.
+        // A row tap selects in place: it never moves the reading position back
+        // up to the card, so tests that read the card ask for it explicitly.
         composeRule.waitForIdle()
+    }
+
+    private fun scrollToContextCard() {
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_context_card"))
     }
 
     private fun threeLines(): List<LyricLineEntity> = listOf(
@@ -397,6 +461,7 @@ class TrackDetailUiTest {
         text: String,
         start: Long,
         end: Long,
+        rawStart: Long = start,
         rawEnd: Long? = null,
         inlineTiming: String? = null,
         validity: LyricLineValidityState = LyricLineValidityState.VALID,
@@ -409,7 +474,7 @@ class TrackDetailUiTest {
         lyricLineId = order.toLong(),
         trackId = 7L,
         lineOrder = order,
-        rawStartTimeMs = start,
+        rawStartTimeMs = rawStart,
         rawEndTimeMs = rawEnd,
         rawLineNumber = order,
         rawText = "[raw]$text",
@@ -421,6 +486,41 @@ class TrackDetailUiTest {
         inlineTimingMs = inlineTiming,
         validityState = validity.storageKey,
     )
+
+    private fun lineLexeme(
+        lineId: Long,
+        lemma: String,
+        surface: String,
+        start: Int,
+        end: Int,
+    ) = LineLexeme(
+        occurrenceId = start.toLong() + 1,
+        lexemeId = start.toLong() + 100,
+        lyricLineId = lineId,
+        lineOrder = 1,
+        language = "en",
+        surface = surface,
+        utf16Start = start,
+        utf16End = end,
+        normalizedForm = lemma,
+        displayForm = surface,
+        partOfSpeech = "noun",
+        ipa = null,
+        reading = null,
+        baseMeaning = null,
+        meaningSource = null,
+        contextualMeaning = null,
+        provenance = null,
+    )
+
+    private class FakeLexemeDataSource(
+        private val lexemes: List<LineLexeme>,
+    ) : LexemeDataSource {
+        override fun observeLineLexemes(lyricLineId: Long): Flow<List<LineLexeme>> =
+            flowOf(lexemes.filter { it.lyricLineId == lyricLineId })
+
+        override fun observeTrackLexemes(trackId: Long): Flow<List<LineLexeme>> = flowOf(lexemes)
+    }
 
     private class FakeLyricLineDataSource(
         initialLines: List<LyricLineEntity>,

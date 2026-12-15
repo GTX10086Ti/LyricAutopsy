@@ -1,19 +1,36 @@
 package com.lyricautopsy.app.library
 
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -23,9 +40,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
@@ -34,32 +57,59 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
 import com.lyricautopsy.app.data.Familiarity
 import com.lyricautopsy.app.data.GrammarPackEntity
 import com.lyricautopsy.app.data.LexemeDataSource
@@ -68,8 +118,10 @@ import com.lyricautopsy.app.data.LyricLineContext
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
-import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.MediaHealthState
+import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_SONG
+import com.lyricautopsy.app.data.PracticeClipDao
+import com.lyricautopsy.app.data.PracticeClipEntity
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserOverrideField
 import com.lyricautopsy.app.grammar.GRAMMAR_PACK_BATCH_SIZE
@@ -83,7 +135,11 @@ import com.lyricautopsy.app.interop.AnkiCsvExportControls
 import com.lyricautopsy.app.interop.AnkiCsvExportSource
 import com.lyricautopsy.app.lexicon.LexemeExtractionResult
 import com.lyricautopsy.app.lexicon.LexemeExtraction
+import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
+import com.lyricautopsy.app.playback.BoundaryEdit
+import com.lyricautopsy.app.playback.PracticeAuditionCoordinator
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
@@ -105,10 +161,12 @@ import com.lyricautopsy.app.usercontent.USER_CONTENT_EXPORT_MIME_TYPE
 import com.lyricautopsy.app.usercontent.effectiveMeaning
 import com.lyricautopsy.app.usercontent.readUserContentText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
@@ -125,6 +183,18 @@ private const val MODE_LEXEMES = true
 
 /** `0` is not a lexeme id, so it doubles as "no card is expanded". */
 private const val NO_EXPANDED_LEXEME = 0L
+
+/** One queued boundary audition, tied to the card that made the edit. */
+private data class PendingAudition(
+    val token: Long,
+    val dueAtMs: Long,
+    val lineId: Long,
+)
+
+// Compose 2024.10.00 has no SemanticsProperties.Expanded yet; this matching
+// key lets the 精听 control expose its expanded state through semantics.
+private val ExpandedStateKey = SemanticsPropertyKey<Boolean>("Expanded") { _, newer -> newer }
+private var SemanticsPropertyReceiver.expanded: Boolean by ExpandedStateKey
 
 /**
  * What the detail header shows about the open track. Titles and artists come
@@ -246,6 +316,47 @@ fun TrackDetailScreen(
     onToggleGrammarHintHidden: (GrammarHintView) -> Unit = {},
     /** T15: explicit removal of the song's whole pack (hints disappear). */
     onDeleteGrammarPack: () -> Unit = {},
+    /** Ticket 04 seam: injected by tests; production uses the app's SharedPreferences store. */
+    practicePreferencesStore: PracticePreferencesStore? = null,
+    /**
+     * Ticket 05 seam: a test can inject a scheduler with a different debounce
+     * and inspect [BoundaryAuditionScheduler.hasPending] instead of waiting on
+     * a real clock. Production uses the 330 ms / 950 ms defaults.
+     */
+    boundaryAuditionScheduler: BoundaryAuditionScheduler? = null,
+    /**
+     * Ticket 09 seam: clipping is hidden when no store is supplied, so existing
+     * previews and tests keep their original UI. Production injects the Room
+     * DAO; tests use an in-memory implementation.
+     */
+    practiceClipDao: PracticeClipDao? = null,
+    /** Ticket 11 seam: tests inject a deterministic/failing peak source. */
+    practiceWaveformLoader: PracticeWaveformLoader? = null,
+    /**
+     * Ticket 22 seam: the app shell injects one process-scoped repository so a
+     * lyric line, a lexeme occurrence and a revealed review answer reuse the
+     * same prepared recording. Null keeps previews and device tests on a
+     * screen-scoped instance built from [practiceWaveformLoader].
+     */
+    practiceWaveformRepository: PracticeWaveformRepository? = null,
+    /** Ticket 12 seam: validated word timings for the Words layout. */
+    practiceWordTimingSource: PracticeWordTimingSource = EnhancedLrcWordTimingSource,
+    /** Ticket 14 seam: tests can observe copied prompts; production uses the platform clipboard. */
+    externalPromptClipboard: ExternalPromptClipboard? = null,
+    /** Ticket 15 seam: tests supply a local JSON fixture; null opens the SAF picker. */
+    externalDocumentSource: ExternalAnnotationDocumentSource? = null,
+    /** Ticket 17 seam: tests supply a settings file hand-off; null opens SAF. */
+    practicePreferencesTransfer: PracticePreferencesTransfer? = null,
+    /**
+     * Ticket 10 seam: the current recording's duration. A relink refreshes
+     * this flow without touching saved clip times; null falls back to the
+     * existing playback/track-duration path, so older callers are unchanged.
+     */
+    practiceAudioDurationFlow: Flow<Long?>? = null,
+    /** Ticket 10 seam: opens relinking for this song (SAF in production). */
+    onRelinkAudio: (() -> Unit)? = null,
+    /** Ticket 10 seam: learner-facing relink outcome, shown in the clip list. */
+    relinkFeedback: Flow<String?>? = null,
     modifier: Modifier = Modifier,
     statusContent: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -268,11 +379,59 @@ fun TrackDetailScreen(
         "${track.trackId}|${track.initialLineId}|${track.initialLexemeId}"
     // Selection, timing-layer choice and the loop target survive process recreation.
     var selectedIndex by rememberSaveable(deepLinkKey) { mutableStateOf(0) }
+    var practiceLineId by rememberSaveable(track.trackId) { mutableStateOf(0L) }
+    var practiceStartMs by rememberSaveable(track.trackId) { mutableStateOf(0L) }
+    var practiceEndMs by rememberSaveable(track.trackId) { mutableStateOf(0L) }
+    var practiceFocusEnd by rememberSaveable(track.trackId) { mutableStateOf(false) }
+    var practiceFullRange by rememberSaveable(track.trackId) { mutableStateOf(false) }
+    var practiceMarkError by rememberSaveable(track.trackId) { mutableStateOf("") }
+    var practiceDraftSyncVersion by rememberSaveable(track.trackId) { mutableStateOf(0L) }
+    var practiceDraftSyncEndpoint by rememberSaveable(track.trackId) { mutableStateOf<Boolean?>(null) }
+    // Ticket 12: the word selection is part of the shared draft. It is keyed by
+    // the line so a different song line never inherits another line's chips.
+    var songWordGesture by rememberSaveable(track.trackId, stateSaver = practiceWordGestureSaver) {
+        mutableStateOf(PracticeWordGesture())
+    }
+    var songWordHint by rememberSaveable(track.trackId) {
+        mutableStateOf(PRACTICE_WORD_HINT_START)
+    }
+    val wordLineId = contexts?.getOrNull(selectedIndex)?.current?.lyricLineId
+    val wordLexemeFlow = remember(wordLineId, lexemeDataSource) {
+        if (wordLineId == null) flowOf(emptyList())
+        else lexemeDataSource?.observeLineLexemes(wordLineId) ?: flowOf(emptyList())
+    }
+    val wordLexemes by wordLexemeFlow.collectAsState(initial = emptyList())
+    // Ticket 09: the song's clips are collected once at the screen boundary.
+    // Both the naming sheet's sequence hint and 练习片段 read this same list,
+    // so a refine-and-save always creates a distinct newest-first row.
+    // Ticket 16: confirmed imported clips also feed Words here; manual clips
+    // and line-level excerpts never produce a word timing.
+    val clipFlow = remember(track.trackId, practiceClipDao) {
+        practiceClipDao?.observeTrackClips(track.trackId) ?: flowOf(emptyList())
+    }
+    val clips by clipFlow.collectAsState(initial = emptyList())
+    val effectiveWordTimingSource = remember(clips, practiceWordTimingSource) {
+        annotationClipWordTimingSource(clips, practiceWordTimingSource)
+    }
+    val songWordTokenization = remember(
+        wordLineId, wordLexemes, effectiveWordTimingSource,
+    ) {
+        val line = contexts?.getOrNull(selectedIndex)?.current
+        if (line == null) {
+            PracticeTokenization(emptyList(), false, false)
+        } else {
+            tokenizePracticeWords(
+                line.normalizedText,
+                wordLexemes.map {
+                    PracticeWordOccurrence(it.occurrenceId, it.utf16Start, it.utf16End, it.surface)
+                },
+                effectiveWordTimingSource.timingsFor(line),
+            )
+        }
+    }
     var revealSelectedContextOnLyricsOpen by rememberSaveable(deepLinkKey) {
         mutableStateOf(false)
     }
-    var showRawTiming by rememberSaveable(track.trackId) { mutableStateOf(false) }
-    var loopLineOrder by rememberSaveable(track.trackId) { mutableStateOf(0) }
     // A search result pointing at a line wins only on the first emission, so a
     // later lyric re-import can never yank the learner's current line away.
     var initialLineApplied by rememberSaveable(deepLinkKey) { mutableStateOf(false) }
@@ -302,6 +461,193 @@ fun TrackDetailScreen(
     var showGrammarExport by remember(track.trackId) { mutableStateOf(false) }
     var showAnkiExport by remember(track.trackId) { mutableStateOf(false) }
     var showUserTransfer by remember(track.trackId) { mutableStateOf(false) }
+    // Ticket 04: one global store for every song and learning context. The
+    // dialog is an overlay, so opening or dismissing it never touches the draft
+    // or the reading position and never asks the controller to play anything.
+    val preferenceStore = rememberPracticePreferencesStore(practicePreferencesStore)
+    val practicePreferences by preferenceStore.preferences.collectAsState()
+    var showPracticeSettings by remember(track.trackId) { mutableStateOf(false) }
+    // Ticket 22: the app shell hands in one repository; without it this screen
+    // still owns exactly one preparation seam instead of one per editor, so
+    // switching lyric lines or lexeme contexts reuses the same envelope.
+    val applicationContext = LocalContext.current.applicationContext
+    val waveformRepository = remember(
+        practiceWaveformRepository,
+        practiceWaveformLoader,
+        applicationContext,
+    ) {
+        practiceWaveformRepository ?: PracticeWaveformRepository(
+            loader = practiceWaveformLoader ?: AndroidPracticeWaveformLoader(applicationContext),
+        )
+    }
+    var showExternalAnnotation by remember(track.trackId) { mutableStateOf(false) }
+    // Ticket 14: occurrences are read only while the external screen is open;
+    // lyrics mode keeps its original one-line query untouched.
+    var externalLexemes by remember(track.trackId) {
+        mutableStateOf<List<LineLexeme>>(emptyList())
+    }
+    LaunchedEffect(track.trackId, lexemeDataSource, showExternalAnnotation) {
+        if (!showExternalAnnotation) return@LaunchedEffect
+        lexemeDataSource?.observeTrackLexemes(track.trackId)?.collect { externalLexemes = it }
+    }
+
+    var showClipList by remember(track.trackId) { mutableStateOf(false) }
+    var showClipSave by remember(track.trackId) { mutableStateOf(false) }
+    var clipSaveName by remember(track.trackId) { mutableStateOf("") }
+    val clipScope = rememberCoroutineScope()
+    val relinkFeedbackText by (relinkFeedback ?: flowOf(null))
+        .collectAsState(initial = null)
+    val relinkDurationMs by (practiceAudioDurationFlow ?: flowOf(null))
+        .collectAsState(initial = null)
+    // A shorter replacement still shows every saved interval; the explanation
+    // is computed against the current recording only, never by moving a time.
+    val recordingDurationMs: Long? = relinkDurationMs ?: track.trackDurationMs
+    fun clipIssue(clip: PracticeClipEntity): String? {
+        val duration = recordingDurationMs?.takeIf { it > 0L } ?: return null
+        if (clip.endMs <= duration) return null
+        return "当前录音时长 ${formatEditorTime(duration)}，片段 " +
+            "${formatEditorTime(clip.startMs)}–${formatEditorTime(clip.endMs)} 超出范围；" +
+            "可点「练这一段」重新选择，恢复原录音后原时间仍可播放。"
+    }
+
+    // Ticket 05: one debouncer for the whole screen. A card change, stop or
+    // interruption invalidates the token, so an in-flight wait can never sound.
+    val audition = remember(boundaryAuditionScheduler) {
+        boundaryAuditionScheduler ?: BoundaryAuditionScheduler()
+    }
+    // Ticket 37: one coordinator spans the lyric editor and every practice
+    // card on this screen, so a playback start anywhere cancels a pending
+    // boundary audition anywhere else before it can sound.
+    val auditionCoordinator = remember(audition) { PracticeAuditionCoordinator(audition) }
+    var pendingAudition by remember(track.trackId) { mutableStateOf<PendingAudition?>(null) }
+    fun cancelBoundaryAudition() {
+        auditionCoordinator.invalidateAuditions()
+        pendingAudition = null
+    }
+    /** Call immediately before a lyric-editor playback request. */
+    fun claimPracticePlayback() {
+        auditionCoordinator.beginPlayback()
+        pendingAudition = null
+    }
+    fun stopPracticeAudio() {
+        cancelBoundaryAudition()
+        auditionCoordinator.releasePlayback()
+        playback?.stopPreview()
+    }
+    /**
+     * Ticket 11: a layout switch stops practice, queued waits and auditions,
+     * then only changes the global preference. The draft, card, focus, text,
+     * extent, speed, repeats and parked song position are all left untouched;
+     * no audio starts and no clip is written.
+     */
+    fun prepareLayoutApply(layout: PracticeLayout) {
+        // Ticket 17: an imported or reset layout uses the same interruption as
+        // the selector. Draft, clips and the parked song position stay intact.
+        stopPracticeAudio()
+        songWordGesture = songWordGesture.clearAnchor()
+    }
+
+    fun selectPracticeLayout(layout: PracticeLayout) {
+        prepareLayoutApply(layout)
+        if (layout != practicePreferences.layout) preferenceStore.setLayout(layout)
+    }
+
+    fun resetPracticePreferences() {
+        if (practicePreferences.layout != PracticePreferences.DEFAULT_LAYOUT) {
+            prepareLayoutApply(PracticePreferences.DEFAULT_LAYOUT)
+        }
+        preferenceStore.reset()
+    }
+
+    fun openPracticeSettings() {
+        // The settings sheet is a modal interruption: a queued boundary
+        // audition must not sound while the learner reads or changes settings.
+        cancelBoundaryAudition()
+        showPracticeSettings = true
+    }
+
+    fun openExternalAnnotation() {
+        // A modal prompt must not leave a queued boundary audition sounding.
+        cancelBoundaryAudition()
+        showExternalAnnotation = true
+    }
+
+    fun prepareClipSave() {
+        val line = contexts?.getOrNull(selectedIndex)?.current ?: return
+        val sequence = clips.count { it.lyricLineId == line.lyricLineId } + 1
+        // A word tap supplies the sung text as the name hint; a free range
+        // still falls back to the full line or line number plus sequence.
+        clipSaveName = suggestPracticeClipName(
+            line = line,
+            startMs = practiceStartMs,
+            endMs = practiceEndMs,
+            selectedText = songWordGesture.selection?.text?.takeIf { it.isNotBlank() },
+            sequence = sequence,
+        )
+        showClipSave = true
+    }
+
+    fun confirmClipSave(name: String) {
+        val dao = practiceClipDao ?: return
+        val line = contexts?.getOrNull(selectedIndex)?.current ?: return
+        showClipSave = false
+        val selected = songWordGesture.selection
+        clipScope.launch {
+            dao.insert(
+                buildPracticeClip(
+                    line = line,
+                    name = name,
+                    startMs = practiceStartMs,
+                    endMs = practiceEndMs,
+                    source = PRACTICE_CLIP_SOURCE_SONG,
+                    estimated = selected?.estimated ?: false,
+                    occurrenceId = selected?.occurrenceId,
+                    utf16Start = selected?.utf16Start,
+                    utf16End = selected?.utf16End,
+                    selectedText = selected?.text?.takeIf { it.isNotBlank() },
+                ),
+            )
+        }
+    }
+
+    // Ticket 10: management writes touch only one clip row; the song, lyrics,
+    // other clips and learning history are never rewritten.
+    fun renameClip(clip: PracticeClipEntity, name: String) {
+        val dao = practiceClipDao ?: return
+        clipScope.launch { dao.renameById(clip.id, name) }
+    }
+
+    fun deleteClip(clip: PracticeClipEntity) {
+        val dao = practiceClipDao ?: return
+        stopPracticeAudio()
+        clipScope.launch { dao.deleteById(clip.id) }
+    }
+
+    fun reopenClip(clip: PracticeClipEntity) {
+        showClipList = false
+        cancelBoundaryAudition()
+        stopPracticeAudio()
+        val index = contexts?.indexOfFirst { it.current.lyricLineId == clip.lyricLineId } ?: -1
+        if (index >= 0 && index != selectedIndex) {
+            selectedIndex = index
+        }
+        // Reopen selects the saved interval in the one editor available in this
+        // build; the global layout preference will select the matching editor
+        // once additional layouts land, without changing these times.
+        practiceLineId = clip.lyricLineId
+        practiceStartMs = clip.startMs
+        practiceEndMs = clip.endMs
+        practiceFocusEnd = false
+        practiceFullRange = false
+        practiceMarkError = ""
+        practiceDraftSyncEndpoint = null
+        practiceDraftSyncVersion += 1L
+        songWordGesture = PracticeWordGesture()
+        songWordHint = PRACTICE_WORD_HINT_START
+    }
+    LaunchedEffect(practicePreferences.autoAudition) {
+        if (!practicePreferences.autoAudition) cancelBoundaryAudition()
+    }
 
     val mediaSourceFlow = remember(track.trackId, mediaSourceDataSource) {
         mediaSourceDataSource?.observeMediaSource(track.trackId) ?: flowOf(null)
@@ -317,6 +663,79 @@ fun TrackDetailScreen(
     val audioBlocked = health == MediaHealthState.STALE_PERMISSION ||
         health == MediaHealthState.ERROR
     val canPlayAudio = playback != null && audioUri != null && !audioBlocked
+
+    fun auditionClip(clip: PracticeClipEntity) {
+        cancelBoundaryAudition()
+        stopPracticeAudio()
+        // A preserved interval on a shorter recording is listed with an
+        // explanation but never sent to the player as a silent request.
+        if (clipIssue(clip) != null) return
+        val uri = audioUri ?: return
+        if (!canPlayAudio) return
+        claimPracticePlayback()
+        playback?.previewLine(
+            PreviewRequest(
+                trackId = track.trackId,
+                lineId = clip.lyricLineId,
+                uri = uri,
+                startMs = clip.startMs,
+                endMs = clip.endMs,
+                loop = false,
+                purpose = PlaybackPurpose.AUDITION,
+                speed = practicePreferences.speed,
+            ),
+        )
+    }
+
+    var previousAudioUri by remember(track.trackId) { mutableStateOf(audioUri) }
+    LaunchedEffect(audioUri, canPlayAudio) {
+        cancelBoundaryAudition()
+        val sourceChanged = previousAudioUri != audioUri
+        if ((!canPlayAudio || sourceChanged) && playbackState is PlaybackState.Previewing) {
+            stopPracticeAudio()
+        }
+        previousAudioUri = audioUri
+    }
+    // Ticket 22 / P17, P19: with Waveform preferred, prepare this song's
+    // recording as soon as it has a playable source, without waiting for the
+    // editor to expand. Any other preferred layout stays idle until the editor
+    // itself demands peaks, so a compact-only learner never pays for a decode.
+    LaunchedEffect(waveformRepository, audioUri, practicePreferences.layout, canPlayAudio) {
+        if (canPlayAudio) waveformRepository.prewarm(audioUri, practicePreferences.layout)
+    }
+    // Manual full-song playback, a user pause, stop and audio failures all
+    // invalidate a queued boundary audition (P09).
+    LaunchedEffect(playbackState) {
+        when (playbackState) {
+            is PlaybackState.PlayingMain,
+            is PlaybackState.MainPaused,
+            is PlaybackState.Error,
+            PlaybackState.Idle,
+            -> cancelBoundaryAudition()
+            else -> Unit
+        }
+    }
+    LaunchedEffect(pendingAudition?.token) {
+        val queued = pendingAudition ?: return@LaunchedEffect
+        val waitMs = queued.dueAtMs - SystemClock.elapsedRealtime()
+        if (waitMs > 0L) delay(waitMs)
+        val range = auditionCoordinator.consume(queued.token, SystemClock.elapsedRealtime())
+            ?: return@LaunchedEffect
+        if (!practicePreferences.autoAudition || !canPlayAudio) return@LaunchedEffect
+        if (queued.lineId == 0L || practiceLineId != queued.lineId) return@LaunchedEffect
+        claimPracticePlayback()
+        playback?.previewLine(
+            PreviewRequest(
+                trackId = track.trackId,
+                lineId = queued.lineId,
+                uri = audioUri,
+                startMs = range.startMs,
+                endMs = range.endMs,
+                loop = false,
+                purpose = PlaybackPurpose.AUDITION,
+            ),
+        )
+    }
     val canSeekCurrentTrack = canPlayAudio && playbackState.mainTrackIdOrNull() == track.trackId
     val playbackPositionTrackId = playbackState.positionTrackId(contexts)
     var followPlayback by rememberSaveable(track.trackId) { mutableStateOf(true) }
@@ -339,6 +758,239 @@ fun TrackDetailScreen(
             },
         )
     }
+    /**
+     * Ticket 22 / P20: the practice bounds must not shrink while a preview is
+     * playing. A preview briefly reports the player's own duration, but the
+     * song's duration is the one the learner edits against; the player only
+     * supplies a duration the library does not know.
+     */
+    val practiceDurationMs = track.trackDurationMs?.takeIf { it > 0L }
+        ?: playbackDurationMs.takeIf { it > 0L }
+    // Ticket 36: word/phrase timings are checked against the recording this
+    // song currently points at. A relink refreshes recordingDurationMs without
+    // rewriting any stored time; only when that source is unknown do we fall
+    // back to the duration already used by the editor. A different song parked
+    // in the player can never supply the bounds here on its own.
+    val wordRangeDurationMs = recordingDurationMs?.takeIf { it > 0L }
+        ?: practiceDurationMs
+
+    /** Ticket 12: a word tap auditions the exact unit without guessing times. */
+    fun auditionWordRange(start: Long, end: Long, loop: Boolean, readyHint: String) {
+        cancelBoundaryAudition()
+        // Ticket 36: check before any clamp so a 12–13 s word on an 8 s
+        // recording is never trimmed to 7.950–8.000 s and sounded. A/B stay
+        // put, the problem is explained, and no playback request is sent.
+        val availability = checkPracticeWordRangeAgainstDuration(
+            start, end, wordRangeDurationMs,
+        )
+        if (!availability.available) {
+            availability.reason?.let { songWordHint = it }
+            return
+        }
+        // P11: a successful audition restores the tap's normal hint, clearing
+        // any stale "out of range" explanation a rejected earlier tap left.
+        songWordHint = readyHint
+        if (playback == null || audioUri == null || practiceLineId == 0L) return
+        val max = wordRangeDurationMs ?: Long.MAX_VALUE
+        if (max < 50L) return
+        val safeStart = start.coerceIn(0L, max - 50L)
+        val safeEnd = end.coerceIn(safeStart + 50L, max)
+        practiceStartMs = safeStart
+        practiceEndMs = safeEnd
+        // The endpoint text fields must not keep a stale typed value.
+        practiceDraftSyncEndpoint = null
+        practiceDraftSyncVersion += 1L
+        claimPracticePlayback()
+        playback.previewLine(
+            PreviewRequest(
+                trackId = track.trackId,
+                lineId = practiceLineId,
+                uri = audioUri,
+                startMs = safeStart,
+                endMs = safeEnd,
+                loop = loop,
+                purpose = PlaybackPurpose.PRACTICE,
+                speed = practicePreferences.speed,
+                repeatCount = practicePreferences.repeatCount,
+                gapMs = practicePreferences.gapMs,
+            ),
+        )
+    }
+
+    fun auditionWordCandidate(candidate: PracticeWordCandidate) {
+        cancelBoundaryAudition()
+        // Ticket 36: an alternative outside this recording cannot be auditioned.
+        val availability = checkPracticeWordRangeAgainstDuration(
+            candidate.startMs, candidate.endMs, wordRangeDurationMs,
+        )
+        if (!availability.available) {
+            availability.reason?.let { songWordHint = it }
+            return
+        }
+        // P11: this candidate is playable again; drop a stale "out of range"
+        // explanation left when the linked recording was shorter.
+        songWordHint = PRACTICE_WORD_HINT_START
+        if (playback == null || audioUri == null || practiceLineId == 0L) return
+        // A competing candidate is only played; the draft range stays put.
+        claimPracticePlayback()
+        playback.previewLine(
+            PreviewRequest(
+                trackId = track.trackId,
+                lineId = practiceLineId,
+                uri = audioUri,
+                startMs = candidate.startMs,
+                endMs = candidate.endMs,
+                loop = false,
+                purpose = PlaybackPurpose.AUDITION,
+                speed = practicePreferences.speed,
+                repeatCount = practicePreferences.repeatCount,
+                gapMs = practicePreferences.gapMs,
+            ),
+        )
+    }
+
+    /**
+     * Ticket 31: adopt a competing timing for the selected text. The pure
+     * transition keeps the occurrence and UTF-16 span; mirroring its time into
+     * A/B makes 试听, 循环 and 保存 use the chosen range. Nothing is persisted
+     * here, so the clips, the candidate list and the lyric line are untouched.
+     */
+    fun chooseSongWordCandidate(candidate: PracticeWordCandidate) {
+        cancelBoundaryAudition()
+        // Ticket 36: an alternative outside this recording cannot be applied;
+        // the selection, A/B and every stored timing stay untouched.
+        val availability = checkPracticeWordRangeAgainstDuration(
+            candidate.startMs, candidate.endMs, wordRangeDurationMs,
+        )
+        if (!availability.available) {
+            availability.reason?.let { songWordHint = it }
+            return
+        }
+        val chosen = applyPracticeWordCandidate(songWordGesture, candidate)
+        songWordGesture = chosen
+        val selection = chosen.selection ?: return
+        val chosenStart = selection.startMs ?: return
+        val chosenEnd = selection.endMs ?: return
+        val max = wordRangeDurationMs ?: Long.MAX_VALUE
+        if (max >= 50L) {
+            practiceStartMs = chosenStart.coerceIn(0L, max - 50L)
+            practiceEndMs = chosenEnd.coerceIn(practiceStartMs + 50L, max)
+        } else {
+            practiceStartMs = chosenStart
+            practiceEndMs = chosenEnd
+        }
+        practiceDraftSyncEndpoint = null
+        practiceDraftSyncVersion += 1L
+        songWordHint = if (selection.estimated) {
+            PRACTICE_WORD_HINT_ESTIMATE
+        } else {
+            PRACTICE_WORD_HINT_NEXT
+        }
+    }
+
+    fun onSongWordTapped(index: Int) {
+        val lineText = contexts?.getOrNull(selectedIndex)?.current?.normalizedText.orEmpty()
+        val result = applyPracticeWordTap(songWordGesture, index, songWordTokenization.tokens, lineText)
+        songWordGesture = result.gesture
+        if (result.startMs != null && result.endMs != null) {
+            val preview = playbackState as? PlaybackState.Previewing
+            val looping = preview?.loop == true &&
+                preview.purpose == PlaybackPurpose.PRACTICE &&
+                preview.lineId == practiceLineId
+            auditionWordRange(result.startMs, result.endMs, looping, result.hint)
+        } else {
+            // No time to audition; the guard never runs, so set the tap's hint
+            // here (the stale out-of-range explanation must not survive).
+            songWordHint = result.hint
+        }
+    }
+
+    // Waveform playhead: the preview controller reports an offset within the
+    // clipped range, so add the preview's absolute start. Polling is local to
+    // the waveform and never drives lyric following or review scheduling.
+    var waveformPlayheadMs by remember(track.trackId) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(playbackState) {
+        val preview = playbackState as? PlaybackState.Previewing
+        if (preview == null ||
+            preview.purpose !in setOf(PlaybackPurpose.PRACTICE, PlaybackPurpose.AUDITION)
+        ) {
+            waveformPlayheadMs = null
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            val current = playback?.state?.value as? PlaybackState.Previewing
+            val offset = playback?.previewPositionMs()
+            waveformPlayheadMs = current?.startMs?.let { start ->
+                offset?.let { start + it } ?: start
+            }
+            delay(80L)
+        }
+    }
+    // Relinking changes the source-specific duration and any derived visual
+    // data (e.g. a waveform). Stop stale audio and invalidate the host so a
+    // later decode cannot draw the previous recording's peaks.
+    var previousRelinkDuration by remember(track.trackId) {
+        mutableStateOf(recordingDurationMs)
+    }
+    LaunchedEffect(recordingDurationMs) {
+        if (previousRelinkDuration != recordingDurationMs) {
+            cancelBoundaryAudition()
+            // P11: a relink can make previously rejected words playable again.
+            // Drop the stale "out of range" explanation instead of leaving a
+            // misleading error after the longer recording is restored.
+            songWordHint = PRACTICE_WORD_HINT_START
+            if (playbackState is PlaybackState.Previewing) stopPracticeAudio()
+        }
+        previousRelinkDuration = recordingDurationMs
+    }
+    // One host for the lexeme contexts of this song. Opening a context takes
+    // ownership of practice audio from any other card on the screen.
+    var activeContextPracticeKey by rememberSaveable(track.trackId) {
+        mutableStateOf<String?>(null)
+    }
+    val lexemePracticeHost = remember(
+        audioUri,
+        canPlayAudio,
+        playback,
+        preferenceStore,
+        activeContextPracticeKey,
+        practiceDurationMs,
+        recordingDurationMs,
+        playbackState,
+        track.trackId,
+        practiceWordTimingSource,
+        effectiveWordTimingSource,
+        practiceClipDao,
+        auditionCoordinator,
+    ) {
+        PracticeHost(
+            uri = audioUri,
+            wordTimingSource = effectiveWordTimingSource,
+            audioAvailable = canPlayAudio,
+            playback = playback,
+            preferenceStore = preferenceStore,
+            preferencesTransfer = practicePreferencesTransfer,
+            activeKey = activeContextPracticeKey,
+            onRequestOwnership = { key ->
+                stopPracticeAudio()
+                activeContextPracticeKey = key
+            },
+            // Ticket 32: a lexeme card uses the currently linked recording's
+            // duration. The relink flow refreshes recordingDurationMs without
+            // touching any stored range; lyric rows keep practiceDurationMs.
+            trackDurationMs = recordingDurationMs?.takeIf { it > 0L } ?: practiceDurationMs,
+            waveformLoader = practiceWaveformLoader,
+            waveformRepository = waveformRepository,
+            // Ticket 26: saving under a lexeme occurrence writes to the same
+            // song clip library as the lyric rows and review. The chosen
+            // occurrence/text span is filled in per card by LexemeContextExpansion.
+            clipDao = practiceClipDao,
+            clipSource = PRACTICE_CLIP_SOURCE_SONG,
+            showMarkers = canPlayAudio &&
+                (playbackState as? PlaybackState.PlayingMain)?.trackId == track.trackId,
+            auditionCoordinator = auditionCoordinator,
+        )
+    }
     fun selectLineAtPlaybackPosition(positionMs: Long) {
         val availableLines = contexts ?: return
         if (availableLines.isEmpty()) return
@@ -359,8 +1011,11 @@ fun TrackDetailScreen(
         }
     }
     fun seekPlayback(positionMs: Long) {
-        if (!canSeekCurrentTrack) return
-        playback?.seekMain(positionMs)
+        // Read the coordinator's own state so a stale callable reference cannot
+        // reject a seek after the transport becomes available.
+        val controller = playback ?: return
+        if (controller.state.value.mainTrackIdOrNull() != track.trackId) return
+        controller.seekMain(positionMs)
         refreshTransportPosition(positionMs)
     }
     LaunchedEffect(track.trackId, playbackState, followPlayback, contexts, playback) {
@@ -492,9 +1147,21 @@ fun TrackDetailScreen(
     // Leaving the surface must never leave a preview playing in the background.
     DisposableEffect(playback) {
         onDispose {
-            playback?.stopPreview()
+            cancelBoundaryAudition()
+            stopPracticeAudio()
             playback?.release()
         }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, playback) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                cancelBoundaryAudition()
+                stopPracticeAudio()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -507,12 +1174,30 @@ fun TrackDetailScreen(
             hasUserContentTransfer = userContentRepository != null,
             onTransferUserContent = { showUserTransfer = true },
             hasAnkiCsvExport = interopExportSource != null,
+            hasPracticeClips = practiceClipDao != null,
+            onOpenPracticeClips = { showClipList = true },
+            onOpenExternalAnnotation = ::openExternalAnnotation,
+            onOpenPracticeSettings = ::openPracticeSettings,
             onBack = {
-                playback?.stopPreview()
+                stopPracticeAudio()
                 playback?.release()
                 onBack()
             },
         )
+        if (showExternalAnnotation) {
+            ExternalAnnotationDialog(
+                track = track,
+                lines = contexts.orEmpty().map { it.current },
+                lexemes = externalLexemes,
+                clipboard = externalPromptClipboard,
+                documentSource = externalDocumentSource,
+                playback = playback,
+                audioUri = audioUri,
+                clipDao = practiceClipDao,
+                existingClips = clips,
+                onDismiss = { showExternalAnnotation = false },
+            )
+        }
         statusContent()
         if (showUserTransfer && userContentRepository != null) {
             UserContentTransferDialog(
@@ -575,6 +1260,23 @@ fun TrackDetailScreen(
                 }
             }
         }
+        if (showPracticeSettings) {
+            PracticeSettingsDialog(
+                preferences = practicePreferences,
+                onChangeLayout = { selectPracticeLayout(it) },
+                onChangeDragStep = { preferenceStore.setDragStepMs(it) },
+                onChangeNudgeStep = { preferenceStore.setNudgeStepMs(it) },
+                onChangeAutoAudition = { preferenceStore.setAutoAudition(it) },
+                onChangeSpeed = { preferenceStore.setSpeed(it) },
+                onChangeRepeatCount = { preferenceStore.setRepeatCount(it) },
+                onChangeGapMs = { preferenceStore.setGapMs(it) },
+                onReset = ::resetPracticePreferences,
+                onApplyPreferences = preferenceStore::applyAll,
+                onBeforeLayoutApply = ::prepareLayoutApply,
+                onDismiss = { showPracticeSettings = false },
+                preferencesTransfer = practicePreferencesTransfer,
+            )
+        }
         val packMissing = extractionResult as? LexemeExtractionResult.LanguagePackNotInstalled
         val lines = contexts
         if (lexemeMode) {
@@ -587,7 +1289,7 @@ fun TrackDetailScreen(
                     lexemeMode = true,
                     onSelectMode = { requested ->
                         if (!requested) {
-                            playback?.stopPreview()
+                            stopPracticeAudio()
                             expandedLexemeId = NO_EXPANDED_LEXEME
                             lexemeMode = false
                         }
@@ -620,7 +1322,7 @@ fun TrackDetailScreen(
                             else -> "lexemes_all_hidden"
                         },
                         onToggleExpanded = { lexemeId ->
-                            playback?.stopPreview()
+                            stopPracticeAudio()
                             expandedLexemeId = if (expandedLexemeId == lexemeId) {
                                 NO_EXPANDED_LEXEME
                             } else {
@@ -634,9 +1336,10 @@ fun TrackDetailScreen(
                                 (playbackState as? PlaybackState.Previewing)?.lineId ==
                                     occurrence.lyricLineId
                             when {
-                                previewing -> playback?.stopPreview()
+                                previewing -> stopPracticeAudio()
                                 playback != null && audioUri != null &&
                                     occurrence.lineEndMs > occurrence.lineStartMs -> {
+                                    claimPracticePlayback()
                                     playback.previewLine(
                                         PreviewRequest(
                                             trackId = track.trackId,
@@ -650,6 +1353,8 @@ fun TrackDetailScreen(
                                 }
                             }
                         },
+                        practiceHost = lexemePracticeHost,
+                        practiceTrackId = track.trackId,
                         onBackToLyrics = { occurrence ->
                             val located = contexts?.indexOfFirst {
                                 it.current.lyricLineId == occurrence.lyricLineId
@@ -676,6 +1381,7 @@ fun TrackDetailScreen(
                                     seekEnabled = canSeekCurrentTrack,
                                     onToggleFollow = ::togglePlaybackFollowing,
                                     onSeek = ::seekPlayback,
+                                    onRelinkAudio = onRelinkAudio,
                                 )
                                 if (packMissing != null) {
                                     Text(
@@ -703,8 +1409,7 @@ fun TrackDetailScreen(
             LyricLineBrowser(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .testTag("lyric_study_body"),
+                    .weight(1f),
                 contexts = lines,
                 lexemeDataSource = lexemeDataSource,
                 // A shrinking line list can leave the saved index past the end.
@@ -727,12 +1432,13 @@ fun TrackDetailScreen(
                         seekEnabled = canSeekCurrentTrack,
                         onToggleFollow = ::togglePlaybackFollowing,
                         onSeek = ::seekPlayback,
+                        onRelinkAudio = onRelinkAudio,
                     )
                     TrackDetailModeSwitch(
                         lexemeMode = false,
                         onSelectMode = { requested ->
                             if (requested) {
-                                playback?.stopPreview()
+                                stopPracticeAudio()
                                 expandedLexemeId = NO_EXPANDED_LEXEME
                                 lexemeMode = true
                             }
@@ -754,8 +1460,10 @@ fun TrackDetailScreen(
                 // exist yet, so selection change and page exit stand in for it.)
                 onSelectIndex = { index ->
                     followPlayback = false
+                    cancelBoundaryAudition()
                     if (index != selectedIndex) {
-                        playback?.stopPreview()
+                        stopPracticeAudio()
+                        practiceLineId = 0L
                         selectedIndex = index
                     }
                 },
@@ -764,13 +1472,18 @@ fun TrackDetailScreen(
                 // going through onSelectIndex) keeps the "select = stop preview"
                 // rule from cancelling the preview that was just started.
                 onPreviewLine = { index ->
+                    cancelBoundaryAudition()
                     val line = lineContexts[index].current
-                    val previewing =
-                        (playbackState as? PlaybackState.Previewing)?.lineId == line.lyricLineId
+                    val preview = playbackState as? PlaybackState.Previewing
+                    val previewing = preview?.lineId == line.lyricLineId &&
+                        preview.purpose == PlaybackPurpose.LYRIC_PREVIEW
+                    val samePracticeLine = practiceLineId == line.lyricLineId && index == selectedIndex
                     when {
-                        previewing -> playback?.stopPreview()
+                        previewing -> stopPracticeAudio()
                         playback != null && audioUri != null -> {
+                            if (index != selectedIndex) practiceLineId = 0L
                             selectedIndex = index
+                            claimPracticePlayback()
                             playback.previewLine(
                                 PreviewRequest(
                                     trackId = track.trackId,
@@ -778,27 +1491,251 @@ fun TrackDetailScreen(
                                     uri = audioUri,
                                     startMs = line.startTimeMs,
                                     endMs = line.endTimeMs,
-                                    loop = loopLineOrder == line.lineOrder,
+                                    loop = false,
+                                    purpose = if (samePracticeLine) {
+                                        PlaybackPurpose.PRACTICE
+                                    } else {
+                                        PlaybackPurpose.LYRIC_PREVIEW
+                                    },
                                 ),
                             )
                         }
                     }
                 },
-                trackDurationMs = track.trackDurationMs,
-                showRawTiming = showRawTiming,
-                onToggleRawTiming = { showRawTiming = it },
+                trackDurationMs = practiceDurationMs,
                 canPlayAudio = canPlayAudio,
                 playbackState = playbackState,
-                loopLineOrder = loopLineOrder,
-                onToggleLoop = { line ->
-                    val willLoop = loopLineOrder != line.lineOrder
-                    loopLineOrder = if (willLoop) line.lineOrder else 0
-                    // Restart an in-flight preview of the same line so the new
-                    // mode applies now instead of after the next click.
+                practiceLineId = practiceLineId,
+                practiceStartMs = practiceStartMs,
+                practiceEndMs = practiceEndMs,
+                practiceFocusEnd = practiceFocusEnd,
+                practiceFullRange = practiceFullRange,
+                onTogglePracticeFullRange = { practiceFullRange = !practiceFullRange },
+                showPracticeMarkers = canPlayAudio &&
+                    (playbackState as? PlaybackState.PlayingMain)?.trackId == track.trackId,
+                practiceMarkError = practiceMarkError,
+                practiceDraftSyncVersion = practiceDraftSyncVersion,
+                practiceDraftSyncEndpoint = practiceDraftSyncEndpoint,
+                dragStepMs = practicePreferences.dragStepMs,
+                nudgeStepMs = practicePreferences.nudgeStepMs,
+                practiceLayout = practicePreferences.layout,
+                practiceAudioUri = audioUri,
+                waveformPlayheadMs = waveformPlayheadMs,
+                waveformLoader = practiceWaveformLoader,
+                waveformRepository = waveformRepository,
+                onSelectPracticeLayout = ::selectPracticeLayout,
+                wordTimingSource = effectiveWordTimingSource,
+                wordGesture = songWordGesture,
+                wordHint = songWordHint,
+                wordTokenization = songWordTokenization,
+                onWordTap = ::onSongWordTapped,
+                onWordCandidateAudition = ::auditionWordCandidate,
+                onWordCandidateChoose = ::chooseSongWordCandidate,
+                onManualWordEdit = { songWordGesture = songWordGesture.afterManualEdit() },
+                onWordReset = {
+                    songWordGesture = PracticeWordGesture()
+                    songWordHint = PRACTICE_WORD_HINT_START
+                },
+                practiceSpeed = practicePreferences.speed,
+                practiceRepeatCount = practicePreferences.repeatCount,
+                practiceGapMs = practicePreferences.gapMs,
+                onChangePracticeSpeed = { preferenceStore.setSpeed(it) },
+                onChangePracticeRepeatCount = { preferenceStore.setRepeatCount(it) },
+                onChangePracticeGapMs = { preferenceStore.setGapMs(it) },
+                practiceAutoAudition = practicePreferences.autoAudition,
+                onChangePracticeAutoAudition = { preferenceStore.setAutoAudition(it) },
+                onOpenPracticeSettings = ::openPracticeSettings,
+                onMarkPracticeEndpoint = { endEndpoint ->
+                    // Read the coordinator's live absolute clock only while this
+                    // exact song owns main playback. Preview clocks never mark a range.
+                    val main = playback?.state?.value as? PlaybackState.PlayingMain
+                    if (canPlayAudio && main?.trackId == track.trackId) {
+                        val position = playback.mainPositionMs()
+                        val knownDuration = (playback.mainDurationMs().takeIf { it > 0L }
+                            ?: track.trackDurationMs?.takeIf { it > 0L })
+                        val boundedStart = knownDuration?.takeIf { it >= 50L }
+                            ?.let { practiceStartMs.coerceIn(0L, it - 50L) }
+                            ?: practiceStartMs
+                        val boundedEnd = knownDuration?.takeIf { it >= 50L }
+                            ?.let { practiceEndMs.coerceIn(boundedStart + 50L, it) }
+                            ?: practiceEndMs
+                        val nextStart = if (endEndpoint) boundedStart else position
+                        val nextEnd = if (endEndpoint) position else boundedEnd
+                        practiceMarkError = when {
+                            position < 0L -> "无法读取当前歌曲的播放位置。"
+                            knownDuration != null && knownDuration < 50L ->
+                                "音频时间短于 0.050 秒，无法创建片段。"
+                            knownDuration != null && position > knownDuration ->
+                                "标记超出音频时长 ${formatEditorTime(knownDuration)}。"
+                            nextEnd - nextStart < 50L ->
+                                if (endEndpoint) "终点需比起点至少晚 0.050 秒。"
+                                else "起点需比终点至少早 0.050 秒。"
+                            else -> ""
+                        }
+                        if (practiceMarkError.isEmpty()) {
+                            practiceStartMs = nextStart
+                            practiceEndMs = nextEnd
+                            practiceFocusEnd = endEndpoint
+                            practiceDraftSyncEndpoint = endEndpoint
+                            practiceDraftSyncVersion += 1L
+                        }
+                    }
+                },
+                onPracticeFocusEnd = { practiceFocusEnd = it },
+                onOpenPractice = { line ->
+                    cancelBoundaryAudition()
+                    songWordGesture = PracticeWordGesture()
+                    songWordHint = PRACTICE_WORD_HINT_START
+                    // Expanding over an ordinary preview would otherwise hide
+                    // its only stop action. Stop a same-line preview first;
+                    // full-song playback is left alone.
+                    if (playbackState is PlaybackState.Previewing) {
+                        stopPracticeAudio()
+                    }
+                    val timing = LyricTimingLayers.from(line).normalized
+                    practiceLineId = line.lyricLineId
+                    practiceFullRange = false
+                    practiceMarkError = ""
+                    practiceDraftSyncEndpoint = null
+                    practiceDraftSyncVersion += 1L
+                    val hasUsableTiming = isPracticeRange(line)
+                    val duration = practiceDurationMs?.takeIf { it > 0L }
+                    practiceStartMs = if (!hasUsableTiming && duration != null && duration >= 50L) {
+                        0L
+                    } else if (duration != null && duration >= 50L) {
+                        timing.startTimeMs.coerceIn(0L, duration - 50L)
+                    } else timing.startTimeMs
+                    practiceEndMs = if (!hasUsableTiming && duration != null && duration >= 50L) {
+                        duration
+                    } else if (duration != null && duration >= 50L) {
+                        timing.endTimeMs.coerceIn(practiceStartMs + 50L, duration)
+                    } else timing.endTimeMs
+                    practiceFocusEnd = false
+                },
+                onClosePractice = {
+                    cancelBoundaryAudition()
                     val previewing = playbackState as? PlaybackState.Previewing
-                    if (previewing != null && previewing.lineId == line.lyricLineId &&
-                        audioUri != null
+                    if (previewing?.purpose == PlaybackPurpose.PRACTICE ||
+                        previewing?.purpose == PlaybackPurpose.AUDITION
+                    ) stopPracticeAudio()
+                    practiceLineId = 0L
+                },
+                onPracticeRangeChange = { start, end ->
+                    practiceStartMs = start
+                    practiceEndMs = end
+                    practiceMarkError = ""
+                },
+                onBoundaryEdit = { focusEnd, startMs, endMs ->
+                    val preview = playbackState as? PlaybackState.Previewing
+                    val selectionLoop = preview != null &&
+                        preview.purpose == PlaybackPurpose.PRACTICE &&
+                        preview.loop &&
+                        preview.lineId == practiceLineId
+                    if (selectionLoop && audioUri != null) {
+                        // P08: a running selection loop owns the edited
+                        // boundary; restart it and never queue an audition.
+                        cancelBoundaryAudition()
+                        claimPracticePlayback()
+                        playback?.previewLine(
+                            PreviewRequest(
+                                trackId = track.trackId,
+                                lineId = practiceLineId,
+                                uri = audioUri,
+                                startMs = startMs,
+                                endMs = endMs,
+                                loop = true,
+                                purpose = PlaybackPurpose.PRACTICE,
+                                speed = practicePreferences.speed,
+                                repeatCount = practicePreferences.repeatCount,
+                                gapMs = practicePreferences.gapMs,
+                            ),
+                        )
+                    } else if (practicePreferences.autoAudition && canPlayAudio &&
+                        practiceLineId != 0L
                     ) {
+                        val wait = auditionCoordinator.queueEdit(
+                            BoundaryEdit(focusEnd, startMs, endMs),
+                            SystemClock.elapsedRealtime(),
+                        )
+                        pendingAudition = PendingAudition(wait.token, wait.dueAtMs, practiceLineId)
+                    }
+                },
+                onPracticePlayback = { line, loop ->
+                    cancelBoundaryAudition()
+                    if (playback != null && audioUri != null) {
+                        val requestMax = practiceDurationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
+                        if (requestMax >= 50L) {
+                            val requestStart = practiceStartMs.coerceIn(0L, requestMax - 50L)
+                            val requestEnd = practiceEndMs.coerceIn(requestStart + 50L, requestMax)
+                            practiceStartMs = requestStart
+                            practiceEndMs = requestEnd
+                            claimPracticePlayback()
+                            playback.previewLine(
+                                PreviewRequest(
+                                    trackId = track.trackId,
+                                    lineId = line.lyricLineId,
+                                    uri = audioUri,
+                                    startMs = requestStart,
+                                    endMs = requestEnd,
+                                    loop = loop,
+                                    purpose = PlaybackPurpose.PRACTICE,
+                                    speed = practicePreferences.speed,
+                                    repeatCount = practicePreferences.repeatCount,
+                                    gapMs = practicePreferences.gapMs,
+                                ),
+                            )
+                        }
+                    }
+                },
+                onPracticeLinePlayback = { line, loop ->
+                    cancelBoundaryAudition()
+                    claimPracticePlayback()
+                    if (playback != null && audioUri != null) {
+                        playback.previewLine(
+                            PreviewRequest(
+                                trackId = track.trackId,
+                                lineId = line.lyricLineId,
+                                uri = audioUri,
+                                startMs = line.startTimeMs,
+                                endMs = line.endTimeMs,
+                                loop = loop,
+                                purpose = PlaybackPurpose.PRACTICE,
+                                // 原句 stays a normal-speed one-shot; only the
+                                // full-line loop follows the chosen speed/count.
+                                speed = if (loop) practicePreferences.speed else 1f,
+                                repeatCount = if (loop) practicePreferences.repeatCount else 1,
+                                gapMs = if (loop) practicePreferences.gapMs else 0L,
+                            ),
+                        )
+                    }
+                },
+                onPracticeStop = {
+                    cancelBoundaryAudition()
+                    stopPracticeAudio()
+                },
+                onPracticeSave = if (practiceClipDao != null) ::prepareClipSave else null,
+                onToggleLoop = { line ->
+                    cancelBoundaryAudition()
+                    val lineIndex = lineContexts.indexOfFirst {
+                        it.current.lyricLineId == line.lyricLineId
+                    }
+                    if (lineIndex >= 0 && lineIndex != selectedIndex) {
+                        stopPracticeAudio()
+                        practiceLineId = 0L
+                        selectedIndex = lineIndex
+                    }
+                    val previewing = playbackState as? PlaybackState.Previewing
+                    val loopAlreadyPlaying = previewing?.lineId == line.lyricLineId &&
+                        previewing.loop
+                    if (loopAlreadyPlaying) {
+                        stopPracticeAudio()
+                    } else if (audioUri != null && canPlayAudio && isPreviewable(line)) {
+                        // Ticket 25: 单句循环 honours the same plan whether or not
+                        // the editor is open. It is a practice request of the
+                        // normalized full line, never the draft A/B range, so a
+                        // collapsed loop also parks the song instead of looping
+                        // forever at normal speed.
+                        claimPracticePlayback()
                         playback?.previewLine(
                             PreviewRequest(
                                 trackId = track.trackId,
@@ -806,7 +1743,11 @@ fun TrackDetailScreen(
                                 uri = audioUri,
                                 startMs = line.startTimeMs,
                                 endMs = line.endTimeMs,
-                                loop = willLoop,
+                                loop = true,
+                                purpose = PlaybackPurpose.PRACTICE,
+                                speed = practicePreferences.speed,
+                                repeatCount = practicePreferences.repeatCount,
+                                gapMs = practicePreferences.gapMs,
                             ),
                         )
                     }
@@ -814,6 +1755,35 @@ fun TrackDetailScreen(
             )
         }
         }
+    if (showClipSave && practiceClipDao != null) {
+        PracticeClipSaveDialog(
+            rangeLabel = "片段范围 ${formatEditorTime(practiceStartMs)} – " +
+                "${formatEditorTime(practiceEndMs)} · " +
+                formatPracticeClipDuration(practiceEndMs - practiceStartMs),
+            initialName = clipSaveName,
+            onDismiss = {
+                // Cancelling keeps the draft untouched and writes nothing.
+                showClipSave = false
+            },
+            onConfirm = ::confirmClipSave,
+        )
+    }
+    if (showClipList && practiceClipDao != null) {
+        PracticeClipListDialog(
+            title = track.displayTitle,
+            clips = clips,
+            onDismiss = { showClipList = false },
+            onAudition = ::auditionClip,
+            onReopen = ::reopenClip,
+            audioUnavailableReason = if (canPlayAudio) null else
+                "音频当前不可播放；歌词、片段列表和重新关联仍然可用，学习记录不会被改动。",
+            relinkFeedback = relinkFeedbackText,
+            onRelinkAudio = onRelinkAudio,
+            clipIssue = ::clipIssue,
+            onRename = ::renameClip,
+            onDelete = ::deleteClip,
+        )
+    }
 }
 
 @Composable
@@ -887,6 +1857,8 @@ private fun LexemeBrowserSection(
     emptyMessage: String? = null,
     emptyTag: String = "lexemes_all_hidden",
     footerContent: @Composable () -> Unit = {},
+    practiceHost: PracticeHost? = null,
+    practiceTrackId: Long = 0L,
 ) {
     val expandedIndex = lexemes.indexOfFirst { it.lexemeId == expandedLexemeId }
     Column(
@@ -972,6 +1944,8 @@ private fun LexemeBrowserSection(
                     onToggle = { onToggleExpanded(lexeme.lexemeId) },
                     onPlayLine = onPlayLine,
                     onBackToLyrics = onBackToLyrics,
+                    practiceHost = practiceHost,
+                    practiceTrackId = practiceTrackId,
                 )
             }
             item(key = "lexeme-browser-footer") {
@@ -1406,6 +2380,8 @@ private fun LexemeContextCard(
     onToggle: () -> Unit,
     onPlayLine: (LineLexeme) -> Unit,
     onBackToLyrics: (LineLexeme) -> Unit,
+    practiceHost: PracticeHost? = null,
+    practiceTrackId: Long = 0L,
 ) {
     // Keyed by the stable lexeme id, not the surface form: homographs across
     // languages or scripts can share a normalized form, so the id is the only
@@ -1474,6 +2450,8 @@ private fun LexemeContextCard(
                     grammarState = grammarState,
                     onPlayLine = onPlayLine,
                     onBackToLyrics = onBackToLyrics,
+                    practiceHost = practiceHost,
+                    practiceTrackId = practiceTrackId,
                 )
             }
         }
@@ -1491,6 +2469,8 @@ private fun LexemeContextExpansion(
     grammarState: GrammarPackState = GrammarPackState.NONE,
     onPlayLine: (LineLexeme) -> Unit,
     onBackToLyrics: (LineLexeme) -> Unit,
+    practiceHost: PracticeHost? = null,
+    practiceTrackId: Long = 0L,
 ) {
     // The first occurrence is the representative context; a repeated word keeps
     // its other occurrences' ranges available for the review screen.
@@ -1646,6 +2626,40 @@ private fun LexemeContextExpansion(
             ) {
                 Text("回到歌词")
             }
+        }
+        if (practiceHost != null) {
+            // Ticket 08: the same editor sits under the chosen occurrence's
+            // original line. The occurrence and lyric line identities are only
+            // projected, never rewritten.
+            PracticeContextCard(
+                host = practiceHost.copy(
+                    clipOccurrenceId = occurrence.occurrenceId,
+                    clipUtf16Start = occurrence.utf16Start,
+                    clipUtf16End = occurrence.utf16End,
+                    clipSelectedText = occurrence.surface,
+                    lineLexemes = lexeme.occurrences,
+                ),
+                line = practiceLineOf(
+                    trackId = practiceTrackId,
+                    lyricLineId = occurrence.lyricLineId,
+                    lineOrder = occurrence.lineOrder,
+                    language = occurrence.language,
+                    lineText = occurrence.lineText,
+                    startMs = occurrence.lineStartMs,
+                    endMs = occurrence.lineEndMs,
+                    // Ticket 29: the chosen occurrence's original LRC evidence,
+                    // not a re-derived copy, drives timed-word recovery here.
+                    rawText = occurrence.lineRawText ?: occurrence.lineText,
+                    rawStartTimeMs = occurrence.lineRawStartMs ?: occurrence.lineStartMs,
+                    rawEndTimeMs = occurrence.lineRawEndMs,
+                    inlineTimingMs = occurrence.lineInlineTimingMs,
+                    timingSource = occurrence.lineTimingSource
+                        ?: com.lyricautopsy.app.data.LyricTimingSource.DERIVED.storageKey,
+                ),
+                contextKey = "lexeme_${lexeme.lexemeId}_${occurrence.occurrenceId}",
+                tagPrefix = "lexeme${lexeme.lexemeId}",
+                previewingThisLine = previewing,
+            )
         }
         if (!playable && !previewing) {
             Text(
@@ -1943,6 +2957,10 @@ private fun TrackDetailHeader(
     hasAnkiCsvExport: Boolean,
     hasUserContentTransfer: Boolean,
     onTransferUserContent: () -> Unit,
+    hasPracticeClips: Boolean = false,
+    onOpenPracticeClips: () -> Unit = {},
+    onOpenExternalAnnotation: () -> Unit,
+    onOpenPracticeSettings: () -> Unit,
     onBack: () -> Unit,
 ) {
     Column(
@@ -1987,6 +3005,32 @@ private fun TrackDetailHeader(
                 expanded = exportMenuExpanded,
                 onDismissRequest = { onExportMenuExpandedChange(false) },
             ) {
+                DropdownMenuItem(
+                    text = { Text("外部标注") },
+                    onClick = {
+                        onExportMenuExpandedChange(false)
+                        onOpenExternalAnnotation()
+                    },
+                    modifier = Modifier.testTag("menu_external_annotation"),
+                )
+                DropdownMenuItem(
+                    text = { Text("精听设置") },
+                    onClick = {
+                        onExportMenuExpandedChange(false)
+                        onOpenPracticeSettings()
+                    },
+                    modifier = Modifier.testTag("menu_practice_settings"),
+                )
+                if (hasPracticeClips) {
+                    DropdownMenuItem(
+                        text = { Text("练习片段") },
+                        onClick = {
+                            onExportMenuExpandedChange(false)
+                            onOpenPracticeClips()
+                        },
+                        modifier = Modifier.testTag("menu_practice_clips"),
+                    )
+                }
                 if (hasUserContentTransfer) {
                     DropdownMenuItem(
                         text = { Text("移转本曲用户内容") },
@@ -2043,6 +3087,7 @@ private fun TrackPlaybackBar(
     seekEnabled: Boolean,
     onToggleFollow: () -> Unit,
     onSeek: (Long) -> Unit,
+    onRelinkAudio: (() -> Unit)? = null,
 ) {
     val blocked = health == MediaHealthState.STALE_PERMISSION ||
         health == MediaHealthState.ERROR
@@ -2126,12 +3171,20 @@ private fun TrackPlaybackBar(
                 modifier = Modifier.testTag("track_media_health"),
             )
             when {
-                blocked || health == null -> Text(
-                    text = "音频不可用，请重新关联音频后再播放（学习进度不会受影响）。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("main_play_unavailable"),
-                )
+                blocked || health == null || audioUri == null -> {
+                    Text(
+                        text = "音频不可用，请重新关联音频后再播放（学习进度不会受影响）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("main_play_unavailable"),
+                    )
+                    if (onRelinkAudio != null) {
+                        TextButton(
+                            onClick = onRelinkAudio,
+                            modifier = Modifier.testTag("track_relink_audio"),
+                        ) { Text("重新关联音频") }
+                    }
+                }
             }
             if (state is PlaybackState.Error) {
                 StudyStateBanner(
@@ -2187,13 +3240,57 @@ private fun LyricLineBrowser(
     onSelectIndex: (Int) -> Unit,
     onPreviewLine: (Int) -> Unit,
     trackDurationMs: Long?,
-    showRawTiming: Boolean,
-    onToggleRawTiming: (Boolean) -> Unit,
     canPlayAudio: Boolean,
     playbackState: PlaybackState,
-    loopLineOrder: Int,
+    practiceLineId: Long,
+    practiceStartMs: Long,
+    practiceEndMs: Long,
+    practiceFocusEnd: Boolean,
+    practiceFullRange: Boolean,
+    onTogglePracticeFullRange: () -> Unit,
+    showPracticeMarkers: Boolean,
+    practiceMarkError: String,
+    practiceDraftSyncVersion: Long,
+    practiceDraftSyncEndpoint: Boolean?,
+    dragStepMs: Long,
+    nudgeStepMs: Long,
+    practiceLayout: PracticeLayout,
+    practiceAudioUri: String?,
+    waveformPlayheadMs: Long?,
+    waveformLoader: PracticeWaveformLoader?,
+    /** Ticket 22: the screen's one preparation seam, shared by every line. */
+    waveformRepository: PracticeWaveformRepository?,
+    onSelectPracticeLayout: (PracticeLayout) -> Unit,
+    practiceSpeed: Float,
+    practiceRepeatCount: Int,
+    practiceGapMs: Long,
+    onChangePracticeSpeed: (Float) -> Unit,
+    onChangePracticeRepeatCount: (Int) -> Unit,
+    onChangePracticeGapMs: (Long) -> Unit,
+    practiceAutoAudition: Boolean,
+    onChangePracticeAutoAudition: (Boolean) -> Unit,
+    onOpenPracticeSettings: () -> Unit,
+    onMarkPracticeEndpoint: (Boolean) -> Unit,
+    onPracticeFocusEnd: (Boolean) -> Unit,
+    onOpenPractice: (LyricLineEntity) -> Unit,
+    onClosePractice: () -> Unit,
+    onPracticeRangeChange: (Long, Long) -> Unit,
+    onBoundaryEdit: (Boolean, Long, Long) -> Unit,
+    onPracticePlayback: (LyricLineEntity, Boolean) -> Unit,
+    onPracticeLinePlayback: (LyricLineEntity, Boolean) -> Unit,
+    onPracticeStop: () -> Unit,
+    onPracticeSave: (() -> Unit)? = null,
     onToggleLoop: (LyricLineEntity) -> Unit,
     lexemeDataSource: LexemeDataSource? = null,
+    wordTimingSource: PracticeWordTimingSource = PracticeWordTimingSource.Empty,
+    wordGesture: PracticeWordGesture = PracticeWordGesture(),
+    wordHint: String = PRACTICE_WORD_HINT_START,
+    wordTokenization: PracticeTokenization = PracticeTokenization(emptyList(), false, false),
+    onWordTap: (Int) -> Unit = {},
+    onWordCandidateAudition: (PracticeWordCandidate) -> Unit = {},
+    onWordCandidateChoose: (PracticeWordCandidate) -> Unit = {},
+    onManualWordEdit: () -> Unit = {},
+    onWordReset: () -> Unit = {},
 ) {
     val selected = contexts?.getOrNull(selectedIndex)
     val selectedLineId = selected?.current?.lyricLineId
@@ -2203,10 +3300,22 @@ private fun LyricLineBrowser(
     }
     val lineLexemes by lexemeFlow.collectAsState(initial = emptyList())
     val listState = rememberLazyListState()
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val practiceImePadding = if (practiceLineId != 0L) Modifier.imePadding() else Modifier
+    // Only the context card's arrows move the reading position to the card. A
+    // row tap selects in place, so the learner keeps the passage they were
+    // reading and returns on demand with 回到顶部.
     val selectAndShowContext: (Int) -> Unit = { index ->
         onSelectIndex(index)
         scope.launch { listState.animateScrollToItem(1) }
+    }
+    // Cheap recomposition: the control only appears once something sits above
+    // the viewport, and hides again at the top.
+    val canScrollBack by remember(listState) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        }
     }
     LaunchedEffect(contexts, revealSelectedContextOnOpen) {
         if (revealSelectedContextOnOpen && !contexts.isNullOrEmpty()) {
@@ -2214,72 +3323,182 @@ private fun LyricLineBrowser(
             onSelectedContextRevealed()
         }
     }
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item(key = "lyric_study_controls") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                headerContent()
+    // The action row stays in place while the editor grows beneath it. Bring
+    // that same row back near the top so the expanded controls remain visible.
+    LaunchedEffect(practiceLineId) {
+        val index = contexts?.indexOfFirst { it.current.lyricLineId == practiceLineId } ?: -1
+        if (practiceLineId != 0L && index >= 0) {
+            val actionOffset = with(density) { 96.dp.toPx().toInt() }
+            listState.scrollToItem(3 + index, scrollOffset = actionOffset)
+        }
+    }
+    // The keyboard lifts the whole reading area, so the floating control keeps
+    // the same bottom-right place above it instead of drifting over the text.
+    Box(modifier = modifier.fillMaxSize().then(practiceImePadding)) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("lyric_study_body"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            // Room below the final row keeps its action row clear of the floating
+            // return control, and of the keyboard when the practice editor is open.
+            contentPadding = PaddingValues(bottom = 72.dp),
+        ) {
+            item(key = "lyric_study_controls") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    headerContent()
+                }
+            }
+            when {
+                contexts == null -> item {
+                    Text(
+                        text = "正在加载歌词…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("lyric_lines_loading"),
+                    )
+                }
+                contexts.isEmpty() -> item {
+                    Text(
+                        text = "该歌曲没有歌词行；重新导入带 LRC 的歌曲后可逐句浏览。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("lyric_lines_empty"),
+                    )
+                }
+                else -> {
+                    val current = requireNotNull(selected)
+                    item(key = "lyric_context") {
+                        LyricContextCard(
+                            context = current,
+                            lineIndex = selectedIndex,
+                            lineCount = contexts.size,
+                            onPrevious = { selectAndShowContext(selectedIndex - 1) },
+                            onNext = { selectAndShowContext(selectedIndex + 1) },
+                            lineLexemes = lineLexemes,
+                        )
+                    }
+                    item(key = "lyric_line_list_title") {
+                        Text(
+                            text = "全部歌词（点击任意一句设为当前句）",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.testTag("lyric_line_list_title"),
+                        )
+                    }
+                    itemsIndexed(
+                        items = contexts,
+                        key = { _, context -> context.current.lyricLineId },
+                    ) { index, context ->
+                        val line = context.current
+                        val preview = playbackState as? PlaybackState.Previewing
+                        val previewing = preview?.lineId == line.lyricLineId &&
+                            preview.purpose == PlaybackPurpose.LYRIC_PREVIEW
+                        LyricLineRow(
+                            context = context,
+                            trackDurationMs = trackDurationMs,
+                            lineIndex = index,
+                            lineCount = contexts.size,
+                            selected = index == selectedIndex,
+                            // A row tap selects in place; only the card's
+                            // arrows move the reading position up to the card.
+                            onClick = { onSelectIndex(index) },
+                            previewEnabled = canPlayAudio && isPreviewable(line),
+                            previewing = previewing,
+                            practicePlaying = preview?.lineId == line.lyricLineId &&
+                                (preview.purpose == PlaybackPurpose.PRACTICE ||
+                                    preview.purpose == PlaybackPurpose.AUDITION),
+                            loopEnabled = preview?.let {
+                                it.lineId == line.lyricLineId &&
+                                    it.loop &&
+                                    it.startMs == line.startTimeMs &&
+                                    it.endMs == line.endTimeMs
+                            } == true,
+                            onPreview = { onPreviewLine(index) },
+                            onToggleLoop = { onToggleLoop(line) },
+                            practiceExpanded = practiceLineId == line.lyricLineId,
+                            practiceStartMs = practiceStartMs,
+                            practiceEndMs = practiceEndMs,
+                            practiceFocusEnd = practiceFocusEnd,
+                            practiceFullRange = practiceFullRange,
+                            onTogglePracticeFullRange = onTogglePracticeFullRange,
+                            showPracticeMarkers = showPracticeMarkers,
+                            practiceMarkError = practiceMarkError,
+                            practiceDraftSyncVersion = practiceDraftSyncVersion,
+                            practiceDraftSyncEndpoint = practiceDraftSyncEndpoint,
+                            dragStepMs = dragStepMs,
+                            nudgeStepMs = nudgeStepMs,
+                            practiceLayout = practiceLayout,
+                            practiceAudioUri = practiceAudioUri,
+                            waveformPlayheadMs = waveformPlayheadMs,
+                            waveformLoader = waveformLoader,
+                            waveformRepository = waveformRepository,
+                            onSelectPracticeLayout = onSelectPracticeLayout,
+                            wordTokens = wordTokenization.tokens,
+                            wordHint = wordHint,
+                            wordPartialEvidence = wordTokenization.partialEvidence,
+                            wordAnchor = wordGesture.anchorTokenIndex,
+                            wordSelected = wordGesture.selection,
+                            wordCandidates = wordTokenization.tokens.firstOrNull {
+                                it.utf16Start == wordGesture.selection?.utf16Start &&
+                                    it.utf16End == wordGesture.selection?.utf16End
+                            }?.candidates.orEmpty(),
+                            onWordTap = onWordTap,
+                            onWordCandidateAudition = onWordCandidateAudition,
+                            onWordCandidateChoose = onWordCandidateChoose,
+                            onManualWordEdit = onManualWordEdit,
+                            onWordReset = onWordReset,
+                            practiceSpeed = practiceSpeed,
+                            practiceRepeatCount = practiceRepeatCount,
+                            practiceGapMs = practiceGapMs,
+                            onChangePracticeSpeed = onChangePracticeSpeed,
+                            onChangePracticeRepeatCount = onChangePracticeRepeatCount,
+                            onChangePracticeGapMs = onChangePracticeGapMs,
+                            practiceAutoAudition = practiceAutoAudition,
+                            onChangePracticeAutoAudition = onChangePracticeAutoAudition,
+                            onOpenPracticeSettings = onOpenPracticeSettings,
+                            onMarkPracticeEndpoint = onMarkPracticeEndpoint,
+                            onPracticeFocusEnd = onPracticeFocusEnd,
+                            practiceAvailable = canPlayAudio &&
+                                (isPracticeRange(line) || (trackDurationMs ?: 0L) >= 50L) &&
+                                ((trackDurationMs ?: 0L) < 1L || (trackDurationMs ?: 0L) >= 50L),
+                            onOpenPractice = {
+                                if (index != selectedIndex) onSelectIndex(index)
+                                onOpenPractice(line)
+                            },
+                            onClosePractice = onClosePractice,
+                            onPracticeRangeChange = onPracticeRangeChange,
+                            onBoundaryEdit = onBoundaryEdit,
+                            onPracticePlayback = { loop -> onPracticePlayback(line, loop) },
+                            onPracticeLinePlayback = { loop -> onPracticeLinePlayback(line, loop) },
+                            onPracticeStop = onPracticeStop,
+                            onPracticeSave = onPracticeSave,
+                            practicePass = preview?.takeIf {
+                                it.lineId == line.lyricLineId &&
+                                    it.purpose == PlaybackPurpose.PRACTICE
+                            }?.pass ?: 1,
+                            practiceTotalPasses = preview?.takeIf {
+                                it.lineId == line.lyricLineId &&
+                                    it.purpose == PlaybackPurpose.PRACTICE
+                            }?.totalPasses ?: practiceRepeatCount,
+                            waitingGapMs = preview?.takeIf {
+                                it.lineId == line.lyricLineId &&
+                                    it.purpose == PlaybackPurpose.PRACTICE
+                            }?.gapWaitMs ?: 0L,
+                        )
+                    }
+                }
             }
         }
-        when {
-            contexts == null -> item {
-                Text(
-                    text = "正在加载歌词…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.testTag("lyric_lines_loading"),
-                )
-            }
-            contexts.isEmpty() -> item {
-                Text(
-                    text = "该歌曲没有歌词行；重新导入带 LRC 的歌曲后可逐句浏览。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.testTag("lyric_lines_empty"),
-                )
-            }
-            else -> {
-                val current = requireNotNull(selected)
-                item(key = "lyric_context") {
-                    LyricContextCard(
-                        context = current,
-                        lineIndex = selectedIndex,
-                        lineCount = contexts.size,
-                        onPrevious = { selectAndShowContext(selectedIndex - 1) },
-                        onNext = { selectAndShowContext(selectedIndex + 1) },
-                        trackDurationMs = trackDurationMs,
-                        showRawTiming = showRawTiming,
-                        onToggleRawTiming = onToggleRawTiming,
-                        lineLexemes = lineLexemes,
-                    )
-                }
-                item(key = "lyric_line_list_title") {
-                    Text(
-                        text = "全部歌词（点击任意一句设为当前句）",
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.testTag("lyric_line_list_title"),
-                    )
-                }
-                itemsIndexed(
-                    items = contexts,
-                    key = { _, context -> context.current.lyricLineId },
-                ) { index, context ->
-                    val line = context.current
-                    val previewing = (playbackState as? PlaybackState.Previewing)
-                        ?.lineId == line.lyricLineId
-                    LyricLineRow(
-                        context = context,
-                        selected = index == selectedIndex,
-                        showRawTiming = showRawTiming,
-                        onClick = { selectAndShowContext(index) },
-                        previewEnabled = canPlayAudio && isPreviewable(line),
-                        previewing = previewing,
-                        loopEnabled = loopLineOrder == line.lineOrder,
-                        onPreview = { onPreviewLine(index) },
-                        onToggleLoop = { onToggleLoop(line) },
-                    )
-                }
+        // A deliberate return to the song controls. The list is the only thing
+        // that moves: selection, audio and the pending editor stay put.
+        if (canScrollBack) {
+            FilledTonalButton(
+                onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+                    .testTag("back_to_top"),
+            ) {
+                Text("回到顶部")
             }
         }
     }
@@ -2292,12 +3511,8 @@ private fun LyricContextCard(
     lineCount: Int,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
-    trackDurationMs: Long?,
-    showRawTiming: Boolean,
-    onToggleRawTiming: (Boolean) -> Unit,
     lineLexemes: List<LineLexeme> = emptyList(),
 ) {
-    val layers = remember(context.current) { LyricTimingLayers.from(context.current) }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -2307,20 +3522,6 @@ private fun LyricContextCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudyChoiceChip(
-                    label = "规范化时间",
-                    selected = !showRawTiming,
-                    onClick = { onToggleRawTiming(false) },
-                    modifier = Modifier.testTag("toggle_normalized_timing"),
-                )
-                StudyChoiceChip(
-                    label = "原始时间",
-                    selected = showRawTiming,
-                    onClick = { onToggleRawTiming(true) },
-                    modifier = Modifier.testTag("toggle_raw_timing"),
-                )
-            }
             LyricContextLine(
                 label = "上一句",
                 text = context.previous?.normalizedText ?: "（无上一句）",
@@ -2356,12 +3557,6 @@ private fun LyricContextCard(
                 label = "下一句",
                 text = context.next?.normalizedText ?: "（无下一句）",
                 tagPrefix = "next",
-            )
-            TimingLayerDetails(
-                context = context,
-                layers = layers,
-                trackDurationMs = trackDurationMs,
-                showRawTiming = showRawTiming,
             )
         }
     }
@@ -2501,209 +3696,1542 @@ private fun LyricContextLine(
 }
 
 @Composable
-private fun TimingLayerDetails(
-    context: LyricLineContext,
-    layers: LyricTimingLayers,
-    trackDurationMs: Long?,
-    showRawTiming: Boolean,
-) {
-    val line = context.current
-    val source = layers.normalized.source
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = if (showRawTiming) "时间层：原始时间" else "时间层：规范化时间",
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.testTag("timing_layer_label"),
-        )
-        if (showRawTiming) {
-            Text(
-                text = "原始开始：${formatLyricTime(layers.raw.startTimeMs)}",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("raw_start_time"),
-            )
-            Text(
-                text = layers.raw.endTimeMs
-                    ?.let { "原始结束：${formatLyricTime(it)}" }
-                    ?: "原始结束：无原始结束时间",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("raw_end_time"),
-            )
-        } else {
-            Text(
-                text = "规范化开始：${formatLyricTime(layers.normalized.startTimeMs)}",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("normalized_start_time"),
-            )
-            Text(
-                text = "规范化结束：${formatLyricTime(layers.normalized.endTimeMs)}",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("normalized_end_time"),
-            )
-        }
-        Text(
-            text = "结束时间来源：${source.presentation().label}",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.testTag(source.presentation().testTag),
-        )
-        if (source == LyricTimingSource.DERIVED) {
-            // A derived end can come from the next line, the track duration or
-            // the line's own start; say which one.
-            Text(
-                text = "推导依据：" + endTimeBasis(
-                    rawEndTimeMs = layers.raw.endTimeMs,
-                    normalizedEndTimeMs = layers.normalized.endTimeMs,
-                    nextStartTimeMs = context.next?.startTimeMs,
-                    trackDurationMs = trackDurationMs,
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("timing_derivation_basis"),
-            )
-        }
-        Text(
-            text = if (layers.hasWordTiming) {
-                "逐词时间：${layers.wordTimingSegmentCount} 段（只读，未改写原始时间）"
-            } else {
-                "逐词时间：无"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.testTag("word_timing_summary"),
-        )
-        if (line.validityState == LyricLineValidityState.INVALID_TIMING.storageKey) {
-            Text(
-                text = "时间轴无效：请检查该行的原始 LRC 时间戳",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("invalid_timing_warning"),
-            )
-        }
-    }
-}
-
-@Composable
 private fun LyricLineRow(
     context: LyricLineContext,
+    trackDurationMs: Long?,
+    lineIndex: Int,
+    lineCount: Int,
     selected: Boolean,
-    showRawTiming: Boolean,
     onClick: () -> Unit,
     previewEnabled: Boolean,
     previewing: Boolean,
+    practicePlaying: Boolean,
     loopEnabled: Boolean,
     onPreview: () -> Unit,
     onToggleLoop: () -> Unit,
+    practiceExpanded: Boolean,
+    practiceStartMs: Long,
+    practiceEndMs: Long,
+    practiceFocusEnd: Boolean,
+    practiceFullRange: Boolean,
+    onTogglePracticeFullRange: () -> Unit,
+    showPracticeMarkers: Boolean,
+    practiceMarkError: String,
+    practiceDraftSyncVersion: Long,
+    practiceDraftSyncEndpoint: Boolean?,
+    dragStepMs: Long,
+    nudgeStepMs: Long,
+    practiceLayout: PracticeLayout,
+    practiceAudioUri: String?,
+    waveformPlayheadMs: Long?,
+    waveformLoader: PracticeWaveformLoader?,
+    /** Ticket 22: the screen's one preparation seam, shared by every line. */
+    waveformRepository: PracticeWaveformRepository?,
+    onSelectPracticeLayout: (PracticeLayout) -> Unit,
+    practiceSpeed: Float,
+    practiceRepeatCount: Int,
+    practiceGapMs: Long,
+    onChangePracticeSpeed: (Float) -> Unit,
+    onChangePracticeRepeatCount: (Int) -> Unit,
+    onChangePracticeGapMs: (Long) -> Unit,
+    practiceAutoAudition: Boolean,
+    onChangePracticeAutoAudition: (Boolean) -> Unit,
+    onOpenPracticeSettings: () -> Unit,
+    onMarkPracticeEndpoint: (Boolean) -> Unit,
+    onPracticeFocusEnd: (Boolean) -> Unit,
+    practiceAvailable: Boolean,
+    onOpenPractice: () -> Unit,
+    onClosePractice: () -> Unit,
+    onPracticeRangeChange: (Long, Long) -> Unit,
+    onBoundaryEdit: (Boolean, Long, Long) -> Unit,
+    onPracticePlayback: (Boolean) -> Unit,
+    onPracticeLinePlayback: (Boolean) -> Unit,
+    onPracticeStop: () -> Unit,
+    onPracticeSave: (() -> Unit)? = null,
+    practicePass: Int,
+    practiceTotalPasses: Int,
+    waitingGapMs: Long,
+    wordTokens: List<PracticeWordToken> = emptyList(),
+    wordHint: String = PRACTICE_WORD_HINT_START,
+    wordPartialEvidence: Boolean = false,
+    wordAnchor: Int = -1,
+    wordSelected: PracticeWordSelection? = null,
+    wordCandidates: List<PracticeWordCandidate> = emptyList(),
+    onWordTap: (Int) -> Unit = {},
+    onWordCandidateAudition: (PracticeWordCandidate) -> Unit = {},
+    onWordCandidateChoose: (PracticeWordCandidate) -> Unit = {},
+    onManualWordEdit: () -> Unit = {},
+    onWordReset: () -> Unit = {},
 ) {
     val line = context.current
     val layers = remember(line) { LyricTimingLayers.from(line) }
-    val timeText = if (showRawTiming) {
-        val end = layers.raw.endTimeMs?.let { formatLyricTime(it) } ?: "无原始结束时间"
-        "${formatLyricTime(layers.raw.startTimeMs)} → $end"
-    } else {
-        "${formatLyricTime(layers.normalized.startTimeMs)} → " +
-            formatLyricTime(layers.normalized.endTimeMs)
-    }
+    // The reading list always speaks the normalized clock the editor and
+    // playback use, so a row time never disagrees with the selected range.
+    val startTimeText = formatLyricTime(layers.normalized.startTimeMs)
     val invalidTiming = line.validityState == LyricLineValidityState.INVALID_TIMING.storageKey
-    Column(modifier = Modifier.fillMaxWidth()) {
-        // Selection stays on this node so the row keeps reporting selected
-        // semantics, while the playback buttons below are not merged into it.
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectable(
-                    selected = selected,
-                    role = Role.Button,
-                    onClick = onClick,
+    val actionsEnabled = previewEnabled || previewing
+
+    if (!selected) {
+        // Storyboard neighbor(): the original line and its muted start time,
+        // nothing else. No card outline and no per-line playback buttons.
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    Text(
+                        text = line.normalizedText.ifBlank { "（空行）" },
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("lyric_line_text_${line.lineOrder}"),
+                    )
+                    Text(
+                        text = startTimeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.testTag("lyric_line_time_${line.lineOrder}"),
+                    )
+                }
+                // The selectable hit area is a sibling, not an ancestor, so
+                // merging its semantics does not hide the lyric and time tags.
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .selectable(selected = false, role = Role.Button, onClick = onClick)
+                        .semantics {
+                            contentDescription = "第 ${line.lineOrder} 句，${line.normalizedText}"
+                        }
+                        .testTag("lyric_line_${line.lineOrder}"),
                 )
-                .background(
-                    if (selected) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
-                    shape = RoundedCornerShape(8.dp),
-                )
-                .border(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.outline
-                    },
-                    shape = RoundedCornerShape(8.dp),
-                )
-                .padding(8.dp)
-                .testTag("lyric_line_${line.lineOrder}"),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = line.normalizedText.ifBlank { "（空行）" },
-                style = if (selected) {
-                    MaterialTheme.typography.titleMedium
-                } else {
-                    MaterialTheme.typography.bodyMedium
-                },
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                modifier = Modifier.testTag("lyric_line_text_${line.lineOrder}"),
-            )
-            Text(
-                text = timeText,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("lyric_line_time_${line.lineOrder}"),
-            )
-            Text(
-                text = "来源：${layers.normalized.source.presentation().label}",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("line_timing_source_${line.lineOrder}"),
-            )
+            }
             if (invalidTiming) {
                 Text(
                     text = "时间轴无效",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("line_invalid_timing_${line.lineOrder}"),
+                    modifier = Modifier
+                        .padding(horizontal = 9.dp)
+                        .testTag("line_invalid_timing_${line.lineOrder}"),
                 )
             }
         }
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SecondaryStudyButton(
-                onClick = onPreview,
-                enabled = previewEnabled || previewing,
-                modifier = Modifier.testTag("play_line_${line.lineOrder}"),
-            ) {
-                Text(if (previewing) "停止预览" else "播放原句")
-            }
-            SecondaryStudyButton(
-                onClick = onToggleLoop,
-                enabled = previewEnabled || previewing,
-                modifier = Modifier.testTag("loop_line_${line.lineOrder}"),
-            ) {
-                Text(if (loopEnabled) "单句循环：开" else "单句循环：关")
-            }
-        }
-        if (!previewEnabled && invalidTiming) {
-            Text(
-                text = "时间轴无效，无法播放该句切片：请先修正该行的 LRC 时间戳。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
+        return
+    }
+
+    // One card owns the selected line whether or not practice is expanded.
+    // The action row is composed once; expanding only adds the editor below it.
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ),
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
                 modifier = Modifier
-                    .padding(horizontal = 8.dp)
-                    .testTag("line_play_unavailable_${line.lineOrder}"),
+                    .matchParentSize()
+                    .selectable(selected = true, role = Role.Button, onClick = onClick)
+                    .semantics {
+                        contentDescription = "第 ${line.lineOrder} 句，${line.normalizedText}"
+                    }
+                    .testTag("lyric_line_${line.lineOrder}"),
             )
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "%02d / %02d".format(lineIndex + 1, lineCount),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = startTimeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    if (practiceExpanded) {
+                        TextButton(
+                            onClick = onTogglePracticeFullRange,
+                            enabled = trackDurationMs?.let { it >= 50L } == true,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                horizontal = 4.dp,
+                                vertical = 0.dp,
+                            ),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                                .widthIn(min = 48.dp)
+                                .testTag("practice_full_range"),
+                        ) {
+                            PracticeGlyph(
+                                "zoom",
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                Modifier.size(13.dp),
+                            )
+                            Text(
+                                if (practiceFullRange) "回到本句" else "全曲范围",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = line.normalizedText.ifBlank { "（空行）" },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("lyric_line_text_${line.lineOrder}"),
+                )
+                if (invalidTiming) Text(
+                    text = "时间轴无效",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("line_invalid_timing_${line.lineOrder}"),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PracticeLineAction(
+                        label = "原句",
+                        glyph = "play",
+                        onClick = if (practiceExpanded) {
+                            { onPracticeLinePlayback(false) }
+                        } else {
+                            onPreview
+                        },
+                        enabled = actionsEnabled,
+                        modifier = Modifier.testTag("original_line_${line.lineOrder}"),
+                    )
+                    PracticeLineAction(
+                        label = if (loopEnabled) "单句循环：开" else "单句循环",
+                        glyph = "loop",
+                        onClick = if (practiceExpanded) {
+                            { onPracticeLinePlayback(true) }
+                        } else {
+                            onToggleLoop
+                        },
+                        enabled = actionsEnabled,
+                        modifier = Modifier.testTag("single_line_loop_${line.lineOrder}"),
+                    )
+                    PracticeLineAction(
+                        label = "精听",
+                        glyph = "headphones",
+                        selected = true,
+                        expanded = practiceExpanded,
+                        onClick = if (practiceExpanded) onClosePractice else onOpenPractice,
+                        modifier = Modifier
+                            .testTag("practice_expand_${line.lineOrder}")
+                            .semantics {
+                                contentDescription = if (practiceExpanded) "精听，已展开" else "精听，已收起"
+                                expanded = practiceExpanded
+                            },
+                    )
+                }
+                // Ticket 25: a full-line plan runs with 精听 closed too, so the
+                // pass count and the speaking wait stay next to the same action
+                // row that keeps the stop affordance; no second row is added.
+                if (!practiceExpanded && loopEnabled) {
+                    val passText = if (practiceTotalPasses == 0) {
+                        "$practicePass / ∞ 次"
+                    } else {
+                        "$practicePass / $practiceTotalPasses 次"
+                    }
+                    val waitText = if (waitingGapMs > 0L) {
+                        " · 跟读留白 ${formatPracticeDuration(waitingGapMs)}"
+                    } else {
+                        ""
+                    }
+                    Text(
+                        text = "${formatPracticeSpeed(practiceSpeed)}× · $passText$waitText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag(
+                            "single_line_loop_progress_${line.lineOrder}",
+                        ),
+                    )
+                }
+                if (!previewEnabled && invalidTiming) {
+                    Text(
+                        text = "时间轴无效，无法播放该句切片：请先修正该行的 LRC 时间戳。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("line_play_unavailable_${line.lineOrder}"),
+                    )
+                }
+                if (practiceExpanded) {
+                    if (showPracticeMarkers) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            InputChip(
+                                selected = false,
+                                onClick = { onMarkPracticeEndpoint(false) },
+                                label = { Text("标记起点 A", style = MaterialTheme.typography.labelSmall) },
+                                shape = CircleShape,
+                                colors = InputChipDefaults.inputChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                                modifier = Modifier.testTag("practice_mark_a"),
+                            )
+                            InputChip(
+                                selected = false,
+                                onClick = { onMarkPracticeEndpoint(true) },
+                                label = { Text("标记终点 B", style = MaterialTheme.typography.labelSmall) },
+                                shape = CircleShape,
+                                colors = InputChipDefaults.inputChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                                modifier = Modifier.testTag("practice_mark_b"),
+                            )
+                        }
+                    }
+                    if (practiceMarkError.isNotEmpty()) Text(
+                        practiceMarkError,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("practice_mark_error"),
+                    )
+                    androidx.compose.material3.HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+                    if (isPracticeRange(line) || (trackDurationMs ?: 0L) >= 50L) {
+                        PracticeCompactEditor(
+                            line = line,
+                            startMs = practiceStartMs,
+                            endMs = practiceEndMs,
+                            focusEnd = practiceFocusEnd,
+                            fullRange = practiceFullRange,
+                            draftSyncVersion = practiceDraftSyncVersion,
+                            draftSyncEndpoint = practiceDraftSyncEndpoint,
+                            dragStepMs = dragStepMs,
+                            nudgeStepMs = nudgeStepMs,
+                            layout = practiceLayout,
+                            audioUri = practiceAudioUri,
+                            playheadMs = waveformPlayheadMs,
+                            waveformLoader = waveformLoader,
+                            waveformRepository = waveformRepository,
+                            onSelectLayout = onSelectPracticeLayout,
+                            speed = practiceSpeed,
+                            repeatCount = practiceRepeatCount,
+                            gapMs = practiceGapMs,
+                            onChangeSpeed = onChangePracticeSpeed,
+                            onChangeRepeatCount = onChangePracticeRepeatCount,
+                            onChangeGapMs = onChangePracticeGapMs,
+                            autoAudition = practiceAutoAudition,
+                            onChangeAutoAudition = onChangePracticeAutoAudition,
+                            pass = practicePass,
+                            totalPasses = practiceTotalPasses,
+                            waitingGapMs = waitingGapMs,
+                            onOpenSettings = onOpenPracticeSettings,
+                            enabled = practiceAvailable,
+                            onFocusEndChange = onPracticeFocusEnd,
+                            onRangeChange = onPracticeRangeChange,
+                            onBoundaryEdit = onBoundaryEdit,
+                            wordTokens = wordTokens,
+                            wordHint = wordHint,
+                            wordPartialEvidence = wordPartialEvidence,
+                            wordAnchor = wordAnchor,
+                            wordSelected = wordSelected,
+                            wordCandidates = wordCandidates,
+                            onWordTap = onWordTap,
+                            onWordCandidateAudition = onWordCandidateAudition,
+                            onWordCandidateChoose = onWordCandidateChoose,
+                            onManualEdit = onManualWordEdit,
+                            onPlay = { onPracticePlayback(false) },
+                            onLoop = { onPracticePlayback(true) },
+                            playing = practicePlaying,
+                            onStop = onPracticeStop,
+                            onSave = onPracticeSave,
+                            timingUnavailable = !isPracticeRange(line),
+                            onReset = { resetStart, resetEnd ->
+                                onPracticeStop()
+                                onPracticeRangeChange(resetStart, resetEnd)
+                                onPracticeFocusEnd(false)
+                                onWordReset()
+                                if (practiceFullRange) onTogglePracticeFullRange()
+                            },
+                            trackDurationMs = trackDurationMs,
+                        )
+                    } else {
+                        Text(
+                            text = "该句没有至少 50 毫秒的可用播放范围，仍可阅读歌词。",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("practice_unavailable_${line.lineOrder}"),
+                        )
+                    }
+            }
+            }
         }
     }
 }
 
+@Composable
+internal fun PracticeLineAction(
+    label: String,
+    glyph: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+    expanded: Boolean = true,
+) {
+    val background = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+    val foreground = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
+            .background(background, RoundedCornerShape(50))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = if (selected) 12.dp else 6.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        PracticeGlyph(glyph, foreground)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = foreground)
+        if (selected) PracticeGlyph(if (expanded) "chevron" else "chevron_down", foreground)
+    }
+}
+
+@Composable
+private fun PracticeGlyph(
+    name: String,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier.size(18.dp)) {
+        val stroke = 1.7.dp.toPx()
+        val w = size.width
+        val h = size.height
+        when (name) {
+            "play" -> {
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(w * .30f, h * .18f); lineTo(w * .30f, h * .82f); lineTo(w * .82f, h * .50f); close()
+                }
+                drawPath(path, tint)
+            }
+            "loop" -> {
+                drawArc(tint, 200f, 140f, false, Offset(w * .10f, h * .10f), androidx.compose.ui.geometry.Size(w * .80f, h * .80f), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                drawArc(tint, 20f, 140f, false, Offset(w * .10f, h * .10f), androidx.compose.ui.geometry.Size(w * .80f, h * .80f), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                drawLine(tint, Offset(w * .10f, h * .35f), Offset(w * .10f, h * .15f), stroke)
+                drawLine(tint, Offset(w * .10f, h * .15f), Offset(w * .30f, h * .15f), stroke)
+                drawLine(tint, Offset(w * .90f, h * .65f), Offset(w * .90f, h * .85f), stroke)
+                drawLine(tint, Offset(w * .90f, h * .85f), Offset(w * .70f, h * .85f), stroke)
+            }
+            "headphones" -> {
+                drawArc(tint, 180f, 180f, false, Offset(w * .16f, h * .12f), androidx.compose.ui.geometry.Size(w * .68f, h * .74f), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                drawRoundRect(tint, Offset(w * .12f, h * .48f), androidx.compose.ui.geometry.Size(w * .20f, h * .34f), androidx.compose.ui.geometry.CornerRadius(stroke))
+                drawRoundRect(tint, Offset(w * .68f, h * .48f), androidx.compose.ui.geometry.Size(w * .20f, h * .34f), androidx.compose.ui.geometry.CornerRadius(stroke))
+            }
+            "reset" -> {
+                drawArc(tint, 40f, 290f, false, Offset(w * .14f, h * .14f), androidx.compose.ui.geometry.Size(w * .72f, h * .72f), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                drawLine(tint, Offset(w * .18f, h * .14f), Offset(w * .18f, h * .38f), stroke)
+                drawLine(tint, Offset(w * .18f, h * .14f), Offset(w * .42f, h * .14f), stroke)
+            }
+            "clock" -> {
+                drawCircle(tint, radius = w * .39f, center = Offset(w / 2f, h / 2f), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                drawLine(tint, Offset(w / 2f, h * .26f), Offset(w / 2f, h * .51f), stroke)
+                drawLine(tint, Offset(w / 2f, h * .51f), Offset(w * .68f, h * .62f), stroke)
+            }
+            "zoom" -> {
+                drawLine(tint, Offset(w * .38f, h * .13f), Offset(w * .13f, h * .13f), stroke)
+                drawLine(tint, Offset(w * .13f, h * .13f), Offset(w * .13f, h * .38f), stroke)
+                drawLine(tint, Offset(w * .62f, h * .13f), Offset(w * .87f, h * .13f), stroke)
+                drawLine(tint, Offset(w * .87f, h * .13f), Offset(w * .87f, h * .38f), stroke)
+                drawLine(tint, Offset(w * .13f, h * .62f), Offset(w * .13f, h * .87f), stroke)
+                drawLine(tint, Offset(w * .13f, h * .87f), Offset(w * .38f, h * .87f), stroke)
+                drawLine(tint, Offset(w * .62f, h * .87f), Offset(w * .87f, h * .87f), stroke)
+                drawLine(tint, Offset(w * .87f, h * .62f), Offset(w * .87f, h * .87f), stroke)
+            }
+            "chevron" -> {
+                drawLine(tint, Offset(w * .22f, h * .64f), Offset(w / 2f, h * .36f), stroke)
+                drawLine(tint, Offset(w / 2f, h * .36f), Offset(w * .78f, h * .64f), stroke)
+            }
+            "chevron_down" -> {
+                drawLine(tint, Offset(w * .22f, h * .36f), Offset(w / 2f, h * .64f), stroke)
+                drawLine(tint, Offset(w / 2f, h * .64f), Offset(w * .78f, h * .36f), stroke)
+            }
+        }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+internal fun PracticeCompactEditor(
+    line: LyricLineEntity,
+    startMs: Long,
+    endMs: Long,
+    focusEnd: Boolean,
+    fullRange: Boolean,
+    draftSyncVersion: Long,
+    draftSyncEndpoint: Boolean?,
+    dragStepMs: Long,
+    nudgeStepMs: Long,
+    speed: Float,
+    repeatCount: Int,
+    gapMs: Long,
+    onChangeSpeed: (Float) -> Unit,
+    onChangeRepeatCount: (Int) -> Unit,
+    onChangeGapMs: (Long) -> Unit,
+    /** Ticket 33: the same global preference the settings sheet edits. */
+    autoAudition: Boolean = true,
+    onChangeAutoAudition: (Boolean) -> Unit = {},
+    pass: Int,
+    totalPasses: Int,
+    waitingGapMs: Long,
+    onOpenSettings: () -> Unit,
+    enabled: Boolean,
+    onFocusEndChange: (Boolean) -> Unit,
+    onRangeChange: (Long, Long) -> Unit,
+    /** Fired once per completed edit; focus-only and invalid input never call it. */
+    onBoundaryEdit: (Boolean, Long, Long) -> Unit,
+    onPlay: () -> Unit,
+    onLoop: () -> Unit,
+    playing: Boolean,
+    onStop: () -> Unit,
+    onReset: (Long, Long) -> Unit,
+    /** Ticket 09: null hides 保存 where no clip store is available. */
+    onSave: (() -> Unit)? = null,
+    trackDurationMs: Long?,
+    timingUnavailable: Boolean,
+    /**
+     * Optional prefix for test tags when the editor is shared by several cards
+     * on one screen (a reviewed answer can hold several songs). Song detail
+     * keeps the original, unprefixed tags.
+     */
+    tagPrefix: String = "",
+    /** Ticket 11: the globally preferred editor and its local recording. */
+    layout: PracticeLayout = PracticeLayout.COMPACT,
+    audioUri: String? = null,
+    playheadMs: Long? = null,
+    waveformLoader: PracticeWaveformLoader? = null,
+    /**
+     * Ticket 22: the process-scoped preparation seam shared by song detail, a
+     * lexeme context and a revealed review answer. Null keeps previews and
+     * single-editor tests on a screen-scoped instance built from
+     * [waveformLoader] (or the real decoder), so no test needs a Hilt graph.
+     */
+    waveformRepository: PracticeWaveformRepository? = null,
+    onSelectLayout: ((PracticeLayout) -> Unit)? = null,
+    layoutTagPrefix: String = "practice_layout",
+    /** Ticket 12: chips cut from the original lyric line at UTF-16 positions. */
+    wordTokens: List<PracticeWordToken> = emptyList(),
+    wordHint: String = PRACTICE_WORD_HINT_START,
+    wordPartialEvidence: Boolean = false,
+    wordAnchor: Int = -1,
+    wordSelected: PracticeWordSelection? = null,
+    wordCandidates: List<PracticeWordCandidate> = emptyList(),
+    onWordTap: (Int) -> Unit = {},
+    onWordCandidateAudition: (PracticeWordCandidate) -> Unit = {},
+    /** Ticket 31: explicitly adopt one timing; never writes a clip here. */
+    onWordCandidateChoose: (PracticeWordCandidate) -> Unit = {},
+    /** A drag, nudge or typed time ends an unfinished two-tap gesture. */
+    onManualEdit: () -> Unit = {},
+) {
+    fun editorTag(name: String): String = if (tagPrefix.isEmpty()) name else "${tagPrefix}_$name"
+    val applicationContext = LocalContext.current.applicationContext
+    // Ticket 22: one preparation seam for this recording. An injected
+    // repository is the app-wide one, so a lyric line, a lexeme occurrence and
+    // a revealed review answer all reuse the same prepared envelope; without
+    // one the editor keeps a screen-scoped instance over the same loader.
+    val repository = waveformRepository ?: remember(waveformLoader, applicationContext) {
+        PracticeWaveformRepository(
+            loader = waveformLoader ?: AndroidPracticeWaveformLoader(applicationContext),
+        )
+    }
+    val recordingChanges by repository.changes.collectAsState()
+    // Ticket 22 / P20: a card that moves to a different recording — a relink in
+    // the library, or a replacement behind the same locator — supersedes the
+    // decode of the previous one. The old codec is released and its late answer
+    // is dropped instead of lingering for a recording nothing will show.
+    var previousAudioUri by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(audioUri) {
+        val previous = previousAudioUri
+        previousAudioUri = audioUri
+        if (previous != null && previous != audioUri) repository.invalidate(previous)
+    }
+    // A source change, a layout switch or a relinked recording restarts the
+    // wait. The repository answers an already prepared recording without a
+    // second decode and refuses peaks when the recording cannot be opened any
+    // more, so the state is keyed by all three and a late result from a
+    // superseded identity can never draw over the current one. The layout
+    // preference itself is untouched.
+    var waveformState by remember(audioUri, layout, recordingChanges) {
+        mutableStateOf<PracticeWaveformState>(PracticeWaveformState.Idle)
+    }
+    LaunchedEffect(audioUri, layout, recordingChanges) {
+        if (layout != PracticeLayout.WAVEFORM) {
+            waveformState = PracticeWaveformState.Idle
+            return@LaunchedEffect
+        }
+        val source = audioUri
+        if (source == null) {
+            waveformState = PracticeWaveformState.Fallback(
+                waveformFallbackMessage(WaveformFailure.NO_SOURCE),
+            )
+            return@LaunchedEffect
+        }
+        waveformState = PracticeWaveformState.Loading()
+        // Ticket 21: a slow decode stays a decode. After 2.5 s the wording says
+        // it is still coming; the draft, focus, geometry and playback are not
+        // part of this state, so none of them is touched here.
+        val result = repository.prepare(
+            uri = source,
+            onContinuedLoading = {
+                waveformState = PracticeWaveformState.Loading(continued = true)
+            },
+        )
+        if (isActive) {
+            waveformState = when (result) {
+                is PracticeWaveformLoadResult.Ready -> PracticeWaveformState.Ready(
+                    envelope = result.envelope,
+                )
+                is PracticeWaveformLoadResult.Failed -> PracticeWaveformState.Fallback(
+                    waveformFallbackMessage(result.failure),
+                )
+            }
+        }
+    }
+    val nudgeStepText = formatPracticeStep(nudgeStepMs)
+    val nudgeStepSeconds = when {
+        nudgeStepMs % 1_000L == 0L -> "${nudgeStepMs / 1_000L} 秒"
+        nudgeStepMs % 100L == 0L -> "0.${nudgeStepMs / 100L} 秒"
+        else -> "0.0${nudgeStepMs / 10L} 秒"
+    }
+
+    val timing = LyricTimingLayers.from(line).normalized
+    val max = trackDurationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
+    val rangeAvailable = max >= 50L
+    val safeStart = if (rangeAvailable) startMs.coerceIn(0L, max - 50L) else 0L
+    val safeEnd = if (rangeAvailable) endMs.coerceIn(safeStart + 50L, max) else max
+    val resetTarget = practiceResetTarget(line, trackDurationMs)
+    val windowStart = if (fullRange && max != Long.MAX_VALUE) 0f else
+        saturatedAddMs(minOf(timing.startTimeMs, safeStart), -1_100L).coerceAtLeast(0L).toFloat()
+    val windowEnd = if (fullRange && max != Long.MAX_VALUE) max.toFloat() else
+        saturatedAddMs(maxOf(timing.endTimeMs, safeEnd), 1_100L).coerceAtMost(max).toFloat()
+    var dragWindow by remember(line.lyricLineId) { mutableStateOf<Pair<Float, Float>?>(null) }
+    val currentWindow = rememberUpdatedState(windowStart to windowEnd)
+    val currentBounds = rememberUpdatedState(safeStart to safeEnd)
+    val currentFocusEnd = rememberUpdatedState(focusEnd)
+    val activeWindow = dragWindow ?: currentWindow.value
+    var startText by rememberSaveable(line.lyricLineId) { mutableStateOf(formatEditorTime(safeStart)) }
+    var endText by rememberSaveable(line.lyricLineId) { mutableStateOf(formatEditorTime(safeEnd)) }
+    var startDirty by rememberSaveable(line.lyricLineId) { mutableStateOf(false) }
+    var endDirty by rememberSaveable(line.lyricLineId) { mutableStateOf(false) }
+    var inputError by rememberSaveable(line.lyricLineId) { mutableStateOf("") }
+    var inputErrorEndpoint by rememberSaveable(line.lyricLineId) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(draftSyncVersion) {
+        if (draftSyncEndpoint == null || !draftSyncEndpoint) {
+            startDirty = false
+        }
+        if (draftSyncEndpoint == null || draftSyncEndpoint) {
+            endDirty = false
+        }
+        if (draftSyncEndpoint == null || inputErrorEndpoint == draftSyncEndpoint) {
+            inputError = ""
+            inputErrorEndpoint = null
+        }
+    }
+    val displayedStartText = if (startDirty) startText else formatEditorTime(safeStart)
+    val displayedEndText = if (endDirty) endText else formatEditorTime(safeEnd)
+    val colors = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
+    val thumbHitRadius = with(LocalDensity.current) { 24.dp.toPx() }
+    fun nudge(direction: Long) {
+        if (!rangeAvailable) return
+        onManualEdit()
+        if (focusEnd) {
+            val nudged = saturatedAddMs(safeEnd, direction * nudgeStepMs).coerceIn(safeStart + 50L, max)
+            endDirty = false
+            onRangeChange(safeStart, nudged)
+            if (nudged != safeEnd) onBoundaryEdit(true, safeStart, nudged)
+        } else {
+            val nudged = saturatedAddMs(safeStart, direction * nudgeStepMs).coerceIn(0L, safeEnd - 50L)
+            startDirty = false
+            onRangeChange(nudged, safeEnd)
+            if (nudged != safeStart) onBoundaryEdit(false, nudged, safeEnd)
+        }
+        focusManager.clearFocus()
+        if (inputErrorEndpoint == focusEnd) {
+            inputError = ""
+            inputErrorEndpoint = null
+        }
+    }
+    fun commit(whichEnd: Boolean, value: String) {
+        if (!rangeAvailable) {
+            onManualEdit()
+            inputError = "音频时间短于 0.050 秒，无法创建片段。"
+            inputErrorEndpoint = whichEnd
+            return
+        }
+        onManualEdit()
+        val parsed = parsePracticeTime(value)
+        val lower = if (whichEnd) safeStart + 50L else 0L
+        val upper = if (whichEnd) max else safeEnd - 50L
+        if (parsed == null) {
+            inputError = "请输入秒数（如 62.345）或分:秒（如 1:02.345），最多三位小数。"
+            inputErrorEndpoint = whichEnd
+        } else if (parsed !in lower..upper) {
+            inputError = if (parsed > max) "时间不能超过音频时长 ${formatEditorTime(max)}。"
+            else "起点和终点之间至少保留 0.050 秒。"
+            inputErrorEndpoint = whichEnd
+        } else {
+            if (inputErrorEndpoint == whichEnd) {
+                inputError = ""
+                inputErrorEndpoint = null
+            }
+            if (whichEnd) onRangeChange(safeStart, parsed) else onRangeChange(parsed, safeEnd)
+            val previous = if (whichEnd) safeEnd else safeStart
+            if (parsed != previous) {
+                if (whichEnd) onBoundaryEdit(true, safeStart, parsed)
+                else onBoundaryEdit(false, parsed, safeEnd)
+            }
+            if (whichEnd) {
+                endDirty = false
+            } else {
+                startDirty = false
+            }
+        }
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth().testTag(editorTag("practice_editor_${line.lineOrder}")),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+            if (onSelectLayout != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        "练习布局",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.testTag(editorTag("practice_layout_heading")),
+                    )
+                    PracticeLayoutSelector(
+                        current = layout,
+                        onSelect = onSelectLayout,
+                        tagPrefix = layoutTagPrefix,
+                    )
+                }
+            }
+            if (layout == PracticeLayout.WORDS) {
+                // Ticket 12: the chips are exact substrings of the original
+                // line. Translation text and head forms never appear here, and
+                // duplicates are separate chips addressed by position.
+                Text(
+                    text = wordHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.testTag(editorTag("practice_words_hint")),
+                )
+                if (wordPartialEvidence || wordTokens.none { it.timed } ||
+                    (wordSelected != null && !wordSelected.timed)
+                ) {
+                    Text(
+                        text = "部分原词没有可靠时间，保留当前 A/B 范围；可直接用下方滑杆微调。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.testTag(editorTag("practice_words_manual_notice")),
+                    )
+                }
+                if (wordTokens.isEmpty()) {
+                    Text(
+                        text = "这一句没有可选原词；仍可手动设定 A/B。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.testTag(editorTag("practice_words_empty")),
+                    )
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().testTag(editorTag("practice_words")),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        wordTokens.forEachIndexed { index, token ->
+                            val active = index == wordAnchor || (
+                                wordAnchor < 0 && wordSelected?.utf16Start == token.utf16Start &&
+                                    wordSelected.utf16End == token.utf16End
+                                )
+                            FilterChip(
+                                selected = active,
+                                onClick = { onWordTap(index) },
+                                label = {
+                                    Column {
+                                        Text(token.text, style = MaterialTheme.typography.bodySmall)
+                                        if (token.timed) {
+                                            val timingLabel = buildString {
+                                                append(formatPracticeDuration(token.endMs!! - token.startMs!!))
+                                                if (token.estimated) append(" · 估计")
+                                                // Ticket 29: make provenance visible on every
+                                                // card, including revealed answers.
+                                                if (token.source.isNotBlank()) append(" · ${token.source}")
+                                            }
+                                            Text(
+                                                timingLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .testTag("${editorTag("practice_word")}_$index")
+                                    .semantics {
+                                        contentDescription = "选择 ${token.text}" +
+                                            if (token.timed) "，${formatPracticeDuration(token.endMs!! - token.startMs!!)}" else "，时间未标注"
+                                    },
+                            )
+                        }
+                    }
+                }
+                if (wordCandidates.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            "候选时间",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                        wordCandidates.forEachIndexed { index, candidate ->
+                            val chosen = wordSelected?.candidateId == candidate.id
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("${editorTag("practice_word_candidate_row")}_$index"),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                // Ticket 31: both bounds, provenance and the
+                                // estimate flag are visible for every timing.
+                                Text(
+                                    text = buildString {
+                                        append(formatEditorTime(candidate.startMs))
+                                        append(" – ")
+                                        append(formatEditorTime(candidate.endMs))
+                                        if (candidate.source.isNotBlank()) {
+                                            append(" · ${candidate.source}")
+                                        }
+                                        if (candidate.estimated) append(" · 估计")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier.testTag(
+                                        "${editorTag("practice_word_candidate_detail")}_$index",
+                                    ),
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(
+                                        onClick = { onWordCandidateAudition(candidate) },
+                                        modifier = Modifier.testTag(
+                                            "${editorTag("practice_word_candidate")}_$index",
+                                        ),
+                                    ) {
+                                        Text("试听")
+                                    }
+                                    TextButton(
+                                        onClick = { onWordCandidateChoose(candidate) },
+                                        modifier = Modifier
+                                            .testTag(
+                                                "${editorTag("practice_word_candidate_choose")}_$index",
+                                            )
+                                            .semantics {
+                                                contentDescription = "采用候选时间 ${index + 1}"
+                                            },
+                                    ) {
+                                        Text(if (chosen) "已选" else "选择")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // The decode is asynchronous. Keep this slot at a fixed height so
+            // a late result cannot resize the slider during a drag or nudge.
+            if (layout == PracticeLayout.WAVEFORM) {
+                Box(Modifier.fillMaxWidth().height(22.dp)) {
+                    when (val waveform = waveformState) {
+                        is PracticeWaveformState.Loading -> Text(
+                            text = if (waveform.continued) {
+                                "波形仍在生成，可继续拖动、输入和试听…"
+                            } else {
+                                "正在从所选录音生成波形…"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .testTag(editorTag("practice_waveform_loading"))
+                                .semantics {
+                                    if (waveform.continued) {
+                                        stateDescription = "波形仍在生成"
+                                    }
+                                },
+                        )
+                        is PracticeWaveformState.Fallback -> Text(
+                            waveform.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.error,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .testTag(editorTag("practice_waveform_fallback"))
+                                .semantics { contentDescription = waveform.message },
+                        )
+                        is PracticeWaveformState.Ready -> Text(
+                            "已显示所选录音的振幅波形。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag(editorTag("practice_waveform_status")),
+                        )
+                        PracticeWaveformState.Idle -> Unit
+                    }
+                }
+            }
+            if (timingUnavailable) Text(
+                "原句时间不可用；请手动设置 A/B 边界。",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.error,
+                modifier = Modifier.testTag(editorTag("practice_manual_timing_notice")),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                PracticeEndpoint(
+                    caption = "A  起点", value = displayedStartText, focused = !focusEnd,
+                    error = inputError.isNotEmpty() && inputErrorEndpoint == false,
+                    tag = editorTag("practice_start_time"),
+                    inputTag = editorTag("practice_start_time_input"),
+                    onFocus = { onFocusEndChange(false) },
+                    modifier = Modifier.weight(1f),
+                    timeMs = safeStart, lowerMs = 0L, upperMs = (safeEnd - 50L).coerceAtLeast(0L),
+                    onSetProgress = {
+                        onFocusEndChange(false)
+                        onManualEdit()
+                        if (rangeAvailable) {
+                            val nextStart = it.coerceIn(0L, safeEnd - 50L)
+                            startDirty = false
+                            if (inputErrorEndpoint == false) {
+                                inputError = ""
+                                inputErrorEndpoint = null
+                            }
+                            onRangeChange(nextStart, safeEnd)
+                        }
+                    },
+                    onText = {
+                        startText = it
+                        startDirty = true
+                        if (inputErrorEndpoint == false) {
+                            inputError = ""
+                            inputErrorEndpoint = null
+                        }
+                    },
+                    onFocused = { if (it) onFocusEndChange(false) },
+                    onCommit = { if (startDirty) commit(false, startText) },
+                )
+                Spacer(Modifier.width(8.dp))
+                PracticeEndpoint(
+                    caption = "B  终点", value = displayedEndText, focused = focusEnd,
+                    error = inputError.isNotEmpty() && inputErrorEndpoint == true,
+                    tag = editorTag("practice_end_time"),
+                    inputTag = editorTag("practice_end_time_input"),
+                    onFocus = { onFocusEndChange(true) },
+                    modifier = Modifier.weight(1f),
+                    timeMs = safeEnd, lowerMs = (safeStart + 50L).coerceAtMost(max), upperMs = max,
+                    onSetProgress = {
+                        onFocusEndChange(true)
+                        onManualEdit()
+                        if (rangeAvailable) {
+                            val nextEnd = it.coerceIn(safeStart + 50L, max)
+                            endDirty = false
+                            if (inputErrorEndpoint == true) {
+                                inputError = ""
+                                inputErrorEndpoint = null
+                            }
+                            onRangeChange(safeStart, nextEnd)
+                        }
+                    },
+                    onText = {
+                        endText = it
+                        endDirty = true
+                        if (inputErrorEndpoint == true) {
+                            inputError = ""
+                            inputErrorEndpoint = null
+                        }
+                    },
+                    onFocused = { if (it) onFocusEndChange(true) },
+                    onCommit = { if (endDirty) commit(true, endText) },
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { nudge(-1L) },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag(editorTag("practice_minus")).semantics {
+                        contentDescription = "${if (focusEnd) "终点" else "起点"}减 $nudgeStepSeconds"
+                    },
+                ) { Text("−$nudgeStepText", style = MaterialTheme.typography.labelSmall) }
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .pointerInput(line.lyricLineId, max, dragStepMs) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val window = currentWindow.value
+                                val bounds = currentBounds.value
+                                val timelineSpan = (window.second - window.first).coerceAtLeast(1f)
+                                // The drag hit-test reads the same mapping the
+                                // handles and peaks are drawn with.
+                                val widthPx = size.width.toFloat()
+                                val aX = waveformTimeToX(
+                                    bounds.first.toDouble(), window.first.toDouble(),
+                                    window.second.toDouble(), widthPx,
+                                )
+                                val bX = waveformTimeToX(
+                                    bounds.second.toDouble(), window.first.toDouble(),
+                                    window.second.toDouble(), widthPx,
+                                )
+                                val overlap = kotlin.math.abs(aX - bX) < thumbHitRadius
+                                val verticalOffset = down.position.y - size.height / 2f
+                                val moveEnd = if (overlap) {
+                                    when {
+                                        verticalOffset < -with(density) { 3.dp.toPx() } -> false
+                                        verticalOffset > with(density) { 3.dp.toPx() } -> true
+                                        else -> currentFocusEnd.value
+                                    }
+                                } else {
+                                    kotlin.math.abs(down.position.x - bX) < kotlin.math.abs(down.position.x - aX)
+                                }
+                                onFocusEndChange(moveEnd)
+                                dragWindow = window
+                                val originMs = if (moveEnd) bounds.second else bounds.first
+                                val otherBoundMs = if (moveEnd) bounds.first else bounds.second
+                                var lastStartMs = bounds.first
+                                var lastEndMs = bounds.second
+                                var dragChanged = false
+                                var dragCompleted = false
+                                fun moveTo(deltaX: Float) {
+                                    if (!rangeAvailable) return
+                                    val deltaMs = deltaX * timelineSpan / size.width
+                                    val step = dragStepMs.toFloat()
+                                    val steps = kotlin.math.round(deltaMs / step).toLong()
+                                    val stepDelta = when {
+                                        steps > Long.MAX_VALUE / dragStepMs -> Long.MAX_VALUE
+                                        steps < Long.MIN_VALUE / dragStepMs -> Long.MIN_VALUE
+                                        else -> steps * dragStepMs
+                                    }
+                                    val snapped = saturatedAddMs(originMs, stepDelta)
+                                    if (moveEnd) {
+                                        val nextEnd = snapped.coerceIn(otherBoundMs + 50L, max)
+                                        endDirty = false
+                                        if (inputErrorEndpoint == true) {
+                                            inputError = ""
+                                            inputErrorEndpoint = null
+                                        }
+                                        if (nextEnd != lastEndMs) {
+                                            if (!dragChanged) onManualEdit()
+                                            dragChanged = true
+                                        }
+                                        lastEndMs = nextEnd
+                                        onRangeChange(otherBoundMs, nextEnd)
+                                    } else {
+                                        val nextStart = snapped.coerceIn(0L, otherBoundMs - 50L)
+                                        startDirty = false
+                                        if (inputErrorEndpoint == false) {
+                                            inputError = ""
+                                            inputErrorEndpoint = null
+                                        }
+                                        if (nextStart != lastStartMs) {
+                                            if (!dragChanged) onManualEdit()
+                                            dragChanged = true
+                                        }
+                                        lastStartMs = nextStart
+                                        onRangeChange(nextStart, otherBoundMs)
+                                    }
+                                }
+                                try {
+                                    val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
+                                        change.consume()
+                                        moveTo(change.position.x - down.position.x)
+                                    }
+                                    if (drag != null) {
+                                        horizontalDrag(drag.id) { change ->
+                                            moveTo(change.position.x - down.position.x)
+                                            change.consume()
+                                        }
+                                        dragCompleted = true
+                                    }
+                                } finally {
+                                    dragWindow = null
+                                    // Only a finished gesture that actually moved a
+                                    // boundary is a completed edit (storyboard).
+                                    if (dragCompleted && dragChanged) {
+                                        onBoundaryEdit(moveEnd, lastStartMs, lastEndMs)
+                                    }
+                                }
+                            }
+                        }
+                        .semantics {
+                            contentDescription = "时间轴，${if (fullRange && max != Long.MAX_VALUE) "全曲 ${formatEditorTime(0L)}–${formatEditorTime(max)}" else "本句附近 ${formatEditorTime(activeWindow.first.toLong())}–${formatEditorTime(activeWindow.second.toLong())}"}，A 起点 ${formatEditorTime(safeStart)}，B 终点 ${formatEditorTime(safeEnd)}" +
+                                if (layout == PracticeLayout.WAVEFORM && playheadMs != null) {
+                                    "，播放头 ${formatEditorTime(playheadMs!!)}"
+                                } else ""
+                        }
+                        .testTag(editorTag("practice_range_slider")),
+                ) {
+                    val trackY = size.height / 2f
+                    val window = activeWindow
+                    val windowStart = window.first.toDouble()
+                    val windowEnd = window.second.toDouble()
+                    // Peaks, handles and the playhead use one time-to-pixel
+                    // mapping, so a sound and its boundary never disagree.
+                    val startX = waveformTimeToX(safeStart.toDouble(), windowStart, windowEnd, size.width)
+                    val endX = waveformTimeToX(safeEnd.toDouble(), windowStart, windowEnd, size.width)
+                    val inactive = colors.outlineVariant
+                    val accent = colors.primary
+                    // Real amplitude peaks of the chosen recording: the visible
+                    // window is sliced first, then reduced to one maximum per
+                    // display column, so a short late passage keeps its detail.
+                    val readyWave = waveformState as? PracticeWaveformState.Ready
+                    if (layout == PracticeLayout.WAVEFORM && readyWave != null &&
+                        readyWave.envelope.intervalCount > 0 && readyWave.envelope.durationMs > 0L
+                    ) {
+                        val envelope = readyWave.envelope
+                        val columns = waveformColumnCount(size.width, with(density) { 1.dp.toPx() })
+                        val projected = projectWaveformColumns(
+                            envelope = envelope,
+                            windowStartMs = windowStart,
+                            windowEndMs = windowEnd,
+                            columnCount = columns,
+                        )
+                        val windowSpan = (windowEnd - windowStart).coerceAtLeast(1.0)
+                        for (column in projected.indices) {
+                            val peak = projected[column].coerceIn(0f, 1f)
+                            if (peak <= 0f) continue
+                            val columnCenterMs = windowStart +
+                                windowSpan * (column + 0.5) / columns
+                            val x = waveformTimeToX(columnCenterMs, windowStart, windowEnd, size.width)
+                            val halfHeight = peak * size.height * 0.42f
+                            val insideSelection = columnCenterMs >= safeStart && columnCenterMs <= safeEnd
+                            drawLine(
+                                color = if (insideSelection) accent else inactive,
+                                start = Offset(x, trackY - halfHeight),
+                                end = Offset(x, trackY + halfHeight),
+                                strokeWidth = 2.dp.toPx(),
+                            )
+                        }
+                    }
+                    drawLine(inactive, Offset(0f, trackY), Offset(size.width, trackY), strokeWidth = 4.dp.toPx())
+                    drawLine(accent.copy(alpha = 0.18f), Offset(startX, trackY), Offset(endX, trackY), strokeWidth = 11.dp.toPx())
+                    drawLine(accent, Offset(startX, trackY), Offset(endX, trackY), strokeWidth = 5.dp.toPx())
+                    val handlesOverlap = kotlin.math.abs(startX - endX) < thumbHitRadius
+                    val handleOffset = if (handlesOverlap) 5.dp.toPx() else 0f
+                    val startCenter = Offset(startX, trackY - handleOffset)
+                    val endCenter = Offset(endX, trackY + handleOffset)
+                    drawCircle(
+                        accent.copy(alpha = 0.2f),
+                        radius = 13.dp.toPx(),
+                        center = if (focusEnd) endCenter else startCenter,
+                    )
+                    val startRadius = if (focusEnd) 6.dp.toPx() else 8.dp.toPx()
+                    val endRadius = if (focusEnd) 8.dp.toPx() else 6.dp.toPx()
+                    drawCircle(colors.surface, radius = startRadius + 3.dp.toPx(), center = startCenter)
+                    drawCircle(accent.copy(alpha = if (focusEnd) 0.75f else 1f), radius = startRadius, center = startCenter)
+                    drawCircle(colors.surface, radius = endRadius + 3.dp.toPx(), center = endCenter)
+                    drawCircle(accent.copy(alpha = if (focusEnd) 1f else 0.75f), radius = endRadius, center = endCenter)
+                    val head = playheadMs
+                    if (layout == PracticeLayout.WAVEFORM && head != null &&
+                        head >= window.first && head <= window.second
+                    ) {
+                        val x = waveformTimeToX(head.toDouble(), windowStart, windowEnd, size.width)
+                        drawLine(
+                            colors.secondary,
+                            Offset(x, 2.dp.toPx()),
+                            Offset(x, size.height - 2.dp.toPx()),
+                            strokeWidth = 2.dp.toPx(),
+                        )
+                        drawCircle(colors.secondary, radius = 4.dp.toPx(), center = Offset(x, 2.dp.toPx()))
+                    }
+                }
+                OutlinedButton(
+                    onClick = { nudge(1L) },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag(editorTag("practice_plus")).semantics {
+                        contentDescription = "${if (focusEnd) "终点" else "起点"}加 $nudgeStepSeconds"
+                    },
+                ) { Text("+$nudgeStepText", style = MaterialTheme.typography.labelSmall) }
+            }
+            if (inputError.isNotEmpty()) {
+                Text(inputError, color = colors.error, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag(editorTag("practice_time_error")))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Button(
+                    onClick = onPlay, enabled = enabled && safeEnd - safeStart >= 50L,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        .testTag(editorTag("practice_audition")),
+                ) { PracticeGlyph("play", colors.onPrimary); Text("试听") }
+                Button(
+                    onClick = onLoop, enabled = enabled && safeEnd - safeStart >= 50L,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.surfaceContainerHighest, contentColor = colors.onSurface),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        .testTag(editorTag("practice_loop")),
+                ) { PracticeGlyph("loop"); Text("循环") }
+                if (playing) SecondaryStudyButton(
+                    onClick = onStop,
+                    modifier = Modifier.testTag(editorTag("stop_practice_${line.lineOrder}")),
+                ) { Text("停止") }
+                if (onSave != null) {
+                    Button(
+                        onClick = onSave,
+                        enabled = safeEnd - safeStart >= 50L,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.surfaceContainerHighest,
+                            contentColor = colors.onSurface,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .testTag(editorTag("practice_save")),
+                    ) { Text("保存") }
+                }
+            }
+            // Ticket 33 / P01–P02: Compact folds speed, repeats, gaps and
+            // automatic audition behind one control. The other layouts keep
+            // their playback choices inline. Every chip edits the same global
+            // preference the settings sheet observes.
+            val compactOptionsCollapsible = layout == PracticeLayout.COMPACT
+            var optionsExpanded by remember(line.lyricLineId) { mutableStateOf(false) }
+            if (compactOptionsCollapsible) {
+                TextButton(
+                    onClick = { optionsExpanded = !optionsExpanded },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                        .widthIn(min = 48.dp)
+                        .testTag(editorTag("practice_options_toggle"))
+                        .semantics {
+                            contentDescription = if (optionsExpanded) {
+                                "跟读选项，已展开"
+                            } else {
+                                "跟读选项，已收起"
+                            }
+                            stateDescription = if (optionsExpanded) "已展开" else "已收起"
+                        },
+                ) {
+                    PracticeGlyph(if (optionsExpanded) "chevron" else "chevron_down")
+                    Text("跟读选项", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (!compactOptionsCollapsible || optionsExpanded) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("速度", style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant)
+                    PracticePreferences.SPEED_CHOICES.forEach { value ->
+                        FilterChip(
+                            selected = value == speed,
+                            onClick = { onChangeSpeed(value) },
+                            label = {
+                                Text("${formatPracticeSpeed(value)}×",
+                                    style = MaterialTheme.typography.labelSmall)
+                            },
+                            modifier = Modifier.weight(1f)
+                                .testTag(editorTag("practice_speed_${formatPracticeSpeed(value)}")),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("循环", style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant)
+                    PracticePreferences.REPEAT_COUNT_CHOICES.forEach { value ->
+                        FilterChip(
+                            selected = value == repeatCount,
+                            onClick = { onChangeRepeatCount(value) },
+                            label = {
+                                Text(formatRepeatCount(value),
+                                    style = MaterialTheme.typography.labelSmall)
+                            },
+                            modifier = Modifier.weight(1f)
+                                .testTag(editorTag("practice_count_$value")),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("留白", style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant)
+                    PracticePreferences.GAP_CHOICES.forEach { value ->
+                        FilterChip(
+                            selected = value == gapMs,
+                            onClick = { onChangeGapMs(value) },
+                            label = {
+                                Text(formatPracticeGap(value),
+                                    style = MaterialTheme.typography.labelSmall)
+                            },
+                            modifier = Modifier.weight(1f)
+                                .testTag(editorTag("practice_gap_$value")),
+                        )
+                    }
+                }
+                if (compactOptionsCollapsible) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("微调后自动试听", style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant)
+                        Switch(
+                            checked = autoAudition,
+                            onCheckedChange = onChangeAutoAudition,
+                            modifier = Modifier.testTag(editorTag("practice_auto")),
+                        )
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    PracticeGlyph("clock")
+                    val passText = if (totalPasses == 0) {
+                        "$pass / ∞ 次"
+                    } else {
+                        "$pass / $totalPasses 次"
+                    }
+                    val waitText = if (waitingGapMs > 0L) {
+                        " · 跟读留白 ${formatPracticeDuration(waitingGapMs)}"
+                    } else {
+                        ""
+                    }
+                    Text("${formatPracticeSpeed(speed)}× · ${formatPracticeDuration(safeEnd - safeStart)} · $passText$waitText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.testTag(editorTag("practice_duration")),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag(editorTag("practice_settings_entry_editor")),
+                    ) { Text("精听设置", style = MaterialTheme.typography.labelSmall) }
+                    TextButton(
+                        enabled = resetTarget != null,
+                        onClick = {
+                            val target = resetTarget ?: return@TextButton
+                            startDirty = false
+                            endDirty = false
+                            inputError = ""
+                            inputErrorEndpoint = null
+                            focusManager.clearFocus()
+                            onReset(target.first, target.second)
+                        },
+                        modifier = Modifier.testTag(editorTag("practice_reset"))) {
+                        PracticeGlyph("reset"); Text("重置")
+                    }
+                }
+            }
+            if (!rangeAvailable) Text("音频时间太短，无法创建至少 0.050 秒的片段。", color = colors.error)
+            else if (!enabled) Text("音频暂不可用，歌词和所选时间仍可查看。", color = colors.error)
+    }
+}
+
+@Composable
+private fun PracticeEndpoint(
+    caption: String,
+    value: String,
+    focused: Boolean,
+    error: Boolean,
+    tag: String,
+    inputTag: String,
+    timeMs: Long,
+    lowerMs: Long,
+    upperMs: Long,
+    onSetProgress: (Long) -> Unit,
+    onFocus: () -> Unit,
+    onText: (String) -> Unit,
+    onFocused: (Boolean) -> Unit,
+    onCommit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var hadFocus by remember(inputTag) { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val color = if (error) MaterialTheme.colorScheme.error else if (focused) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onSurfaceVariant
+    val dotColor = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onFocus)
+            .semantics {
+                role = Role.Button
+                contentDescription = "$caption $value"
+                selected = focused
+                progressBarRangeInfo = ProgressBarRangeInfo(timeMs.toFloat(), lowerMs.toFloat()..upperMs.toFloat())
+                setProgress { progress -> onSetProgress(progress.toLong()); true }
+            }
+            .testTag(tag),
+    ) {
+        Canvas(Modifier.size(7.dp)) {
+            drawCircle(dotColor)
+        }
+        Text(
+            caption.substringBefore("  "),
+            style = MaterialTheme.typography.labelSmall.copy(
+                textDecoration = if (focused) TextDecoration.Underline else TextDecoration.None,
+                fontWeight = if (focused) FontWeight.Bold else FontWeight.Normal,
+            ),
+            color = color,
+            maxLines = 1,
+        )
+        BasicTextField(
+            value = value,
+            onValueChange = onText,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                color = color,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+            ),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                onCommit()
+                keyboard?.hide()
+                focusManager.clearFocus()
+            }),
+            modifier = Modifier.weight(1f).onFocusChanged {
+                onFocused(it.isFocused)
+                if (!it.isFocused && hadFocus) onCommit()
+                hadFocus = it.isFocused
+            }
+                .semantics { contentDescription = "$caption 时间，$value" }
+                .testTag(inputTag),
+        )
+    }
+}
+
+internal fun formatEditorTime(timeMs: Long): String {
+    val absolute = timeMs.coerceAtLeast(0L)
+    val minutes = absolute / 60_000L
+    val seconds = (absolute / 1_000L) % 60L
+    return "${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}." +
+        (absolute % 1_000L).toString().padStart(3, '0')
+}
+
+private fun formatPracticeDuration(durationMs: Long): String =
+    String.format(Locale.ROOT, "%.3fs", durationMs.coerceAtLeast(0L) / 1_000.0)
+
+private fun parsePracticeTime(raw: String): Long? {
+    val value = raw.trim()
+    val minuteMatch = Regex("^(\\d+):([0-5]?\\d)(?:[.,](\\d{1,3}))?$").matchEntire(value)
+    if (minuteMatch != null) {
+        val minutes = minuteMatch.groupValues[1].toLongOrNull() ?: return null
+        val seconds = minuteMatch.groupValues[2].toLongOrNull() ?: return null
+        val fraction = minuteMatch.groupValues[3].padEnd(3, '0').ifEmpty { "000" }.toLong()
+        return try {
+            Math.addExact(Math.addExact(Math.multiplyExact(minutes, 60_000L), seconds * 1_000L), fraction)
+        } catch (_: ArithmeticException) {
+            null
+        }
+    }
+    val secondMatch = Regex("^\\d+(?:[.,](\\d{1,3}))?$").matchEntire(value) ?: return null
+    val parts = value.replace(',', '.').split('.')
+    val seconds = parts[0].toLongOrNull() ?: return null
+    val fraction = parts.getOrNull(1).orEmpty().padEnd(3, '0').ifEmpty { "000" }.toLong()
+    return try {
+        Math.addExact(Math.multiplyExact(seconds, 1_000L), fraction)
+    } catch (_: ArithmeticException) {
+        null
+    }
+}
+
 /** A line can be clipped only with a usable, non-empty normalized range. */
-private fun isPreviewable(line: LyricLineEntity): Boolean =
+internal fun isPreviewable(line: LyricLineEntity): Boolean =
     line.validityState != LyricLineValidityState.INVALID_TIMING.storageKey &&
         line.endTimeMs > line.startTimeMs
+
+internal fun isPracticeRange(line: LyricLineEntity): Boolean =
+    isPreviewable(line) && line.endTimeMs - line.startTimeMs >= 50L
+
+/** Returns the single normalized range used by reset text and playback state. */
+internal fun practiceResetTarget(
+    line: LyricLineEntity,
+    trackDurationMs: Long?,
+): Pair<Long, Long>? {
+    val max = trackDurationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
+    if (max < 50L) return null
+    if (!isPracticeRange(line)) {
+        return trackDurationMs?.takeIf { it >= 50L }?.let { 0L to it }
+    }
+    val timing = LyricTimingLayers.from(line).normalized
+    val start = timing.startTimeMs.coerceIn(0L, max - 50L)
+    val end = timing.endTimeMs.coerceIn(start + 50L, max)
+    return start to end
+}
+
+private fun saturatedAddMs(value: Long, delta: Long): Long = try {
+    Math.addExact(value, delta)
+} catch (_: ArithmeticException) {
+    if (delta >= 0L) Long.MAX_VALUE else Long.MIN_VALUE
+}
 
 private fun mediaHealthStateOf(storageKey: String): MediaHealthState? =
     MediaHealthState.entries.firstOrNull { it.storageKey == storageKey }
@@ -2757,6 +5285,9 @@ private fun formatPlaybackTime(positionMs: Long): String {
 private fun previewStatusLabel(state: PlaybackState): String {
     val previewing = state as? PlaybackState.Previewing ?: return "未在预览"
     val range = "${formatLyricTime(previewing.startMs)} → ${formatLyricTime(previewing.endMs)}"
+    if (previewing.waiting) {
+        return "跟读留白 ${formatPracticeDuration(previewing.gapWaitMs)}：请重复本句（$range）"
+    }
     return if (previewing.loop) "预览中：循环（$range）" else "预览中：单句（$range）"
 }
 

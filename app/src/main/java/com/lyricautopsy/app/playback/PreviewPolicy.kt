@@ -1,5 +1,7 @@
 package com.lyricautopsy.app.playback
 
+import kotlin.math.roundToLong
+
 /**
  * Pure decision layer for full-song playback and lyric-line previews.
  *
@@ -8,9 +10,12 @@ package com.lyricautopsy.app.playback
  *   state are snapshot once.
  * - Consecutive previews reuse that first snapshot and never resume the main
  *   player, so switching lines does not briefly restart the full song.
- * - A preview that reaches its own end resumes the full song automatically when
- *   it was playing before the first preview (prototype rule: single slice ends
- *   on its own -> stop the slice, resume the full song).
+ * - An ordinary lyric preview that reaches its own end resumes the full song
+ *   automatically when it started while the song was playing (prototype rule:
+ *   single slice ends on its own -> stop the slice, resume the full song).
+ * - Practice and auditions take the audio over: their snapshot keeps the parked
+ *   track and position but never the permission to resume, so a later 原句
+ *   preview cannot hand the song back.
  * - A preview stopped by the user or replaced by another selection parks the
  *   main player instead; it is resumed only on an explicit request, so
  *   consecutive previews never restart the full song in between.
@@ -29,18 +34,25 @@ class PreviewPolicy {
     var snapshot: MainSnapshot? = null
         private set
 
+    /** Invalidated by every stop, replacement or interruption of a gap. */
+    private var gapGeneration = 0L
+
     /** The user started (or resumed) the full song; any preview intent is moot. */
     fun onMainPlayed(trackId: Long, positionMs: Long): List<PlaybackCommand> {
+        val previous = state
+        val commands = previous.stopQueuedGap()
         snapshot = null
         state = PlaybackState.PlayingMain(trackId = trackId, positionMs = positionMs)
-        return emptyList()
+        return commands
     }
 
     /** The user paused the full song; no auto-resume intent may survive this. */
     fun onMainPaused(trackId: Long, positionMs: Long): List<PlaybackCommand> {
+        val previous = state
+        val commands = previous.stopQueuedGap()
         snapshot = null
         state = PlaybackState.MainPaused(trackId = trackId, positionMs = positionMs)
-        return emptyList()
+        return commands
     }
 
     /**
@@ -65,16 +77,24 @@ class PreviewPolicy {
         request: PreviewRequest,
         main: MainPlaybackInfo?,
     ): List<PlaybackCommand> {
-        val commands = mutableListOf<PlaybackCommand>()
+        val previousState = state
+        val commands = previousState.cancelQueuedGap().toMutableList()
+        gapGeneration += 1
         val previous = snapshot
+        // Ticket 24: only an ordinary lyric preview may hand the song back by
+        // itself. Practice and its automatic audition take the audio over, so
+        // their snapshot keeps the track and position but drops the resume
+        // permission; a later 原句 inherits that parked snapshot.
+        val mayResume = request.purpose == PlaybackPurpose.LYRIC_PREVIEW
         // A snapshot from the same track always wins: the second preview must
         // keep the position and play state recorded before the first one.
-        val keepPrevious = previous != null && previous.trackId == request.trackId
+        val sameTrackSnapshot = previous?.takeIf { it.trackId == request.trackId }
         val nextSnapshot = when {
             main != null && main.isPlaying -> {
-                MainSnapshot(main.trackId, main.positionMs, wasPlaying = true)
+                MainSnapshot(main.trackId, main.positionMs, wasPlaying = mayResume)
             }
-            keepPrevious -> previous
+            sameTrackSnapshot != null ->
+                if (mayResume) sameTrackSnapshot else sameTrackSnapshot.copy(wasPlaying = false)
             main != null -> MainSnapshot(main.trackId, main.positionMs, wasPlaying = false)
             else -> null
         }
@@ -87,6 +107,12 @@ class PreviewPolicy {
             loop = request.loop,
             startMs = request.startMs,
             endMs = request.endMs,
+            purpose = request.purpose,
+            speed = request.speed,
+            repeatCount = request.repeatCount,
+            pass = 1,
+            totalPasses = request.totalPasses,
+            gapMs = request.gapMs,
         )
         commands += PlaybackCommand.StartPreview(request)
         return commands
@@ -96,14 +122,36 @@ class PreviewPolicy {
      * The preview reached its own end (the clip finished playing).
      *
      * Prototype rule: a slice that ends by itself stops the slice and, when the
-     * full song was playing before the first preview, resumes it from the
-     * snapshotted position. A preview that was merely stopped or replaced goes
-     * through [previewFinished] instead and never auto-resumes.
+     * full song was playing before the first ordinary preview, resumes it from
+     * the snapshotted position. A preview that was merely stopped or replaced
+     * goes through [previewFinished] instead and never auto-resumes.
      */
     fun previewEnded(): List<PlaybackCommand> {
-        if (state !is PlaybackState.Previewing) return emptyList()
+        val preview = state as? PlaybackState.Previewing ?: return emptyList()
+        // A completion delivered while the learner is speaking belongs to the
+        // pass that already ended; it must not add another pass.
+        if (preview.waiting) return emptyList()
+        // A user-managed practice loop counts each pass itself: replay until
+        // the planned pass is reached, then finish quietly on the last one.
+        // repeatCount == 0 means unlimited and never finishes by itself.
+        if (preview.purpose == PlaybackPurpose.PRACTICE && preview.loop) {
+            val hasNextPass = preview.totalPasses == 0 || preview.pass < preview.totalPasses
+            if (hasNextPass) {
+                val waitMs = gapDurationMs(preview)
+                if (waitMs > 0L) {
+                    gapGeneration += 1
+                    val token = gapGeneration
+                    state = preview.copy(waiting = true, gapWaitMs = waitMs, gapToken = token)
+                    return listOf(PlaybackCommand.SchedulePracticeGap(waitMs, token))
+                }
+                state = preview.copy(pass = preview.pass + 1)
+                return listOf(PlaybackCommand.ReplayPreview)
+            }
+            state = parkedState()
+            return listOf(PlaybackCommand.FinishPreview)
+        }
         val saved = snapshot
-        if (saved != null && saved.wasPlaying) {
+        if (preview.purpose == PlaybackPurpose.LYRIC_PREVIEW && saved != null && saved.wasPlaying) {
             snapshot = null
             state = PlaybackState.PlayingMain(
                 trackId = saved.trackId,
@@ -119,14 +167,32 @@ class PreviewPolicy {
     }
 
     /**
+     * The speaking gap elapsed. Only the token created for the current wait may
+     * start the next pass; a late timer from a stopped or revised loop is inert.
+     */
+    fun gapElapsed(token: Long): List<PlaybackCommand> {
+        val preview = state as? PlaybackState.Previewing ?: return emptyList()
+        if (!preview.waiting || preview.gapToken != token) return emptyList()
+        state = preview.copy(
+            pass = preview.pass + 1,
+            waiting = false,
+            gapWaitMs = 0L,
+            gapToken = 0L,
+        )
+        return listOf(PlaybackCommand.ReplayPreview)
+    }
+
+    /**
      * The preview was stopped by the user or replaced by a selection change.
      * The main player stays parked: no automatic resume, so consecutive
      * previews never briefly restart the full song.
      */
     fun previewFinished(): List<PlaybackCommand> {
-        if (state !is PlaybackState.Previewing) return emptyList()
+        val preview = state as? PlaybackState.Previewing ?: return emptyList()
+        val commands = preview.cancelQueuedGap().toMutableList()
+        commands += PlaybackCommand.FinishPreview
         state = parkedState()
-        return listOf(PlaybackCommand.FinishPreview)
+        return commands
     }
 
     /**
@@ -151,8 +217,10 @@ class PreviewPolicy {
     fun restoreMain(): List<PlaybackCommand> {
         val saved = snapshot ?: return emptyList()
         if (!saved.wasPlaying) return emptyList()
+        val commands = state.stopQueuedGap().toMutableList()
         state = PlaybackState.PlayingMain(saved.trackId, saved.positionMs)
-        return listOf(PlaybackCommand.PlayMain(saved.positionMs))
+        commands += PlaybackCommand.PlayMain(saved.positionMs)
+        return commands
     }
 
     /**
@@ -165,10 +233,13 @@ class PreviewPolicy {
      * state (that would leave a playing preview with no stop control).
      */
     fun onError(stage: PlaybackStage, message: String): List<PlaybackCommand> {
-        if (stage == PlaybackStage.MAIN && state is PlaybackState.Previewing) {
-            return emptyList()
+        val current = state as? PlaybackState.Previewing
+        if (stage == PlaybackStage.MAIN && current != null) {
+            // A stale main error while a pass is playing is irrelevant, but a
+            // queued speaking gap must not survive an audio failure.
+            return if (current.waiting) previewFinished() else emptyList()
         }
-        val commands = mutableListOf<PlaybackCommand>()
+        val commands = current?.cancelQueuedGap().orEmpty().toMutableList()
         if (stage == PlaybackStage.PREVIEW) {
             // The broken preview player must go away, but the full-song
             // snapshot is deliberately kept.
@@ -180,9 +251,35 @@ class PreviewPolicy {
 
     /** Page exit / disposal: stop the preview and drop the snapshot. */
     fun release(): List<PlaybackCommand> {
+        val commands = state.cancelQueuedGap().toMutableList()
         snapshot = null
         state = PlaybackState.Idle
-        return listOf(PlaybackCommand.FinishPreview, PlaybackCommand.ReleasePlayers)
+        commands += PlaybackCommand.FinishPreview
+        commands += PlaybackCommand.ReleasePlayers
+        return commands
+    }
+
+    private fun gapDurationMs(preview: PlaybackState.Previewing): Long = when (preview.gapMs) {
+        1_000L, 2_000L -> preview.gapMs
+        -1L -> {
+            val sourceDuration = (preview.endMs - preview.startMs).coerceAtLeast(0L)
+            val speed = preview.speed.coerceAtLeast(0.01f)
+            (sourceDuration.toDouble() / speed.toDouble()).roundToLong().coerceAtLeast(0L)
+        }
+        else -> 0L
+    }
+
+    /** Cancellation commands are emitted only when a gap is actually queued. */
+    private fun PlaybackState.cancelQueuedGap(): List<PlaybackCommand> {
+        val preview = this as? PlaybackState.Previewing
+        return if (preview?.waiting == true) listOf(PlaybackCommand.CancelPracticeGap) else emptyList()
+    }
+
+    /** Interruptions that also need the paused preview player released. */
+    private fun PlaybackState.stopQueuedGap(): List<PlaybackCommand> {
+        val commands = cancelQueuedGap().toMutableList()
+        if (commands.isNotEmpty()) commands += PlaybackCommand.FinishPreview
+        return commands
     }
 
     private fun parkedState(): PlaybackState {

@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.library.PracticePreferencesStore
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import kotlinx.coroutines.flow.Flow
@@ -103,8 +104,21 @@ fun ReviewDetailScreen(
     contextsFlow: Flow<List<ReviewLexemeContext>> = flowOf(emptyList()),
     userContentRepository: UserContentRepository? = null,
     mediaSourceDataSource: TrackMediaSourceDataSource? = null,
+    /** Ticket 32: recording durations for this answer's cross-song contexts. */
+    trackDurations: Flow<Map<Long, Long>> = flowOf(emptyMap()),
     playback: PlaybackController? = null,
     mixedReview: Boolean = false,
+    practicePreferencesStore: PracticePreferencesStore? = null,
+    /** Ticket 17 seam: settings document hand-off for the shared dialog. */
+    practicePreferencesTransfer: com.lyricautopsy.app.library.PracticePreferencesTransfer? = null,
+    practiceClipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
+    /** Ticket 12 seam: validated word timings for the revealed answer. */
+    practiceWordTimingSource: com.lyricautopsy.app.library.PracticeWordTimingSource =
+        com.lyricautopsy.app.library.EnhancedLrcWordTimingSource,
+    /** Ticket 22: the app-wide preparation seam handed to the revealed answer. */
+    practiceWaveformRepository: com.lyricautopsy.app.library.PracticeWaveformRepository? = null,
+    /** Ticket 37 seam: the shared audition debouncer for the answer's cards. */
+    boundaryAuditionScheduler: com.lyricautopsy.app.playback.BoundaryAuditionScheduler? = null,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
     notices: List<ReviewNotice> = emptyList(),
@@ -136,7 +150,7 @@ fun ReviewDetailScreen(
             badgeTag = "review_detail_language",
             centerLabel = provisionalRatingLabel(rating),
             centerTag = "review_detail_provisional",
-            onExit = onExit,
+            onExit = { playback?.stopPreview(); onExit() },
             exitTag = "review_detail_exit",
         )
 
@@ -196,7 +210,9 @@ fun ReviewDetailScreen(
         // the provisional judgement, so it is a full-width filled button below
         // the re-rating row — not a variant of "退出", which records nothing.
         Button(
-            onClick = onNext,
+            // Advancing is the only review write. Old practice audio must be
+            // gone before the final rating is handed to the caller.
+            onClick = { playback?.stopPreview(); onNext() },
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag(NEXT_LEXEME_TEST_TAG),
@@ -212,8 +228,15 @@ fun ReviewDetailScreen(
             contextsFlow = contextsFlow,
             userContentRepository = userContentRepository,
             mediaSourceDataSource = mediaSourceDataSource,
+            trackDurations = trackDurations,
             playback = playback,
             mixedReview = mixedReview,
+            practicePreferencesStore = practicePreferencesStore,
+            practicePreferencesTransfer = practicePreferencesTransfer,
+            practiceClipDao = practiceClipDao,
+            practiceWordTimingSource = practiceWordTimingSource,
+            practiceWaveformRepository = practiceWaveformRepository,
+            boundaryAuditionScheduler = boundaryAuditionScheduler,
             onBackToLyrics = onBackToLyrics,
             onOpenGrammarPack = onOpenGrammarPack,
         )

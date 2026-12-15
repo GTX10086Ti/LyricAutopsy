@@ -14,6 +14,7 @@ import com.lyricautopsy.app.data.GrammarPackDao
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LyricLineDataSource
+import com.lyricautopsy.app.data.PracticeClipDao
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.TrackLibraryDataSource
 import com.lyricautopsy.app.data.UserContentDao
@@ -95,6 +96,10 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var grammarPackDao: GrammarPackDao
 
+    /** Ticket 09: the same Room clip store is used by song detail and review. */
+    @Inject
+    lateinit var practiceClipDao: PracticeClipDao
+
     /** T18: read-only interop export source over the same Room database. */
     @Inject
     lateinit var interopExportSource: AnkiCsvExportSource
@@ -157,6 +162,7 @@ class MainActivity : ComponentActivity() {
                         migrationExportController,
                         migrationImportController,
                         trackLibraryDataSource,
+                        practiceClipDao = practiceClipDao,
                     )
                 }
             }

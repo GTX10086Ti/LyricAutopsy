@@ -15,6 +15,13 @@ internal sealed interface JsonValue {
     data class Arr(val items: List<JsonValue>) : JsonValue
     data class Str(val value: String) : JsonValue
     data class Num(val value: Long) : JsonValue
+    /**
+     * Decimal literal, kept as written so a reader can accept only exact
+     * canonical values. Plain [Json.parse] still rejects decimals; the opt-in
+     * [Json.parseAllowingDecimals] is for formats that need them (practice
+     * preference speeds such as 0.5×).
+     */
+    data class Dec(val literal: String) : JsonValue
     data class Bool(val value: Boolean) : JsonValue
     data object Null : JsonValue
 }
@@ -74,6 +81,7 @@ internal fun JsonValue?.describeForError(): String {
             "\"$shown\""
         }
         is JsonValue.Num -> node.value.toString()
+        is JsonValue.Dec -> node.literal
         is JsonValue.Bool -> node.value.toString()
         is JsonValue.Arr -> "数组"
         is JsonValue.Obj -> "对象"
@@ -82,11 +90,16 @@ internal fun JsonValue?.describeForError(): String {
 }
 
 internal object Json {
-    fun parse(text: String): JsonValue {
+    fun parse(text: String): JsonValue = parse(text, allowDecimals = false)
+
+    /** Decimal-aware parser for formats whose schema explicitly needs one. */
+    fun parseAllowingDecimals(text: String): JsonValue = parse(text, allowDecimals = true)
+
+    private fun parse(text: String, allowDecimals: Boolean): JsonValue {
         // Size and depth are checked before the recursive walk: a huge or deeply
         // nested file must be a rejection, never a StackOverflowError.
         if (text.length > MAX_JSON_CHARS) throw JsonException("文件过大")
-        val parser = Parser(text)
+        val parser = Parser(text, allowDecimals)
         val value = parser.parseValue(depth = 0)
         parser.skipWhitespace()
         if (!parser.atEnd()) throw JsonException("JSON 结尾存在多余内容")
@@ -123,6 +136,7 @@ internal object Json {
             }
             is JsonValue.Str -> writeString(builder, value.value)
             is JsonValue.Num -> builder.append(value.value)
+            is JsonValue.Dec -> builder.append(value.literal)
             is JsonValue.Bool -> builder.append(if (value.value) "true" else "false")
             JsonValue.Null -> builder.append("null")
         }
@@ -148,7 +162,7 @@ internal object Json {
         builder.append('"')
     }
 
-    private class Parser(private val text: String) {
+    private class Parser(private val text: String, private val allowDecimals: Boolean) {
         private var index = 0
 
         fun atEnd(): Boolean = index >= text.length
@@ -291,7 +305,7 @@ internal object Json {
             }
         }
 
-        private fun parseNumber(): JsonValue.Num {
+        private fun parseNumber(): JsonValue {
             val start = index
             if (!atEnd() && text[index] == '-') index++
             while (!atEnd() && (text[index].isDigit() || text[index] == '.' ||
@@ -301,12 +315,13 @@ internal object Json {
                 index++
             }
             val literal = text.substring(start, index)
-            // Fractions and exponents are refused instead of truncated: a silent
-            // `toLong()` would turn 0.9 into 0 and make an invalid document look
-            // valid. No field in any versioned document is a decimal or an
-            // exponent, so a loud failure costs nothing real.
+            // Formats that do not declare a decimal field still reject one
+            // instead of truncating it with toLong(). The settings codec opts
+            // in and then validates the literal against its exact choices.
             if (literal.any { it == '.' || it == 'e' || it == 'E' }) {
-                throw JsonException("不支持小数或指数：$literal")
+                if (!allowDecimals) throw JsonException("不支持小数或指数：$literal")
+                if (literal.toDoubleOrNull() == null) throw JsonException("非法数字 '$literal'")
+                return JsonValue.Dec(literal)
             }
             val value = literal.toLongOrNull()
                 ?: throw JsonException("非法数字 '$literal'")
