@@ -232,4 +232,58 @@ class AudioImportDraftFactoryTest {
         assertTrue((draft.permissionState as AudioUriPermissionState.Error).message.contains("可播放的音频"))
         assertFalse(draft.canProceedToLyrics)
     }
+
+    @Test
+    fun `accepts a generic MIME stream that actually opens and has a playable audio track`() {
+        listOf(null, "", "application/octet-stream", "binary/octet-stream", "*/*").forEach { mime ->
+            val factory = AudioImportDraftFactory(
+                FakeEnvironment(displayName = "recording.bin", mimeType = mime),
+            )
+
+            val draft = factory.createDraft(
+                "content://provider/file/generic",
+                UriGrantSnapshot(hasReadPermission = true, canPersistReadPermission = false),
+            )
+
+            assertTrue("MIME $mime should proceed to stream validation", draft.canProceedToLyrics)
+            assertEquals("recording.bin", draft.fileName)
+            assertEquals(AudioUriPermissionState.Persisted, draft.permissionState)
+        }
+    }
+
+    @Test
+    fun `generic MIME still rejects unreadable or non playable streams`() {
+        val unreadable = AudioImportDraftFactory(
+            FakeEnvironment(displayName = "recording.bin", mimeType = "application/octet-stream", readable = false),
+        ).createDraft(
+            "content://provider/file/unreadable",
+            UriGrantSnapshot(hasReadPermission = true, canPersistReadPermission = false),
+        )
+        val silent = AudioImportDraftFactory(
+            FakeEnvironment(displayName = "recording.bin", mimeType = "application/octet-stream", hasAudioTrack = false),
+        ).createDraft(
+            "content://provider/file/silent",
+            UriGrantSnapshot(hasReadPermission = true, canPersistReadPermission = false),
+        )
+
+        assertTrue((unreadable.permissionState as AudioUriPermissionState.Error).message.contains("无法读取"))
+        assertFalse(unreadable.canProceedToLyrics)
+        assertTrue((silent.permissionState as AudioUriPermissionState.Error).message.contains("可播放的音频"))
+        assertFalse(silent.canProceedToLyrics)
+    }
+
+    @Test
+    fun `known non audio MIME rejects before stream probing even when readable`() {
+        val factory = AudioImportDraftFactory(
+            FakeEnvironment(displayName = "recording.flac", mimeType = "application/pdf"),
+        )
+
+        val draft = factory.createDraft(
+            "content://provider/file/4",
+            UriGrantSnapshot(hasReadPermission = true, canPersistReadPermission = true),
+        )
+
+        assertTrue((draft.permissionState as AudioUriPermissionState.Error).message.contains("不是可识别的音频文件"))
+        assertFalse(draft.canProceedToLyrics)
+    }
 }

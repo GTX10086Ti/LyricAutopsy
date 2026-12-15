@@ -27,6 +27,7 @@ import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
 import com.lyricautopsy.app.library.TrackImportResult
 import com.lyricautopsy.app.library.TrackRelinkResult
+import com.lyricautopsy.app.lyricimport.GetContentLrcDocument
 import com.lyricautopsy.app.lyricimport.LrcImportEnvironment
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.lyricimport.LrcReadException
@@ -81,6 +82,16 @@ internal class ControlledResultRegistry : ActivityResultRegistry() {
         private set
     var lrcLaunchCount = 0
         private set
+    var audioSystemLaunchCount = 0
+        private set
+    var audioOtherLaunchCount = 0
+        private set
+    var lrcSystemLaunchCount = 0
+        private set
+    var lrcOtherLaunchCount = 0
+        private set
+    val audioDeliveries = mutableListOf<(AudioSelectionResult?) -> Unit>()
+    val lrcDeliveries = mutableListOf<(LrcSelectionResult?) -> Unit>()
     var pendingAudioDeliver: ((AudioSelectionResult?) -> Unit)? = null
         private set
     var pendingLrcDeliver: ((LrcSelectionResult?) -> Unit)? = null
@@ -95,26 +106,30 @@ internal class ControlledResultRegistry : ActivityResultRegistry() {
         options: ActivityOptionsCompat?,
     ) {
         when (contract) {
-            is OpenAudioDocument -> {
+            is OpenAudioDocument, is GetContentAudioDocument -> {
                 audioLaunchCount += 1
+                if (contract is OpenAudioDocument) audioSystemLaunchCount += 1 else audioOtherLaunchCount += 1
                 @Suppress("UNCHECKED_CAST")
                 val deliver: (AudioSelectionResult?) -> Unit = { value ->
                     dispatchResult(requestCode, value as O)
                 }
                 lastAudioDeliver = deliver
+                audioDeliveries += deliver
                 if (audioResults.isNotEmpty()) {
                     deliver(audioResults.removeFirst())
                 } else {
                     pendingAudioDeliver = deliver
                 }
             }
-            is OpenLrcDocument -> {
+            is OpenLrcDocument, is GetContentLrcDocument -> {
                 lrcLaunchCount += 1
+                if (contract is OpenLrcDocument) lrcSystemLaunchCount += 1 else lrcOtherLaunchCount += 1
                 @Suppress("UNCHECKED_CAST")
                 val deliver: (LrcSelectionResult?) -> Unit = { value ->
                     dispatchResult(requestCode, value as O)
                 }
                 lastLrcDeliver = deliver
+                lrcDeliveries += deliver
                 if (lrcResults.isNotEmpty()) {
                     deliver(lrcResults.removeFirst())
                 } else {
@@ -136,12 +151,40 @@ internal class ControlledResultRegistry : ActivityResultRegistry() {
         deliver?.invoke(result)
     }
 
+    /** Invokes an earlier launch's callback, simulating an out-of-order result. */
+    fun deliverAudioForLaunch(index: Int, result: AudioSelectionResult?) {
+        audioDeliveries.getOrNull(index)?.invoke(result)
+    }
+
+    fun deliverLrcForLaunch(index: Int, result: LrcSelectionResult?) {
+        lrcDeliveries.getOrNull(index)?.invoke(result)
+    }
+
     fun deliverLateAudio(result: AudioSelectionResult?) {
         lastAudioDeliver?.invoke(result)
     }
 
     fun deliverLateLrc(result: LrcSelectionResult?) {
         lastLrcDeliver?.invoke(result)
+    }
+}
+
+internal class FakePickerRouteResolver(
+    var audioHandlerLabel: String? = null,
+    var lrcHandlerLabel: String? = null,
+) : com.lyricautopsy.app.fileimport.PickerRouteResolver {
+    override fun otherAppHandler(
+        kind: com.lyricautopsy.app.fileimport.ImportFileKind,
+    ): com.lyricautopsy.app.fileimport.PickerRouteHandler? {
+        val label = when (kind) {
+            com.lyricautopsy.app.fileimport.ImportFileKind.AUDIO -> audioHandlerLabel
+            com.lyricautopsy.app.fileimport.ImportFileKind.LYRICS -> lrcHandlerLabel
+        } ?: return null
+        return com.lyricautopsy.app.fileimport.PickerRouteHandler(
+            packageName = "com.example.filemanager",
+            activityName = "com.example.filemanager.PickActivity",
+            label = label,
+        )
     }
 }
 
@@ -154,6 +197,7 @@ internal open class FakeAudioEnvironment(
     private val durationById: Map<String, Long?> = mapOf("1" to 225_000L, "2" to 200_000L),
     private val invalidUris: Set<String> = emptySet(),
     private val persistLatch: CountDownLatch? = null,
+    private val mimeType: String? = "audio/flac",
 ) : AudioImportEnvironment {
     @Volatile
     var persistCalls = 0
@@ -165,7 +209,7 @@ internal open class FakeAudioEnvironment(
         displayNameById[idOf(uriString)] ?: "fixture.flac"
 
     override fun resolveMimeType(uriString: String): String? =
-        if (uriString in invalidUris) "text/plain" else "audio/flac"
+        if (uriString in invalidUris) "text/plain" else mimeType
 
     override fun resolveDurationMs(uriString: String): Long? = durationById[idOf(uriString)]
 
@@ -212,6 +256,8 @@ internal class FakeLrcEnvironment(
     private val textByUri: (String) -> String = { uri ->
         when {
             uri.contains("/bad") -> MALFORMED_LRC
+            uri.contains("/empty") -> ""
+            uri.contains("/wrong") -> "This is a plain note without timestamps\n"
             uri.endsWith("/2") -> ALTERNATE_LRC
             uri.contains("/long") -> longLrc()
             else -> VALID_LRC
@@ -220,6 +266,8 @@ internal class FakeLrcEnvironment(
     private val nameByUri: (String) -> String = { uri ->
         when {
             uri.endsWith("/bad") -> "broken.lrc"
+            uri.endsWith("/empty") -> "empty.lrc"
+            uri.endsWith("/wrong") -> "notes.txt"
             uri.endsWith("/2") -> "alternate.lrc"
             uri.contains("/long") -> "long.lrc"
             else -> "fixture.lrc"
@@ -380,6 +428,9 @@ internal fun setGuidedScreen(
     onOpenTrack: (LibraryTrack) -> Unit = {},
     onFlowFocus: (Boolean) -> Unit = {},
     restorationTester: androidx.compose.ui.test.junit4.StateRestorationTester? = null,
+    routeStore: com.lyricautopsy.app.fileimport.ImportRoutePreferencesStore =
+        com.lyricautopsy.app.fileimport.InMemoryImportRoutePreferencesStore(),
+    routeResolver: com.lyricautopsy.app.fileimport.PickerRouteResolver = FakePickerRouteResolver(),
 ) {
     val content: @androidx.compose.runtime.Composable () -> Unit = {
         CompositionLocalProvider(
@@ -401,6 +452,8 @@ internal fun setGuidedScreen(
                     trackImportRepository = repository,
                     onOpenTrack = onOpenTrack,
                     onImportFlowFocusChanged = onFlowFocus,
+                    importRoutePreferencesStore = routeStore,
+                    pickerRouteResolver = routeResolver,
                 )
             }
         }

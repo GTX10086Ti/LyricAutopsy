@@ -1,8 +1,13 @@
 package com.lyricautopsy.app.audioimport
 
+import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -34,6 +40,14 @@ import com.lyricautopsy.app.baseline.BaselineContentProvider
 import com.lyricautopsy.app.data.LanguagePackEntity
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.fileimport.AndroidPickerRouteResolver
+import com.lyricautopsy.app.fileimport.IMPORT_ROUTE_PREFS_NAME
+import com.lyricautopsy.app.fileimport.ImportFileKind
+import com.lyricautopsy.app.fileimport.ImportRoutePreferencesStore
+import com.lyricautopsy.app.fileimport.NO_OTHER_APP_HANDLER_MESSAGE
+import com.lyricautopsy.app.fileimport.PickerRoute
+import com.lyricautopsy.app.fileimport.PickerRouteResolver
+import com.lyricautopsy.app.fileimport.SharedPreferencesImportRoutePreferencesStore
 import com.lyricautopsy.app.grammar.GrammarPackStateSource
 import com.lyricautopsy.app.language.LanguageDetector
 import com.lyricautopsy.app.language.LanguagePackSection
@@ -48,6 +62,7 @@ import com.lyricautopsy.app.library.TrackImportResult
 import com.lyricautopsy.app.library.TrackLibrarySection
 import com.lyricautopsy.app.library.TrackRelinkResult
 import com.lyricautopsy.app.library.statusText
+import com.lyricautopsy.app.lyricimport.GetContentLrcDocument
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.lyricimport.LrcLoadOutcome
 import com.lyricautopsy.app.lyricimport.LrcParseOutcome
@@ -68,6 +83,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 private data class CachedBundle(
     val audio: AudioImportDraft,
@@ -105,8 +121,39 @@ fun SongLearningScreen(
     onAudioRelinked: (String) -> Unit = {},
     /** Reports when the full-screen flow wants the app shell to hide navigation. */
     onImportFlowFocusChanged: (Boolean) -> Unit = {},
+    /** Last successful picker route per file kind; replaceable in tests. */
+    importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
+    /** Android handler resolution seam; replaceable in tests. */
+    pickerRouteResolver: PickerRouteResolver? = null,
     modifier: Modifier = Modifier,
 ) {
+    val appContext = LocalContext.current.applicationContext
+    val routeStore = importRoutePreferencesStore ?: remember(appContext) {
+        SharedPreferencesImportRoutePreferencesStore(
+            appContext.getSharedPreferences(IMPORT_ROUTE_PREFS_NAME, Context.MODE_PRIVATE),
+        )
+    }
+    val routeResolver = pickerRouteResolver ?: remember(appContext) {
+        AndroidPickerRouteResolver(appContext)
+    }
+    val routePreferences by routeStore.preferences.collectAsState()
+    var routeCheckTick by remember { mutableIntStateOf(0) }
+    val audioOtherAppLabel = remember(routePreferences, routeCheckTick, routeResolver) {
+        runCatching { routeResolver.otherAppHandler(ImportFileKind.AUDIO)?.label }.getOrNull()
+    }
+    val lyricOtherAppLabel = remember(routePreferences, routeCheckTick, routeResolver) {
+        runCatching { routeResolver.otherAppHandler(ImportFileKind.LYRICS)?.label }.getOrNull()
+    }
+    val effectiveAudioRoute = routePreferences.audio.takeUnless {
+        it == PickerRoute.OTHER_APP && audioOtherAppLabel == null
+    } ?: PickerRoute.SYSTEM
+    val effectiveLrcRoute = routePreferences.lyrics.takeUnless {
+        it == PickerRoute.OTHER_APP && lyricOtherAppLabel == null
+    } ?: PickerRoute.SYSTEM
+    val activityResultRegistryOwner = LocalActivityResultRegistryOwner.current
+    val pickerKeyPrefix = remember { UUID.randomUUID().toString() }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
     var flowActive by rememberSaveable { mutableStateOf(false) }
     var draft by rememberSaveable(stateSaver = SingleSongImportDraftSaver) {
         mutableStateOf(SingleSongImportDraft())
@@ -181,13 +228,17 @@ fun SongLearningScreen(
         flowActive = true
     }
 
-    fun handleAudioResult(result: AudioSelectionResult?) {
+    fun handleAudioResult(token: Long, result: AudioSelectionResult?) {
+        // A callback from a superseded/cancelled launch carries an old token
+        // and must not clear, validate, or advance the current draft.
+        if (draft.audioRequestId != token) return
+        if (draft.busy != ImportBusy.CHOOSING_AUDIO) return
         if (result == null) {
             draft = draft.cancelAudioPick()
             return
         }
-        if (draft.busy != ImportBusy.CHOOSING_AUDIO) return
-        val requestId = draft.audioRequestId
+        val requestId = token
+        val usedRoute = draft.audioPendingRoute
         draft = draft.beginAudioValidation()
         val activeGate = gate
         audioJob?.cancel()
@@ -213,11 +264,13 @@ fun SongLearningScreen(
                 if (candidate.canProceedToLyrics) {
                     val previous = draft.audio
                     draft = draft.completeAudioValidation(requestId, candidate)
+                    routeStore.setRoute(ImportFileKind.AUDIO, usedRoute)
                     if (previous != candidate) cachedBundle = null
                 } else {
-                    val reason = (candidate.permissionState as? AudioUriPermissionState.Error)?.message
+                    val detail = (candidate.permissionState as? AudioUriPermissionState.Error)?.message
                         ?.takeIf { it.isNotBlank() }
                         ?: "所选音频无法读取，请选择其他音频文件。"
+                    val reason = fileSpecificMessage(candidate.fileName, detail)
                     draft = draft.failAudioValidation(requestId, reason)
                 }
             } catch (cancellation: CancellationException) {
@@ -227,23 +280,27 @@ fun SongLearningScreen(
                 if (draft.audioRequestId == requestId &&
                     draft.busy == ImportBusy.VALIDATING_AUDIO
                 ) {
+                    val detail = exception.message?.takeIf { it.isNotBlank() }
+                        ?: "检查所选音频时发生未知错误，请重新选择音频。"
+                    val fileName = draft.audio?.fileName
                     draft = draft.failAudioValidation(
                         requestId,
-                        exception.message?.takeIf { it.isNotBlank() }
-                            ?: "检查所选音频时发生未知错误，请重新选择音频。",
+                        if (fileName != null) fileSpecificMessage(fileName, detail) else detail,
                     )
                 }
             }
         }
     }
 
-    fun handleLrcResult(result: LrcSelectionResult?) {
+    fun handleLrcResult(token: Long, result: LrcSelectionResult?) {
+        if (draft.lrcRequestId != token) return
+        if (draft.busy != ImportBusy.CHOOSING_LYRICS) return
         if (result == null) {
             draft = draft.cancelLrcPick()
             return
         }
-        if (draft.busy != ImportBusy.CHOOSING_LYRICS) return
-        val requestId = draft.lrcRequestId
+        val requestId = token
+        val usedRoute = draft.lrcPendingRoute
         val uriString = result.uriString
         val hasReadGrant = result.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0
         draft = draft.beginLrcLoad()
@@ -279,6 +336,7 @@ fun SongLearningScreen(
                             suggestedLanguageTag = suggestion,
                             suggestedMixed = detected.isMixed,
                         )
+                        routeStore.setRoute(ImportFileKind.LYRICS, usedRoute)
                         cachedBundle = null
                     }
                     is LrcLoadOutcome.Failure -> {
@@ -354,30 +412,98 @@ fun SongLearningScreen(
         }
     }
 
-    val audioPicker = rememberLauncherForActivityResult(OpenAudioDocument()) { result ->
-        handleAudioResult(result)
-    }
-    val lrcPicker = rememberLauncherForActivityResult(OpenLrcDocument()) { result ->
-        handleLrcResult(result)
-    }
     val relinkPicker = rememberLauncherForActivityResult(OpenAudioDocument()) { result ->
         handleRelinkResult(result)
     }
 
-    fun launchAudioPicker() {
+    fun launchAudioPicker(requested: PickerRoute) {
         if (draft.busy != null || draft.success != null) return
-        val next = draft.requestAudioPick()
+        val otherAppAvailable = runCatching {
+            routeResolver.otherAppHandler(ImportFileKind.AUDIO) != null
+        }.getOrDefault(false)
+        val route = if (requested == PickerRoute.OTHER_APP && !otherAppAvailable) {
+            PickerRoute.SYSTEM
+        } else {
+            requested
+        }
+        val notice = if (requested == PickerRoute.OTHER_APP && !otherAppAvailable) {
+            NO_OTHER_APP_HANDLER_MESSAGE
+        } else {
+            null
+        }
+        val next = draft.requestAudioPick(route, notice)
         if (next.busy != ImportBusy.CHOOSING_AUDIO) return
         draft = next
-        audioPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
+        routeCheckTick += 1
+        val token = draft.audioRequestId
+        val key = "$pickerKeyPrefix:audio:$token:${route.name}"
+        val registry = activityResultRegistryOwner?.activityResultRegistry ?: return
+        val holder = arrayOfNulls<ActivityResultLauncher<Array<String>>>(1)
+        val launcher: ActivityResultLauncher<Array<String>> = if (route == PickerRoute.SYSTEM) {
+            registry.register(key, OpenAudioDocument()) { result ->
+                handleAudioResult(token, result)
+                holder[0]?.let { mainHandler.post { it.unregister() } }
+            }
+        } else {
+            registry.register(key, GetContentAudioDocument()) { result ->
+                handleAudioResult(token, result)
+                holder[0]?.let { mainHandler.post { it.unregister() } }
+            }
+        }
+        holder[0] = launcher
+        launcher.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
     }
 
-    fun launchLrcPicker() {
+    fun launchLrcPicker(requested: PickerRoute) {
         if (draft.busy != null || draft.success != null) return
-        val next = draft.requestLrcPick()
+        val otherAppAvailable = runCatching {
+            routeResolver.otherAppHandler(ImportFileKind.LYRICS) != null
+        }.getOrDefault(false)
+        val route = if (requested == PickerRoute.OTHER_APP && !otherAppAvailable) {
+            PickerRoute.SYSTEM
+        } else {
+            requested
+        }
+        val notice = if (requested == PickerRoute.OTHER_APP && !otherAppAvailable) {
+            NO_OTHER_APP_HANDLER_MESSAGE
+        } else {
+            null
+        }
+        val next = draft.requestLrcPick(route, notice)
         if (next.busy != ImportBusy.CHOOSING_LYRICS) return
         draft = next
-        lrcPicker.launch(Unit)
+        routeCheckTick += 1
+        val token = draft.lrcRequestId
+        val key = "$pickerKeyPrefix:lrc:$token:${route.name}"
+        val registry = activityResultRegistryOwner?.activityResultRegistry ?: return
+        val holder = arrayOfNulls<ActivityResultLauncher<Unit>>(1)
+        val launcher: ActivityResultLauncher<Unit> = if (route == PickerRoute.SYSTEM) {
+            registry.register(key, OpenLrcDocument()) { result ->
+                handleLrcResult(token, result)
+                holder[0]?.let { mainHandler.post { it.unregister() } }
+            }
+        } else {
+            registry.register(key, GetContentLrcDocument()) { result ->
+                handleLrcResult(token, result)
+                holder[0]?.let { mainHandler.post { it.unregister() } }
+            }
+        }
+        holder[0] = launcher
+        launcher.launch(Unit)
+    }
+
+    fun openRouteSheet(kind: ImportFileKind) {
+        if (draft.busy != null || draft.success != null) return
+        routeCheckTick += 1
+        draft = draft.openRouteSheet(kind)
+    }
+
+    fun selectRoute(kind: ImportFileKind, route: PickerRoute) {
+        draft = draft.dismissRouteSheet()
+        when (kind) {
+            ImportFileKind.AUDIO -> launchAudioPicker(route)
+            ImportFileKind.LYRICS -> launchLrcPicker(route)
+        }
     }
 
     fun startSaving() {
@@ -465,6 +591,7 @@ fun SongLearningScreen(
     fun handleBack() {
         when {
             draft.discardConfirmOpen -> draft = draft.dismissDiscardConfirm()
+            draft.routeSheetKind != null -> draft = draft.dismissRouteSheet()
             draft.languageSheetOpen -> draft = draft.dismissLanguageSheet()
             draft.success != null -> exitToLibrary()
             draft.busy != null -> Unit
@@ -571,8 +698,8 @@ fun SongLearningScreen(
             savedTrack = savedTrack,
             onToolbarBack = { handleBack() },
             onToolbarClose = { handleCloseOrFirstStepBack() },
-            onPickAudio = { launchAudioPicker() },
-            onPickLyrics = { launchLrcPicker() },
+            onPickAudio = { launchAudioPicker(routePreferences.audio) },
+            onPickLyrics = { launchLrcPicker(routePreferences.lyrics) },
             onContinue = { draft = draft.continueToNextStep() },
             onConfirmLanguage = { draft = draft.confirmLanguage() },
             onOpenLanguageSheet = {
@@ -593,10 +720,33 @@ fun SongLearningScreen(
                 }
             },
             onContinueImport = { startAnotherImport() },
+            audioRoute = effectiveAudioRoute,
+            lrcRoute = effectiveLrcRoute,
+            routeSheetState = draft.routeSheetKind?.let { kind ->
+                RouteSheetUiState(
+                    kind = kind,
+                    currentRoute = if (kind == ImportFileKind.AUDIO) {
+                        effectiveAudioRoute
+                    } else {
+                        effectiveLrcRoute
+                    },
+                    otherAppHandlerLabel = if (kind == ImportFileKind.AUDIO) {
+                        audioOtherAppLabel
+                    } else {
+                        lyricOtherAppLabel
+                    },
+                )
+            },
+            onOpenRouteSheet = { kind -> openRouteSheet(kind) },
+            onSelectRoute = { kind, route -> selectRoute(kind, route) },
+            onDismissRouteSheet = { draft = draft.dismissRouteSheet() },
             modifier = modifier,
         )
     }
 }
+
+private fun fileSpecificMessage(fileName: String, detail: String): String =
+    if (fileName.isBlank() || fileName == "未知文件名") detail else "$fileName：$detail"
 
 /** Legacy inline audio section kept for direct component tests and previews. */
 @Composable

@@ -32,17 +32,20 @@ class AndroidLrcImportEnvironment @Inject constructor(
 
     override fun readText(uriString: String): String {
         val uri = Uri.parse(uriString)
-        val stream = context.contentResolver.openInputStream(uri)
-            ?: throw LrcReadException("无法打开所选 LRC 文件。")
+        val stream = try {
+            context.contentResolver.openInputStream(uri)
+        } catch (exception: SecurityException) {
+            throw LrcReadException("没有读取该 LRC 文件的权限，请重新选择 LRC 文件。")
+        } ?: throw LrcReadException("无法打开所选 LRC 文件，请检查文件是否存在或重新选择。")
         return stream.use { input ->
-            input.bufferedReader(Charsets.UTF_8).use { reader ->
-                try {
-                    reader.readText()
-                } catch (exception: IOException) {
-                    throw LrcReadException("读取 LRC 文件失败：${exception.message ?: "I/O 错误"}")
-                } catch (exception: SecurityException) {
-                    throw LrcReadException("没有读取该 LRC 文件的权限。")
-                }
+            try {
+                input.bufferedReader(Charsets.UTF_8).use { reader -> reader.readText() }
+            } catch (exception: SecurityException) {
+                throw LrcReadException("没有读取该 LRC 文件的权限，请重新选择 LRC 文件。")
+            } catch (exception: IOException) {
+                throw LrcReadException(
+                    "读取 LRC 文件失败：${exception.message ?: "I/O 错误"}，请重新选择 LRC 文件。",
+                )
             }
         }
     }

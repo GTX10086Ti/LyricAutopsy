@@ -2,6 +2,8 @@ package com.lyricautopsy.app.audioimport
 
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
+import com.lyricautopsy.app.fileimport.ImportFileKind
+import com.lyricautopsy.app.fileimport.PickerRoute
 
 /** The three fixed steps of the guided single-Song import. */
 enum class SingleSongImportStep(val label: String) {
@@ -59,6 +61,14 @@ data class SingleSongImportDraft(
     val requestToken: Long = 0L,
     val audioRequestId: Long = 0L,
     val lrcRequestId: Long = 0L,
+    /** Route that launched the in-flight audio pick; persisted only on success. */
+    val audioPendingRoute: PickerRoute = PickerRoute.SYSTEM,
+    /** Route that launched the in-flight LRC pick; persisted only on success. */
+    val lrcPendingRoute: PickerRoute = PickerRoute.SYSTEM,
+    /** Non-null while the split-action arrow's source sheet is open. */
+    val routeSheetKind: ImportFileKind? = null,
+    /** In-place explanation such as the S1.06 missing-handler fallback notice. */
+    val pickerNotice: String? = null,
 ) {
     /** True when no accepted selection exists, so closing needs no discard dialog. */
     val isEmptyDraft: Boolean get() = audio == null && lrcRawText == null
@@ -77,14 +87,22 @@ data class SingleSongImportDraft(
         lrcRequestId = lrcRequestId + 1,
     )
 
-    fun requestAudioPick(): SingleSongImportDraft =
-        if (busy != null || success != null || discardConfirmOpen || languageSheetOpen) {
+    fun requestAudioPick(
+        route: PickerRoute = PickerRoute.SYSTEM,
+        notice: String? = null,
+    ): SingleSongImportDraft =
+        if (busy != null || success != null || discardConfirmOpen || languageSheetOpen ||
+            routeSheetKind != null
+        ) {
             this
         } else {
             copy(
                 audioRequestId = audioRequestId + 1,
                 busy = ImportBusy.CHOOSING_AUDIO,
                 audioError = null,
+                audioPendingRoute = route,
+                routeSheetKind = null,
+                pickerNotice = notice,
             )
         }
 
@@ -118,17 +136,21 @@ data class SingleSongImportDraft(
             audioError = null,
             saveError = if (changed) null else saveError,
             languageConfirmed = if (changed) false else languageConfirmed,
+            pickerNotice = null,
         )
     }
 
     fun failAudioValidation(requestId: Long, reason: String): SingleSongImportDraft {
         if (requestId != audioRequestId || busy != ImportBusy.VALIDATING_AUDIO) return this
-        return copy(busy = null, audioError = reason)
+        return copy(busy = null, audioError = reason, pickerNotice = null)
     }
 
-    fun requestLrcPick(): SingleSongImportDraft =
+    fun requestLrcPick(
+        route: PickerRoute = PickerRoute.SYSTEM,
+        notice: String? = null,
+    ): SingleSongImportDraft =
         if (busy != null || success != null || discardConfirmOpen || languageSheetOpen ||
-            audio?.canProceedToLyrics != true
+            routeSheetKind != null || audio?.canProceedToLyrics != true
         ) {
             this
         } else {
@@ -136,6 +158,9 @@ data class SingleSongImportDraft(
                 lrcRequestId = lrcRequestId + 1,
                 busy = ImportBusy.CHOOSING_LYRICS,
                 lrcError = null,
+                lrcPendingRoute = route,
+                routeSheetKind = null,
+                pickerNotice = notice,
             )
         }
 
@@ -166,18 +191,30 @@ data class SingleSongImportDraft(
             busy = null,
             lrcError = null,
             saveError = null,
+            pickerNotice = null,
         )
     }
 
     fun failLrcLoad(requestId: Long, reason: String): SingleSongImportDraft {
         if (requestId != lrcRequestId || busy != ImportBusy.LOADING_LYRICS) return this
         // A rejected replacement preserves the accepted selection, preview and step.
-        return copy(busy = null, lrcError = reason)
+        return copy(busy = null, lrcError = reason, pickerNotice = null)
     }
+
+    /** Arrow beside a primary picker action: choose system or other-app route. */
+    fun openRouteSheet(kind: ImportFileKind): SingleSongImportDraft {
+        if (busy != null || success != null || discardConfirmOpen || languageSheetOpen) return this
+        val matchesStep = (kind == ImportFileKind.AUDIO && step == SingleSongImportStep.AUDIO) ||
+            (kind == ImportFileKind.LYRICS && step == SingleSongImportStep.LYRICS)
+        return if (matchesStep) copy(routeSheetKind = kind) else this
+    }
+
+    fun dismissRouteSheet(): SingleSongImportDraft =
+        if (routeSheetKind != null) copy(routeSheetKind = null) else this
 
     /** Back button / system back while no sheet or dialog is open. */
     fun goPreviousStep(): SingleSongImportDraft {
-        if (busy != null || success != null) return this
+        if (busy != null || success != null || routeSheetKind != null) return this
         return when (step) {
             SingleSongImportStep.REVIEW -> copy(step = SingleSongImportStep.LYRICS)
             SingleSongImportStep.LYRICS -> copy(step = SingleSongImportStep.AUDIO)
@@ -187,7 +224,11 @@ data class SingleSongImportDraft(
 
     /** Continue actions revisit accepted files without launching another picker. */
     fun continueToNextStep(): SingleSongImportDraft {
-        if (busy != null || success != null || discardConfirmOpen || languageSheetOpen) return this
+        if (busy != null || success != null || discardConfirmOpen || languageSheetOpen ||
+            routeSheetKind != null
+        ) {
+            return this
+        }
         return when {
             step == SingleSongImportStep.AUDIO && hasAcceptedAudio ->
                 copy(step = SingleSongImportStep.LYRICS, audioError = null)
@@ -199,7 +240,7 @@ data class SingleSongImportDraft(
 
     /** Close (X) or first-step Back: empty drafts exit, nonempty drafts confirm discard. */
     fun requestClose(): SingleSongImportDraft {
-        if (busy != null || success != null) return this
+        if (busy != null || success != null || routeSheetKind != null) return this
         return if (isEmptyDraft) {
             copy(discardConfirmOpen = false)
         } else {
@@ -211,7 +252,7 @@ data class SingleSongImportDraft(
 
     fun openLanguageSheet(): SingleSongImportDraft =
         if (step != SingleSongImportStep.REVIEW || busy != null || success != null ||
-            !hasAcceptedLyrics
+            routeSheetKind != null || !hasAcceptedLyrics
         ) {
             this
         } else {
@@ -257,7 +298,7 @@ data class SingleSongImportDraft(
     fun beginSaving(): SingleSongImportDraft =
         if (step == SingleSongImportStep.REVIEW && busy == null && success == null &&
             hasAcceptedAudio && hasAcceptedLyrics && languageTag != null && languageConfirmed &&
-            !languageSheetOpen && !discardConfirmOpen
+            !languageSheetOpen && !discardConfirmOpen && routeSheetKind == null
         ) {
             copy(busy = ImportBusy.SAVING, saveError = null)
         } else {
@@ -275,6 +316,8 @@ data class SingleSongImportDraft(
                 saveError = null,
                 discardConfirmOpen = false,
                 languageSheetOpen = false,
+                routeSheetKind = null,
+                pickerNotice = null,
             )
         } else {
             this
@@ -351,6 +394,10 @@ val SingleSongImportDraftSaver: Saver<SingleSongImportDraft, Any> =
                 draft.requestToken.toString(),
                 draft.audioRequestId.toString(),
                 draft.lrcRequestId.toString(),
+                draft.audioPendingRoute.name,
+                draft.lrcPendingRoute.name,
+                draft.routeSheetKind?.name.orEmpty(),
+                draft.pickerNotice.orEmpty(),
             )
         },
         restore = { values ->
@@ -410,6 +457,10 @@ val SingleSongImportDraftSaver: Saver<SingleSongImportDraft, Any> =
                 requestToken = (value(29).toLongOrNull() ?: 0L) + 1L,
                 audioRequestId = (value(30).toLongOrNull() ?: 0L) + 1L,
                 lrcRequestId = (value(31).toLongOrNull() ?: 0L) + 1L,
+                audioPendingRoute = entryOrNull<PickerRoute>(value(32)) ?: PickerRoute.SYSTEM,
+                lrcPendingRoute = entryOrNull<PickerRoute>(value(33)) ?: PickerRoute.SYSTEM,
+                routeSheetKind = entryOrNull<ImportFileKind>(value(34)),
+                pickerNotice = value(35).takeIf { it.isNotEmpty() },
             )
         },
     )
