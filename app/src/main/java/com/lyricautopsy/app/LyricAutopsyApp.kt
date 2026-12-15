@@ -192,9 +192,10 @@ fun LyricAutopsyApp(
         mutableStateOf<Map<Long, List<MediaSourceEntity>>>(emptyMap())
     }
     var reviewSessionFocused by rememberSaveable { mutableStateOf(false) }
+    var importFlowFocused by rememberSaveable { mutableStateOf(false) }
     val destinationStateHolder = rememberSaveableStateHolder()
     val detailOpen = openTrack.trackId != 0L
-    val focusedDestination = searchOpen || reviewSessionFocused
+    val focusedDestination = searchOpen || reviewSessionFocused || importFlowFocused
     val detailDataSource = lyricLineDataSource
     // Search and review results intentionally carry only a local track ID.
     // Resolve the persisted song identity before enabling its Grammar Pack
@@ -428,7 +429,7 @@ fun LyricAutopsyApp(
 
     Scaffold(
         topBar = {
-            if (!reviewSessionFocused && (!detailOpen || searchOpen)) {
+            if (!reviewSessionFocused && !importFlowFocused && (!detailOpen || searchOpen)) {
                 TopAppBar(
                     title = {
                         Text(
@@ -614,6 +615,7 @@ fun LyricAutopsyApp(
                             unavailableMessage = "语法提示尚未生成：请稍后导入 Grammar Pack。"
                         },
                         onReviewSessionFocused = { reviewSessionFocused = it },
+                        onImportFlowFocusChanged = { importFlowFocused = it },
                         onOpenTrack = { track ->
                             if (detailDataSource == null) {
                                 // Never fail silently: say why the detail screen cannot open.
@@ -638,8 +640,7 @@ fun LyricAutopsyApp(
                         grammarPackStateSource = grammarPackStateSource,
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxSize()
-                            .padding(24.dp),
+                            .fillMaxSize(),
                     )
                 }
             }
@@ -808,13 +809,18 @@ private fun DestinationScreen(
     onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
     onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
     onReviewSessionFocused: (Boolean) -> Unit = {},
+    onImportFlowFocusChanged: (Boolean) -> Unit = {},
     onOpenTrack: (LibraryTrack) -> Unit = {},
     /** T14.10: per-song grammar state badge source for the Song screen library. */
     grammarPackStateSource: GrammarPackStateSource? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier,
+        modifier = if (destination == PrimaryDestination.SongLearning) {
+            modifier
+        } else {
+            modifier.padding(24.dp)
+        },
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (destination == PrimaryDestination.SongLearning) {
@@ -828,6 +834,8 @@ private fun DestinationScreen(
                 onOpenTrack = onOpenTrack,
                 grammarPackStateSource = grammarPackStateSource,
                 onAudioRelinked = onAudioRelinked,
+                onImportFlowFocusChanged = onImportFlowFocusChanged,
+                modifier = Modifier.fillMaxSize(),
             )
         } else {
             ReviewHomeScreen(

@@ -54,6 +54,21 @@ class AndroidAudioImportEnvironment @Inject constructor(
         }
     }
 
+    override fun resolveDurationMs(uriString: String): Long? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, Uri.parse(uriString))
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.trim()
+                ?.toLongOrNull()
+                ?.takeIf { it > 0L }
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     override fun persistReadPermission(uriString: String) {
         context.contentResolver.takePersistableUriPermission(
             Uri.parse(uriString),

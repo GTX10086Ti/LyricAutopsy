@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.test.core.app.ApplicationProvider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -16,7 +17,11 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.core.app.ActivityOptionsCompat
@@ -287,6 +292,91 @@ class AudioImportUiTest {
         composeRule.onNodeWithTag("track_import_status").assertDoesNotExist()
         composeRule.onNodeWithText("已重新关联音频；歌词与学习数据保持不变。")
             .assertIsNotDisplayed()
+    }
+
+    @Test
+    fun guidedFlowEmptyStepShowsIllustrationProgressAndReachablePickerAction() {
+        val registry = ControlledResultRegistry()
+        val focus = mutableListOf<Boolean>()
+        setGuidedScreen(composeRule, registry, onFlowFocus = { focus += it })
+
+        composeRule.onNodeWithTag("open_import_song").assertIsDisplayed().performClick()
+        composeRule.waitForTag("import_toolbar_title")
+        composeRule.onNodeWithTag("import_toolbar_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_progress_rail").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_step_audio").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_illustration_audio").assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_step_heading").assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_import_hint").assertIsDisplayed()
+        composeRule.onNodeWithTag("select_audio").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("picker_source_hint").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_scroll_body").assertExists()
+        composeRule.onNodeWithTag("track_library_section").assertDoesNotExist()
+        composeRule.onNodeWithTag("language_pack_section").assertDoesNotExist()
+        composeRule.onNodeWithTag("import_toolbar_close").assertDoesNotExist()
+        composeRule.assertMinTouchTarget("select_audio")
+        composeRule.assertMinTouchTarget("import_toolbar_back")
+        assertEquals(true, focus.last())
+    }
+
+    @Test
+    fun guidedFlowTemporaryAudioWarningShowsDurationAndChangeAction() {
+        val registry = ControlledResultRegistry()
+        setGuidedScreen(
+            composeRule,
+            registry,
+            audioEnvironment = NotPersistableEnvironment(durationMs = 200_000L),
+        )
+        composeRule.openGuidedImport()
+        registry.audioResults.add(audioSelection(flags = READ_ONLY_GRANT))
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+
+        composeRule.onNodeWithTag("audio_file_name").assertTextContains("loose.flac")
+        composeRule.onNodeWithTag("audio_file_duration").assertIsDisplayed()
+        composeRule.onNodeWithText("时长：3:20").assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_temp_warning")
+            .assertIsDisplayed()
+            .assertTextContains("仅临时可读，失效后可重新关联")
+        composeRule.onNodeWithContentDescription("更换音频").assertIsDisplayed()
+        composeRule.assertMinTouchTarget("change_audio")
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertIsDisplayed().assertIsEnabled()
+        composeRule.assertMinTouchTarget("select_lrc_lyrics")
+    }
+
+    @Test
+    fun reviewPreviewScrollsContinuouslyWhileLanguageAndPrimaryActionStayVisible() {
+        val registry = ControlledResultRegistry()
+        setGuidedScreen(
+            composeRule,
+            registry,
+            lrcEnvironment = FakeLrcEnvironment(),
+        )
+        registry.audioResults.add(audioSelection())
+        registry.lrcResults.add(lrcSelection("content://fixture/lrc/long"))
+        composeRule.openGuidedImport()
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("check_lrc_name")
+
+        composeRule.onNodeWithTag("check_lrc_name").assertTextContains("long.lrc")
+        composeRule.onNodeWithTag("change_lyrics").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(80)
+        composeRule.onNodeWithTag("source_language_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("import_scroll_body").performSemanticsAction(
+            SemanticsActions.ScrollBy,
+        ) { action -> action(0f, 5_000f) }
+        composeRule.waitForIdle()
+
+        // The fixed footer remains visible while the preview scrolls inside the middle region.
+        composeRule.onNodeWithTag("source_language_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_toolbar_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("lrc_preview_list").assertExists()
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(80)
     }
 
     private fun setDraft(draft: AudioImportDraft?) {

@@ -35,7 +35,11 @@ class LrcImportInteractor @Inject constructor(
         }
 
         return when (val outcome = LrcParser.parse(content)) {
-            is LrcParseOutcome.Success -> LrcLoadOutcome.Success(fileName, outcome.result)
+            is LrcParseOutcome.Success -> LrcLoadOutcome.Success(
+                fileName = fileName,
+                result = outcome.result,
+                rawText = content,
+            )
             is LrcParseOutcome.Failure -> LrcLoadOutcome.Failure(
                 fileName = fileName,
                 reason = outcome.failure.describe(),
