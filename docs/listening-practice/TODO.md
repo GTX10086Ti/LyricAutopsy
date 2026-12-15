@@ -615,12 +615,12 @@ These tickets address the review of `main` (`178ffdb`) through `7ab19de`. The re
 
 ## Ticket 38 — Distinguish repeated words during annotation import
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Compare resolved passages by song, lyric line and UTF-16 span in both preview and confirmation. Use exact excerpt text as a fallback when a span is unavailable. Recompute duplicate and alternative decisions after the learner changes a match.
 
 ### Acceptance criteria
-- [ ] In “go go home”, assign 12.000–12.350 s to the first “go” and 12.350–12.800 s to the second. Preview and confirm both by default in either row order. Verify two additions, zero omissions, duplicates or rejections, and exact playback for each word after reopening (P04, P13).
-- [ ] Compare against a saved first occurrence and import the second. Verify it remains distinct even with identical time bounds. Reimport both with the same matches and ranges and verify two duplicates and no new clips (P13).
-- [ ] Change the second row’s match to the first occurrence. An identical interval is a duplicate and a different interval requires explicit inclusion as an alternative. Switch back and verify the preview counts and confirmed result agree (P13).
-- [ ] Extend `ExternalAnnotationApplyTest` and the import UI coverage. Preserve existing manual clips and text-only duplicate handling. An unresolved line-level clip must never supply timing to either word (P03, P13).
+- [x] In “go go home”, assign 12.000–12.350 s to the first “go” and 12.350–12.800 s to the second. Preview and confirm both by default in either row order. Verify two additions, zero omissions, duplicates or rejections, and exact playback for each word after reopening (P04, P13).
+- [x] Compare against a saved first occurrence and import the second. Verify it remains distinct even with identical time bounds. Reimport both with the same matches and ranges and verify two duplicates and no new clips (P13).
+- [x] Change the second row’s match to the first occurrence. An identical interval is a duplicate and a different interval requires explicit inclusion as an alternative. Switch back and verify the preview counts and confirmed result agree (P13).
+- [x] Extend `ExternalAnnotationApplyTest` and the import UI coverage. Preserve existing manual clips and text-only duplicate handling. An unresolved line-level clip must never supply timing to either word (P03, P13).
