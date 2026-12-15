@@ -31,17 +31,18 @@
 
 ## Ticket 02 — Import a Song in three full-screen steps
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** From the library, complete an ordinary single-Song import through 音频 → 歌词 → 核对 and open the saved Song. Keep the next action visible without scrolling through the library.
 - **Reference:** S1.01, S1.04–05, S1.07–10, S2.07, S2.11 · Stories 1–2, 6, 8, 15, 52 · Database §§1, 5
+- **Evidence:** `SingleSongImportDraft` (new) now owns one saveable draft, request tokens, busy states, discard gate and back/continue transitions above all picker callbacks in `AudioImportScreen.kt`; `SongImportFlowUi.kt` implements the A full-screen flow (toolbar, 音频/歌词/核对 progress rail, illustration, file summary with duration/更换, fixed footer, continuous LRC preview, language row/sheet, 确认语言 → 确认导入, success with 打开歌曲/继续导入). `LyricAutopsyApp.kt` hides the app top bar, bottom navigation and shell padding while the flow is active. Persistence stays on the existing v13 `TrackImportRepository`. Verified on MuMu V2241A (Android 15/API 35, serial 127.0.0.1:16384): `./gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest` → BUILD SUCCESSFUL; `./gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.audioimport.AudioImportUiTest,com.lyricautopsy.app.audioimport.ImportStateFlowTest,com.lyricautopsy.app.audioimport.SingleSongImportPersistenceDeviceTest,com.lyricautopsy.app.MainActivityTest"` → BUILD SUCCESSFUL (36 tests). New JVM `SingleSongImportDraftTest` (13 tests) covers tokens, busy lockout, cancel/late callbacks, back/sheet/discard, saver restore, retry; device persistence test covers populated Room v13 single save, injected failure rollback/retry and reopen identity. Transitions exercised: auto-advance, Back sheet/dialog/step, continue reuse, cancel/reject/late callback, one save, 打开歌曲, 继续导入, rotation state restoration, >=48dp targets and spoken labels. Frames: S1.01, S1.03–05, S1.07–10, S2.07, S2.11–12 · Stories 1–2, 6, 8, 15, 52 · Database §§1, 5. Deviations: Ticket 03 provider arrow and Tickets 05–08 rule selector are intentionally not present yet; rotation verified via saved-state restoration (`StateRestorationTester`), not physical device rotation. Unverified: none in ticket scope (audible playback out of scope).
 
 ### Acceptance criteria
-- [ ] First separate the single-Song draft and cancellation gate from picker callbacks. Drive the existing system picker and save path with one draft. Preserve the current persistence contract until Ticket 04 lands.
-- [ ] Match the A toolbar, labeled progress, file summary, illustration placement and bottom action. Keep destination navigation, library rows and language pack management outside the flow. Only the middle region scrolls. Both file actions are reachable immediately.
-- [ ] 选择音频 advances on successful validation. Show the selected filename, duration and 更换. 选择 LRC 歌词 advances to a continuous preview with both names, 换歌词, language and confirmation visible. Prevent repeated launches while busy.
-- [ ] Back closes a sheet first, then moves one step. 继续选择歌词 and 继续核对 reuse valid files. Cancelled or rejected replacements and late callbacks preserve the accepted selection. Close or first-step Back confirms discard for a nonempty draft. Empty drafts exit directly.
-- [ ] Exercise AudioImportUiTest and ImportStateFlowTest through Back, rotation, validation failure, draft discard, interruption and retry. Confirm one save, 打开歌曲 and 继续导入 from the success state.
+- [x] First separate the single-Song draft and cancellation gate from picker callbacks. Drive the existing system picker and save path with one draft. Preserve the current persistence contract until Ticket 04 lands.
+- [x] Match the A toolbar, labeled progress, file summary, illustration placement and bottom action. Keep destination navigation, library rows and language pack management outside the flow. Only the middle region scrolls. Both file actions are reachable immediately.
+- [x] 选择音频 advances on successful validation. Show the selected filename, duration and 更换. 选择 LRC 歌词 advances to a continuous preview with both names, 换歌词, language and confirmation visible. Prevent repeated launches while busy.
+- [x] Back closes a sheet first, then moves one step. 继续选择歌词 and 继续核对 reuse valid files. Cancelled or rejected replacements and late callbacks preserve the accepted selection. Close or first-step Back confirms discard for a nonempty draft. Empty drafts exit directly.
+- [x] Exercise AudioImportUiTest and ImportStateFlowTest through Back, rotation, validation failure, draft discard, interruption and retry. Confirm one save, 打开歌曲 and 继续导入 from the success state.
 
 ---
 

@@ -1,19 +1,24 @@
 package com.lyricautopsy.app.audioimport
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,36 +31,33 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.PrimaryDestination
 import com.lyricautopsy.app.baseline.BaselineContentProvider
+import com.lyricautopsy.app.data.LanguagePackEntity
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.grammar.GrammarPackStateSource
-import com.lyricautopsy.app.language.LanguageConfirmationSection
 import com.lyricautopsy.app.language.LanguageDetector
-import com.lyricautopsy.app.language.LanguageGate
 import com.lyricautopsy.app.language.LanguagePackSection
 import com.lyricautopsy.app.language.TrackLanguageDetection
 import com.lyricautopsy.app.library.ImportCancellationGate
 import com.lyricautopsy.app.library.ImportRecoveryAction
 import com.lyricautopsy.app.library.ImportStage
 import com.lyricautopsy.app.library.ImportState
-import com.lyricautopsy.app.library.ImportStateSaver
-import com.lyricautopsy.app.library.isImportOperationInFlight
-import com.lyricautopsy.app.library.TrackImportPersistenceSection
+import com.lyricautopsy.app.library.SongDisplayName
 import com.lyricautopsy.app.library.TrackImportRepository
+import com.lyricautopsy.app.library.TrackImportResult
+import com.lyricautopsy.app.library.TrackLibrarySection
 import com.lyricautopsy.app.library.TrackRelinkResult
+import com.lyricautopsy.app.library.statusText
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
-import com.lyricautopsy.app.lyricimport.LrcImportSection
 import com.lyricautopsy.app.lyricimport.LrcLoadOutcome
+import com.lyricautopsy.app.lyricimport.LrcParseOutcome
+import com.lyricautopsy.app.lyricimport.LrcParseResult
+import com.lyricautopsy.app.lyricimport.LrcParser
+import com.lyricautopsy.app.lyricimport.LrcSelectionResult
 import com.lyricautopsy.app.lyricimport.OpenLrcDocument
-import com.lyricautopsy.app.lyricimport.previewRow
-import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.trackbundle.TrackBundle
-import com.lyricautopsy.app.trackbundle.TrackBundleSummary
-import com.lyricautopsy.app.trackbundle.TrackBundleSummarySection
 import com.lyricautopsy.app.trackbundle.TrackImporter
-import com.lyricautopsy.app.trackbundle.toSummary
 import com.lyricautopsy.app.ui.PrimaryStudyButton
-import com.lyricautopsy.app.ui.StudySectionCard
 import com.lyricautopsy.app.ui.TertiaryStudyButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -63,15 +65,33 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val PERMISSION_PERSISTED = "persisted"
-private const val PERMISSION_NOT_PERSISTABLE = "not_persistable"
-private const val PERMISSION_ERROR = "error"
+private data class CachedBundle(
+    val audio: AudioImportDraft,
+    val lrcFileName: String?,
+    val lrcRawText: String,
+    val bundle: TrackBundle,
+) {
+    fun matches(
+        audio: AudioImportDraft,
+        lrcFileName: String?,
+        lrcRawText: String,
+    ): Boolean = this.audio == audio &&
+        this.lrcFileName == lrcFileName &&
+        this.lrcRawText == lrcRawText
+}
 
-/** Song Learning hosts the local audio import; no extra primary destination is added. */
+/**
+ * Song Learning hosts the local library and the full-screen guided import.
+ *
+ * The library entry (导入歌曲) opens the three-step flow: 音频 → 歌词 → 核对.
+ * Destination navigation, library rows and language pack management stay
+ * outside the flow. One saveable [SingleSongImportDraft] owns every accepted
+ * picker result above the picker callbacks; callbacks only submit candidates.
+ */
 @Composable
 fun SongLearningScreen(
     contentProvider: BaselineContentProvider,
@@ -81,413 +101,504 @@ fun SongLearningScreen(
     trackImportRepository: TrackImportRepository,
     languagePackRepository: LanguagePackRepository? = null,
     onOpenTrack: (LibraryTrack) -> Unit = {},
-    /** T14.10: optional source for the per-song grammar state badge in the library. */
     grammarPackStateSource: GrammarPackStateSource? = null,
-    /**
-     * Ticket 22 / P20: the locator a successful relink produced. The caller
-     * supersedes the waveform decode prepared for the old bytes; the library,
-     * clips and lyric lines are not part of this signal.
-     */
     onAudioRelinked: (String) -> Unit = {},
+    /** Reports when the full-screen flow wants the app shell to hide navigation. */
+    onImportFlowFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    var savedUri by rememberSaveable { mutableStateOf<String?>(null) }
-    var savedFileName by rememberSaveable { mutableStateOf("") }
-    var savedPermissionKey by rememberSaveable { mutableStateOf("") }
-    var savedPermissionMessage by rememberSaveable { mutableStateOf<String?>(null) }
-    var savedLrcFileName by rememberSaveable { mutableStateOf<String?>(null) }
-    var savedLrcPreviewRows by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
-    var savedLrcError by rememberSaveable { mutableStateOf<String?>(null) }
-    var savedTrackBundleSummary by rememberSaveable { mutableStateOf<TrackBundleSummary?>(null) }
-    var currentTrackBundle by remember { mutableStateOf<TrackBundle?>(null) }
-    var languageDetection by remember { mutableStateOf<TrackLanguageDetection?>(null) }
-    var selectedLanguageTag by rememberSaveable { mutableStateOf<String?>(null) }
-    var mixedLanguageFlag by rememberSaveable { mutableStateOf(false) }
-    // Detection only suggests a language; the user must confirm explicitly.
-    var languageConfirmed by rememberSaveable { mutableStateOf(false) }
-    var importState by rememberSaveable(stateSaver = ImportStateSaver) {
-        mutableStateOf<ImportState>(ImportState.Waiting)
+    var flowActive by rememberSaveable { mutableStateOf(false) }
+    var draft by rememberSaveable(stateSaver = SingleSongImportDraftSaver) {
+        mutableStateOf(SingleSongImportDraft())
     }
-    var relinkTrackId by remember { mutableStateOf<Long?>(null) }
-    var lastRelinkTrackId by remember { mutableStateOf<Long?>(null) }
-    var relinkFeedbackState by remember { mutableStateOf<ImportState?>(null) }
-    var persistJob by remember { mutableStateOf<Job?>(null) }
-    var parsingJob by remember { mutableStateOf<Job?>(null) }
-    var audioValidationJob by remember { mutableStateOf<Job?>(null) }
-    // A new run gets a new gate, so a stale job can never publish a result
-    // into a fresh import session after cancellation.
-    var importRun by remember { mutableStateOf(0) }
-    val gate = remember(importRun) { ImportCancellationGate() }
+    var sessionRun by remember { mutableIntStateOf(0) }
+    val gate = remember(sessionRun) { ImportCancellationGate() }
+    var audioJob by remember { mutableStateOf<Job?>(null) }
+    var lrcJob by remember { mutableStateOf<Job?>(null) }
+    var saveJob by remember { mutableStateOf<Job?>(null) }
+    var cachedBundle by remember { mutableStateOf<CachedBundle?>(null) }
     val scope = rememberCoroutineScope()
 
-    fun currentAudioDraft(): AudioImportDraft? = savedUri?.let { uri ->
-        AudioImportDraft(
-            uriString = uri,
-            fileName = savedFileName,
-            permissionState = restorePermissionState(savedPermissionKey, savedPermissionMessage),
-        )
+    // Library data for the entry screen and the success screen's 打开歌曲.
+    val libraryFlow = remember(trackImportRepository) {
+        trackImportRepository.library.map<List<LibraryTrack>, List<LibraryTrack>?> { tracks -> tracks }
+    }
+    val library by libraryFlow.collectAsState(initial = null)
+    val packFlow = remember(languagePackRepository) {
+        languagePackRepository?.packs ?: flowOf(emptyList())
+    }
+    val languagePacks: List<LanguagePackEntity> by packFlow.collectAsState(initial = emptyList())
+    LaunchedEffect(trackImportRepository) {
+        runCatching { trackImportRepository.refreshLibraryMediaHealth() }
     }
 
-    fun clearLrcImportState() {
-        savedLrcFileName = null
-        savedLrcPreviewRows = emptyList()
-        savedLrcError = null
-        savedTrackBundleSummary = null
-        currentTrackBundle = null
-        languageDetection = null
-        selectedLanguageTag = null
-        mixedLanguageFlag = false
-        languageConfirmed = false
-    }
-
-    /** Clears lyric drafts and progress but keeps a freshly selected audio draft. */
-    fun clearImportDraftState() {
-        parsingJob?.cancel()
-        parsingJob = null
-        clearLrcImportState()
-        importState = if (currentAudioDraft()?.canProceedToLyrics == true) {
-            ImportState.AudioChosen
-        } else {
-            ImportState.Waiting
+    // Re-derive the accepted preview from the preserved source so recreation
+    // never loses the reviewed lines or their detected language suggestion.
+    val lrcResult: LrcParseResult? = remember(draft.lrcRawText) {
+        draft.lrcRawText?.let { text ->
+            (LrcParser.parse(text) as? LrcParseOutcome.Success)?.result
         }
     }
+    val detection: TrackLanguageDetection? = remember(lrcResult) {
+        lrcResult?.let { result -> LanguageDetector.detect(result.lines.map { it.text }) }
+    }
+    val savedTrack: LibraryTrack? = draft.success?.let { success ->
+        library?.firstOrNull { it.trackId == success.trackId }
+    }
 
-    /**
-     * Full cancellation / restart: audio draft, LRC draft, warnings, errors,
-     * progress and both in-flight jobs all return to an empty WAITING session.
-     */
-    fun resetImport() {
+    // Library-only relink feedback stays outside the guided import flow.
+    var relinkTrackId by remember { mutableStateOf<Long?>(null) }
+    var lastRelinkTrackId by remember { mutableStateOf<Long?>(null) }
+    var relinkFeedback by remember { mutableStateOf<ImportState?>(null) }
+
+    fun cancelActiveJobs() {
         gate.cancel()
-        audioValidationJob?.cancel()
-        audioValidationJob = null
-        persistJob?.cancel()
-        persistJob = null
-        parsingJob?.cancel()
-        parsingJob = null
-        savedUri = null
-        savedFileName = ""
-        savedPermissionKey = ""
-        savedPermissionMessage = null
-        relinkTrackId = null
-        lastRelinkTrackId = null
-        relinkFeedbackState = null
-        clearLrcImportState()
-        importState = ImportState.Waiting
-        importRun += 1
+        audioJob?.cancel()
+        audioJob = null
+        lrcJob?.cancel()
+        lrcJob = null
+        saveJob?.cancel()
+        saveJob = null
+        cachedBundle = null
+        sessionRun += 1
     }
 
-    LaunchedEffect(importState, currentTrackBundle) {
-        if (currentTrackBundle == null &&
-            (importState is ImportState.AudioChosen || importState is ImportState.Interrupted)
-        ) {
-            clearLrcImportState()
+    fun enterImportFlow() {
+        cancelActiveJobs()
+        draft = draft.freshRun()
+        flowActive = true
+    }
+
+    fun exitToLibrary() {
+        cancelActiveJobs()
+        draft = draft.freshRun()
+        flowActive = false
+    }
+
+    fun startAnotherImport() {
+        cancelActiveJobs()
+        draft = draft.startAnotherImport()
+        flowActive = true
+    }
+
+    fun handleAudioResult(result: AudioSelectionResult?) {
+        if (result == null) {
+            draft = draft.cancelAudioPick()
+            return
         }
-    }
-
-    val audioPicker = rememberLauncherForActivityResult(OpenAudioDocument()) { result ->
-        if (result == null) return@rememberLauncherForActivityResult
-        val run = importRun
-        audioValidationJob = scope.launch {
-            importState = ImportState.ValidatingAudio
-            val draft = withContext(Dispatchers.IO) {
-                audioImportDraftFactory.createDraft(
-                    uriString = result.uriString,
-                    grant = UriGrantSnapshot(
-                        hasReadPermission = result.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0,
-                        canPersistReadPermission =
-                            result.intentFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0,
-                    ),
-                )
-            }
-            if (run != importRun) return@launch
-            savedUri = draft.uriString
-            savedFileName = draft.fileName
-            savedPermissionKey = draft.permissionState.storageKey()
-            savedPermissionMessage = (draft.permissionState as? AudioUriPermissionState.Error)?.message
-            clearImportDraftState()
-            if (!draft.canProceedToLyrics) {
-                importState = ImportState.Failure(
-                    stage = ImportStage.AUDIO,
-                    reason = savedPermissionMessage ?: "所选文件无法作为歌曲音频读取。",
-                    recovery = ImportRecoveryAction.RESELECT_FILES,
-                )
-            }
-        }
-    }
-
-    val relinkPicker = rememberLauncherForActivityResult(OpenAudioDocument()) { result ->
-        val trackId = relinkTrackId
-        relinkTrackId = null
-        if (result == null || trackId == null) return@rememberLauncherForActivityResult
-        lastRelinkTrackId = trackId
-        relinkFeedbackState = null
-        scope.launch {
-            val draft = withContext(Dispatchers.IO) {
-                audioImportDraftFactory.createDraft(
-                    uriString = result.uriString,
-                    grant = UriGrantSnapshot(
-                        hasReadPermission = result.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0,
-                        canPersistReadPermission =
-                            result.intentFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0,
-                    ),
-                )
-            }
-            relinkFeedbackState = when (
-                val outcome = trackImportRepository.relinkMedia(trackId, draft)
-            ) {
-                is TrackRelinkResult.Success -> {
-                    // Ticket 22: every successful relink refreshes the recording
-                    // identity, so no later context can reuse the old peaks.
-                    onAudioRelinked(draft.uriString)
-                    ImportState.ActionSuccess(
-                        "已重新关联音频；歌词与学习数据保持不变。",
+        if (draft.busy != ImportBusy.CHOOSING_AUDIO) return
+        val requestId = draft.audioRequestId
+        draft = draft.beginAudioValidation()
+        val activeGate = gate
+        audioJob?.cancel()
+        audioJob = scope.launch {
+            try {
+                val candidate = withContext(Dispatchers.IO) {
+                    audioImportDraftFactory.createDraft(
+                        uriString = result.uriString,
+                        grant = UriGrantSnapshot(
+                            hasReadPermission =
+                                result.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0,
+                            canPersistReadPermission =
+                                result.intentFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0,
+                        ),
                     )
                 }
-                is TrackRelinkResult.Rejected -> ImportState.Failure(
-                    stage = ImportStage.WRITING,
-                    reason = outcome.reason,
-                    recovery = ImportRecoveryAction.RELINK_AUDIO,
-                )
-                TrackRelinkResult.TrackNotFound -> ImportState.Failure(
-                    stage = ImportStage.WRITING,
-                    reason = "未找到需要重新关联的曲目。",
-                    recovery = ImportRecoveryAction.RELINK_AUDIO,
-                )
+                if (activeGate.isCancelled) return@launch
+                if (draft.audioRequestId != requestId ||
+                    draft.busy != ImportBusy.VALIDATING_AUDIO
+                ) {
+                    return@launch
+                }
+                if (candidate.canProceedToLyrics) {
+                    val previous = draft.audio
+                    draft = draft.completeAudioValidation(requestId, candidate)
+                    if (previous != candidate) cachedBundle = null
+                } else {
+                    val reason = (candidate.permissionState as? AudioUriPermissionState.Error)?.message
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "所选音频无法读取，请选择其他音频文件。"
+                    draft = draft.failAudioValidation(requestId, reason)
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (exception: RuntimeException) {
+                if (activeGate.isCancelled) return@launch
+                if (draft.audioRequestId == requestId &&
+                    draft.busy == ImportBusy.VALIDATING_AUDIO
+                ) {
+                    draft = draft.failAudioValidation(
+                        requestId,
+                        exception.message?.takeIf { it.isNotBlank() }
+                            ?: "检查所选音频时发生未知错误，请重新选择音频。",
+                    )
+                }
             }
         }
     }
 
-    val lrcPicker = rememberLauncherForActivityResult(OpenLrcDocument()) { result ->
+    fun handleLrcResult(result: LrcSelectionResult?) {
         if (result == null) {
-            clearImportDraftState()
-            return@rememberLauncherForActivityResult
+            draft = draft.cancelLrcPick()
+            return
         }
-        parsingJob?.cancel()
-        clearLrcImportState()
-        importState = ImportState.Parsing
-        val activeGate = gate
+        if (draft.busy != ImportBusy.CHOOSING_LYRICS) return
+        val requestId = draft.lrcRequestId
         val uriString = result.uriString
-        val hasReadGrant =
-            result.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0
-        parsingJob = scope.launch {
+        val hasReadGrant = result.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0
+        draft = draft.beginLrcLoad()
+        val activeGate = gate
+        lrcJob?.cancel()
+        lrcJob = scope.launch {
             try {
-                // Reading and parsing happen off the main thread so PARSING is
-                // a real, cancellable, visible state rather than a single frame.
                 val outcome = withContext(Dispatchers.IO) {
                     lrcImportInteractor.load(uriString, hasReadGrant)
                 }
                 if (activeGate.isCancelled) return@launch
-                currentCoroutineContext().ensureActive()
+                if (draft.lrcRequestId != requestId ||
+                    draft.busy != ImportBusy.LOADING_LYRICS
+                ) {
+                    return@launch
+                }
                 when (outcome) {
                     is LrcLoadOutcome.Success -> {
-                        val audioDraft = currentAudioDraft()
-                        if (audioDraft == null || !audioDraft.canProceedToLyrics) {
-                            val reason = "所选音频暂不可用，请重新选择音频文件后再导入。"
-                            savedLrcFileName = outcome.fileName
-                            savedLrcPreviewRows = outcome.result.lines.map { it.previewRow() }
-                            savedLrcError = reason
-                            savedTrackBundleSummary = null
-                            currentTrackBundle = null
-                            importState = ImportState.Failure(
-                                stage = ImportStage.PARSING,
-                                reason = reason,
-                                recovery = ImportRecoveryAction.RESELECT_FILES,
-                            )
-                        } else {
-                            val bundle = trackImporter.createBundle(
-                                audioDraft = audioDraft,
-                                lrcFileName = outcome.fileName,
-                                lrcResult = outcome.result,
-                            )
-                            savedLrcFileName = outcome.fileName
-                            savedLrcPreviewRows = outcome.result.lines.map { it.previewRow() }
-                            savedLrcError = null
-                            // Settle the import state before exposing the bundle so
-                            // observers never see a draft while still marked Parsing.
-                            importState = ImportState.LyricsParsed
-                            savedTrackBundleSummary = bundle.toSummary()
-                            currentTrackBundle = bundle
-                            val detected = LanguageDetector.detect(
-                                outcome.result.lines.map { it.text },
-                            )
-                            languageDetection = detected
-                            // Preselect only a confident result as a *suggestion*;
-                            // low confidence or an unknown language stays
-                            // unselected. Neither case confirms the language, so
-                            // the user must still act before saving.
-                            selectedLanguageTag = detected.primaryLanguage
-                                ?.takeIf {
-                                    detected.confidence >=
-                                        LanguageDetector.CONFIRMATION_CONFIDENCE_THRESHOLD
-                                }
-                                ?.tag
-                            mixedLanguageFlag = detected.isMixed
-                            languageConfirmed = false
+                        val detected = LanguageDetector.detect(outcome.result.lines.map { it.text })
+                        val suggestion = detected.primaryLanguage
+                            ?.takeIf {
+                                detected.confidence >= LanguageDetector.CONFIRMATION_CONFIDENCE_THRESHOLD
+                            }
+                            ?.tag
+                        val rawText = outcome.rawText.ifEmpty {
+                            outcome.result.lines.joinToString("\n") { it.rawLine }
                         }
+                        draft = draft.completeLrcLoad(
+                            requestId = requestId,
+                            uriString = uriString,
+                            fileName = outcome.fileName,
+                            rawText = rawText,
+                            suggestedLanguageTag = suggestion,
+                            suggestedMixed = detected.isMixed,
+                        )
+                        cachedBundle = null
                     }
                     is LrcLoadOutcome.Failure -> {
-                        savedLrcFileName = outcome.fileName
-                        savedLrcPreviewRows = emptyList()
-                        savedLrcError = outcome.reason
-                        savedTrackBundleSummary = null
-                        currentTrackBundle = null
-                        // A failed parse must not leave the previous run's
-                        // detection behind; it would gate saving with stale data.
-                        languageDetection = null
-                        selectedLanguageTag = null
-                        mixedLanguageFlag = false
-                        languageConfirmed = false
-                        importState = ImportState.Failure(
-                            stage = ImportStage.PARSING,
-                            reason = outcome.reason,
-                            recovery = ImportRecoveryAction.RESELECT_FILES,
-                        )
+                        val reason = outcome.fileName?.let { "${it}：${outcome.reason}" }
+                            ?: outcome.reason
+                        draft = draft.failLrcLoad(requestId, reason)
                     }
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (exception: RuntimeException) {
-                if (currentCoroutineContext().isActive && !activeGate.isCancelled) {
-                    savedLrcFileName = null
-                    savedLrcPreviewRows = emptyList()
-                    savedLrcError = exception.message
-                    savedTrackBundleSummary = null
-                    currentTrackBundle = null
-                    // Same rule as the LRC failure branch: no stale detection.
-                    languageDetection = null
-                    selectedLanguageTag = null
-                    mixedLanguageFlag = false
-                    languageConfirmed = false
-                    importState = ImportState.Failure(
-                        stage = ImportStage.PARSING,
-                        reason = exception.message ?: "解析歌词时发生未知错误",
-                        recovery = ImportRecoveryAction.RESELECT_FILES,
+                if (activeGate.isCancelled) return@launch
+                if (draft.lrcRequestId == requestId &&
+                    draft.busy == ImportBusy.LOADING_LYRICS
+                ) {
+                    draft = draft.failLrcLoad(
+                        requestId,
+                        exception.message?.takeIf { it.isNotBlank() }
+                            ?: "解析歌词时发生未知错误，请重新选择 LRC。",
                     )
                 }
             }
         }
     }
 
-    val draft = currentAudioDraft()
-    val selectedLanguage = SupportedLanguage.fromTag(selectedLanguageTag)
-    val languageGate = languageDetection?.let { detection ->
-        LanguageGate(
-            primaryLanguage = selectedLanguage,
-            isMixedLanguage = mixedLanguageFlag,
-            // Per-line languages stay the detection values; they are never
-            // copied from the confirmed track primary language.
-            lineLanguages = detection.lines.map { it.lineLanguage?.tag },
-            confirmed = languageConfirmed,
-        )
+    fun handleRelinkResult(result: AudioSelectionResult?) {
+        val trackId = relinkTrackId
+        relinkTrackId = null
+        if (result == null || trackId == null) return
+        lastRelinkTrackId = trackId
+        relinkFeedback = null
+        scope.launch {
+            try {
+                val candidate = withContext(Dispatchers.IO) {
+                    audioImportDraftFactory.createDraft(
+                        uriString = result.uriString,
+                        grant = UriGrantSnapshot(
+                            hasReadPermission =
+                                result.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0,
+                            canPersistReadPermission =
+                                result.intentFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0,
+                        ),
+                    )
+                }
+                relinkFeedback = when (
+                    val outcome = trackImportRepository.relinkMedia(trackId, candidate)
+                ) {
+                    is TrackRelinkResult.Success -> {
+                        onAudioRelinked(candidate.uriString)
+                        ImportState.ActionSuccess("已重新关联音频；歌词与学习数据保持不变。")
+                    }
+                    is TrackRelinkResult.Rejected -> ImportState.Failure(
+                        stage = ImportStage.WRITING,
+                        reason = outcome.reason,
+                        recovery = ImportRecoveryAction.RELINK_AUDIO,
+                    )
+                    TrackRelinkResult.TrackNotFound -> ImportState.Failure(
+                        stage = ImportStage.WRITING,
+                        reason = "未找到需要重新关联的曲目。",
+                        recovery = ImportRecoveryAction.RELINK_AUDIO,
+                    )
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (exception: RuntimeException) {
+                relinkFeedback = ImportState.Failure(
+                    stage = ImportStage.WRITING,
+                    reason = exception.message?.takeIf { it.isNotBlank() }
+                        ?: "重新关联音频时发生未知错误。",
+                    recovery = ImportRecoveryAction.RELINK_AUDIO,
+                )
+            }
+        }
     }
-    val packFlow = remember(languagePackRepository) {
-        languagePackRepository?.packs ?: flowOf(emptyList())
-    }
-    val languagePacks by packFlow.collectAsState(initial = emptyList())
 
-    Column(
-        // The import form grows with the LRC preview, Track Bundle summary and
-        // library list. Make every state and recovery action reachable instead
-        // of clipping them below the screen.
-        modifier = modifier
-            .verticalScroll(rememberScrollState())
-            .testTag("song_learning_scroll_container"),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        if (importState !is ImportState.Success) {
-            val interactionsEnabled = !importState.isImportOperationInFlight()
+    val audioPicker = rememberLauncherForActivityResult(OpenAudioDocument()) { result ->
+        handleAudioResult(result)
+    }
+    val lrcPicker = rememberLauncherForActivityResult(OpenLrcDocument()) { result ->
+        handleLrcResult(result)
+    }
+    val relinkPicker = rememberLauncherForActivityResult(OpenAudioDocument()) { result ->
+        handleRelinkResult(result)
+    }
+
+    fun launchAudioPicker() {
+        if (draft.busy != null || draft.success != null) return
+        val next = draft.requestAudioPick()
+        if (next.busy != ImportBusy.CHOOSING_AUDIO) return
+        draft = next
+        audioPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
+    }
+
+    fun launchLrcPicker() {
+        if (draft.busy != null || draft.success != null) return
+        val next = draft.requestLrcPick()
+        if (next.busy != ImportBusy.CHOOSING_LYRICS) return
+        draft = next
+        lrcPicker.launch(Unit)
+    }
+
+    fun startSaving() {
+        if (draft.busy != null || draft.success != null) return
+        val audio = draft.audio ?: return
+        val fileName = draft.lrcFileName
+        val rawText = draft.lrcRawText ?: return
+        val languageTag = draft.languageTag ?: return
+        val mixed = draft.mixedLanguage
+        val result = lrcResult ?: return
+        val lineLanguages = detection?.lineLanguages
+        val activeGate = gate
+        draft = draft.beginSaving()
+        if (draft.busy != ImportBusy.SAVING) return
+        saveJob?.cancel()
+        saveJob = scope.launch {
+            try {
+                val bundle = cachedBundle
+                    ?.takeIf { it.matches(audio, fileName, rawText) }
+                    ?.bundle
+                    ?: withContext(Dispatchers.IO) {
+                        trackImporter.createBundle(audio, fileName, result)
+                    }.also { built ->
+                        cachedBundle = CachedBundle(audio, fileName, rawText, built)
+                    }
+                val outcome = activeGate.runIfActive {
+                    trackImportRepository.persist(
+                        bundle = bundle,
+                        primaryLanguage = languageTag,
+                        isMixedLanguage = mixed,
+                        lineLanguages = lineLanguages,
+                    )
+                } ?: run {
+                    // The run was cancelled (discard/reset): never publish success.
+                    return@launch
+                }
+                currentCoroutineContext().ensureActive()
+                if (draft.busy != ImportBusy.SAVING) return@launch
+                fun savedTitle(trackId: Long): String = SongDisplayName.title(
+                    library?.firstOrNull { it.trackId == trackId }?.title ?: bundle.title,
+                    audioFileName = audio.fileName,
+                )
+                val success = when (outcome) {
+                    is TrackImportResult.Saved -> ImportedSongSuccess(
+                        trackId = outcome.trackId,
+                        externalUuid = outcome.externalUuid,
+                        title = savedTitle(outcome.trackId),
+                        languageTag = languageTag,
+                        isMixedLanguage = mixed,
+                        message = "歌曲已保存到本机曲库。",
+                    )
+                    is TrackImportResult.Duplicate -> ImportedSongSuccess(
+                        trackId = outcome.trackId,
+                        externalUuid = outcome.externalUuid,
+                        title = savedTitle(outcome.trackId),
+                        languageTag = languageTag,
+                        isMixedLanguage = mixed,
+                        message = "已找到这首歌曲的本机记录。",
+                    )
+                }
+                draft = draft.completeSaving(success)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (exception: RuntimeException) {
+                if (activeGate.isCancelled) return@launch
+                if (draft.busy == ImportBusy.SAVING) {
+                    draft = draft.failSaving(
+                        exception.message?.takeIf { it.isNotBlank() }
+                            ?: "写入本机曲库失败，请重试导入。",
+                    )
+                }
+            }
+        }
+    }
+
+    fun handleCloseOrFirstStepBack() {
+        if (draft.busy != null || draft.success != null) return
+        if (draft.isEmptyDraft) {
+            exitToLibrary()
+        } else {
+            draft = draft.requestClose()
+        }
+    }
+
+    fun handleBack() {
+        when {
+            draft.discardConfirmOpen -> draft = draft.dismissDiscardConfirm()
+            draft.languageSheetOpen -> draft = draft.dismissLanguageSheet()
+            draft.success != null -> exitToLibrary()
+            draft.busy != null -> Unit
+            draft.step == SingleSongImportStep.REVIEW ||
+                draft.step == SingleSongImportStep.LYRICS ->
+                draft = draft.goPreviousStep()
+            else -> handleCloseOrFirstStepBack()
+        }
+    }
+
+    BackHandler(enabled = flowActive) {
+        handleBack()
+    }
+
+    LaunchedEffect(flowActive) {
+        onImportFlowFocusChanged(flowActive)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onImportFlowFocusChanged(false) }
+    }
+
+    if (!flowActive) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 16.dp)
+                .testTag("song_learning_scroll_container"),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
             Text(
                 text = contentProvider.summary(PrimaryDestination.SongLearning),
                 style = MaterialTheme.typography.bodyLarge,
             )
-            AudioImportDraftSection(
-                draft = draft,
-                onSelectAudio = {
-                    if (!importState.isImportOperationInFlight()) {
-                        resetImport()
-                        audioPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
-                    }
-                },
-                onCancel = { if (!importState.isImportOperationInFlight()) resetImport() },
-                onNext = {
-                    if (!importState.isImportOperationInFlight()) lrcPicker.launch(Unit)
-                },
-                interactionEnabled = interactionsEnabled,
+            Text(
+                text = "导入歌曲",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier
+                    .testTag("audio_import_title")
+                    .semantics { heading() },
             )
-            LrcImportSection(
-                audioSelected = draft?.canProceedToLyrics == true,
-                fileName = savedLrcFileName,
-                previewRows = savedLrcPreviewRows,
-                errorMessage = savedLrcError,
-                onReselectLyrics = {
-                    if (!importState.isImportOperationInFlight()) lrcPicker.launch(Unit)
-                },
-                interactionEnabled = interactionsEnabled,
+            Text(
+                text = "支持 MP3、FLAC 等常见格式。音频留在原位置，不会复制文件。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TrackBundleSummarySection(summary = savedTrackBundleSummary)
-            languageDetection?.let { detection ->
-                LanguageConfirmationSection(
-                    detection = detection,
-                    interactionEnabled = interactionsEnabled,
-                    selectedLanguage = selectedLanguage,
-                    isMixedLanguage = mixedLanguageFlag,
-                    confirmed = languageConfirmed,
-                    // Picking a language is itself an explicit confirmation.
-                    onSelectLanguage = {
-                        if (!importState.isImportOperationInFlight()) {
-                            selectedLanguageTag = it.tag
-                            languageConfirmed = true
-                            importState = ImportState.LanguageConfirmed
-                        }
-                    },
-                    onMixedLanguageChange = {
-                        if (!importState.isImportOperationInFlight()) mixedLanguageFlag = it
-                    },
-                    onConfirmLanguage = {
-                        if (!importState.isImportOperationInFlight()) {
-                            languageConfirmed = true
-                            importState = ImportState.LanguageConfirmed
-                        }
-                    },
-                )
+            PrimaryStudyButton(
+                onClick = { enterImportFlow() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("open_import_song"),
+            ) {
+                Text("导入歌曲")
             }
-        }
-        TrackImportPersistenceSection(
-            bundle = currentTrackBundle,
-            repository = trackImportRepository,
-            importState = importState,
-            onImportStateChange = { importState = it },
-            onReselectFiles = {
-                resetImport()
-                audioPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
-            },
-            onCancelImport = { resetImport() },
-            onRetryRelink = {
-                lastRelinkTrackId?.let { trackId ->
-                    relinkFeedbackState = null
+            relinkFeedback?.let { state ->
+                state.statusText()?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (state is ImportState.Failure) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.testTag("relink_status"),
+                    )
+                }
+                if (state is ImportState.Failure &&
+                    state.recovery == ImportRecoveryAction.RELINK_AUDIO
+                ) {
+                    TextButton(
+                        onClick = {
+                            lastRelinkTrackId?.let { trackId ->
+                                relinkFeedback = null
+                                relinkTrackId = trackId
+                                relinkPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
+                            }
+                        },
+                        modifier = Modifier.testTag("retry_relink"),
+                    ) {
+                        Text("重试重新关联")
+                    }
+                }
+            }
+            TrackLibrarySection(
+                items = library.orEmpty(),
+                isLoading = library == null,
+                onRelinkTrack = { trackId ->
+                    relinkFeedback = null
                     relinkTrackId = trackId
                     relinkPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
-                }
-            },
-            relinkFeedbackState = relinkFeedbackState,
-            onPersistJob = { persistJob = it },
-            cancellationGate = gate,
-            languageGate = languageGate,
-            onRelinkTrack = { trackId ->
-                relinkFeedbackState = null
-                relinkTrackId = trackId
-                relinkPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
-            },
-            onOpenTrack = onOpenTrack,
-            onStartAnother = { resetImport() },
-            grammarStateSource = grammarPackStateSource,
-        )
-        if (importState !is ImportState.Success) {
+                },
+                onOpenTrack = onOpenTrack,
+                grammarStateSource = grammarPackStateSource,
+                interactionsEnabled = true,
+            )
             LanguagePackSection(packs = languagePacks)
         }
+    } else {
+        SingleSongImportFlow(
+            draft = draft,
+            lrcResult = lrcResult,
+            detection = detection,
+            savedTrack = savedTrack,
+            onToolbarBack = { handleBack() },
+            onToolbarClose = { handleCloseOrFirstStepBack() },
+            onPickAudio = { launchAudioPicker() },
+            onPickLyrics = { launchLrcPicker() },
+            onContinue = { draft = draft.continueToNextStep() },
+            onConfirmLanguage = { draft = draft.confirmLanguage() },
+            onOpenLanguageSheet = {
+                if (draft.busy == null) draft = draft.openLanguageSheet()
+            },
+            onCloseLanguageSheet = { draft = draft.dismissLanguageSheet() },
+            onChooseSheetLanguage = { draft = draft.chooseSheetLanguage(it) },
+            onToggleSheetMixed = { draft = draft.toggleSheetMixed() },
+            onApplyLanguageSheet = { draft = draft.applyLanguageSheet() },
+            onConfirmImport = { startSaving() },
+            onRetryImport = { startSaving() },
+            onDismissDiscard = { draft = draft.dismissDiscardConfirm() },
+            onConfirmDiscard = { exitToLibrary() },
+            onOpenSavedTrack = {
+                savedTrack?.let { track ->
+                    exitToLibrary()
+                    onOpenTrack(track)
+                }
+            },
+            onContinueImport = { startAnotherImport() },
+            modifier = modifier,
+        )
     }
 }
 
+/** Legacy inline audio section kept for direct component tests and previews. */
 @Composable
 fun AudioImportDraftSection(
     draft: AudioImportDraft?,
@@ -527,7 +638,9 @@ fun AudioImportDraftSection(
                 modifier = Modifier.testTag("audio_import_hint"),
             )
         } else {
-            StudySectionCard(modifier = Modifier.testTag("audio_selected_card")) {
+            com.lyricautopsy.app.ui.StudySectionCard(
+                modifier = Modifier.testTag("audio_selected_card"),
+            ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -572,22 +685,6 @@ fun AudioImportDraftSection(
             Text("下一步：选择 LRC")
         }
     }
-}
-
-private fun AudioUriPermissionState.storageKey(): String = when (this) {
-    AudioUriPermissionState.Persisted -> PERMISSION_PERSISTED
-    AudioUriPermissionState.NotPersistable -> PERMISSION_NOT_PERSISTABLE
-    is AudioUriPermissionState.Error -> PERMISSION_ERROR
-}
-
-private fun restorePermissionState(
-    key: String,
-    message: String?,
-): AudioUriPermissionState = when (key) {
-    PERMISSION_PERSISTED -> AudioUriPermissionState.Persisted
-    PERMISSION_NOT_PERSISTABLE -> AudioUriPermissionState.NotPersistable
-    PERMISSION_ERROR -> AudioUriPermissionState.Error(message ?: "读取权限状态未知。")
-    else -> AudioUriPermissionState.Error("读取权限状态未知。")
 }
 
 private fun AudioUriPermissionState.displayLabel(): String = when (this) {

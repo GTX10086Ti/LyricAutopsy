@@ -339,15 +339,37 @@ class MainActivityTest {
     }
 
     @Test
+    fun importFlowHidesDestinationNavigationAndBackRestoresShell() {
+        composeRule.onNodeWithTag("primary_navigation").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_import_song").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("import_toolbar_title").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("import_toolbar_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("primary_navigation").assertDoesNotExist()
+        composeRule.onNodeWithTag("main_top_bar").assertDoesNotExist()
+        composeRule.onNodeWithTag("track_library_section").assertDoesNotExist()
+        composeRule.onNodeWithTag("language_pack_section").assertDoesNotExist()
+
+        composeRule.runOnUiThread {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("open_import_song").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("primary_navigation").assertIsDisplayed()
+        composeRule.onNodeWithTag("main_top_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_import_song").assertIsDisplayed()
+    }
+
+    @Test
     fun audioImportEntryStaysInsideSongLearningDestination() {
         composeRule.onNodeWithTag("audio_import_title").assert(isHeading())
-        composeRule.onNodeWithTag("select_audio").assertIsDisplayed()
-        composeRule.onNodeWithTag("next_import_step").assertIsNotEnabled()
+        composeRule.onNodeWithTag("open_import_song").assertIsDisplayed()
 
         composeRule.onNodeWithTag("destination_GlobalReview").performClick()
 
-        composeRule.onNodeWithTag("select_audio").assertIsNotDisplayed()
-        composeRule.onNodeWithTag("next_import_step").assertIsNotDisplayed()
+        composeRule.onNodeWithTag("open_import_song").assertIsNotDisplayed()
     }
 
     @Test
@@ -366,8 +388,7 @@ class MainActivityTest {
                     ) < 0.01f
                 }
                 composeRule.waitForIdle()
-                composeRule.onNodeWithTag("select_audio").performScrollTo().assertIsDisplayed()
-                composeRule.onNodeWithTag("next_import_step").performScrollTo().assertIsNotEnabled()
+                composeRule.onNodeWithTag("open_import_song").performScrollTo().assertIsDisplayed()
             }
         } finally {
             if (previousFontScale.isBlank() || previousFontScale == "null") {

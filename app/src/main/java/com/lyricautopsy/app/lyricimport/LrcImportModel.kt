@@ -12,6 +12,8 @@ sealed interface LrcLoadOutcome {
     data class Success(
         val fileName: String,
         val result: LrcParseResult,
+        /** Exact decoded source retained by the review draft for retry and recreation. */
+        val rawText: String = "",
     ) : LrcLoadOutcome
 
     data class Failure(

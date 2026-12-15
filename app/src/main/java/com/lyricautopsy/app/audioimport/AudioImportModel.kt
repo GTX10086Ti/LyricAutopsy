@@ -50,6 +50,8 @@ data class AudioImportDraft(
     val uriString: String,
     val fileName: String,
     val permissionState: AudioUriPermissionState,
+    /** Best-effort duration used by the guided import's file summary; null stays "未知时长". */
+    val durationMs: Long? = null,
 ) {
     val canProceedToLyrics: Boolean
         get() = permissionState is AudioUriPermissionState.Persisted ||
@@ -62,6 +64,7 @@ interface AudioImportEnvironment {
     fun resolveMimeType(uriString: String): String? = null
     fun canRead(uriString: String): Boolean = true
     fun containsAudioTrack(uriString: String): Boolean = true
+    fun resolveDurationMs(uriString: String): Long? = null
     fun persistReadPermission(uriString: String)
     fun hasPersistedReadPermission(uriString: String): Boolean
 }
@@ -116,6 +119,11 @@ class AudioImportDraftFactory @Inject constructor(
             return AudioImportDraft(uriString, displayName, AudioUriPermissionState.Error("所选文件没有可播放的音频内容，请重新选择音频文件。"))
         }
 
+        val durationMs = try {
+            environment.resolveDurationMs(uriString)?.takeIf { it > 0L }
+        } catch (_: RuntimeException) {
+            null
+        }
         val state = try {
             environment.persistReadPermission(uriString)
             if (environment.hasPersistedReadPermission(uriString)) {
@@ -137,6 +145,6 @@ class AudioImportDraftFactory @Inject constructor(
             )
         }
 
-        return AudioImportDraft(uriString, displayName, state)
+        return AudioImportDraft(uriString, displayName, state, durationMs)
     }
 }
