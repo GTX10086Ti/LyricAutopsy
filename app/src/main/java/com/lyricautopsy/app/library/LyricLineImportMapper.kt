@@ -27,16 +27,19 @@ object LyricLineImportMapper {
     fun from(
         bundle: TrackBundle,
         lineLanguages: List<String?>? = null,
+        versionUuid: String = "",
     ): List<LyricLineEntity> = map(
         lines = bundle.lyrics.parseResult.lines,
         durationMs = bundle.durationMs,
         lineLanguages = lineLanguages,
+        versionUuid = versionUuid,
     )
 
     fun map(
         lines: List<ParsedLyricLine>,
         durationMs: Long?,
         lineLanguages: List<String?>? = null,
+        versionUuid: String = "",
     ): List<LyricLineEntity> {
         val trackDuration = durationMs?.takeIf { it >= 0L }
         val entities = lines.mapIndexed { index, line ->
@@ -94,6 +97,7 @@ object LyricLineImportMapper {
 
             LyricLineEntity(
                 trackId = 0L,
+                versionUuid = versionUuid,
                 lineOrder = index + 1,
                 rawStartTimeMs = line.startTimeMs,
                 rawEndTimeMs = rawEnd,

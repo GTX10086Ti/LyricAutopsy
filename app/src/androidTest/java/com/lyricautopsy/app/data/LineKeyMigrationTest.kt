@@ -46,6 +46,7 @@ class LineKeyMigrationTest {
                 LyricAutopsyMigrations.MIGRATION_10_11,
                 LyricAutopsyMigrations.MIGRATION_11_12,
                 LyricAutopsyMigrations.MIGRATION_12_13,
+                LyricAutopsyMigrations.MIGRATION_13_14,
             )
             .build()
         try {
@@ -92,15 +93,15 @@ class LineKeyMigrationTest {
             // the unique index, so a re-parse cannot duplicate a line.
             try {
                 migrated.openHelper.writableDatabase.execSQL(
-                    "INSERT INTO `lyric_lines` (`trackId`, `lineOrder`, `rawStartTimeMs`, " +
+                    "INSERT INTO `lyric_lines` (`trackId`, `versionUuid`, `lineOrder`, `rawStartTimeMs`, " +
                         "`rawEndTimeMs`, `rawLineNumber`, `rawText`, `startTimeMs`, " +
                         "`endTimeMs`, `timingSource`, `normalizedText`, `language`, " +
                         "`inlineTimingMs`, `validityState`, `lineKey`) " +
-                        "VALUES($TRACK_ID, 4, 7000, NULL, 4, '[00:07.00]Every memory seems to linger', " +
+                        "VALUES($TRACK_ID, '$TRACK_UUID', 4, 7000, NULL, 4, '[00:07.00]Every memory seems to linger', " +
                         "7000, 8000, 'DERIVED', 'Every memory seems to linger', 'en', NULL, " +
                         "'VALID', 'en|Every memory seems to linger|1')",
                 )
-                fail("a duplicate (trackId, lineKey) pair must be rejected")
+                fail("a duplicate (versionUuid, lineKey) pair must be rejected")
             } catch (expected: SQLiteConstraintException) {
                 // The unique index did its job.
             }
@@ -138,6 +139,7 @@ class LineKeyMigrationTest {
                 LyricAutopsyMigrations.MIGRATION_10_11,
                 LyricAutopsyMigrations.MIGRATION_11_12,
                 LyricAutopsyMigrations.MIGRATION_12_13,
+                LyricAutopsyMigrations.MIGRATION_13_14,
             )
             .build()
         try {
@@ -407,5 +409,6 @@ class LineKeyMigrationTest {
 
     private companion object {
         const val TRACK_ID = 1L
+        const val TRACK_UUID = "66666666-1111-2222-3333-444444444444"
     }
 }

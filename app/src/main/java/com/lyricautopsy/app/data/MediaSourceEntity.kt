@@ -36,6 +36,8 @@ enum class MediaHealthState(val storageKey: String) {
     ],
     indices = [
         Index(value = ["trackId"], name = "index_media_sources_trackId"),
+        Index(value = ["byteSize"], name = "index_media_sources_byteSize"),
+        Index(value = ["audioSha256"], name = "index_media_sources_audioSha256"),
     ],
 )
 data class MediaSourceEntity(
@@ -55,4 +57,13 @@ data class MediaSourceEntity(
     val permissionDetail: String?,
     @ColumnInfo(name = "createdAt")
     val createdAt: Long,
+    /** Optional byte evidence of the selected recording; never fabricated. */
+    @ColumnInfo(name = "byteSize")
+    val byteSize: Long? = null,
+    /** Optional lowercase SHA-256 of the audio bytes; nonunique evidence. */
+    @ColumnInfo(name = "audioSha256")
+    val audioSha256: String? = null,
+    /** Recording revision bumped by relinks; version changes never touch it. */
+    @ColumnInfo(name = "recordingRevision", defaultValue = "0")
+    val recordingRevision: Int = 0,
 )

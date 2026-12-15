@@ -61,6 +61,7 @@ interface TrackLibraryDataSource : TrackMediaSourceDataSource {
         track: TrackEntity,
         mediaSource: MediaSourceEntity,
         lyricLines: List<LyricLineEntity> = emptyList(),
+        version: LyricVersionEntity? = null,
     ): TrackPersistOutcome
     suspend fun insertTrackWithMediaSource(
         track: TrackEntity,
@@ -105,20 +106,25 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
     suspend fun persistIfAbsent(
         track: TrackEntity,
         mediaSource: MediaSourceEntity,
-    ): TrackPersistOutcome = persistIfAbsent(track, mediaSource, emptyList())
+    ): TrackPersistOutcome = persistIfAbsent(track, mediaSource, emptyList(), null)
 
     /**
      * Single transactional entry point for an import: dedupe lookups and the
-     * Track + MediaSource + LyricLine write all happen in one Room transaction,
-     * so two concurrent imports of the same content cannot both create a Track.
-     * Any exception from any write escapes the transaction, so Room rolls back
-     * all three tables and a later retry starts from a clean state.
+     * Track + MediaSource + fresh LyricVersion + state + LyricLine writes all
+     * happen in one Room transaction, so two concurrent imports of the same
+     * content cannot both create a Track. Any exception from any write escapes
+     * the transaction, so Room rolls everything back and a retry starts clean.
+     *
+     * A null [version] is the legacy/test convenience: it creates the
+     * deterministic LEGACY version whose UUID is the Song's external UUID. A
+     * production import supplies a fresh version UUID (`splitRule = NONE`).
      */
     @Transaction
     override suspend fun persistIfAbsent(
         track: TrackEntity,
         mediaSource: MediaSourceEntity,
         lyricLines: List<LyricLineEntity>,
+        version: LyricVersionEntity?,
     ): TrackPersistOutcome {
         findByExternalUuid(track.externalUuid)?.let { existing ->
             return existing.asDuplicate(TrackPersistDuplicateReason.EXTERNAL_UUID)
@@ -130,7 +136,7 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
         // Only a Track INSERT can be a duplicate. Catching later writes here
         // could return Duplicate and commit a partial Track + MediaSource row.
         val trackId = try {
-            insertTrack(track)
+            insertTrackRow(track)
         } catch (constraint: SQLiteConstraintException) {
             // The unique indexes are authoritative if another writer committed
             // after the lookups above; resolve the winner instead of failing.
@@ -143,8 +149,28 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
             throw constraint
         }
         insertMediaSource(mediaSource.copy(trackId = trackId))
+        val resolvedVersion = version?.let { requested ->
+            val preparedVersion = prepareNewVersion(track, requested, trackId)
+            insertLyricVersion(preparedVersion)
+            preparedVersion
+        } ?: legacyLyricVersion(track, trackId).also { legacyVersion ->
+            insertLyricVersion(legacyVersion)
+        }
+        insertTrackLyricState(
+            TrackLyricStateEntity(
+                trackId = trackId,
+                activeVersionUuid = resolvedVersion.versionUuid,
+                showTranslations = true,
+            ),
+        )
+        val projected = updateTrackLanguageProjection(
+            trackId = trackId,
+            primaryLanguage = resolvedVersion.primaryLanguage,
+            isMixedLanguage = resolvedVersion.isMixedLanguage,
+        )
+        check(projected == 1) { "Inserted Song $trackId disappeared during import" }
         if (lyricLines.isNotEmpty()) {
-            insertLyricLines(lyricLines.map { it.copy(trackId = trackId) })
+            insertLyricLinesForVersionInternal(trackId, resolvedVersion.versionUuid, lyricLines)
         }
         return TrackPersistOutcome.Saved(trackId = trackId, externalUuid = track.externalUuid)
     }
@@ -155,7 +181,11 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
         mediaSource: MediaSourceEntity,
     ): Long = insertTrackWithMediaSource(track, mediaSource, emptyList())
 
-    /** Import write seam: every row belongs to the same Room transaction. */
+    /**
+     * Import write seam used by legacy/test fixtures: every row belongs to the
+     * same Room transaction and the Song gets its deterministic LEGACY version
+     * plus one active state row.
+     */
     @Transaction
     override suspend fun insertTrackWithMediaSource(
         track: TrackEntity,
@@ -165,44 +195,139 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
         val trackId = insertTrack(track)
         insertMediaSource(mediaSource.copy(trackId = trackId))
         if (lyricLines.isNotEmpty()) {
-            insertLyricLines(lyricLines.map { it.copy(trackId = trackId) })
+            insertLyricLinesForVersionInternal(trackId, track.externalUuid, lyricLines)
         }
         return trackId
     }
 
+    /** Raw Song insert; callers are responsible for creating its version + state in the transaction. */
     @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertTrack(track: TrackEntity): Long
+    suspend fun insertTrackRow(track: TrackEntity): Long
+
+    /**
+     * Fixture/legacy Song insert: inserts the row and its deterministic LEGACY
+     * version and active state in one transaction. Production imports call
+     * [persistIfAbsent] with a fresh version instead.
+     */
+    @Transaction
+    suspend fun insertTrack(track: TrackEntity): Long {
+        val trackId = insertTrackRow(track)
+        val legacyVersion = legacyLyricVersion(track, trackId)
+        insertLyricVersion(legacyVersion)
+        insertTrackLyricState(
+            TrackLyricStateEntity(
+                trackId = trackId,
+                activeVersionUuid = legacyVersion.versionUuid,
+                showTranslations = true,
+            ),
+        )
+        return trackId
+    }
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertMediaSource(mediaSource: MediaSourceEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLyricVersion(version: LyricVersionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertTrackLyricState(state: TrackLyricStateEntity)
+
+    @Query(
+        "UPDATE tracks SET primaryLanguage = :primaryLanguage, isMixedLanguage = :isMixedLanguage " +
+            "WHERE id = :trackId",
+    )
+    suspend fun updateTrackLanguageProjection(
+        trackId: Long,
+        primaryLanguage: String?,
+        isMixedLanguage: Boolean,
+    ): Int
+
+    @Query("SELECT activeVersionUuid FROM track_lyric_state WHERE trackId = :trackId LIMIT 1")
+    suspend fun activeVersionUuidFor(trackId: Long): String?
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM lyric_versions " +
+            "WHERE trackId = :trackId AND versionUuid = :versionUuid)",
+    )
+    suspend fun versionExistsForTrack(trackId: Long, versionUuid: String): Boolean
 
     /**
      * Raw insert, reachable only from [insertLyricLines] inside this DAO.
      *
      * Calling it directly skips the [LineKey] backfill, so an empty `lineKey`
-     * reaches the unique index on `(trackId, lineKey)` and the insert fails on
-     * a constraint violation.
+     * reaches the unique index on `(versionUuid, lineKey)` and the insert fails
+     * on a constraint violation. A blank `versionUuid` fails the composite
+     * ownership foreign key.
      */
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertLyricLinesRaw(lyricLines: List<LyricLineEntity>)
 
     /**
-     * Single write seam: fills any missing key before insert, so the unique index
-     * on `(trackId, lineKey)` does not see `""`.
-     *
-     * A key the import mapper already derived is kept as-is, so the stable
-     * identity of a line is decided by its content, not by how many rows happen
-     * to be in this batch.
-     *
-     * Every call must carry the complete lyric line set of its track. The
-     * duplicate ordinals are derived per batch and restart at 1, so appending a
-     * second batch to a track re-derives keys the first batch already stored and
-     * the unique index rejects the write; the transaction rolls back, so no
-     * partial rows are left behind.
+     * Existing seam: inserts a complete line set for one Song, targeting the
+     * version carried by the rows, or the Song's active version when blank.
+     * A missing state row is an integrity error, never a fallback to newest.
      */
     @Transaction
     suspend fun insertLyricLines(lyricLines: List<LyricLineEntity>) {
-        insertLyricLinesRaw(LineKey.assign(lyricLines))
+        if (lyricLines.isEmpty()) return
+        for ((trackId, group) in lyricLines.groupBy { it.trackId }) {
+            val requested = group.mapNotNull { it.versionUuid.takeIf(String::isNotBlank) }.distinct()
+            val active = activeVersionUuidFor(trackId)
+                ?: error("Song $trackId has no track_lyric_state row")
+            val target = when {
+                requested.isEmpty() -> active
+                requested.size == 1 -> requested.single()
+                else -> error("Lyric lines for Song $trackId span multiple versions: $requested")
+            }
+            insertLyricLinesForVersionInternal(trackId, target, group)
+        }
+    }
+
+    /** Explicit version-targeted line write; requires ownership and nonblank UUID. */
+    @Transaction
+    suspend fun insertLyricLinesForVersion(
+        trackId: Long,
+        versionUuid: String,
+        lyricLines: List<LyricLineEntity>,
+    ) {
+        require(versionUuid.isNotBlank()) { "Version UUID must not be blank" }
+        require(versionExistsForTrack(trackId, versionUuid)) {
+            "Lyric version $versionUuid is not owned by Song $trackId"
+        }
+        insertLyricLinesForVersionInternal(trackId, versionUuid, lyricLines)
+    }
+
+    suspend fun insertLyricLinesForVersionInternal(
+        trackId: Long,
+        versionUuid: String,
+        lyricLines: List<LyricLineEntity>,
+    ) {
+        require(versionUuid.isNotBlank()) { "Version UUID must not be blank" }
+        require(versionExistsForTrack(trackId, versionUuid)) {
+            "Lyric version $versionUuid is not owned by Song $trackId"
+        }
+        val prepared = lyricLines.map { line ->
+            require(line.versionUuid.isBlank() || line.versionUuid == versionUuid) {
+                "Line targets version ${line.versionUuid}, expected $versionUuid"
+            }
+            line.copy(trackId = trackId, versionUuid = versionUuid)
+        }
+        insertLyricLinesRaw(LineKey.assign(prepared))
+    }
+
+    private fun prepareNewVersion(
+        track: TrackEntity,
+        requested: LyricVersionEntity,
+        trackId: Long,
+    ): LyricVersionEntity {
+        require(requested.versionUuid.isNotBlank()) { "A new lyric version needs a fresh UUID" }
+        require(requested.versionUuid != track.externalUuid) {
+            "A new lyric version must use its own fresh UUID, not the Song UUID"
+        }
+        val trimmedName = requested.displayName.trim()
+        require(trimmedName.isNotEmpty()) { "A lyric version display name must not be blank" }
+        return requested.copy(trackId = trackId, displayName = trimmedName)
     }
 
     @Query("SELECT * FROM media_sources WHERE trackId = :trackId ORDER BY id")
@@ -214,7 +339,12 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
     @Update(onConflict = OnConflictStrategy.ABORT)
     override suspend fun updateMediaSource(mediaSource: MediaSourceEntity)
 
-    @Query("SELECT * FROM lyric_lines WHERE trackId = :trackId ORDER BY lineOrder ASC, id ASC")
+    @Query(
+        "SELECT l.* FROM lyric_lines AS l " +
+            "JOIN track_lyric_state AS s " +
+            "ON s.trackId = l.trackId AND s.activeVersionUuid = l.versionUuid " +
+            "WHERE l.trackId = :trackId ORDER BY l.lineOrder ASC, l.id ASC",
+    )
     override fun observeLyricLines(trackId: Long): Flow<List<LyricLineEntity>>
 
     override fun observeLyricLineContexts(trackId: Long): Flow<List<LyricLineContext>> =

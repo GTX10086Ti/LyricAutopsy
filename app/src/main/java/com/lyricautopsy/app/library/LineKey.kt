@@ -49,19 +49,25 @@ object LineKey {
      * track id: two tracks may legitimately own the identical key `en|Chorus|1`.
      */
     fun assign(lines: List<LyricLineEntity>): List<LyricLineEntity> {
-        val used = HashMap<Long, MutableSet<String>>()
+        // The unique index is (versionUuid, lineKey): equal keys in two versions
+        // are expected, so the registry and duplicate counter reset per version.
+        // A transient line without a version falls back to its track group.
+        val used = HashMap<String, MutableSet<String>>()
+        fun scopeOf(line: LyricLineEntity): String =
+            if (line.versionUuid.isNotBlank()) "v:${line.versionUuid}" else "t:${line.trackId}"
         lines.forEach { line ->
             if (line.lineKey.isNotBlank()) {
-                used.getOrPut(line.trackId) { HashSet() } += line.lineKey
+                used.getOrPut(scopeOf(line)) { HashSet() } += line.lineKey
             }
         }
-        val seen = HashMap<Triple<Long, String, String>, Int>()
+        val seen = HashMap<Triple<String, String, String>, Int>()
         return lines.map { line ->
             if (line.lineKey.isNotBlank()) {
                 line
             } else {
-                val group = Triple(line.trackId, line.language ?: "", line.normalizedText)
-                val taken = used.getOrPut(line.trackId) { HashSet() }
+                val scope = scopeOf(line)
+                val group = Triple(scope, line.language ?: "", line.normalizedText)
+                val taken = used.getOrPut(scope) { HashSet() }
                 var ordinal = (seen[group] ?: 0) + 1
                 while (of(line.language, line.normalizedText, ordinal) in taken) {
                     ordinal++

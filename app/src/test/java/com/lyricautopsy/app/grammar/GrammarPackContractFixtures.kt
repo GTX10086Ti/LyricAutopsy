@@ -245,6 +245,7 @@ object GrammarPackContractFixtures {
         batchTotal = 1,
         packGeneratedAt = NOW,
         importedAt = importedAt,
+        versionUuid = TRACK_UUID,
     )
 
     private fun field(name: String, value: String?): String? =

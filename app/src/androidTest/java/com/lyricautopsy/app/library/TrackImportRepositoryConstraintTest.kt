@@ -78,6 +78,7 @@ class TrackImportRepositoryConstraintTest {
             track: TrackEntity,
             mediaSource: MediaSourceEntity,
             lyricLines: List<LyricLineEntity>,
+            version: com.lyricautopsy.app.data.LyricVersionEntity?,
         ): TrackPersistOutcome {
             persistCalls += 1
             throw SQLiteConstraintException("UNIQUE constraint failed: tracks.sourceFingerprint")

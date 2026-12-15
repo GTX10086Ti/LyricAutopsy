@@ -63,7 +63,7 @@ internal val ExternalAnnotationRow.canBeApplied: Boolean
  */
 private data class PassageIdentity(
     val trackId: Long,
-    val lyricLineId: Long,
+    val lyricLineId: Long?,
     val utf16Start: Int?,
     val utf16End: Int?,
     val text: String,
@@ -271,6 +271,7 @@ private fun buildClip(
 ): PracticeClipEntity = PracticeClipEntity(
     externalUuid = UUID.randomUUID().toString(),
     trackId = line.trackId,
+    sourceVersionUuid = line.versionUuid.takeIf(String::isNotBlank),
     lyricLineId = line.lyricLineId,
     lineKey = line.lineKey,
     lineOrder = line.lineOrder,

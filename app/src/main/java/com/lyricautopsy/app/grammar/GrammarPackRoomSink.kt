@@ -28,6 +28,8 @@ class GrammarPackRoomSink(
     private val pack: GrammarPack,
     private val source: String = GRAMMAR_PACK_SOURCE_EXTERNAL_LLM,
     private val importedAt: Long = System.currentTimeMillis(),
+    /** Optional explicit target version; null resolves the Song's active state. */
+    private val versionUuid: String? = null,
 ) : GrammarPackSink {
     // The pack's document order is the line order; GrammarLine itself carries
     // no ordinal because the array position already is that ordinal. Shared with
@@ -77,7 +79,9 @@ class GrammarPackRoomSink(
      */
     suspend fun commitAll(trackId: Long, lines: List<GrammarLinePersistence>): Long {
         val uuid = requireTrackUuid(trackId)
-        return dao.applyImport(uuid, metadata, importedAt, lines).also { packId = it }
+        val targetVersion = requireVersionUuid(trackId)
+        return dao.applyImportForVersion(uuid, targetVersion, metadata, importedAt, lines)
+            .also { packId = it }
     }
 
     override suspend fun replaceLinePoints(
@@ -86,15 +90,17 @@ class GrammarPackRoomSink(
         points: List<StoredGrammarPoint>,
     ) {
         val uuid = requireTrackUuid(trackId)
+        val targetVersion = requireVersionUuid(trackId)
         // Refresh provenance on the first write of this session, but never
         // delete children: accepted lines are overwritten below, skipped lines
         // keep the hints a previous import left there. A repeated confirm
         // reuses the cached row without stamping a new import time.
-        val liveId = dao.packIdFor(uuid)
+        val liveId = dao.packIdForVersion(uuid, targetVersion)
         val cachedId = packId
         val id = when {
             cachedId == null || liveId == null ->
-                dao.upsertPackMetadata(uuid, metadata, importedAt).also { packId = it }
+                dao.upsertPackMetadataForVersion(uuid, targetVersion, metadata, importedAt)
+                    .also { packId = it }
             cachedId != liveId -> {
                 // Another sink swapped the pack row under us. Follow the live
                 // row so the line insert does not fail on a stale FK, without
@@ -140,5 +146,24 @@ class GrammarPackRoomSink(
             "Grammar Pack manifest does not match track $trackId"
         }
         return externalUuid
+    }
+
+    /**
+     * Resolves the owned target version: an explicit version must belong to
+     * the Song; otherwise the Song's active state is used. A Song without state
+     * is an integrity error and never falls back to a newest version.
+     */
+    private suspend fun requireVersionUuid(trackId: Long): String {
+        val explicit = versionUuid
+        if (explicit != null) {
+            require(explicit.isNotBlank()) { "Grammar Pack version UUID must not be blank" }
+            require(dao.versionExistsForTrack(trackId, explicit)) {
+                "Grammar Pack version $explicit is not owned by track $trackId"
+            }
+            return explicit
+        }
+        return requireNotNull(dao.activeVersionUuidForTrack(trackId)) {
+            "Track $trackId has no track_lyric_state row"
+        }
     }
 }

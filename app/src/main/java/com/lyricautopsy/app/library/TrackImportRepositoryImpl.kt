@@ -4,7 +4,10 @@ import android.database.sqlite.SQLiteConstraintException
 import com.lyricautopsy.app.audioimport.AudioImportDraft
 import com.lyricautopsy.app.audioimport.AudioImportEnvironment
 import com.lyricautopsy.app.audioimport.AudioUriPermissionState
+import com.lyricautopsy.app.data.DEFAULT_LYRIC_VERSION_DISPLAY_NAME
+import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_NONE
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.data.LyricVersionEntity
 import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.MediaSourceKind
@@ -81,9 +84,28 @@ class TrackImportRepositoryImpl @Inject constructor(
             createdAt = now,
         )
 
-        val lyricLines = LyricLineImportMapper.from(bundle, lineLanguages = lineLanguages)
+        val versionUuid = UUID.randomUUID().toString()
+        val fileName = bundle.lyrics.fileName?.takeIf { it.isNotBlank() }
+        val version = LyricVersionEntity(
+            versionUuid = versionUuid,
+            trackId = 0L,
+            displayName = fileName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: DEFAULT_LYRIC_VERSION_DISPLAY_NAME,
+            fileName = fileName,
+            primaryLanguage = track.primaryLanguage,
+            isMixedLanguage = track.isMixedLanguage,
+            splitRule = LYRIC_SPLIT_RULE_NONE,
+            separator = null,
+            contentFingerprint = null,
+            createdAt = now,
+        )
+        val lyricLines = LyricLineImportMapper.from(
+            bundle,
+            lineLanguages = lineLanguages,
+            versionUuid = versionUuid,
+        )
         val outcome = try {
-            dataSource.persistIfAbsent(track, mediaSource, lyricLines)
+            dataSource.persistIfAbsent(track, mediaSource, lyricLines, version)
         } catch (constraint: SQLiteConstraintException) {
             duplicateAfterConstraint(track) ?: throw constraint
         }

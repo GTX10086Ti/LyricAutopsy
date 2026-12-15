@@ -269,6 +269,7 @@ class GrammarHintSectionTest {
         batchTotal = 1,
         packGeneratedAt = IMPORTED_AT - 1_000L,
         importedAt = IMPORTED_AT,
+        versionUuid = TRACK_UUID,
     )
 
     private fun lyricLine() = LyricLineEntity(

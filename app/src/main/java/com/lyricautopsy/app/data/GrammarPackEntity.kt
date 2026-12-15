@@ -52,8 +52,8 @@ data class GrammarPackMetadata(
     tableName = "grammar_packs",
     indices = [
         Index(
-            value = ["trackExternalUuid"],
-            name = "index_grammar_packs_trackExternalUuid",
+            value = ["trackExternalUuid", "versionUuid"],
+            name = "index_grammar_packs_trackExternalUuid_versionUuid",
             unique = true,
         ),
     ],
@@ -88,6 +88,9 @@ data class GrammarPackEntity(
     val packGeneratedAt: Long?,
     @ColumnInfo(name = "importedAt")
     val importedAt: Long,
+    /** Owned lyric version UUID; never the empty migration column default. */
+    @ColumnInfo(name = "versionUuid", defaultValue = "")
+    val versionUuid: String,
 )
 
 /**

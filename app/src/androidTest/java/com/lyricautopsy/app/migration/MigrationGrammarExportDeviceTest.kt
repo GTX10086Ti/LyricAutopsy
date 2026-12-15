@@ -211,6 +211,7 @@ class MigrationGrammarExportDeviceTest {
                 lineKey = LINE_1,
                 pointKey = hiddenPointKey(),
                 createdAt = IMPORTED_AT,
+                versionUuid = "track-that-does-not-exist",
             ),
         )
         assertEquals(1, dao.orphanRowCount())
@@ -298,6 +299,7 @@ class MigrationGrammarExportDeviceTest {
                 lineKey = LINE_2,
                 pointKey = hiddenPointKey(),
                 createdAt = IMPORTED_AT,
+                versionUuid = TRACK_UUID,
             ),
         )
         return lines

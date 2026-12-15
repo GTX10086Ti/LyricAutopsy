@@ -146,6 +146,17 @@ private class RecordingPackDao(var externalUuid: String?) : GrammarPackDao {
 
     override suspend fun externalUuidForTrack(trackId: Long): String? = externalUuid
 
+    override suspend fun activeVersionUuidForTrack(trackId: Long): String? = externalUuid
+
+    override suspend fun activeVersionUuidForTrackExternal(trackExternalUuid: String): String? = externalUuid
+
+    override suspend fun versionExistsForTrack(trackId: Long, versionUuid: String): Boolean = false
+
+    override suspend fun versionOwnedByTrackUuid(
+        trackExternalUuid: String,
+        versionUuid: String,
+    ): Boolean = false
+
     override suspend fun insertPack(pack: GrammarPackEntity): Long = record("insertPack")
 
     override suspend fun insertLine(line: GrammarPackLineEntity): Long = record("insertLine")
@@ -154,6 +165,11 @@ private class RecordingPackDao(var externalUuid: String?) : GrammarPackDao {
 
     override suspend fun deletePack(trackExternalUuid: String) {
         writes += "deletePack"
+        deletedPacks += trackExternalUuid
+    }
+
+    override suspend fun deletePackForVersion(trackExternalUuid: String, versionUuid: String) {
+        writes += "deletePackForVersion"
         deletedPacks += trackExternalUuid
     }
 
@@ -177,6 +193,23 @@ private class RecordingPackDao(var externalUuid: String?) : GrammarPackDao {
         importedAt: Long,
     ) = Unit.also { writes += "updatePackMetadata" }
 
+    override suspend fun updatePackMetadataForVersion(
+        trackExternalUuid: String,
+        versionUuid: String,
+        schemaVersion: Int,
+        source: String,
+        model: String?,
+        promptVersion: String?,
+        explanationLanguage: String?,
+        lyricsFingerprint: String,
+        trackFingerprint: String,
+        primaryLanguage: String?,
+        batchIndex: Int?,
+        batchTotal: Int?,
+        packGeneratedAt: Long?,
+        importedAt: Long,
+    ) = Unit.also { writes += "updatePackMetadataForVersion" }
+
     override fun observePack(trackExternalUuid: String): Flow<GrammarPackEntity?> =
         refuse("observePack")
 
@@ -196,6 +229,9 @@ private class RecordingPackDao(var externalUuid: String?) : GrammarPackDao {
         refuse("pointsForTrack")
 
     override suspend fun packIdFor(trackExternalUuid: String): Long? = refuse("packIdFor")
+
+    override suspend fun packIdForVersion(trackExternalUuid: String, versionUuid: String): Long? =
+        refuse("packIdForVersion")
 
     private fun record(name: String): Long {
         writes += name

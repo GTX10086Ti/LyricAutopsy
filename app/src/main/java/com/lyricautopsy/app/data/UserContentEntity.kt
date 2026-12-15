@@ -176,8 +176,8 @@ data class UserOverrideEntity(
     tableName = "hidden_grammar_points",
     indices = [
         Index(
-            value = ["trackExternalUuid", "lineKey", "pointKey"],
-            name = "index_hidden_grammar_points_track_line_point",
+            value = ["trackExternalUuid", "versionUuid", "lineKey", "pointKey"],
+            name = "index_hidden_grammar_points_track_version_line_point",
             unique = true,
         ),
     ],
@@ -194,4 +194,7 @@ data class HiddenGrammarPointEntity(
     val pointKey: String,
     @ColumnInfo(name = "createdAt")
     val createdAt: Long,
+    /** Owned lyric version UUID; v1 markers map to the deterministic legacy scope. */
+    @ColumnInfo(name = "versionUuid", defaultValue = "")
+    val versionUuid: String,
 )

@@ -458,6 +458,9 @@ object MigrationGrammarExport {
             batchTotal = metadata.batchTotal,
             packGeneratedAt = metadata.packGeneratedAt,
             importedAt = metadata.importedAt,
+            // Read-only projection for state derivation; v1 exports carry one
+            // pack per track, mapped to the deterministic legacy scope.
+            versionUuid = metadata.trackExternalUuid,
         )
 
     /**

@@ -41,6 +41,7 @@ class GrammarPackMigrationTest {
             .addMigrations(
                 LyricAutopsyMigrations.MIGRATION_11_12,
                 LyricAutopsyMigrations.MIGRATION_12_13,
+                LyricAutopsyMigrations.MIGRATION_13_14,
             )
             .build()
         try {
@@ -49,7 +50,7 @@ class GrammarPackMigrationTest {
                 assertTrue("$table must exist after migration", tableExists(db, table))
                 assertEquals(0, count(db, table))
             }
-            assertEquals(V12_IDENTITY_HASH, identityHash(db))
+            assertEquals(V14_IDENTITY_HASH, identityHash(db))
 
             runBlocking {
                 val library = migrated.trackDao().observeLibrary().first().single()
@@ -258,8 +259,8 @@ class GrammarPackMigrationTest {
     private companion object {
         const val TRACK_ID = 1L
         const val TRACK_UUID = "44444444-1111-2222-3333-444444444444"
-        /** Generated `app/schemas/.../13.json` identity hash after the clip table. */
-        const val V12_IDENTITY_HASH = "274c26ffa13ceeb8b3a282d787b00497"
+        /** Generated `app/schemas/.../14.json` identity hash after the lyric-version schema. */
+        const val V14_IDENTITY_HASH = "957be0ce1a552f0566be0ccf0953a6e2"
         val NEW_TABLES = listOf(
             "grammar_packs",
             "grammar_pack_lines",

@@ -62,7 +62,12 @@ data class GrammarHintRow(
  */
 @Dao
 interface GrammarPackDao {
-    @Query("SELECT * FROM grammar_packs WHERE trackExternalUuid = :trackExternalUuid LIMIT 1")
+    @Query(
+        "SELECT gp.* FROM grammar_packs gp " +
+            "JOIN tracks t ON t.externalUuid = gp.trackExternalUuid " +
+            "JOIN track_lyric_state s ON s.trackId = t.id AND s.activeVersionUuid = gp.versionUuid " +
+            "WHERE gp.trackExternalUuid = :trackExternalUuid LIMIT 1",
+    )
     fun observePack(trackExternalUuid: String): Flow<GrammarPackEntity?>
 
     @Query(
@@ -100,6 +105,30 @@ interface GrammarPackDao {
     @Query("SELECT externalUuid FROM tracks WHERE id = :trackId LIMIT 1")
     suspend fun externalUuidForTrack(trackId: Long): String?
 
+    /** Active version UUID of a local Song; missing state is an integrity error. */
+    @Query("SELECT activeVersionUuid FROM track_lyric_state WHERE trackId = :trackId LIMIT 1")
+    suspend fun activeVersionUuidForTrack(trackId: Long): String?
+
+    @Query(
+        "SELECT s.activeVersionUuid FROM track_lyric_state s " +
+            "JOIN tracks t ON t.id = s.trackId " +
+            "WHERE t.externalUuid = :trackExternalUuid LIMIT 1",
+    )
+    suspend fun activeVersionUuidForTrackExternal(trackExternalUuid: String): String?
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM lyric_versions " +
+            "WHERE trackId = :trackId AND versionUuid = :versionUuid)",
+    )
+    suspend fun versionExistsForTrack(trackId: Long, versionUuid: String): Boolean
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM lyric_versions v " +
+            "JOIN tracks t ON t.id = v.trackId " +
+            "WHERE t.externalUuid = :trackExternalUuid AND v.versionUuid = :versionUuid)",
+    )
+    suspend fun versionOwnedByTrackUuid(trackExternalUuid: String, versionUuid: String): Boolean
+
     @Query(
         "SELECT gpl.lineKey AS lineKey, gpp.type AS type, gpp.quote AS quote, " +
             "gpp.explanation AS explanation, gpp.`order` AS `order` " +
@@ -108,6 +137,8 @@ interface GrammarPackDao {
             "JOIN grammar_pack_points gpp ON gpp.lineId = gpl.id " +
             "WHERE gp.trackExternalUuid = " +
             "(SELECT externalUuid FROM tracks WHERE id = :trackId LIMIT 1) " +
+            "AND gp.versionUuid = " +
+            "(SELECT activeVersionUuid FROM track_lyric_state WHERE trackId = :trackId LIMIT 1) " +
             "ORDER BY gpl.lineOrder ASC, gpl.lineKey ASC, gpp.`order` ASC, gpp.id ASC",
     )
     suspend fun pointsForTrack(trackId: Long): List<StoredGrammarPointRow>
@@ -133,12 +164,25 @@ interface GrammarPackDao {
             "JOIN grammar_pack_points gpp ON gpp.lineId = gpl.id " +
             "WHERE gp.trackExternalUuid = " +
             "(SELECT externalUuid FROM tracks WHERE id = :trackId LIMIT 1) " +
+            "AND gp.versionUuid = " +
+            "(SELECT activeVersionUuid FROM track_lyric_state WHERE trackId = :trackId LIMIT 1) " +
             "ORDER BY gpl.lineOrder ASC, gpp.`order` ASC, gpp.id ASC",
     )
     fun observeHintsForTrack(trackId: Long): Flow<List<GrammarHintRow>>
 
-    @Query("SELECT id FROM grammar_packs WHERE trackExternalUuid = :trackExternalUuid LIMIT 1")
+    @Query(
+        "SELECT gp.id FROM grammar_packs gp " +
+            "JOIN tracks t ON t.externalUuid = gp.trackExternalUuid " +
+            "JOIN track_lyric_state s ON s.trackId = t.id AND s.activeVersionUuid = gp.versionUuid " +
+            "WHERE gp.trackExternalUuid = :trackExternalUuid LIMIT 1",
+    )
     suspend fun packIdFor(trackExternalUuid: String): Long?
+
+    @Query(
+        "SELECT id FROM grammar_packs " +
+            "WHERE trackExternalUuid = :trackExternalUuid AND versionUuid = :versionUuid LIMIT 1",
+    )
+    suspend fun packIdForVersion(trackExternalUuid: String, versionUuid: String): Long?
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertPack(pack: GrammarPackEntity): Long
@@ -149,8 +193,18 @@ interface GrammarPackDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertPoint(point: GrammarPackPointEntity): Long
 
-    @Query("DELETE FROM grammar_packs WHERE trackExternalUuid = :trackExternalUuid")
+    @Query(
+        "DELETE FROM grammar_packs WHERE trackExternalUuid = :trackExternalUuid " +
+            "AND versionUuid = (SELECT s.activeVersionUuid FROM track_lyric_state s " +
+            "JOIN tracks t ON t.id = s.trackId WHERE t.externalUuid = :trackExternalUuid LIMIT 1)",
+    )
     suspend fun deletePack(trackExternalUuid: String)
+
+    @Query(
+        "DELETE FROM grammar_packs WHERE trackExternalUuid = :trackExternalUuid " +
+            "AND versionUuid = :versionUuid",
+    )
+    suspend fun deletePackForVersion(trackExternalUuid: String, versionUuid: String)
 
     @Query("DELETE FROM grammar_pack_lines WHERE packId = :packId AND lineKey = :lineKey")
     suspend fun deleteLine(packId: Long, lineKey: String)
@@ -171,7 +225,9 @@ interface GrammarPackDao {
             "primaryLanguage = :primaryLanguage, batchIndex = :batchIndex, " +
             "batchTotal = :batchTotal, packGeneratedAt = :packGeneratedAt, " +
             "importedAt = :importedAt " +
-            "WHERE trackExternalUuid = :trackExternalUuid",
+            "WHERE trackExternalUuid = :trackExternalUuid " +
+            "AND versionUuid = (SELECT s.activeVersionUuid FROM track_lyric_state s " +
+            "JOIN tracks t ON t.id = s.trackId WHERE t.externalUuid = :trackExternalUuid LIMIT 1)",
     )
     suspend fun updatePackMetadata(
         trackExternalUuid: String,
@@ -189,12 +245,39 @@ interface GrammarPackDao {
         importedAt: Long,
     )
 
+    @Query(
+        "UPDATE grammar_packs SET " +
+            "schemaVersion = :schemaVersion, source = :source, model = :model, " +
+            "promptVersion = :promptVersion, " +
+            "explanationLanguage = :explanationLanguage, " +
+            "lyricsFingerprint = :lyricsFingerprint, " +
+            "trackFingerprint = :trackFingerprint, " +
+            "primaryLanguage = :primaryLanguage, batchIndex = :batchIndex, " +
+            "batchTotal = :batchTotal, packGeneratedAt = :packGeneratedAt, " +
+            "importedAt = :importedAt " +
+            "WHERE trackExternalUuid = :trackExternalUuid AND versionUuid = :versionUuid",
+    )
+    suspend fun updatePackMetadataForVersion(
+        trackExternalUuid: String,
+        versionUuid: String,
+        schemaVersion: Int,
+        source: String,
+        model: String?,
+        promptVersion: String?,
+        explanationLanguage: String?,
+        lyricsFingerprint: String,
+        trackFingerprint: String,
+        primaryLanguage: String?,
+        batchIndex: Int?,
+        batchTotal: Int?,
+        packGeneratedAt: Long?,
+        importedAt: Long,
+    )
+
     /**
-     * Keeps exactly one provenance row for this track and returns its id: an
-     * existing pack is updated in place, otherwise a new one is inserted. The
-     * source is taken from [metadata.source] alone, so there is no second
-     * source-of-truth argument. Children are deliberately untouched, even when
-     * the pack is new from the importer's point of view.
+     * Keeps exactly one provenance row for the Song's active version and returns
+     * its id. Legacy call sites that lack a version resolve the active state;
+     * a Song without state is an integrity error, never a fallback.
      */
     @Transaction
     suspend fun upsertPackMetadata(
@@ -202,10 +285,28 @@ interface GrammarPackDao {
         metadata: GrammarPackMetadata,
         importedAt: Long,
     ): Long {
-        val existingId = packIdFor(trackExternalUuid)
+        val versionUuid = activeVersionUuidForTrackExternal(trackExternalUuid)
+            ?: error("Song $trackExternalUuid has no track_lyric_state row")
+        return upsertPackMetadataForVersion(trackExternalUuid, versionUuid, metadata, importedAt)
+    }
+
+    /** Explicit-version variant of [upsertPackMetadata]; never writes an empty version UUID. */
+    @Transaction
+    suspend fun upsertPackMetadataForVersion(
+        trackExternalUuid: String,
+        versionUuid: String,
+        metadata: GrammarPackMetadata,
+        importedAt: Long,
+    ): Long {
+        require(versionUuid.isNotBlank()) { "Grammar Pack version UUID must not be blank" }
+        require(versionOwnedByTrackUuid(trackExternalUuid, versionUuid)) {
+            "Grammar Pack version $versionUuid is not owned by Song $trackExternalUuid"
+        }
+        val existingId = packIdForVersion(trackExternalUuid, versionUuid)
         if (existingId != null) {
-            updatePackMetadata(
+            updatePackMetadataForVersion(
                 trackExternalUuid = trackExternalUuid,
+                versionUuid = versionUuid,
                 schemaVersion = metadata.schemaVersion,
                 source = metadata.source,
                 model = metadata.model,
@@ -236,21 +337,16 @@ interface GrammarPackDao {
                 batchTotal = metadata.batchTotal,
                 packGeneratedAt = metadata.packGeneratedAt,
                 importedAt = importedAt,
+                versionUuid = versionUuid,
             ),
         )
     }
 
     /**
-     * Atomic boundary for one complete Grammar Pack import (T14.9).
-     *
-     * Provenance is refreshed first, then each accepted line is replaced in
-     * turn. Lines the pack did not touch keep their old points: this is a
-     * replacement of the named lines, not a delete-and-recreate of the pack.
-     * Because the whole method is one Room transaction, a failure in any line
-     * (or in the provenance update) rolls back the metadata and every line
-     * already written, leaving the previously valid pack byte-for-byte intact.
-     * Re-importing the same lines replaces points wholesale via their stable
-     * keys, so no duplicate is accumulated.
+     * Atomic boundary for one complete Grammar Pack import (T14.9) against the
+     * Song's active version. Provenance is refreshed first, then each accepted
+     * line is replaced in turn. Because the whole method is one Room
+     * transaction, a failure anywhere rolls every line and the provenance back.
      */
     @Transaction
     suspend fun applyImport(
@@ -258,8 +354,29 @@ interface GrammarPackDao {
         metadata: GrammarPackMetadata,
         importedAt: Long,
         lines: List<GrammarLinePersistence>,
+    ): Long = applyImportForVersion(
+        trackExternalUuid = trackExternalUuid,
+        versionUuid = activeVersionUuidForTrackExternal(trackExternalUuid)
+            ?: error("Song $trackExternalUuid has no track_lyric_state row"),
+        metadata = metadata,
+        importedAt = importedAt,
+        lines = lines,
+    )
+
+    /** Explicit-version atomic import; the version must be owned by the Song. */
+    @Transaction
+    suspend fun applyImportForVersion(
+        trackExternalUuid: String,
+        versionUuid: String,
+        metadata: GrammarPackMetadata,
+        importedAt: Long,
+        lines: List<GrammarLinePersistence>,
     ): Long {
-        val packId = upsertPackMetadata(trackExternalUuid, metadata, importedAt)
+        require(versionUuid.isNotBlank()) { "Grammar Pack version UUID must not be blank" }
+        require(versionOwnedByTrackUuid(trackExternalUuid, versionUuid)) {
+            "Grammar Pack version $versionUuid is not owned by Song $trackExternalUuid"
+        }
+        val packId = upsertPackMetadataForVersion(trackExternalUuid, versionUuid, metadata, importedAt)
         for (line in lines) {
             replaceLinePointsInPack(packId, line, line.points)
         }

@@ -97,6 +97,7 @@ class GrammarPackProvenanceUiTest {
         batchTotal = 1,
         packGeneratedAt = IMPORTED_AT - 1_000L,
         importedAt = IMPORTED_AT,
+        versionUuid = "33333333-1111-2222-3333-444444444444",
     )
 
     private object FakeLyricLineDataSource : LyricLineDataSource {

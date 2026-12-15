@@ -118,6 +118,7 @@ class LibraryLexemeBackfillTest {
             track: TrackEntity,
             mediaSource: MediaSourceEntity,
             lyricLines: List<com.lyricautopsy.app.data.LyricLineEntity>,
+            version: com.lyricautopsy.app.data.LyricVersionEntity?,
         ): TrackPersistOutcome = error("not used by backfill")
 
         override suspend fun insertTrackWithMediaSource(

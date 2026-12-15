@@ -201,6 +201,7 @@ abstract class DatabaseModule {
             LyricAutopsyMigrations.MIGRATION_10_11,
             LyricAutopsyMigrations.MIGRATION_11_12,
             LyricAutopsyMigrations.MIGRATION_12_13,
+            LyricAutopsyMigrations.MIGRATION_13_14,
         ).build()
 
         @Provides
@@ -250,6 +251,23 @@ abstract class DatabaseModule {
         @Singleton
         fun providePracticeClipDao(database: LyricAutopsyDatabase): PracticeClipDao =
             database.practiceClipDao()
+
+        @Provides
+        @Singleton
+        fun provideLyricVersionDao(database: LyricAutopsyDatabase): LyricVersionDao =
+            database.lyricVersionDao()
+
+        @Provides
+        @Singleton
+        fun provideLyricVersionSourceDao(
+            database: LyricAutopsyDatabase,
+        ): LyricVersionSourceDao = database.lyricVersionSourceDao()
+
+        @Provides
+        @Singleton
+        fun provideTrackLyricStateDao(
+            database: LyricAutopsyDatabase,
+        ): TrackLyricStateDao = database.trackLyricStateDao()
 
         @Provides
         @Singleton
