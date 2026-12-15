@@ -4,6 +4,7 @@ import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.lyricimport.ParsedLyricLine
+import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.trackbundle.TrackBundle
 
 /**
@@ -32,6 +33,18 @@ object LyricLineImportMapper {
         lines = bundle.lyrics.parseResult.lines,
         durationMs = bundle.durationMs,
         lineLanguages = lineLanguages,
+        versionUuid = versionUuid,
+    )
+
+    /** Persists exactly the reviewed originals and per-line languages of [reviewed]. */
+    fun from(
+        reviewed: ReviewedLyrics,
+        durationMs: Long?,
+        versionUuid: String,
+    ): List<LyricLineEntity> = map(
+        lines = reviewed.parseResult.lines,
+        durationMs = durationMs,
+        lineLanguages = reviewed.lineLanguages,
         versionUuid = versionUuid,
     )
 
@@ -102,7 +115,7 @@ object LyricLineImportMapper {
                 rawStartTimeMs = line.startTimeMs,
                 rawEndTimeMs = rawEnd,
                 rawLineNumber = line.lineNumber,
-                rawText = line.rawLine,
+                rawText = line.rawSourceLine,
                 startTimeMs = line.startTimeMs,
                 endTimeMs = boundedEnd,
                 timingSource = timingSource.storageKey,

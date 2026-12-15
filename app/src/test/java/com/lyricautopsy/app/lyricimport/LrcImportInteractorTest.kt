@@ -133,4 +133,46 @@ class LrcImportInteractorTest {
         assertTrue(failure.reason.contains("读取权限"))
         assertEquals(0, environment.readCalls)
     }
+
+    @Test
+    fun `successful load preserves exact decoded source and row metadata before cleanup`() {
+        val raw = "\uFEFF[ti:Title]\r\n  [00:03.00]  Hello  \r\n\r\n[00:05.00]<00:05.50>World<00:06.00>"
+        val environment = FakeEnvironment(displayName = "exact.lrc", text = raw)
+        val outcome = LrcImportInteractor(environment).load(
+            "content://provider/lrc/exact",
+            hasReadGrant = true,
+        )
+
+        val success = outcome as LrcLoadOutcome.Success
+        assertEquals(raw, success.rawText)
+        assertEquals(2, success.result.lines.size)
+        assertEquals("  [00:03.00]  Hello  ", success.result.lines[0].rawSourceLine)
+        assertEquals(2, success.result.lines[0].lineNumber)
+        assertEquals(raw.indexOf("  [00:03.00]"), success.result.lines[0].sourceRowStartOffset)
+        assertEquals("Hello", success.result.lines[0].text)
+        assertEquals("[00:05.00]<00:05.50>World<00:06.00>", success.result.lines[1].rawSourceLine)
+        assertEquals(4, success.result.lines[1].lineNumber)
+        assertEquals(listOf("[00:05.00]", "<00:05.50>", "<00:06.00>"), success.result.lines[1].sourceMarkers.map { it.tagText })
+        assertEquals("Title", success.result.title)
+    }
+
+    @Test
+    fun `large source over two megabytes keeps exact raw text`() {
+        val raw = "[ti:" + "x".repeat(2_200_000) + "]\r\n[00:01.00]Hello\r\n"
+        val environment = FakeEnvironment(displayName = "large.lrc", text = raw)
+        val outcome = LrcImportInteractor(environment).load(
+            "content://provider/lrc/large",
+            hasReadGrant = true,
+        )
+
+        val success = outcome as LrcLoadOutcome.Success
+        assertTrue(success.rawText.length > 2_000_000)
+        assertEquals(raw, success.rawText)
+        assertEquals(1, success.result.lines.size)
+        assertEquals("Hello", success.result.lines.single().text)
+        assertEquals(
+            raw.indexOf("[00:01.00]"),
+            success.result.lines.single().sourceRowStartOffset,
+        )
+    }
 }

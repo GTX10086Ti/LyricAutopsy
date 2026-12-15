@@ -24,9 +24,8 @@ import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.language.LanguageDetector
 import com.lyricautopsy.app.language.TrackLanguageDetection
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
-import com.lyricautopsy.app.lyricimport.LrcParseOutcome
-import com.lyricautopsy.app.lyricimport.LrcParseResult
-import com.lyricautopsy.app.lyricimport.LrcParser
+import com.lyricautopsy.app.lyricimport.ReviewedLyrics
+import com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder
 import com.lyricautopsy.app.ui.LyricAutopsyTheme
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -220,15 +219,19 @@ class ImportFlowScreenshotTest {
         var current by mutableStateOf(SingleSongImportDraft())
         composeRule.setContent {
             EvidenceFrame {
-                val result: LrcParseResult? = current.lrcRawText?.let { raw ->
-                    (LrcParser.parse(raw) as? LrcParseOutcome.Success)?.result
-                }
-                val detection: TrackLanguageDetection? = result?.let {
-                    LanguageDetector.detect(it.lines.map { line -> line.text })
+                val reviewed: ReviewedLyrics? = current.lrcRawText?.let { raw ->
+                    ReviewedLyricsBuilder.build(
+                        sourceText = raw,
+                        audioFileName = current.audio?.fileName ?: "",
+                        lyricsFileName = current.lrcFileName,
+                    )
+                }?.withLanguageConfirmation(current.languageTag, current.mixedLanguage)
+                val detection: TrackLanguageDetection? = reviewed?.let {
+                    LanguageDetector.detect(it.rows.map { row -> row.normalizedOriginal })
                 }
                 SingleSongImportFlow(
                     draft = current,
-                    lrcResult = result,
+                    reviewed = reviewed,
                     detection = detection,
                     savedTrack = if (current.success != null) savedTrack else null,
                     onToolbarBack = {},

@@ -15,6 +15,7 @@ import com.lyricautopsy.app.data.TrackEntity
 import com.lyricautopsy.app.data.TrackLibraryDataSource
 import com.lyricautopsy.app.data.TrackPersistDuplicateReason
 import com.lyricautopsy.app.data.TrackPersistOutcome
+import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.trackbundle.TrackBundle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -106,6 +107,87 @@ class TrackImportRepositoryImpl @Inject constructor(
         )
         val outcome = try {
             dataSource.persistIfAbsent(track, mediaSource, lyricLines, version)
+        } catch (constraint: SQLiteConstraintException) {
+            duplicateAfterConstraint(track) ?: throw constraint
+        }
+        return when (outcome) {
+            is TrackPersistOutcome.Saved -> TrackImportResult.Saved(
+                trackId = outcome.trackId,
+                externalUuid = outcome.externalUuid,
+            )
+            is TrackPersistOutcome.Duplicate -> TrackImportResult.Duplicate(
+                trackId = outcome.trackId,
+                externalUuid = outcome.externalUuid,
+                reason = outcome.reason.toDuplicateReason(),
+            )
+        }
+    }
+
+    /**
+     * Saves exactly the immutable reviewed result: TrackBundleFingerprint stays
+     * the Song's source fingerprint, the version gets its own fresh UUID, the
+     * `lyrics-v1` digest, the exact decoded source and the ordered reviewed
+     * lines, all inside the single new-Song transaction.
+     */
+    override suspend fun persistReviewed(
+        bundle: TrackBundle,
+        reviewed: ReviewedLyrics,
+    ): TrackImportResult {
+        val stableUuid = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val primaryLanguage = reviewed.primaryLanguage?.trim()?.takeIf { it.isNotEmpty() }
+        val track = TrackEntity(
+            externalUuid = stableUuid,
+            title = bundle.metadata.title,
+            artist = bundle.metadata.artist,
+            durationMs = bundle.metadata.durationMs,
+            primaryLanguage = primaryLanguage,
+            isMixedLanguage = reviewed.isMixedLanguage,
+            sourceFingerprint = bundle.sourceFingerprint,
+            createdAt = now,
+        )
+        val permission = bundle.mediaLocator.permissionState
+        val mediaSource = MediaSourceEntity(
+            trackId = 0L,
+            sourceKind = MediaSourceKind.LOCAL_FILE.storageKey,
+            locator = bundle.mediaLocator.uriString,
+            healthState = permission.toHealthState().storageKey,
+            permissionState = permission.toStorageKey(),
+            permissionDetail = (permission as? AudioUriPermissionState.Error)?.message,
+            createdAt = now,
+        )
+
+        var versionUuid = UUID.randomUUID().toString()
+        while (versionUuid == track.externalUuid) {
+            versionUuid = UUID.randomUUID().toString()
+        }
+        val rawFileName = bundle.lyrics.fileName?.takeIf { it.isNotBlank() }
+        val version = LyricVersionEntity(
+            versionUuid = versionUuid,
+            trackId = 0L,
+            displayName = rawFileName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: DEFAULT_LYRIC_VERSION_DISPLAY_NAME,
+            fileName = rawFileName,
+            primaryLanguage = primaryLanguage,
+            isMixedLanguage = reviewed.isMixedLanguage,
+            splitRule = reviewed.splitRule,
+            separator = null,
+            contentFingerprint = reviewed.contentFingerprint,
+            createdAt = now,
+        )
+        val lyricLines = LyricLineImportMapper.from(
+            reviewed = reviewed,
+            durationMs = bundle.durationMs,
+            versionUuid = versionUuid,
+        )
+        val outcome = try {
+            dataSource.persistIfAbsentWithSource(
+                track = track,
+                mediaSource = mediaSource,
+                lyricLines = lyricLines,
+                version = version,
+                sourceText = reviewed.sourceText,
+            )
         } catch (constraint: SQLiteConstraintException) {
             duplicateAfterConstraint(track) ?: throw constraint
         }

@@ -33,6 +33,7 @@ import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.lyricimport.LrcReadException
 import com.lyricautopsy.app.lyricimport.LrcSelectionResult
 import com.lyricautopsy.app.lyricimport.OpenLrcDocument
+import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.trackbundle.AudioMetadata
 import com.lyricautopsy.app.trackbundle.TrackBundle
 import com.lyricautopsy.app.trackbundle.TrackBundleFingerprint
@@ -51,6 +52,9 @@ import java.util.concurrent.CountDownLatch
 internal const val VALID_LRC = "[00:03.00]Hello\n[00:05.00]World\n"
 internal const val ALTERNATE_LRC = "[00:07.00]Goodbye\n"
 internal const val MALFORMED_LRC = "[00:xy]Bad bracket\n"
+internal const val INCONCLUSIVE_LRC = "[00:01.00]123\n[00:02.00]456\n"
+internal const val STRUCTURED_LRC =
+    "\uFEFF[ti:夜]\r\n[00:01.00]Hello\r\n[00:04.00][00:05.00]Repeat\r\n"
 internal const val READ_ONLY_GRANT = Intent.FLAG_GRANT_READ_URI_PERMISSION
 internal const val FULL_GRANT =
     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
@@ -258,6 +262,8 @@ internal class FakeLrcEnvironment(
             uri.contains("/bad") -> MALFORMED_LRC
             uri.contains("/empty") -> ""
             uri.contains("/wrong") -> "This is a plain note without timestamps\n"
+            uri.contains("/digits") -> INCONCLUSIVE_LRC
+            uri.contains("/structured") -> STRUCTURED_LRC
             uri.endsWith("/2") -> ALTERNATE_LRC
             uri.contains("/long") -> longLrc()
             else -> VALID_LRC
@@ -268,6 +274,8 @@ internal class FakeLrcEnvironment(
             uri.endsWith("/bad") -> "broken.lrc"
             uri.endsWith("/empty") -> "empty.lrc"
             uri.endsWith("/wrong") -> "notes.txt"
+            uri.contains("/digits") -> "numbers.lrc"
+            uri.contains("/structured") -> "structured.lrc"
             uri.endsWith("/2") -> "alternate.lrc"
             uri.contains("/long") -> "long.lrc"
             else -> "fixture.lrc"
@@ -342,6 +350,10 @@ internal class FakeImportRepository(
         private set
     var lastLineLanguages: List<String?>? = null
         private set
+    var lastReviewed: ReviewedLyrics? = null
+        private set
+    val reviewedCalls = mutableListOf<ReviewedLyrics>()
+    val reviewedBundles = mutableListOf<TrackBundle>()
     var relinkResult: TrackRelinkResult = TrackRelinkResult.TrackNotFound
     var relinkCalls = 0
         private set
@@ -358,6 +370,22 @@ internal class FakeImportRepository(
     ): TrackRelinkResult {
         relinkCalls += 1
         return relinkResult
+    }
+
+    override suspend fun persistReviewed(
+        bundle: TrackBundle,
+        reviewed: ReviewedLyrics,
+    ): TrackImportResult {
+        lastReviewed = reviewed
+        reviewedCalls += reviewed
+        reviewedBundles += bundle
+        return persist(
+            bundle = bundle,
+            externalUuid = null,
+            primaryLanguage = reviewed.primaryLanguage,
+            isMixedLanguage = reviewed.isMixedLanguage,
+            lineLanguages = reviewed.lineLanguages,
+        )
     }
 
     override suspend fun persist(

@@ -63,6 +63,20 @@ interface TrackLibraryDataSource : TrackMediaSourceDataSource {
         lyricLines: List<LyricLineEntity> = emptyList(),
         version: LyricVersionEntity? = null,
     ): TrackPersistOutcome
+
+    /**
+     * Same atomic new-Song write, additionally storing the exact decoded LRC
+     * source for [version] in `lyric_version_sources`. The default keeps older
+     * in-memory data sources source-compatible; Room overrides it with the
+     * full transaction.
+     */
+    suspend fun persistIfAbsentWithSource(
+        track: TrackEntity,
+        mediaSource: MediaSourceEntity,
+        lyricLines: List<LyricLineEntity>,
+        version: LyricVersionEntity,
+        sourceText: String,
+    ): TrackPersistOutcome = persistIfAbsent(track, mediaSource, lyricLines, version)
     suspend fun insertTrackWithMediaSource(
         track: TrackEntity,
         mediaSource: MediaSourceEntity,
@@ -125,6 +139,41 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
         mediaSource: MediaSourceEntity,
         lyricLines: List<LyricLineEntity>,
         version: LyricVersionEntity?,
+    ): TrackPersistOutcome = persistNewSong(
+        track = track,
+        mediaSource = mediaSource,
+        lyricLines = lyricLines,
+        version = version,
+        sourceText = null,
+    )
+
+    /** Production Create Song path: inserts the exact source inside the same transaction. */
+    @Transaction
+    override suspend fun persistIfAbsentWithSource(
+        track: TrackEntity,
+        mediaSource: MediaSourceEntity,
+        lyricLines: List<LyricLineEntity>,
+        version: LyricVersionEntity,
+        sourceText: String,
+    ): TrackPersistOutcome = persistNewSong(
+        track = track,
+        mediaSource = mediaSource,
+        lyricLines = lyricLines,
+        version = version,
+        sourceText = sourceText,
+    )
+
+    /**
+     * Shared transactional body. Duplicate lookups return before any write;
+     * any failure after the first insert escapes so Room rolls back the whole
+     * Song, recording, version, source, lines and active state together.
+     */
+    private suspend fun persistNewSong(
+        track: TrackEntity,
+        mediaSource: MediaSourceEntity,
+        lyricLines: List<LyricLineEntity>,
+        version: LyricVersionEntity?,
+        sourceText: String?,
     ): TrackPersistOutcome {
         findByExternalUuid(track.externalUuid)?.let { existing ->
             return existing.asDuplicate(TrackPersistDuplicateReason.EXTERNAL_UUID)
@@ -156,6 +205,20 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
         } ?: legacyLyricVersion(track, trackId).also { legacyVersion ->
             insertLyricVersion(legacyVersion)
         }
+        if (sourceText != null) {
+            require(version != null) {
+                "Exact source can only be stored with an explicit new lyric version"
+            }
+            // Bind the decoded UTF-8 bytes and cast to TEXT so SQLite stores
+            // them verbatim; Android's UTF-16 string bind path drops a leading BOM.
+            insertLyricVersionSourceBytes(
+                versionUuid = resolvedVersion.versionUuid,
+                sourceBytes = sourceText.toByteArray(Charsets.UTF_8),
+            )
+        }
+        if (lyricLines.isNotEmpty()) {
+            insertLyricLinesForVersionInternal(trackId, resolvedVersion.versionUuid, lyricLines)
+        }
         insertTrackLyricState(
             TrackLyricStateEntity(
                 trackId = trackId,
@@ -169,9 +232,6 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
             isMixedLanguage = resolvedVersion.isMixedLanguage,
         )
         check(projected == 1) { "Inserted Song $trackId disappeared during import" }
-        if (lyricLines.isNotEmpty()) {
-            insertLyricLinesForVersionInternal(trackId, resolvedVersion.versionUuid, lyricLines)
-        }
         return TrackPersistOutcome.Saved(trackId = trackId, externalUuid = track.externalUuid)
     }
 
@@ -229,6 +289,12 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertLyricVersion(version: LyricVersionEntity)
+
+    @Query(
+        "INSERT INTO lyric_version_sources (versionUuid, sourceText) " +
+            "VALUES (:versionUuid, CAST(:sourceBytes AS TEXT))",
+    )
+    suspend fun insertLyricVersionSourceBytes(versionUuid: String, sourceBytes: ByteArray)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTrackLyricState(state: TrackLyricStateEntity)

@@ -62,4 +62,33 @@ class ImportCancellationGateTest {
         assertNull(stale.runIfActive { "stale write" })
         assertEquals("fresh write", fresh.runIfActive { "fresh write" })
     }
+
+    @Test
+    fun `tracked outcome distinguishes cancelled before write from cancelled after commit`() = runBlocking {
+        val active = ImportCancellationGate()
+        val committed = active.runTracked { "saved" }
+        assertEquals(ImportWriteOutcome.Committed("saved"), committed)
+
+        val before = ImportCancellationGate()
+        before.cancel()
+        var writes = 0
+        val cancelledBefore = before.runTracked {
+            writes += 1
+            "never"
+        }
+        assertEquals(ImportWriteOutcome.CancelledBeforeWrite, cancelledBefore)
+        assertEquals(0, writes)
+
+        val after = ImportCancellationGate()
+        val cancelledAfter = after.runTracked {
+            writes += 1
+            // A commit that completed just as cancellation arrived.
+            after.cancel()
+            "committed"
+        }
+        assertEquals(ImportWriteOutcome.CancelledAfterCommit("committed"), cancelledAfter)
+        assertEquals(1, writes)
+        // A later write on the stale gate is still refused.
+        assertEquals(ImportWriteOutcome.CancelledBeforeWrite, after.runTracked { "another" })
+    }
 }
