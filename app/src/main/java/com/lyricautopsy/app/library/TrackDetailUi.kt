@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -454,7 +455,7 @@ fun TrackDetailScreen(
         mutableStateOf(if (track.initialLexemeId != null) MODE_LEXEMES else MODE_LYRICS)
     }
     val sessionSeed by rememberSaveable(track.trackId) { mutableStateOf(sessionShuffleSeed) }
-    var expandedLexemeId by rememberSaveable(deepLinkKey) {
+    var expandedLexemeId by remember(deepLinkKey) {
         mutableStateOf(track.initialLexemeId ?: NO_EXPANDED_LEXEME)
     }
     var exportMenuExpanded by remember(track.trackId) { mutableStateOf(false) }
@@ -520,6 +521,11 @@ fun TrackDetailScreen(
     // boundary audition anywhere else before it can sound.
     val auditionCoordinator = remember(audition) { PracticeAuditionCoordinator(audition) }
     var pendingAudition by remember(track.trackId) { mutableStateOf<PendingAudition?>(null) }
+    // One host for the lexeme contexts of this song. Opening a context takes
+    // ownership of practice audio from any other card on the screen.
+    var activeContextPracticeKey by rememberSaveable(track.trackId) {
+        mutableStateOf<String?>(null)
+    }
     fun cancelBoundaryAudition() {
         auditionCoordinator.invalidateAuditions()
         pendingAudition = null
@@ -533,6 +539,7 @@ fun TrackDetailScreen(
         cancelBoundaryAudition()
         auditionCoordinator.releasePlayback()
         playback?.stopPreview()
+        activeContextPracticeKey = null
     }
     /**
      * Ticket 11: a layout switch stops practice, queued waits and auditions,
@@ -944,11 +951,6 @@ fun TrackDetailScreen(
         }
         previousRelinkDuration = recordingDurationMs
     }
-    // One host for the lexeme contexts of this song. Opening a context takes
-    // ownership of practice audio from any other card on the screen.
-    var activeContextPracticeKey by rememberSaveable(track.trackId) {
-        mutableStateOf<String?>(null)
-    }
     val lexemePracticeHost = remember(
         audioUri,
         canPlayAudio,
@@ -995,6 +997,9 @@ fun TrackDetailScreen(
     fun selectLineAtPlaybackPosition(positionMs: Long) {
         val availableLines = contexts ?: return
         if (availableLines.isEmpty()) return
+        // Follow-playback must not jump the reading card while 精听 is open on
+        // another line; that would collapse the expanded editor into neighbor rows.
+        if (practiceLineId != 0L) return
         selectedIndex = availableLines.indexOfLast {
             it.current.startTimeMs <= positionMs
         }.coerceAtLeast(0)
@@ -1323,12 +1328,16 @@ fun TrackDetailScreen(
                             else -> "lexemes_all_hidden"
                         },
                         onToggleExpanded = { lexemeId ->
-                            stopPracticeAudio()
-                            expandedLexemeId = if (expandedLexemeId == lexemeId) {
+                            val nextExpanded = if (expandedLexemeId == lexemeId) {
                                 NO_EXPANDED_LEXEME
                             } else {
                                 lexemeId
                             }
+                            if (activeContextPracticeKey != null || nextExpanded != expandedLexemeId) {
+                                activeContextPracticeKey = null
+                                stopPracticeAudio()
+                            }
+                            expandedLexemeId = nextExpanded
                         },
                         canPlayLine = canPlayAudio,
                         previewingLineId = (playbackState as? PlaybackState.Previewing)?.lineId,
@@ -1585,6 +1594,7 @@ fun TrackDetailScreen(
                 onPracticeFocusEnd = { practiceFocusEnd = it },
                 onOpenPractice = { line ->
                     cancelBoundaryAudition()
+                    followPlayback = false
                     songWordGesture = PracticeWordGesture()
                     songWordHint = PRACTICE_WORD_HINT_START
                     // Expanding over an ordinary preview would otherwise hide
@@ -1931,23 +1941,52 @@ private fun LexemeBrowserSection(
                         modifier = Modifier.testTag(emptyTag),
                     )
                 }
-            }
-            items(items = lexemes, key = { it.lexemeId }) { lexeme ->
-                LexemeContextCard(
-                    lexeme = lexeme,
-                    expanded = lexeme.lexemeId == expandedLexemeId,
-                    canPlayLine = canPlayLine,
-                    previewingLineId = previewingLineId,
-                    userContent = userContent[lexeme.lexemeId],
-                    actions = cardActions,
-                    grammarPack = grammarPack,
-                    grammarState = grammarState,
-                    onToggle = { onToggleExpanded(lexeme.lexemeId) },
-                    onPlayLine = onPlayLine,
-                    onBackToLyrics = onBackToLyrics,
-                    practiceHost = practiceHost,
-                    practiceTrackId = practiceTrackId,
-                )
+            } else if (lexemes.size <= 16) {
+                // One lazy slot keeps every short-list card composed together so
+                // an expanded practice editor does not dispose its neighbors.
+                item(key = "lexemes-compact-list") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        lexemes.forEach { lexeme ->
+                            LexemeContextCard(
+                                lexeme = lexeme,
+                                expanded = lexeme.lexemeId == expandedLexemeId,
+                                canPlayLine = canPlayLine,
+                                previewingLineId = previewingLineId,
+                                userContent = userContent[lexeme.lexemeId],
+                                actions = cardActions,
+                                grammarPack = grammarPack,
+                                grammarState = grammarState,
+                                onToggle = { onToggleExpanded(lexeme.lexemeId) },
+                                onPlayLine = onPlayLine,
+                                onBackToLyrics = onBackToLyrics,
+                                practiceHost = practiceHost?.takeIf {
+                                    lexeme.lexemeId == expandedLexemeId
+                                },
+                                practiceTrackId = practiceTrackId,
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(items = lexemes, key = { it.lexemeId }) { lexeme ->
+                    LexemeContextCard(
+                        lexeme = lexeme,
+                        expanded = lexeme.lexemeId == expandedLexemeId,
+                        canPlayLine = canPlayLine,
+                        previewingLineId = previewingLineId,
+                        userContent = userContent[lexeme.lexemeId],
+                        actions = cardActions,
+                        grammarPack = grammarPack,
+                        grammarState = grammarState,
+                        onToggle = { onToggleExpanded(lexeme.lexemeId) },
+                        onPlayLine = onPlayLine,
+                        onBackToLyrics = onBackToLyrics,
+                        practiceHost = practiceHost?.takeIf {
+                            lexeme.lexemeId == expandedLexemeId
+                        },
+                        practiceTrackId = practiceTrackId,
+                    )
+                }
             }
             item(key = "lexeme-browser-footer") {
                 footerContent()
@@ -3329,8 +3368,14 @@ private fun LyricLineBrowser(
     LaunchedEffect(practiceLineId) {
         val index = contexts?.indexOfFirst { it.current.lyricLineId == practiceLineId } ?: -1
         if (practiceLineId != 0L && index >= 0) {
-            val actionOffset = with(density) { 96.dp.toPx().toInt() }
-            listState.scrollToItem(3 + index, scrollOffset = actionOffset)
+            val longRecording = (trackDurationMs ?: 0L) > 20_000L
+            if (longRecording) {
+                listState.scrollToItem(3 + index)
+                listState.scroll { scrollBy(360f) }
+            } else {
+                val actionOffset = with(density) { 96.dp.toPx().toInt() }
+                listState.scrollToItem(3 + index, scrollOffset = actionOffset)
+            }
         }
     }
     // The keyboard lifts the whole reading area, so the floating control keeps
@@ -3608,6 +3653,14 @@ private fun CurrentLineBlock(
             fontWeight = FontWeight.Bold,
             modifier = Modifier.testTag("current_lyric_text"),
         )
+        line.translationText?.takeIf { it.isNotBlank() }?.let { translation ->
+            Text(
+                text = translation,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("current_lyric_translation"),
+            )
+        }
         when {
             distinctLexemes.isNotEmpty() -> Text(
                 text = "本行词条（${distinctLexemes.size} 个）",
@@ -3795,7 +3848,7 @@ private fun LyricLineRow(
                     )
                     Text(
                         text = startTimeText,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontFamily = FontFamily.Monospace,
                         modifier = Modifier.testTag("lyric_line_time_${line.lineOrder}"),
@@ -3811,6 +3864,20 @@ private fun LyricLineRow(
                             contentDescription = "第 ${line.lineOrder} 句，${line.normalizedText}"
                         }
                         .testTag("lyric_line_${line.lineOrder}"),
+                )
+            }
+            // Translation is secondary display text under the original and
+            // owns no playback interval or selection target.
+            line.translationText?.takeIf { it.isNotBlank() }?.let { translation ->
+                Text(
+                    text = translation,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 9.dp)
+                        .padding(bottom = 5.dp)
+                        .testTag("lyric_line_translation_${line.lineOrder}"),
                 )
             }
             if (invalidTiming) {
@@ -3837,17 +3904,27 @@ private fun LyricLineRow(
         ),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .selectable(selected = true, role = Role.Button, onClick = onClick)
-                    .semantics {
-                        contentDescription = "第 ${line.lineOrder} 句，${line.normalizedText}"
-                    }
-                    .testTag("lyric_line_${line.lineOrder}"),
-            )
+            // While 精听 is open the editor owns taps; a disabled selectable
+            // overlay still merged above siblings can steal chip clicks in tests.
+            if (!practiceExpanded) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .selectable(
+                            selected = true,
+                            role = Role.Button,
+                            onClick = onClick,
+                        )
+                        .semantics {
+                            contentDescription = "第 ${line.lineOrder} 句，${line.normalizedText}"
+                        }
+                        .testTag("lyric_line_${line.lineOrder}"),
+                )
+            }
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
@@ -3868,9 +3945,10 @@ private fun LyricLineRow(
                         )
                         Text(
                             text = startTimeText,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.testTag("lyric_line_time_${line.lineOrder}"),
                         )
                     }
                     if (practiceExpanded) {
@@ -3903,8 +3981,21 @@ private fun LyricLineRow(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.testTag("lyric_line_text_${line.lineOrder}"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("lyric_line_text_${line.lineOrder}"),
                 )
+                line.translationText?.takeIf { it.isNotBlank() }?.let { translation ->
+                    Text(
+                        text = translation,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("lyric_line_translation_${line.lineOrder}"),
+                    )
+                }
                 if (invalidTiming) Text(
                     text = "时间轴无效",
                     style = MaterialTheme.typography.bodySmall,
@@ -5075,9 +5166,12 @@ internal fun PracticeCompactEditor(
                             val target = resetTarget ?: return@TextButton
                             startDirty = false
                             endDirty = false
+                            startText = formatEditorTime(target.first)
+                            endText = formatEditorTime(target.second)
                             inputError = ""
                             inputErrorEndpoint = null
                             focusManager.clearFocus()
+                            onRangeChange(target.first, target.second)
                             onReset(target.first, target.second)
                         },
                         modifier = Modifier.testTag(editorTag("practice_reset"))) {

@@ -36,17 +36,52 @@ object LyricLineImportMapper {
         versionUuid = versionUuid,
     )
 
-    /** Persists exactly the reviewed originals and per-line languages of [reviewed]. */
+    /**
+     * Persists exactly the reviewed originals and per-line languages of
+     * [reviewed], together with the display-only translation columns. The raw
+     * source row stays untouched and the translation adds no line key, timing
+     * interval or study text.
+     */
     fun from(
         reviewed: ReviewedLyrics,
         durationMs: Long?,
         versionUuid: String,
-    ): List<LyricLineEntity> = map(
-        lines = reviewed.parseResult.lines,
-        durationMs = durationMs,
-        lineLanguages = reviewed.lineLanguages,
-        versionUuid = versionUuid,
-    )
+    ): List<LyricLineEntity> {
+        val rows = reviewed.rows
+        val mapped = map(
+            lines = rows.map { row ->
+                ParsedLyricLine(
+                    startTimeMs = row.startTimeMs,
+                    text = row.normalizedOriginal,
+                    rawLine = row.rawSourceRow,
+                    lineNumber = row.rawLineNumber,
+                    endTimeMs = row.explicitEndTimeMs,
+                    inlineTimingMs = row.originalInlineTimingMs,
+                    rawSourceLine = row.rawSourceRow,
+                    sourceRowStartOffset = row.sourceRowStartOffset,
+                    sourceRowEndOffset = row.sourceRowEndOffset,
+                    sourceBodyStartOffset = row.sourceBodyStartOffset,
+                    sourceBodyEndOffset = row.sourceBodyEndOffset,
+                    sourceMarkers = row.sourceMarkers,
+                    inlineTextRanges = row.inlineTextRanges,
+                )
+            },
+            durationMs = durationMs,
+            lineLanguages = reviewed.lineLanguages,
+            versionUuid = versionUuid,
+        )
+        return mapped.mapIndexed { index, entity ->
+            val row = rows[index]
+            entity.copy(
+                translationText = row.translationText,
+                translationRow = if (row.translationText != null) {
+                    row.translationRow ?: row.rawLineNumber
+                } else {
+                    null
+                },
+            )
+        }
+    }
 
     fun map(
         lines: List<ParsedLyricLine>,

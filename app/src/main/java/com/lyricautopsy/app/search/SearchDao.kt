@@ -12,14 +12,17 @@ data class TrackHit(
     val artist: String?,
 )
 
-/** Flat projection of one lyric line; both display layers are searched. */
+/**
+ * Flat projection of one lyric line. Search reads the normalized original
+ * only; the raw bilingual source row and display translations never become
+ * search hits or snippets.
+ */
 data class LyricLineHit(
     @ColumnInfo(name = "lyricLineId") val lyricLineId: Long,
     @ColumnInfo(name = "trackId") val trackId: Long,
     @ColumnInfo(name = "trackTitle") val trackTitle: String?,
     @ColumnInfo(name = "lineOrder") val lineOrder: Int,
     @ColumnInfo(name = "text") val text: String,
-    @ColumnInfo(name = "rawText") val rawText: String,
 )
 
 /**
@@ -81,12 +84,10 @@ interface SearchDao {
     @Query(
         """
         SELECT ll.id AS lyricLineId, ll.trackId AS trackId, t.title AS trackTitle,
-               ll.lineOrder AS lineOrder, ll.normalizedText AS text,
-               ll.rawText AS rawText
+               ll.lineOrder AS lineOrder, ll.normalizedText AS text
         FROM lyric_lines ll
         JOIN tracks t ON t.id = ll.trackId
         WHERE ll.normalizedText LIKE :pattern ESCAPE '\'
-           OR ll.rawText LIKE :pattern ESCAPE '\'
         ORDER BY ll.trackId ASC, ll.lineOrder ASC, ll.id ASC
         """,
     )

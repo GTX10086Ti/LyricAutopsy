@@ -3,11 +3,18 @@ package com.lyricautopsy.app.lyricimport
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lyricautopsy.app.audioimport.AudioImportDraft
+import com.lyricautopsy.app.audioimport.AudioUriPermissionState
+import com.lyricautopsy.app.audioimport.SingleSongImportDraft
+import com.lyricautopsy.app.audioimport.SingleSongImportFlow
+import com.lyricautopsy.app.ui.LyricAutopsyTheme
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +58,76 @@ class LrcImportUiTest {
 
         composeRule.onNodeWithTag("lrc_import_hint").assertIsDisplayed()
         composeRule.onNodeWithText("下一步：选择 LRC", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun previewShowsPartialTranslationAndLiteralRegexPunctuationSeparator() {
+        val source = "[00:01.00]Hold me close | 抱紧我\n[00:03.00]Untranslated line\n"
+        val audio = AudioImportDraft(
+            uriString = "content://fixture/audio/1",
+            fileName = "fixture.flac",
+            permissionState = AudioUriPermissionState.Persisted,
+            durationMs = 60_000L,
+        )
+        var draft = SingleSongImportDraft()
+        draft = draft.requestAudioPick()
+        draft = draft.beginAudioValidation()
+        draft = draft.completeAudioValidation(draft.audioRequestId, audio)
+        draft = draft.requestLrcPick()
+        draft = draft.beginLrcLoad()
+        draft = draft.completeLrcLoad(
+            requestId = draft.lrcRequestId,
+            uriString = "content://fixture/lrc/1",
+            fileName = "partial.lrc",
+            rawText = source,
+            suggestedLanguageTag = "en",
+            suggestedMixed = false,
+        )
+        draft = draft.selectSplitRule("CUSTOM").changeCustomSeparator("|")
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "fixture.flac",
+            lyricsFileName = "partial.lrc",
+            splitRule = "CUSTOM",
+            separator = "|",
+        ).withLanguageConfirmation("en", false)
+
+        composeRule.setContent {
+            LyricAutopsyTheme {
+                SingleSongImportFlow(
+                    draft = draft,
+                    reviewed = reviewed,
+                    detection = null,
+                    savedTrack = null,
+                    onToolbarBack = {},
+                    onToolbarClose = {},
+                    onPickAudio = {},
+                    onPickLyrics = {},
+                    onContinue = {},
+                    onConfirmLanguage = {},
+                    onOpenLanguageSheet = {},
+                    onCloseLanguageSheet = {},
+                    onChooseSheetLanguage = {},
+                    onToggleSheetMixed = {},
+                    onApplyLanguageSheet = {},
+                    onConfirmImport = {},
+                    onRetryImport = {},
+                    onDismissDiscard = {},
+                    onConfirmDiscard = {},
+                    onOpenSavedTrack = {},
+                    onContinueImport = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("自定义分隔符")
+        composeRule.onNodeWithTag("custom_separator_input").assertTextContains("|")
+        composeRule.onNodeWithTag("lrc_preview_summary").assertTextEquals("2 句 · 1 句有译文")
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(2)
+        composeRule.onAllNodesWithTag("lrc_preview_translation").assertCountEquals(1)
+        composeRule.onNodeWithText("Hold me close").assertIsDisplayed()
+        composeRule.onNodeWithText("抱紧我").assertIsDisplayed()
+        composeRule.onNodeWithText("Untranslated line").assertIsDisplayed()
     }
 
     private fun setSection(

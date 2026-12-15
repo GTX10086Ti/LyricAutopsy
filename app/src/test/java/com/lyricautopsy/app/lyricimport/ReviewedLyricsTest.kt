@@ -162,6 +162,216 @@ class ReviewedLyricsTest {
         }
     }
 
+    @Test
+    fun `tab and spaces rules split first valid boundary and keep unmatched originals whole`() {
+        val tabSource = "[ti:夜]\n" +
+            "[00:02.00]Go\t走\n" +
+            "[00:03.00]No tab here\n" +
+            "[00:04.00]A\t\tB\n" +
+            "[00:05.00]Lead\t\n"
+        val tab = ReviewedLyricsBuilder.build(
+            sourceText = tabSource,
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "TAB",
+        )
+        assertEquals("TAB", tab.splitRule)
+        assertNull(tab.separator)
+        assertEquals(4, tab.rows.size)
+        assertEquals("Go", tab.rows[0].normalizedOriginal)
+        assertEquals("走", tab.rows[0].translationText)
+        assertEquals(2, tab.rows[0].translationRow)
+        assertEquals(2, tab.rows[0].rawLineNumber)
+        assertNull(tab.rows[1].translationText)
+        assertNull(tab.rows[1].translationRow)
+        assertEquals("No tab here", tab.rows[1].normalizedOriginal)
+        assertEquals("A", tab.rows[2].normalizedOriginal)
+        assertEquals("B", tab.rows[2].translationText)
+        assertEquals("Lead", tab.rows[3].normalizedOriginal)
+        assertNull(tab.rows[3].translationText)
+        assertEquals(listOf("en", "en", "en", "en"), tab.lineLanguages)
+
+        val spaceSource = "[00:01.00]Hold me close 抱紧我\n" +
+            "[00:02.00]Hold me close  抱紧我\n" +
+            "[00:03.00]Go   走\n" +
+            "[00:04.00]Tab\t\tstill whole\n"
+        val spaces = ReviewedLyricsBuilder.build(
+            sourceText = spaceSource,
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SPACES",
+        )
+        assertEquals("Hold me close 抱紧我", spaces.rows[0].normalizedOriginal)
+        assertNull(spaces.rows[0].translationText)
+        assertEquals("Hold me close", spaces.rows[1].normalizedOriginal)
+        assertEquals("抱紧我", spaces.rows[1].translationText)
+        assertEquals("Go", spaces.rows[2].normalizedOriginal)
+        assertEquals("走", spaces.rows[2].translationText)
+        assertEquals("Tab\t\tstill whole", spaces.rows[3].normalizedOriginal)
+        assertNull(spaces.rows[3].translationText)
+    }
+
+    @Test
+    fun `custom separator is literal preserves whitespace and treats regex punctuation literally`() {
+        val slash = ReviewedLyricsBuilder.build(
+            sourceText = "[00:12.00]Hold me close / 抱紧我\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "CUSTOM",
+            separator = " / ",
+        )
+        assertEquals("CUSTOM", slash.splitRule)
+        assertEquals(" / ", slash.separator)
+        assertEquals("Hold me close", slash.rows.single().normalizedOriginal)
+        assertEquals("抱紧我", slash.rows.single().translationText)
+        assertEquals(1, slash.rows.single().translationRow)
+
+        val spaceSeparator = ReviewedLyricsBuilder.build(
+            sourceText = "[00:12.00]Go  走\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "CUSTOM",
+            separator = "  ",
+        )
+        assertEquals("  ", spaceSeparator.separator)
+        assertEquals("Go", spaceSeparator.rows.single().normalizedOriginal)
+        assertEquals("走", spaceSeparator.rows.single().translationText)
+
+        listOf(
+            "." to "[00:01.00]a.b.c",
+            "*" to "[00:01.00]Star * and ^ and [x]",
+            "|" to "[00:01.00]A|B|C",
+            "(" to "[00:01.00]Price (USD)",
+            "[" to "[00:01.00]A [x]",
+            "$" to "[00:01.00]Cost $5",
+            "^" to "[00:01.00]x^2",
+            "\\" to "[00:01.00]C:\\Music",
+        ).forEach { (separator, source) ->
+            val reviewed = ReviewedLyricsBuilder.build(
+                sourceText = source,
+                audioFileName = "song.wav",
+                lyricsFileName = "song.lrc",
+                splitRule = "CUSTOM",
+                separator = separator,
+            )
+            assertEquals("separator $separator", separator, reviewed.separator)
+            assertTrue("separator $separator should split", reviewed.rows.single().translationText != null)
+        }
+
+        val firstValid = ReviewedLyricsBuilder.build(
+            sourceText = "[00:01.00]|leading| A|B\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "CUSTOM",
+            separator = "|",
+        )
+        // Leading separator has a blank left side, so the next valid boundary wins.
+        assertEquals("|leading", firstValid.rows.single().normalizedOriginal)
+        assertEquals("A|B", firstValid.rows.single().translationText)
+
+        val unmatched = ReviewedLyricsBuilder.build(
+            sourceText = "[00:01.00]No separator here\n[00:02.00]trailing|\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "CUSTOM",
+            separator = "|",
+        )
+        assertEquals("No separator here", unmatched.rows[0].normalizedOriginal)
+        assertNull(unmatched.rows[0].translationText)
+        assertEquals("trailing|", unmatched.rows[1].normalizedOriginal)
+        assertNull(unmatched.rows[1].translationText)
+    }
+
+    @Test
+    fun `empty custom separator is a recoverable error and blocks building`() {
+        assertEquals(
+            "请输入分隔符。",
+            LyricSplitRules.validationError("CUSTOM", ""),
+        )
+        assertEquals(
+            "请输入分隔符。",
+            LyricSplitRules.validationError("CUSTOM", null),
+        )
+        assertNull(LyricSplitRules.validationError("CUSTOM", " / "))
+        assertNull(LyricSplitRules.validationError("TAB", null))
+        assertEquals(" / ", LyricSplitRules.storedSeparator("CUSTOM", " / "))
+        assertNull(LyricSplitRules.storedSeparator("TAB", "/"))
+        try {
+            ReviewedLyricsBuilder.build(
+                sourceText = "[00:01.00]Hello\n",
+                audioFileName = "a.wav",
+                lyricsFileName = "a.lrc",
+                splitRule = "CUSTOM",
+                separator = "",
+            )
+            fail("Expected empty custom separator to be rejected")
+        } catch (error: IllegalArgumentException) {
+            assertEquals("请输入分隔符。", error.message)
+        }
+    }
+
+    @Test
+    fun `translation-only markers stay out of original timing`() {
+        val source = "[00:12.00]<00:12.20>Hold me close<00:12.60> | <00:13.00>抱紧我<00:13.50>\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "CUSTOM",
+            separator = " | ",
+        )
+        val row = reviewed.rows.single()
+        assertEquals("Hold me close", row.normalizedOriginal)
+        assertEquals("抱紧我", row.translationText)
+        assertEquals(listOf(12_200L, 12_600L), row.originalInlineTimingMs)
+
+        val offsetOnlyInTranslation = ReviewedLyricsBuilder.build(
+            sourceText = "[00:14.00]Hello | 你好<+500>\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "CUSTOM",
+            separator = " | ",
+        )
+        val offsetRow = offsetOnlyInTranslation.rows.single()
+        assertEquals("Hello", offsetRow.normalizedOriginal)
+        assertEquals("你好", offsetRow.translationText)
+        assertEquals(14_000L, offsetRow.startTimeMs)
+        assertTrue(offsetRow.originalInlineTimingMs.isEmpty())
+    }
+
+    @Test
+    fun `published digest vector and different rules with equal output share the digest`() {
+        val tab = ReviewedLyricsBuilder.build(
+            sourceText = "[00:12.00]Go\t走",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "TAB",
+        )
+        assertEquals("Go", tab.rows.single().normalizedOriginal)
+        assertEquals("走", tab.rows.single().translationText)
+        assertEquals(
+            """["lyrics-v1","[00:12.00]Go\t走",[[12000,null,"Go","走",[],[]]]]""",
+            LyricsContentFingerprint.compactJson(
+                "[00:12.00]Go\t走",
+                tab.rows.map { it.toDigestRow() },
+            ),
+        )
+        assertEquals(LyricsContentFingerprint.PUBLISHED_VECTOR_SHA256, tab.contentFingerprint)
+
+        val source = "[00:12.00]Go  走\n"
+        val spaces = ReviewedLyricsBuilder.build(source, "a.wav", "a.lrc", splitRule = "SPACES")
+        val custom = ReviewedLyricsBuilder.build(
+            source,
+            "b.wav",
+            "b.lrc",
+            splitRule = "CUSTOM",
+            separator = "  ",
+        )
+        assertEquals(spaces.rows.map { it.toDigestRow() }, custom.rows.map { it.toDigestRow() })
+        assertEquals(spaces.contentFingerprint, custom.contentFingerprint)
+        assertNotEquals(spaces.splitRule, custom.splitRule)
+    }
+
     private object LanguageDetectorForTest {
         fun primaryOf(source: String): String? =
             com.lyricautopsy.app.language.LanguageDetector

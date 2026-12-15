@@ -5,6 +5,7 @@ import com.lyricautopsy.app.audioimport.AudioImportDraft
 import com.lyricautopsy.app.audioimport.AudioImportEnvironment
 import com.lyricautopsy.app.audioimport.AudioUriPermissionState
 import com.lyricautopsy.app.data.DEFAULT_LYRIC_VERSION_DISPLAY_NAME
+import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_CUSTOM
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_NONE
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.LyricVersionEntity
@@ -171,7 +172,11 @@ class TrackImportRepositoryImpl @Inject constructor(
             primaryLanguage = primaryLanguage,
             isMixedLanguage = reviewed.isMixedLanguage,
             splitRule = reviewed.splitRule,
-            separator = null,
+            separator = if (reviewed.splitRule == LYRIC_SPLIT_RULE_CUSTOM) {
+                reviewed.separator?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            },
             contentFingerprint = reviewed.contentFingerprint,
             createdAt = now,
         )

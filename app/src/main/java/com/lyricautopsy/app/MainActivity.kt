@@ -25,6 +25,7 @@ import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
+import com.lyricautopsy.app.lyricimport.LyricImportPreferencesStore
 import com.lyricautopsy.app.migration.MigrationExportUiController
 import com.lyricautopsy.app.migration.MigrationImportUiController
 import com.lyricautopsy.app.playback.PlaybackController
@@ -125,6 +126,10 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var importRoutePreferencesStore: ImportRoutePreferencesStore
 
+    /** Ticket 06: last successfully saved lyric split rule and literal separator. */
+    @Inject
+    lateinit var lyricImportPreferencesStore: LyricImportPreferencesStore
+
     /**
      * T14.10: built from the two read seams the app already injects, so the
      * grammar state needs no new Hilt binding and no screen-level query.
@@ -169,6 +174,7 @@ class MainActivity : ComponentActivity() {
                         trackLibraryDataSource,
                         practiceClipDao = practiceClipDao,
                         importRoutePreferencesStore = importRoutePreferencesStore,
+                        lyricImportPreferencesStore = lyricImportPreferencesStore,
                     )
                 }
             }

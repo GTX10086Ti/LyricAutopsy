@@ -31,7 +31,9 @@ import com.lyricautopsy.app.lyricimport.GetContentLrcDocument
 import com.lyricautopsy.app.lyricimport.LrcImportEnvironment
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.lyricimport.LrcReadException
+import com.lyricautopsy.app.lyricimport.InMemoryLyricImportPreferencesStore
 import com.lyricautopsy.app.lyricimport.LrcSelectionResult
+import com.lyricautopsy.app.lyricimport.LyricImportPreferencesStore
 import com.lyricautopsy.app.lyricimport.OpenLrcDocument
 import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.trackbundle.AudioMetadata
@@ -55,6 +57,13 @@ internal const val MALFORMED_LRC = "[00:xy]Bad bracket\n"
 internal const val INCONCLUSIVE_LRC = "[00:01.00]123\n[00:02.00]456\n"
 internal const val STRUCTURED_LRC =
     "\uFEFF[ti:夜]\r\n[00:01.00]Hello\r\n[00:04.00][00:05.00]Repeat\r\n"
+internal const val BILINGUAL_LRC =
+    "[ti:晚风]\n" +
+        "[00:06.00]The rain has left the avenue\n" +
+        "[00:12.00]Hold me close\t抱紧我\n" +
+        "[00:17.00]Let the streetlights lead us home\n" +
+        "[00:22.00]I remember every turn | 我记得每个转弯\n" +
+        "[00:28.00]We follow the river\n"
 internal const val READ_ONLY_GRANT = Intent.FLAG_GRANT_READ_URI_PERMISSION
 internal const val FULL_GRANT =
     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
@@ -264,6 +273,7 @@ internal class FakeLrcEnvironment(
             uri.contains("/wrong") -> "This is a plain note without timestamps\n"
             uri.contains("/digits") -> INCONCLUSIVE_LRC
             uri.contains("/structured") -> STRUCTURED_LRC
+            uri.contains("/bilingual") -> BILINGUAL_LRC
             uri.endsWith("/2") -> ALTERNATE_LRC
             uri.contains("/long") -> longLrc()
             else -> VALID_LRC
@@ -276,6 +286,7 @@ internal class FakeLrcEnvironment(
             uri.endsWith("/wrong") -> "notes.txt"
             uri.contains("/digits") -> "numbers.lrc"
             uri.contains("/structured") -> "structured.lrc"
+            uri.contains("/bilingual") -> "bilingual.lrc"
             uri.endsWith("/2") -> "alternate.lrc"
             uri.contains("/long") -> "long.lrc"
             else -> "fixture.lrc"
@@ -458,6 +469,7 @@ internal fun setGuidedScreen(
     restorationTester: androidx.compose.ui.test.junit4.StateRestorationTester? = null,
     routeStore: com.lyricautopsy.app.fileimport.ImportRoutePreferencesStore =
         com.lyricautopsy.app.fileimport.InMemoryImportRoutePreferencesStore(),
+    lyricRuleStore: LyricImportPreferencesStore = InMemoryLyricImportPreferencesStore(),
     routeResolver: com.lyricautopsy.app.fileimport.PickerRouteResolver = FakePickerRouteResolver(),
 ) {
     val content: @androidx.compose.runtime.Composable () -> Unit = {
@@ -481,6 +493,7 @@ internal fun setGuidedScreen(
                     onOpenTrack = onOpenTrack,
                     onImportFlowFocusChanged = onFlowFocus,
                     importRoutePreferencesStore = routeStore,
+                    lyricImportPreferencesStore = lyricRuleStore,
                     pickerRouteResolver = routeResolver,
                 )
             }

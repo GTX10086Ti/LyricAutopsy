@@ -1,11 +1,15 @@
 package com.lyricautopsy.app.audioimport
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +22,11 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +41,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,6 +71,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -70,16 +81,21 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import android.view.ViewTreeObserver
+import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_CUSTOM
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_NONE
+import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_SPACES
+import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_TAB
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.fileimport.ImportFileKind
 import com.lyricautopsy.app.fileimport.PickerRoute
 import com.lyricautopsy.app.fileimport.displayLabel
 import com.lyricautopsy.app.language.TrackLanguageDetection
 import com.lyricautopsy.app.library.SongDisplayName
+import com.lyricautopsy.app.lyricimport.LyricSplitRule
 import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.lyricimport.formatLrcTimestamp
 import com.lyricautopsy.app.model.SupportedLanguage
@@ -111,6 +127,7 @@ data class RouteSheetUiState(
     val otherAppHandlerLabel: String?,
 )
 
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun SingleSongImportFlow(
     draft: SingleSongImportDraft,
@@ -134,6 +151,8 @@ internal fun SingleSongImportFlow(
     onConfirmDiscard: () -> Unit,
     onOpenSavedTrack: () -> Unit,
     onContinueImport: () -> Unit,
+    onSelectSplitRule: (String) -> Unit = {},
+    onChangeCustomSeparator: (String) -> Unit = {},
     audioRoute: PickerRoute = PickerRoute.SYSTEM,
     lrcRoute: PickerRoute = PickerRoute.SYSTEM,
     routeSheetState: RouteSheetUiState? = null,
@@ -196,6 +215,22 @@ internal fun SingleSongImportFlow(
     }
     LaunchedEffect(languageOpenerFocused) {
         if (languageOpenerFocused) pendingFocusReturn = false
+    }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val separatorFocusRequester = remember { FocusRequester() }
+    val separatorBringIntoView = remember { BringIntoViewRequester() }
+    var separatorFocusRequested by remember { mutableStateOf(false) }
+    LaunchedEffect(separatorFocusRequested) {
+        if (separatorFocusRequested) {
+            withFrameNanos { }
+            runCatching { separatorBringIntoView.bringIntoView() }
+            runCatching { separatorFocusRequester.requestFocus() }
+            keyboardController?.show()
+            separatorFocusRequested = false
+        }
+    }
+    val requestSeparatorFocus: () -> Unit = {
+        if (draft.busy == null) separatorFocusRequested = true
     }
     DisposableEffect(view) {
         val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
@@ -270,6 +305,11 @@ internal fun SingleSongImportFlow(
                         enabled = draft.busy == null,
                         onPickLyrics = onPickLyrics,
                         onRetryImport = onRetryImport,
+                        onSelectSplitRule = onSelectSplitRule,
+                        onChangeCustomSeparator = onChangeCustomSeparator,
+                        onRequestSeparatorFocus = requestSeparatorFocus,
+                        separatorFocusRequester = separatorFocusRequester,
+                        separatorBringIntoView = separatorBringIntoView,
                     )
                 }
             }
@@ -292,6 +332,7 @@ internal fun SingleSongImportFlow(
             onRetryImport = onRetryImport,
             onLanguageOpenerFocusChanged = { languageOpenerFocused = it },
             onRouteOpenerFocusChanged = { routeOpenerFocused = it },
+            onRequestSeparatorFocus = requestSeparatorFocus,
         )
     }
 
@@ -603,6 +644,7 @@ private fun LyricsStepContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ReviewStepContent(
     draft: SingleSongImportDraft,
@@ -610,6 +652,11 @@ private fun ReviewStepContent(
     enabled: Boolean,
     onPickLyrics: () -> Unit,
     onRetryImport: () -> Unit,
+    onSelectSplitRule: (String) -> Unit,
+    onChangeCustomSeparator: (String) -> Unit,
+    onRequestSeparatorFocus: () -> Unit,
+    separatorFocusRequester: FocusRequester,
+    separatorBringIntoView: BringIntoViewRequester,
 ) {
     if (draft.lrcError != null) {
         ImportErrorNotice(
@@ -629,7 +676,6 @@ private fun ReviewStepContent(
             onAction = onRetryImport,
         )
     }
-    val result = reviewed ?: return
     val audio = draft.audio ?: return
     Row(
         modifier = Modifier
@@ -662,8 +708,13 @@ private fun ReviewStepContent(
             Text("换歌词")
         }
     }
-    // NONE is the only file-wide rule in this ticket: show its static state,
-    // with no placeholder selector for future rules.
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val reviewFocusManager = LocalFocusManager.current
+    var separatorFocused by remember { mutableStateOf(false) }
+    BackHandler(enabled = separatorFocused) {
+        keyboardController?.hide()
+        reviewFocusManager.clearFocus()
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -674,20 +725,75 @@ private fun ReviewStepContent(
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = "双语拆分规则",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = splitRuleDisplayLabel(result.splitRule),
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.testTag("split_rule_value"),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "双语拆分规则",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = splitRuleDisplayLabel(draft.splitRule),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("split_rule_value"),
+                )
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LyricSplitRule.entries.forEach { rule ->
+                    StudyChoiceChip(
+                        label = splitRuleDisplayLabel(rule.storageKey),
+                        selected = draft.splitRule == rule.storageKey,
+                        onClick = { onSelectSplitRule(rule.storageKey) },
+                        enabled = enabled,
+                        modifier = Modifier.testTag("split_rule_${rule.storageKey}"),
+                    )
+                }
+            }
+            if (draft.splitRule == LYRIC_SPLIT_RULE_CUSTOM) {
+                OutlinedTextField(
+                    value = draft.customSeparator,
+                    onValueChange = onChangeCustomSeparator,
+                    label = { Text("自定义分隔符") },
+                    placeholder = { Text("输入分隔符") },
+                    singleLine = true,
+                    enabled = enabled,
+                    isError = draft.splitRuleError != null,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = { keyboardController?.hide() },
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(separatorFocusRequester)
+                        .bringIntoViewRequester(separatorBringIntoView)
+                        .onFocusChanged { separatorFocused = it.isFocused }
+                        .testTag("custom_separator_input"),
+                )
+            }
         }
     }
+    val ruleError = draft.splitRuleError
+    if (ruleError != null) {
+        ImportErrorNotice(
+            message = ruleError,
+            actionLabel = "填写分隔符",
+            actionTag = "fill_separator",
+            enabled = enabled,
+            onAction = onRequestSeparatorFocus,
+        )
+    }
+    val result = reviewed ?: return
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -716,8 +822,7 @@ private fun ReviewStepContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("lrc_preview_line")
-                    .semantics(mergeDescendants = true) {},
+                    .testTag("lrc_preview_line"),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.Top,
             ) {
@@ -726,11 +831,24 @@ private fun ReviewStepContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(
-                    text = line.normalizedOriginal,
-                    style = MaterialTheme.typography.bodyLarge,
+                Column(
                     modifier = Modifier.weight(1f),
-                )
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = line.normalizedOriginal,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.testTag("lrc_preview_original"),
+                    )
+                    line.translationText?.let { translation ->
+                        Text(
+                            text = translation,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("lrc_preview_translation"),
+                        )
+                    }
+                }
             }
         }
     }
@@ -738,6 +856,9 @@ private fun ReviewStepContent(
 
 private fun splitRuleDisplayLabel(rule: String): String = when (rule) {
     LYRIC_SPLIT_RULE_NONE -> "不拆分"
+    LYRIC_SPLIT_RULE_TAB -> "制表符"
+    LYRIC_SPLIT_RULE_SPACES -> "连续空格"
+    LYRIC_SPLIT_RULE_CUSTOM -> "自定义分隔符"
     else -> rule
 }
 
@@ -912,6 +1033,7 @@ private fun FlowFooter(
     onRetryImport: () -> Unit,
     onLanguageOpenerFocusChanged: (Boolean) -> Unit,
     onRouteOpenerFocusChanged: (Boolean) -> Unit,
+    onRequestSeparatorFocus: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -992,6 +1114,17 @@ private fun FlowFooter(
                 }
             }
             SingleSongImportStep.REVIEW -> {
+                if (draft.splitRuleError != null) {
+                    PrimaryStudyButton(
+                        onClick = onRequestSeparatorFocus,
+                        enabled = enabled,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("focus_separator"),
+                    ) { Text("填写分隔符") }
+                    return@Column
+                }
                 val language = SupportedLanguage.fromTag(draft.languageTag)
                 if (language == null) {
                     Text(

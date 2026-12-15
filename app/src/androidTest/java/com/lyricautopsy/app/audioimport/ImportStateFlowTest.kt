@@ -22,8 +22,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -969,6 +971,191 @@ class ImportStateFlowTest {
             ReviewedLyricsBuilder.build(ALTERNATE_LRC, "new.flac", "alternate.lrc").contentFingerprint,
             reviewed.contentFingerprint,
         )
+    }
+
+    @Test
+    fun splitRulesRebuildPreviewCountsRequireReconfirmationAndRememberCustomSeparator() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        val ruleStore = com.lyricautopsy.app.lyricimport.InMemoryLyricImportPreferencesStore()
+        setGuidedScreen(
+            composeRule,
+            registry,
+            repository = repository,
+            lyricRuleStore = ruleStore,
+        )
+        enterBilingualReview(registry)
+
+        // Default NONE keeps the bilingual lines whole with zero translations.
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("不拆分")
+        composeRule.onNodeWithTag("split_rule_NONE").assertIsSelected()
+        composeRule.onAllNodesWithTag("split_rule_TAB").assertCountEquals(1)
+        composeRule.onAllNodesWithTag("split_rule_SPACES").assertCountEquals(1)
+        composeRule.onAllNodesWithTag("split_rule_CUSTOM").assertCountEquals(1)
+        composeRule.onNodeWithTag("lrc_preview_summary").assertTextEquals("5 句 · 0 句有译文")
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(5)
+        composeRule.onAllNodesWithTag("lrc_preview_translation").assertCountEquals(0)
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        assertEquals(0, repository.persistCalls)
+
+        // TAB splits only the tab line, updates both counts and invalidates confirmation.
+        composeRule.onNodeWithTag("split_rule_TAB").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("split_rule_TAB").assertIsSelected()
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("制表符")
+        composeRule.waitUntil(5_000) { nodeHasText("lrc_preview_summary", "5 句 · 1 句有译文") }
+        composeRule.onAllNodesWithTag("lrc_preview_translation").assertCountEquals(1)
+        composeRule.onNodeWithText("抱紧我").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        assertEquals(0, repository.persistCalls)
+
+        // A second rule change mid-confirmation requires confirmation again.
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        composeRule.onNodeWithTag("split_rule_SPACES").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("连续空格")
+        composeRule.waitUntil(5_000) { nodeHasText("lrc_preview_summary", "5 句 · 0 句有译文") }
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+
+        // CUSTOM without a separator is a recoverable error; 填写分隔符 focuses input.
+        composeRule.onNodeWithTag("split_rule_CUSTOM").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("自定义分隔符")
+        composeRule.onNodeWithTag("custom_separator_input").assertIsDisplayed()
+        composeRule.waitForTag("import_error_notice")
+        composeRule.onNodeWithTag("import_error_message")
+            .assert(hasText("请输入分隔符。"))
+        composeRule.onNodeWithTag("fill_separator").assertIsDisplayed()
+        composeRule.assertMinTouchTarget("fill_separator")
+        composeRule.onNodeWithTag("focus_separator")
+            .assertIsDisplayed()
+            .assert(hasText("填写分隔符"))
+        composeRule.assertMinTouchTarget("focus_separator")
+        composeRule.onNodeWithTag("confirm_language").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        assertEquals(0, repository.persistCalls)
+
+        composeRule.onNodeWithTag("fill_separator").performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("custom_separator_input").fetchSemanticsNodes().any { node ->
+                node.config.getOrNull(SemanticsProperties.Focused) == true
+            }
+        }
+        // Back closes the keyboard/focus first instead of leaving the review step.
+        pressSystemBack()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("check_lrc_name").assertIsDisplayed()
+        composeRule.onNodeWithTag("split_rule_row").assertIsDisplayed()
+
+        // Literal punctuation separator splits only the matching line.
+        composeRule.onNodeWithTag("custom_separator_input").performClick()
+        composeRule.onNodeWithTag("custom_separator_input").performTextInput("|")
+        composeRule.waitUntil(5_000) { nodeHasText("lrc_preview_summary", "5 句 · 1 句有译文") }
+        composeRule.onAllNodesWithTag("lrc_preview_translation").assertCountEquals(1)
+        composeRule.onNodeWithText("我记得每个转弯").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_error_notice").assertDoesNotExist()
+        composeRule.onNodeWithTag("custom_separator_input").performImeAction()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertEquals(1, repository.persistCalls)
+        val reviewed = repository.lastReviewed!!
+        assertEquals("CUSTOM", reviewed.splitRule)
+        assertEquals("|", reviewed.separator)
+        assertEquals(5, reviewed.rows.size)
+        assertEquals(1, reviewed.rows.count { it.translationText != null })
+        val splitRow = reviewed.rows.single { it.translationText != null }
+        assertEquals("I remember every turn", splitRow.normalizedOriginal)
+        assertEquals("我记得每个转弯", splitRow.translationText)
+        assertEquals(5, splitRow.translationRow)
+        assertEquals(5, splitRow.rawLineNumber)
+        // Only a successful save remembers the rule and its exact separator.
+        assertEquals("CUSTOM", ruleStore.preferences.value.splitRule)
+        assertEquals("|", ruleStore.preferences.value.separator)
+
+        // A fresh flow after 继续导入 starts with the remembered valid rule/separator.
+        composeRule.onNodeWithTag("continue_import").performClick()
+        composeRule.waitForTag("select_audio")
+        enterBilingualReviewAfterFreshFlow(registry)
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("自定义分隔符")
+        composeRule.onNodeWithTag("custom_separator_input").assert(hasText("|"))
+        composeRule.waitUntil(5_000) { nodeHasText("lrc_preview_summary", "5 句 · 1 句有译文") }
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+    }
+
+    @Test
+    fun failedSaveLeavesRememberedSplitRulePreferencesUntouched() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        val ruleStore = com.lyricautopsy.app.lyricimport.InMemoryLyricImportPreferencesStore()
+        setGuidedScreen(
+            composeRule,
+            registry,
+            repository = repository,
+            lyricRuleStore = ruleStore,
+        )
+        enterBilingualReview(registry)
+
+        composeRule.onNodeWithTag("split_rule_TAB").performClick()
+        composeRule.waitForTag("confirm_language")
+        assertEquals("NONE", ruleStore.preferences.value.splitRule)
+        assertNull(ruleStore.preferences.value.separator)
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        repository.nextError = RuntimeException("磁盘已满，写入失败。")
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_error_notice")
+        composeRule.onNodeWithTag("import_error_message")
+            .assert(hasText("磁盘已满，写入失败。"))
+        assertEquals(1, repository.persistCalls)
+        assertEquals("NONE", ruleStore.preferences.value.splitRule)
+        assertNull(ruleStore.preferences.value.separator)
+        // Retry still uses the selected rule and remembers it only after the commit.
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("TAB", ruleStore.preferences.value.splitRule)
+        assertNull(ruleStore.preferences.value.separator)
+        assertEquals("TAB", repository.lastReviewed!!.splitRule)
+    }
+
+    private fun enterBilingualReview(registry: ControlledResultRegistry) {
+        registry.audioResults.add(audioSelection())
+        registry.lrcResults.add(lrcSelection("content://fixture/lrc/bilingual"))
+        composeRule.openGuidedImport()
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("check_lrc_name")
+    }
+
+    private fun enterBilingualReviewAfterFreshFlow(registry: ControlledResultRegistry) {
+        registry.audioResults.add(audioSelection())
+        registry.lrcResults.add(lrcSelection("content://fixture/lrc/bilingual"))
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("check_lrc_name")
     }
 
     private fun pressSystemBack() {
