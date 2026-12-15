@@ -48,6 +48,16 @@ data class ReviewLexemeContext(
     @ColumnInfo(name = "lineText") val lineText: String = "",
     @ColumnInfo(name = "lineStartMs") val lineStartMs: Long = 0L,
     @ColumnInfo(name = "lineEndMs") val lineEndMs: Long = 0L,
+    /**
+     * Ticket 29: the original lyric's raw evidence travels with the review
+     * context so a revealed answer recovers the same timed words as song detail
+     * without a second query. Blank/default values keep legacy strings editable.
+     */
+    @ColumnInfo(name = "lineRawText") val lineRawText: String? = null,
+    @ColumnInfo(name = "lineRawStartMs") val lineRawStartMs: Long? = null,
+    @ColumnInfo(name = "lineRawEndMs") val lineRawEndMs: Long? = null,
+    @ColumnInfo(name = "lineInlineTimingMs") val lineInlineTimingMs: String? = null,
+    @ColumnInfo(name = "lineTimingSource") val lineTimingSource: String? = null,
     @ColumnInfo(name = "trackId") val trackId: Long,
     @ColumnInfo(name = "trackTitle") val trackTitle: String?,
 )
@@ -109,7 +119,8 @@ fun reviewPronunciationLabel(context: ReviewLexemeContext): String {
 
 /** Explicit playback state: a missing URI or a broken source is never silent. */
 sealed interface ReviewTrackAudio {
-    data class Available(val uri: String) : ReviewTrackAudio
+    /** [durationMs] is the chosen recording's own length, never a parked song's. */
+    data class Available(val uri: String, val durationMs: Long? = null) : ReviewTrackAudio
 
     data class Unavailable(val reason: String) : ReviewTrackAudio
 }
@@ -136,6 +147,8 @@ fun reviewTrackAudio(source: MediaSourceEntity?): ReviewTrackAudio {
 fun observeReviewTrackAudio(
     contexts: Flow<List<ReviewLexemeContext>>,
     mediaSources: TrackMediaSourceDataSource?,
+    /** Ticket 32: persisted library durations, keyed by the context's trackId. */
+    trackDurations: Flow<Map<Long, Long>> = flowOf(emptyMap()),
 ): Flow<Map<Long, ReviewTrackAudio>> = contexts.flatMapLatest { rows ->
     val trackIds = rows.map { it.trackId }.distinct().sorted()
     when {
@@ -143,9 +156,18 @@ fun observeReviewTrackAudio(
         mediaSources == null -> flowOf(
             trackIds.associateWith { ReviewTrackAudio.Unavailable("音频数据层不可用") },
         )
-        else -> combine(trackIds.map(mediaSources::observeMediaSource)) { sources ->
+        else -> combine(
+            combine(trackIds.map(mediaSources::observeMediaSource)) { sources -> sources },
+            trackDurations,
+        ) { sources, durations ->
             trackIds.zip(sources).associate { (trackId, source) ->
-                trackId to reviewTrackAudio(source)
+                val audio = reviewTrackAudio(source)
+                trackId to when (audio) {
+                    is ReviewTrackAudio.Available -> audio.copy(
+                        durationMs = durations[trackId]?.takeIf { it > 0L },
+                    )
+                    else -> audio
+                }
             }
         }
     }

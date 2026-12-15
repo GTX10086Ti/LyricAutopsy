@@ -106,13 +106,19 @@ object LrcParser {
             }
 
             val inlineTimingMs = mutableListOf<Long>()
+            val inlineMarks = mutableListOf<Pair<IntRange, Long>>()
+            val removedInlineRanges = mutableListOf<IntRange>()
             var lineOffsetMs: Long? = null
             var removedInlineTag = false
-            val cleanedText = INLINE_TAG.replace(line.substring(cursor).trim()) { match ->
+            val rawBody = line.substring(cursor).trim()
+            val cleanedText = INLINE_TAG.replace(rawBody) { match ->
                 val content = match.groupValues[1].trim()
                 when (val parsed = parseTimestamp(content)) {
                     is TimestampParse.Valid -> {
-                        inlineTimingMs += parsed.startTimeMs + globalOffsetMs
+                        val time = parsed.startTimeMs + globalOffsetMs
+                        inlineTimingMs += time
+                        inlineMarks += match.range to time
+                        removedInlineRanges += match.range
                         removedInlineTag = true
                         ""
                     }
@@ -120,6 +126,7 @@ object LrcParser {
                         val inlineOffset = content.toLongOrNull()
                         if (SIGNED_MILLIS.matches(content) && inlineOffset != null) {
                             lineOffsetMs = inlineOffset
+                            removedInlineRanges += match.range
                             removedInlineTag = true
                             ""
                         } else {
@@ -134,6 +141,16 @@ object LrcParser {
             } else {
                 cleanedText.trim()
             }
+            // A line-level inline offset shifts the whole line, so apply it
+            // after the replacement regardless of where <+N> appeared.
+            val adjustedInlineMs = inlineTimingMs.map { it + (lineOffsetMs ?: 0L) }
+            val inlineTextRanges = recoverInlineTextRanges(
+                rawBody = rawBody,
+                removedRanges = removedInlineRanges,
+                marks = inlineMarks.map { it.first to (it.second + (lineOffsetMs ?: 0L)) },
+                text = text,
+                collapsedWhitespace = removedInlineTag,
+            )
 
             if (text.isEmpty()) {
                 // Metadata-only or tag-only lines are ignored, not "empty lyric lines".
@@ -151,7 +168,8 @@ object LrcParser {
                     text = text,
                     rawLine = line,
                     lineNumber = lineNumber,
-                    inlineTimingMs = inlineTimingMs.toList(),
+                    inlineTimingMs = adjustedInlineMs,
+                    inlineTextRanges = inlineTextRanges,
                 )
             }
         }
@@ -172,6 +190,107 @@ object LrcParser {
             ),
         )
     }
+
+    /**
+     * Maps each inline time to the text that follows it, in the final displayed
+     * [text]. Returns null unless the raw body and displayed text agree exactly
+     * after removing recognized tags and known-whitespace normalization. That
+     * prevents a legacy timestamp list from inventing word boundaries.
+     */
+    private fun recoverInlineTextRanges(
+        rawBody: String,
+        removedRanges: List<IntRange>,
+        marks: List<Pair<IntRange, Long>>,
+        text: String,
+        collapsedWhitespace: Boolean,
+    ): List<LrcInlineTextRange>? {
+        if (marks.isEmpty()) return null
+        // Reconstruct the exact source text the app displays: every recognized
+        // inline tag (timestamp or signed offset) is removed here too.
+        val sorted = removedRanges.sortedBy { it.first }
+        if (sorted.zipWithNext().any { (first, second) -> second.first <= first.last }) return null
+        var reconstructed = ""
+        var cursor = 0
+        val markStartByRaw = marks.associateBy { it.first.first }
+        val segmentStarts = mutableListOf<Int>()
+        sorted.forEach { range ->
+            if (range.first < cursor) return null
+            reconstructed += rawBody.substring(cursor, range.first)
+            markStartByRaw[range.first]?.let { segmentStarts += reconstructed.length }
+            cursor = range.last + 1
+        }
+        reconstructed += rawBody.substring(cursor)
+        if (segmentStarts.size != marks.size) return null
+        val expected = if (collapsedWhitespace) {
+            reconstructed.replace(Regex("[ \t]{2,}"), " ").trim()
+        } else {
+            reconstructed.trim()
+        }
+        if (expected != text) return null
+
+        // Normalization is byte-for-byte reversible in coordinates: every
+        // retained character is copied once, so walk both strings together and
+        // translate each raw offset through equal characters. Whitespace runs
+        // collapsed into one space map only when the raw run's first space is
+        // the retained one.
+        val rawToFinal = IntArray(reconstructed.length + 1) { -1 }
+        var rawIndex = 0
+        var finalIndex = 0
+        while (rawIndex < reconstructed.length && finalIndex < text.length) {
+            val rawChar = reconstructed[rawIndex]
+            if (rawChar == text[finalIndex]) {
+                rawToFinal[rawIndex] = finalIndex
+                rawIndex++
+                finalIndex++
+                continue
+            }
+            if (collapsedWhitespace && rawChar == ' ' && reconstructed[rawIndex + 1] == text[finalIndex]) {
+                rawIndex++
+                continue
+            }
+            return null
+        }
+        while (rawIndex < reconstructed.length && (collapsedWhitespace && reconstructed[rawIndex] == ' ')) {
+            rawIndex++
+        }
+        if (rawIndex != reconstructed.length || finalIndex != text.length) return null
+        rawToFinal[reconstructed.length] = text.length
+
+        return marks.mapIndexedNotNull { index, (_, time) ->
+            val startRaw = segmentStarts[index].coerceIn(0, reconstructed.length)
+            val endRaw = if (index + 1 < marks.size) {
+                segmentStarts[index + 1].coerceIn(startRaw, reconstructed.length)
+            } else {
+                reconstructed.length
+            }
+            val mappedStart = rawToFinal[startRaw].takeIf { it >= 0 }
+                ?: rawToFinal.firstOrNullFrom(startRaw)
+                ?: return@mapIndexedNotNull null
+            val mappedEnd = rawToFinal[endRaw].takeIf { it >= 0 }
+                ?: rawToFinal.lastOrNullBefore(endRaw)
+                ?: return@mapIndexedNotNull null
+            // A tag marks the beginning of the following text, not the spaces
+            // before the next word. Trim them so "go " maps to the word [3,5).
+            val segment = text.substring(mappedStart, mappedEnd)
+            val leading = segment.length - segment.trimStart().length
+            val trailing = segment.length - segment.trimEnd().length
+            val start = mappedStart + leading
+            val end = mappedEnd - trailing
+            if (start >= end) return@mapIndexedNotNull null
+            LrcInlineTextRange(
+                utf16Start = start,
+                utf16End = end,
+                text = text.substring(start, end),
+                timeMs = time,
+            )
+        }
+    }
+
+    private fun IntArray.firstOrNullFrom(index: Int): Int? =
+        (index until size).firstOrNull { this[it] >= 0 }?.let { this[it] }
+
+    private fun IntArray.lastOrNullBefore(index: Int): Int? =
+        (0 until minOf(index + 1, size)).lastOrNull { this[it] >= 0 }?.let { this[it] }
 
     private sealed interface TimestampParse {
         data class Valid(val startTimeMs: Long) : TimestampParse

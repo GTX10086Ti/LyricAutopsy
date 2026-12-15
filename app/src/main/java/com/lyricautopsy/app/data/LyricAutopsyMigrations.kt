@@ -510,4 +510,39 @@ object LyricAutopsyMigrations {
             )
         }
     }
+
+    /**
+     * v13 adds learner-named listening-practice clips as a single new table.
+     *
+     * This is a pure addition: no existing table or column is altered, so a
+     * populated v12 library keeps its songs, lyric lines (including inline
+     * timing), occurrences, Grammar Packs and review history exactly as they
+     * were, with no re-import. The table starts empty because an upgraded
+     * learner has not saved a clip yet. The DDL and both indexes must stay
+     * identical to what Room generates for `PracticeClipEntity` (validated on
+     * open and by `PracticeClipMigrationTest`).
+     */
+    val MIGRATION_12_13 = object : Migration(12, 13) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `practice_clips` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`externalUuid` TEXT NOT NULL, `trackId` INTEGER NOT NULL, " +
+                    "`lyricLineId` INTEGER NOT NULL, `lineKey` TEXT NOT NULL, " +
+                    "`lineOrder` INTEGER NOT NULL, `contextText` TEXT NOT NULL, " +
+                    "`occurrenceId` INTEGER, `utf16Start` INTEGER, `utf16End` INTEGER, " +
+                    "`selectedText` TEXT, `name` TEXT NOT NULL, `startMs` INTEGER NOT NULL, " +
+                    "`endMs` INTEGER NOT NULL, `source` TEXT NOT NULL, " +
+                    "`estimated` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_practice_clips_trackId_createdAt` " +
+                    "ON `practice_clips` (`trackId`, `createdAt`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_practice_clips_trackId_lyricLineId` " +
+                    "ON `practice_clips` (`trackId`, `lyricLineId`)",
+            )
+        }
+    }
 }

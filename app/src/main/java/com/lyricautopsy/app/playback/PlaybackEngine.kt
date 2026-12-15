@@ -41,6 +41,9 @@ interface PlaybackEngine {
 
     fun setVolume(volume: Float)
 
+    /** Playback rate for a preview engine; source clip times stay unscaled. */
+    fun setSpeed(speed: Float) = Unit
+
     fun release()
 }
 

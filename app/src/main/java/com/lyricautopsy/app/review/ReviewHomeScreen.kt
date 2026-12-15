@@ -33,12 +33,14 @@ import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.library.SongDisplayName
+import com.lyricautopsy.app.library.PracticePreferencesStore
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 /**
  * S4 review home: one language at a time by default, mixed review only as an
@@ -72,6 +74,20 @@ fun ReviewHomeScreen(
     userContentRepository: UserContentRepository? = null,
     mediaSourceDataSource: TrackMediaSourceDataSource? = null,
     playback: PlaybackController? = null,
+    /** Ticket 08: the same preference store song detail uses. */
+    practicePreferencesStore: PracticePreferencesStore? = null,
+    /** Ticket 09: the shared clip store; saving never submits a rating. */
+    practiceClipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
+    /** Ticket 12 seam: validated word timings for the revealed answer. */
+    practiceWordTimingSource: com.lyricautopsy.app.library.PracticeWordTimingSource =
+        com.lyricautopsy.app.library.EnhancedLrcWordTimingSource,
+    /**
+     * Ticket 22: the same preparation seam song detail uses, so a recording
+     * prepared for 学歌 is reopened in review without a second decode.
+     */
+    practiceWaveformRepository: com.lyricautopsy.app.library.PracticeWaveformRepository? = null,
+    /** Ticket 37 seam: the shared audition debouncer for the revealed answer. */
+    boundaryAuditionScheduler: com.lyricautopsy.app.playback.BoundaryAuditionScheduler? = null,
     onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
     onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
     onFocusedDestinationChanged: (Boolean) -> Unit = {},
@@ -259,6 +275,16 @@ fun ReviewHomeScreen(
             }
         }
     }
+    // Ticket 32: the duration belongs to the context's own recording. The
+    // library is the same source song detail uses, so a relink refresh here
+    // changes bounds without ever rewriting a saved range.
+    val trackDurations: Flow<Map<Long, Long>> = remember(library) {
+        library?.map { tracks ->
+            tracks.mapNotNull { track ->
+                track.durationMs?.takeIf { it > 0L }?.let { track.trackId to it }
+            }.toMap()
+        } ?: flowOf(emptyMap())
+    }
 
     Column(
         modifier = modifier
@@ -342,7 +368,13 @@ fun ReviewHomeScreen(
                     contextsFlow = contextsFlow,
                     userContentRepository = userContentRepository,
                     mediaSourceDataSource = mediaSourceDataSource,
+                    trackDurations = trackDurations,
                     playback = playback,
+                    practicePreferencesStore = practicePreferencesStore,
+                    practiceClipDao = practiceClipDao,
+                    practiceWordTimingSource = practiceWordTimingSource,
+                    practiceWaveformRepository = practiceWaveformRepository,
+                    boundaryAuditionScheduler = boundaryAuditionScheduler,
                     mixedReview = current.queue.mode == ReviewQueueMode.MIXED,
                     onBackToLyrics = onOpenReviewLyricLine,
                     onOpenGrammarPack = onOpenReviewGrammarPack,

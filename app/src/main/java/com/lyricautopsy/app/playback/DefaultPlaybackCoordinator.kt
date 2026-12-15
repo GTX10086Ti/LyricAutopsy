@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class DefaultPlaybackCoordinator(
     private val engineFactory: PlaybackEngineFactory,
     private val policy: PreviewPolicy = PreviewPolicy(),
+    private val gapScheduler: PracticeGapScheduler = NoOpPracticeGapScheduler,
 ) : PlaybackController {
     private val _state = MutableStateFlow<PlaybackState>(PlaybackState.Idle)
     override val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -45,10 +46,12 @@ class DefaultPlaybackCoordinator(
         }
 
         override fun onError(engine: PlaybackEngine, message: String) {
-            val stage = if (engine === previewEngine) {
-                PlaybackStage.PREVIEW
-            } else {
-                PlaybackStage.MAIN
+            val stage = when (engine) {
+                previewEngine -> PlaybackStage.PREVIEW
+                mainEngine -> PlaybackStage.MAIN
+                // A player can notify after it was replaced. Its failure has
+                // no bearing on the currently owned preview or main player.
+                else -> return
             }
             if (stage == PlaybackStage.MAIN) {
                 // An ExoPlayer that failed is IDLE: it must be prepared again
@@ -130,28 +133,40 @@ class DefaultPlaybackCoordinator(
         endMs: Long,
         loop: Boolean,
     ) {
-        if (endMs <= startMs) {
+        previewLine(
+            PreviewRequest(
+                trackId = trackId,
+                lineId = lineId,
+                uri = uri,
+                startMs = startMs,
+                endMs = endMs,
+                loop = loop,
+            ),
+        )
+    }
+
+    override fun previewLine(request: PreviewRequest) {
+        if (request.endMs <= request.startMs) {
             // An invalid range is not a playable request, so it must never be
             // retried as if it were the previous line.
             lastPreviewRequest = null
             applyCommands(
                 policy.onError(
                     PlaybackStage.PREVIEW,
-                    "该行的结束时间必须晚于开始时间（$startMs → $endMs）",
+                    "该行的结束时间必须晚于开始时间（${request.startMs} → ${request.endMs}）",
                 ),
             )
             return
         }
-        val request = PreviewRequest(
-            trackId = trackId,
-            lineId = lineId,
-            uri = uri,
-            startMs = startMs,
-            endMs = endMs,
-            loop = loop,
-        )
         val main = if (mainPrepared) {
-            mainEngine?.let { MainPlaybackInfo(trackId, it.positionMs(), it.isPlaying()) }
+            // Label the main player with the song it actually holds, not the
+            // preview request's song: a review answer can practise a context
+            // from a different track, and the policy's keepPrevious decision
+            // depends on this identity to preserve the parked "was playing"
+            // state of the interrupted song.
+            mainEngine?.let {
+                MainPlaybackInfo(mainTrackId ?: request.trackId, it.positionMs(), it.isPlaying())
+            }
         } else {
             null
         }
@@ -197,13 +212,13 @@ class DefaultPlaybackCoordinator(
         engine.seekTo(target)
         lastMainPositionMs = target
         when (policy.state) {
-            is PlaybackState.PlayingMain -> policy.onMainPlayed(currentTrackId, target)
+            is PlaybackState.PlayingMain ->
+                applyCommands(policy.onMainPlayed(currentTrackId, target))
             is PlaybackState.MainPaused,
             is PlaybackState.MainPausedForPreview,
-            -> policy.onMainPaused(currentTrackId, target)
-            else -> Unit
+            -> applyCommands(policy.onMainPaused(currentTrackId, target))
+            else -> publish()
         }
-        publish()
     }
 
     override fun previewPositionMs(): Long? = previewEngine?.positionMs()
@@ -244,6 +259,19 @@ class DefaultPlaybackCoordinator(
                 it.play()
             }
             is PlaybackCommand.StartPreview -> startPreviewEngine(command.request)
+            PlaybackCommand.ReplayPreview -> previewEngine?.let {
+                // Reuse the same engine: detach/attach never happens, so a
+                // completion from the previous pass cannot reach a new pass.
+                it.seekTo(0L)
+                it.play()
+            }
+            is PlaybackCommand.SchedulePracticeGap -> {
+                previewEngine?.pause()
+                gapScheduler.schedule(command.waitMs) {
+                    applyCommands(policy.gapElapsed(command.token))
+                }
+            }
+            PlaybackCommand.CancelPracticeGap -> gapScheduler.cancel()
             PlaybackCommand.FinishPreview -> releasePreviewEngine()
             PlaybackCommand.ReleasePlayers -> {
                 releasePreviewEngine()
@@ -261,21 +289,32 @@ class DefaultPlaybackCoordinator(
         val engine = engineFactory.create(true)
         engine.listener = listener
         engine.setVolume(volume)
+        engine.setSpeed(request.speed)
+        // Managed practice loops are counted pass by pass by the policy, so
+        // the engine plays each pass once and never loops by itself. Ordinary
+        // lyric single-line loops keep Media3's own repeat mode.
+        val engineLoop = request.loop && request.purpose != PlaybackPurpose.PRACTICE
         engine.prepare(
             uri = request.uri,
             clip = ClipRange(startMs = request.startMs, endMs = request.endMs),
-            loop = request.loop,
+            loop = engineLoop,
         )
         engine.play()
         previewEngine = engine
     }
 
     private fun releasePreviewEngine() {
-        previewEngine?.let {
-            it.stop()
-            it.release()
-        }
+        // Detach before stop/release: some players deliver a final completion
+        // synchronously while being torn down. That callback belongs to the
+        // outgoing preview and must not finish the replacement request or add
+        // a pass to a newer selection.
+        val outgoing = previewEngine
         previewEngine = null
+        if (outgoing != null) {
+            outgoing.listener = null
+            outgoing.stop()
+            outgoing.release()
+        }
     }
 
     private fun publish() {

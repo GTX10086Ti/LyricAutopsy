@@ -8,7 +8,33 @@ data class PreviewRequest(
     val startMs: Long,
     val endMs: Long,
     val loop: Boolean,
-)
+    val purpose: PlaybackPurpose = PlaybackPurpose.LYRIC_PREVIEW,
+    /** Playback rate multiplier. Source clip times are always unscaled. */
+    val speed: Float = 1f,
+    /** Planned passes for a loop: 1/3/5, or 0 for unlimited. */
+    val repeatCount: Int = 0,
+    /** Gap preference: 0, 1000, 2000, or -1 for one wall-clock pass duration. */
+    val gapMs: Long = 0L,
+) {
+    /** Number of passes the player will make; 0 means unlimited. */
+    val totalPasses: Int get() = if (loop) repeatCount else 1
+}
+
+
+/** Why a clipped player owns audio; completion policy depends on this intent. */
+enum class PlaybackPurpose {
+    /** Existing one-shot lyric preview, which may resume an interrupted song. */
+    LYRIC_PREVIEW,
+
+    /** User-controlled practice, which always leaves the song parked on end. */
+    PRACTICE,
+
+    /**
+     * Automatic audition of the boundary just edited. It is a practice request,
+     * so a natural end parks the song instead of resuming an ordinary preview.
+     */
+    AUDITION,
+}
 
 /** Live main-player facts read by [PreviewPolicy] at decision time. */
 data class MainPlaybackInfo(
@@ -58,6 +84,21 @@ sealed interface PlaybackState {
         val loop: Boolean,
         val startMs: Long,
         val endMs: Long,
+        val purpose: PlaybackPurpose = PlaybackPurpose.LYRIC_PREVIEW,
+        val speed: Float = 1f,
+        val repeatCount: Int = 0,
+        /** One-based index of the pass currently playing. */
+        val pass: Int = 1,
+        /** Total planned passes; 0 is shown as infinity. */
+        val totalPasses: Int = 1,
+        /** True while the learner has the floor between two passes. */
+        val waiting: Boolean = false,
+        /** Resolved wall-clock wait for the current gap, zero when playing. */
+        val gapWaitMs: Long = 0L,
+        /** Policy token used to reject a stale gap callback. */
+        val gapToken: Long = 0L,
+        /** The requested gap setting carried through a running loop. */
+        val gapMs: Long = 0L,
     ) : PlaybackState
 
     /**

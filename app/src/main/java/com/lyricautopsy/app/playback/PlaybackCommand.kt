@@ -11,6 +11,25 @@ sealed interface PlaybackCommand {
 
     data class StartPreview(val request: PreviewRequest) : PlaybackCommand
 
+    /**
+     * Start the next pass of a user-managed practice loop by seeking the live
+     * preview engine back to the clip start. The engine is reused, so a stale
+     * completion from an earlier pass cannot affect the new one.
+     */
+    data object ReplayPreview : PlaybackCommand
+
+    /**
+     * Wait before the next pass. The token belongs to the policy, so a timer
+     * that fires after a stop or replacement is ignored.
+     */
+    data class SchedulePracticeGap(
+        val waitMs: Long,
+        val token: Long,
+    ) : PlaybackCommand
+
+    /** Drop any queued speaking gap without touching the playing pass. */
+    data object CancelPracticeGap : PlaybackCommand
+
     data object FinishPreview : PlaybackCommand
 
     data object ReleasePlayers : PlaybackCommand

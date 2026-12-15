@@ -307,11 +307,12 @@ class LexemeBrowsingUiTest {
     @Test
     fun cardPlaybackDoesNotInheritTheLineLoop() {
         setDetailContent()
-        // Turn loop on for line 2 in the lyric browser. The row is below the
-        // context card, so scroll the lazy list to it first.
+        // Turn loop on for line 2 in the lyric browser. Neighbors have no
+        // buttons until selected, so select the line first.
         composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("loop_line_2"))
-        composeRule.onNodeWithTag("loop_line_2").performClick()
+            .performScrollToNode(hasTestTag("lyric_line_2"))
+        composeRule.onNodeWithTag("lyric_line_2").performClick()
+        composeRule.onNodeWithTag("single_line_loop_2").performClick()
         composeRule.waitForIdle()
 
         expandCard(103L)
