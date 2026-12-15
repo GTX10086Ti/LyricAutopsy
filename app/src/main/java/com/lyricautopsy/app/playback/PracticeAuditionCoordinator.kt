@@ -21,9 +21,6 @@ class PracticeAuditionCoordinator(
     private var epoch = 0L
     private var claim = NO_CLAIM
 
-    /** The epoch a queued audition belongs to. */
-    fun currentEpoch(): Long = epoch
-
     /** Records a completed boundary edit on the shared debouncer. */
     fun queueEdit(edit: BoundaryEdit, nowMs: Long): PendingBoundaryAudition =
         scheduler.onEdit(edit, nowMs)

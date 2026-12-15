@@ -371,7 +371,7 @@ internal fun PracticeContextCard(
         preferenceStore.reset()
     }
 
-    fun auditionWordRange(requestedStart: Long, requestedEnd: Long, loop: Boolean) {
+    fun auditionWordRange(requestedStart: Long, requestedEnd: Long, loop: Boolean, readyHint: String) {
         cancelAudition()
         // Ticket 36: check the stored timing against this card's recording
         // before any clamp. An out-of-range word is never trimmed into a
@@ -385,6 +385,9 @@ internal fun PracticeContextCard(
             availability.reason?.let { wordHint = it }
             return
         }
+        // P11: a successful audition restores the tap's normal hint, clearing
+        // any stale "out of range" explanation a rejected earlier tap left.
+        wordHint = readyHint
         if (!canPlayAudio) return
         val max = duration ?: Long.MAX_VALUE
         if (max < 50L) return
@@ -415,10 +418,13 @@ internal fun PracticeContextCard(
     fun onWordTapped(index: Int) {
         val result = applyPracticeWordTap(wordGesture, index, wordTokens, line.normalizedText)
         wordGesture = result.gesture
-        wordHint = result.hint
         if (result.startMs != null && result.endMs != null) {
             val looping = practicePlaying && preview?.loop == true
-            auditionWordRange(result.startMs, result.endMs, looping)
+            auditionWordRange(result.startMs, result.endMs, looping, result.hint)
+        } else {
+            // No time to audition; the guard never runs, so set the tap's hint
+            // here (the stale out-of-range explanation must not survive).
+            wordHint = result.hint
         }
     }
 
@@ -432,6 +438,9 @@ internal fun PracticeContextCard(
             availability.reason?.let { wordHint = it }
             return
         }
+        // P11: this candidate is playable again; drop a stale "out of range"
+        // explanation left when the linked recording was shorter.
+        wordHint = PRACTICE_WORD_HINT_START
         if (!canPlayAudio) return
         // Auditioning an alternative never overwrites the learner's own range.
         claimPlayback()

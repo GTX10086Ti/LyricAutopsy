@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -1140,6 +1141,18 @@ class PracticeClipUiDeviceTest {
         // with no reimport. The timing fixture is the same; only the linked
         // recording's known duration differs.
         audioDuration.value = 13_500L
+        composeRule.waitForIdle()
+        // P11: relinking to the long recording must clear the stale
+        // out-of-range explanation immediately, before any new tap. Only the
+        // linked duration changed; the editor composable is still the same.
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_words_hint"))
+        val hintAfterRelink = composeRule.onNodeWithTag("practice_words_hint")
+            .fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text }
+        assertTrue(
+            "relink must clear the stale hint, was: $hintAfterRelink",
+            !hintAfterRelink.contains("超出当前录音时长"),
+        )
         // Reopening recreates the editor composable with the fresh duration,
         // as returning from the library relink flow does in production.
         composeRule.onNodeWithTag("lyric_study_body")
@@ -1154,6 +1167,16 @@ class PracticeClipUiDeviceTest {
         composeRule.waitForIdle()
         assertEquals(12_000L, playback.requests.last().startMs)
         assertEquals(13_000L, playback.requests.last().endMs)
+        // P11: a successful word audition after the restore must not leave a
+        // misleading "out of range" hint behind.
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("practice_words_hint"))
+        val hintAfterAudition = composeRule.onNodeWithTag("practice_words_hint")
+            .fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text }
+        assertTrue(
+            "successful audition must clear the stale hint, was: $hintAfterAudition",
+            !hintAfterAudition.contains("超出当前录音时长"),
+        )
     }
 
     /**
