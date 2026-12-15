@@ -29,10 +29,14 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.lyricimport.LyricsContentFingerprint
+import com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -681,6 +685,291 @@ class ImportStateFlowTest {
         }
     }
 
+
+    @Test
+    fun noneReviewShowsPreservedSourceCountsRuleAndSavesExactlyTheReviewedResult() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        setGuidedScreen(composeRule, registry, repository = repository)
+        registry.audioResults.add(audioSelection())
+        registry.lrcResults.add(lrcSelection("content://fixture/lrc/structured"))
+        composeRule.openGuidedImport()
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("check_lrc_name")
+
+        composeRule.onNodeWithTag("check_audio_name").assertTextEquals("fixture.flac")
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("structured.lrc")
+        composeRule.onNodeWithTag("split_rule_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("不拆分")
+        composeRule.onNodeWithTag("lrc_preview_summary").assertTextEquals("3 句 · 0 句有译文")
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(3)
+        composeRule.onNodeWithTag("source_language_row")
+            .assertIsDisplayed()
+            .assert(hasText("英语", substring = true))
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        assertEquals(0, repository.persistCalls)
+
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        assertEquals(0, repository.persistCalls)
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertEquals(1, repository.persistCalls)
+        val reviewed = repository.lastReviewed!!
+        assertEquals(STRUCTURED_LRC, reviewed.sourceText)
+        assertEquals("fixture.flac", reviewed.audioFileName)
+        assertEquals("structured.lrc", reviewed.lyricsFileName)
+        assertEquals("NONE", reviewed.splitRule)
+        assertEquals(3, reviewed.rows.size)
+        assertEquals(listOf(2, 3, 3), reviewed.rows.map { it.rawLineNumber })
+        assertEquals("[00:01.00]Hello", reviewed.rows[0].rawSourceRow)
+        assertEquals("[00:04.00][00:05.00]Repeat", reviewed.rows[1].rawSourceRow)
+        assertEquals(listOf("en", "en", "en"), reviewed.lineLanguages)
+        assertEquals("en", reviewed.primaryLanguage)
+        assertFalse(reviewed.isMixedLanguage)
+        assertEquals(
+            LyricsContentFingerprint.calculate(STRUCTURED_LRC, reviewed.rows.map { it.toDigestRow() }),
+            reviewed.contentFingerprint,
+        )
+        assertEquals(reviewed.contentFingerprint, repository.lastReviewed!!.contentFingerprint)
+        assertTrue(repository.reviewedBundles.single().sourceFingerprint != reviewed.contentFingerprint)
+        assertEquals(listOf("en", "en", "en"), repository.lastLineLanguages)
+    }
+
+    @Test
+    fun confirmLanguageAloneNeverSavesAndSheetDismissOrChangeKeepsOrInvalidatesConfirmation() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        setGuidedScreen(composeRule, registry, repository = repository)
+        composeRule.enterReviewFromLibrary(registry)
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        assertEquals(0, repository.persistCalls)
+
+        // Dismissing the sheet after choosing other values keeps prior language and confirmation.
+        composeRule.onNodeWithTag("source_language_row").performClick()
+        composeRule.waitForTag("language_sheet_title")
+        composeRule.onNodeWithTag("sheet_language_ja").performClick()
+        composeRule.onNodeWithTag("sheet_mixed_toggle").performClick()
+        pressSystemBack()
+        composeRule.waitUntilGone("language_sheet_title")
+        composeRule.onNodeWithTag("source_language_row").assert(hasText("英语", substring = true))
+        composeRule.onNodeWithTag("confirm_import").assertIsDisplayed()
+        assertEquals(0, repository.persistCalls)
+
+        // Applying a changed language/mixed choice invalidates confirmation; still no save.
+        composeRule.onNodeWithTag("source_language_row").performClick()
+        composeRule.waitForTag("language_sheet_title")
+        composeRule.onNodeWithTag("sheet_language_ja").performClick()
+        composeRule.onNodeWithTag("sheet_mixed_toggle").performClick()
+        composeRule.onNodeWithTag("sheet_language_done").performClick()
+        composeRule.waitUntilGone("language_sheet_title")
+        composeRule.onNodeWithTag("source_language_row")
+            .assert(hasText("日语", substring = true))
+            .assert(hasText("混合", substring = true))
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirm_language")
+            .assertIsDisplayed()
+            .assert(hasText("日语", substring = true))
+        assertEquals(0, repository.persistCalls)
+
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        assertEquals(0, repository.persistCalls)
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertEquals(1, repository.persistCalls)
+        val reviewed = repository.lastReviewed!!
+        assertEquals("ja", reviewed.primaryLanguage)
+        assertTrue(reviewed.isMixedLanguage)
+        // Confirming another primary language never rewrites per-line languages.
+        assertEquals(listOf("en", "en"), reviewed.lineLanguages)
+        assertEquals(listOf("en", "en"), repository.lastLineLanguages)
+        assertEquals(VALID_LRC, reviewed.sourceText)
+        assertEquals(
+            ReviewedLyricsBuilder.build(VALID_LRC, "fixture.flac", "fixture.lrc")
+                .withLanguageConfirmation("ja", true)
+                .contentFingerprint,
+            reviewed.contentFingerprint,
+        )
+    }
+
+    @Test
+    fun inconclusiveDetectionRequiresChoosingSourceLanguageBeforeConfirming() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        setGuidedScreen(composeRule, registry, repository = repository)
+        registry.audioResults.add(audioSelection())
+        registry.lrcResults.add(lrcSelection("content://fixture/lrc/digits"))
+        composeRule.openGuidedImport()
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("check_lrc_name")
+
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("numbers.lrc")
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("不拆分")
+        composeRule.onNodeWithTag("lrc_preview_summary").assertTextEquals("2 句 · 0 句有译文")
+        composeRule.onNodeWithTag("language_unknown_reason").assertIsDisplayed()
+        composeRule.onNodeWithTag("choose_source_language").assertIsDisplayed().assertIsEnabled()
+        composeRule.assertMinTouchTarget("choose_source_language")
+        composeRule.onNodeWithTag("confirm_language").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        assertEquals(0, repository.persistCalls)
+
+        composeRule.onNodeWithTag("choose_source_language").performClick()
+        composeRule.waitForTag("language_sheet_title")
+        composeRule.onNodeWithTag("language_sheet_hint")
+            .assert(hasText("无法确定语言，请根据原文选择。"))
+        composeRule.onNodeWithTag("sheet_language_done").assertIsNotEnabled()
+        composeRule.onNodeWithTag("sheet_language_en").performClick()
+        composeRule.onNodeWithTag("sheet_language_done").assertIsEnabled().performClick()
+        composeRule.waitUntilGone("language_sheet_title")
+
+        composeRule.onNodeWithTag("source_language_row")
+            .assertIsDisplayed()
+            .assert(hasText("英语", substring = true))
+        composeRule.onNodeWithTag("confirm_language")
+            .assertIsDisplayed()
+            .assert(hasText("确认语言 · 英语", substring = true))
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        assertEquals(0, repository.persistCalls)
+
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertEquals(1, repository.persistCalls)
+        val reviewed = repository.lastReviewed!!
+        assertEquals("en", reviewed.primaryLanguage)
+        assertFalse(reviewed.isMixedLanguage)
+        // Lines with no decisive script stay null instead of copying the primary language.
+        assertEquals(listOf(null, null), reviewed.lineLanguages)
+        assertEquals(listOf(null, null), repository.lastLineLanguages)
+        assertEquals(INCONCLUSIVE_LRC, reviewed.sourceText)
+    }
+
+    @Test
+    fun saveFailureKeepsPreferencesAndRetryReusesTheSameImmutableReviewedResult() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        val store = com.lyricautopsy.app.fileimport.InMemoryImportRoutePreferencesStore()
+        setGuidedScreen(composeRule, registry, repository = repository, routeStore = store)
+        composeRule.enterReviewFromLibrary(registry)
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        val preferencesBefore = store.preferences.value
+        assertEquals(0, repository.persistCalls)
+
+        repository.nextError = RuntimeException("磁盘已满，写入失败。")
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_error_notice")
+        composeRule.onNodeWithTag("import_error_message")
+            .assert(hasText("磁盘已满，写入失败。"))
+        composeRule.onNodeWithTag("confirm_import")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assert(hasText("重试导入"))
+        composeRule.onNodeWithTag("import_success_confirmation").assertDoesNotExist()
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("fixture.lrc")
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(2)
+        composeRule.onNodeWithTag("source_language_row").assertIsDisplayed()
+        assertEquals(1, repository.persistCalls)
+        assertEquals(0, repository.persistCompleted)
+        assertTrue(repository.items.isEmpty())
+        assertEquals(1, repository.reviewedCalls.size)
+        assertEquals(preferencesBefore, store.preferences.value)
+
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertEquals(2, repository.persistCalls)
+        assertEquals(1, repository.persistCompleted)
+        assertEquals(1, repository.items.size)
+        assertEquals(2, repository.reviewedCalls.size)
+        assertSame(repository.reviewedCalls[0], repository.reviewedCalls[1])
+        assertSame(repository.reviewedBundles[0], repository.reviewedBundles[1])
+        assertEquals(preferencesBefore, store.preferences.value)
+        assertEquals(VALID_LRC, repository.lastReviewed!!.sourceText)
+        assertEquals(
+            ReviewedLyricsBuilder.build(VALID_LRC, "fixture.flac", "fixture.lrc").contentFingerprint,
+            repository.lastReviewed!!.contentFingerprint,
+        )
+    }
+
+    @Test
+    fun replacingLyricsOrAudioRebuildsReviewedResultAndInvalidatesConfirmation() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        setGuidedScreen(composeRule, registry, repository = repository)
+        composeRule.enterReviewFromLibrary(registry)
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+
+        // Replacing lyrics rebuilds the preview and requires confirmation again.
+        composeRule.onNodeWithTag("change_lyrics").performClick()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { registry.deliverPendingLrc(lrcSelection("content://fixture/lrc/2")) }
+        composeRule.waitUntil(10_000) { nodeHasText("check_lrc_name", "alternate.lrc") }
+        composeRule.onNodeWithTag("lrc_preview_summary").assertTextEquals("1 句 · 0 句有译文")
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+
+        // Replacing audio also invalidates confirmation while keeping the lyrics.
+        composeRule.onNodeWithTag("import_toolbar_back").performClick()
+        composeRule.waitForTag("continue_to_review")
+        composeRule.onNodeWithTag("change_audio").performClick()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { registry.deliverPendingAudio(audioSelection("content://fixture/audio/2")) }
+        composeRule.waitUntil(10_000) { nodeHasText("audio_file_name", "new.flac") }
+        composeRule.onNodeWithTag("continue_to_review").performClick()
+        composeRule.waitForTag("check_lrc_name")
+        composeRule.onNodeWithTag("check_audio_name").assertTextEquals("new.flac")
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("alternate.lrc")
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertEquals(1, repository.persistCalls)
+        val reviewed = repository.lastReviewed!!
+        assertEquals(ALTERNATE_LRC, reviewed.sourceText)
+        assertEquals("new.flac", reviewed.audioFileName)
+        assertEquals("alternate.lrc", reviewed.lyricsFileName)
+        assertEquals(
+            ReviewedLyricsBuilder.build(ALTERNATE_LRC, "new.flac", "alternate.lrc").contentFingerprint,
+            reviewed.contentFingerprint,
+        )
+    }
 
     private fun pressSystemBack() {
         composeRule.runOnUiThread {

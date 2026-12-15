@@ -73,13 +73,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import android.view.ViewTreeObserver
+import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_NONE
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.fileimport.ImportFileKind
 import com.lyricautopsy.app.fileimport.PickerRoute
 import com.lyricautopsy.app.fileimport.displayLabel
 import com.lyricautopsy.app.language.TrackLanguageDetection
 import com.lyricautopsy.app.library.SongDisplayName
-import com.lyricautopsy.app.lyricimport.LrcParseResult
+import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.lyricimport.formatLrcTimestamp
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.trackbundle.formatTrackDuration
@@ -113,7 +114,7 @@ data class RouteSheetUiState(
 @Composable
 internal fun SingleSongImportFlow(
     draft: SingleSongImportDraft,
-    lrcResult: LrcParseResult?,
+    reviewed: ReviewedLyrics?,
     detection: TrackLanguageDetection?,
     savedTrack: LibraryTrack?,
     onToolbarBack: () -> Unit,
@@ -258,14 +259,14 @@ internal fun SingleSongImportFlow(
                     )
                     SingleSongImportStep.LYRICS -> LyricsStepContent(
                         draft = draft,
-                        lrcResult = lrcResult,
+                        hasLyrics = reviewed != null,
                         enabled = draft.busy == null,
                         onPickAudio = onPickAudio,
                         onPickLyrics = onPickLyrics,
                     )
                     SingleSongImportStep.REVIEW -> ReviewStepContent(
                         draft = draft,
-                        lrcResult = lrcResult,
+                        reviewed = reviewed,
                         enabled = draft.busy == null,
                         onPickLyrics = onPickLyrics,
                         onRetryImport = onRetryImport,
@@ -522,7 +523,7 @@ private fun AudioStepContent(
 @Composable
 private fun LyricsStepContent(
     draft: SingleSongImportDraft,
-    lrcResult: LrcParseResult?,
+    hasLyrics: Boolean,
     enabled: Boolean,
     onPickAudio: () -> Unit,
     onPickLyrics: () -> Unit,
@@ -551,7 +552,7 @@ private fun LyricsStepContent(
             onAction = onPickLyrics,
         )
     }
-    if (lrcResult == null) {
+    if (!hasLyrics) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -605,7 +606,7 @@ private fun LyricsStepContent(
 @Composable
 private fun ReviewStepContent(
     draft: SingleSongImportDraft,
-    lrcResult: LrcParseResult?,
+    reviewed: ReviewedLyrics?,
     enabled: Boolean,
     onPickLyrics: () -> Unit,
     onRetryImport: () -> Unit,
@@ -628,7 +629,7 @@ private fun ReviewStepContent(
             onAction = onRetryImport,
         )
     }
-    val result = lrcResult ?: return
+    val result = reviewed ?: return
     val audio = draft.audio ?: return
     Row(
         modifier = Modifier
@@ -661,6 +662,32 @@ private fun ReviewStepContent(
             Text("换歌词")
         }
     }
+    // NONE is the only file-wide rule in this ticket: show its static state,
+    // with no placeholder selector for future rules.
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("split_rule_row"),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = "双语拆分规则",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = splitRuleDisplayLabel(result.splitRule),
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.testTag("split_rule_value"),
+            )
+        }
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -671,8 +698,9 @@ private fun ReviewStepContent(
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.weight(1f),
         )
+        val translatedLines = result.rows.count { it.translationText != null }
         Text(
-            text = "${result.lines.size} 句 · 0 句有译文",
+            text = "${result.rows.size} 句 · $translatedLines 句有译文",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("lrc_preview_summary"),
@@ -684,7 +712,7 @@ private fun ReviewStepContent(
             .testTag("lrc_preview_list"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        result.lines.forEach { line ->
+        result.rows.forEach { line ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -699,13 +727,18 @@ private fun ReviewStepContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = line.text,
+                    text = line.normalizedOriginal,
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.weight(1f),
                 )
             }
         }
     }
+}
+
+private fun splitRuleDisplayLabel(rule: String): String = when (rule) {
+    LYRIC_SPLIT_RULE_NONE -> "不拆分"
+    else -> rule
 }
 
 @Composable
@@ -1373,7 +1406,7 @@ private fun LanguageSheet(
                 }
             }
             Text(
-                text = if (detection?.primaryLanguage == null) {
+                text = if (detection == null || detection.needsManualConfirmation) {
                     "无法确定语言，请根据原文选择。"
                 } else {
                     "仅根据原文识别。译文不参与学习。"

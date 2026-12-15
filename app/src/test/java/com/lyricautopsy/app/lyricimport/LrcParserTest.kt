@@ -197,6 +197,90 @@ class LrcParserTest {
         assertEquals("First line", result.lines[0].text)
     }
 
+    @Test
+    fun `source rows keep exact text offsets and marker positions before cleanup`() {
+        val source = "\uFEFF[ti:Title]\r\n" +
+            "  [00:01.00]  <00:01.50>Hello <+250><00:02.50> world  \r\n" +
+            "[00:03.00]Second"
+        val result = parseSuccess(source)
+        val first = result.lines[0]
+
+        assertEquals(2, result.lines.size)
+        assertEquals(0L, result.globalOffsetMs)
+        assertEquals(2, first.lineNumber)
+        assertEquals("  [00:01.00]  <00:01.50>Hello <+250><00:02.50> world  ", first.rawSourceLine)
+        assertEquals("[00:01.00]  <00:01.50>Hello <+250><00:02.50> world", first.rawLine)
+        assertEquals("Hello world", first.text)
+        assertEquals(1_250L, first.startTimeMs)
+        assertEquals(listOf(1_750L, 2_750L), first.inlineTimingMs)
+
+        val rowStart = source.indexOf("  [00:01.00]")
+        assertEquals(rowStart, first.sourceRowStartOffset)
+        assertEquals(rowStart + first.rawSourceLine.length, first.sourceRowEndOffset)
+        assertEquals(
+            "<00:01.50>Hello <+250><00:02.50> world",
+            source.substring(first.sourceBodyStartOffset, first.sourceBodyEndOffset),
+        )
+        assertEquals(
+            listOf("[00:01.00]", "<00:01.50>", "<+250>", "<00:02.50>"),
+            first.sourceMarkers.map { it.tagText },
+        )
+        assertEquals(
+            listOf(
+                LrcSourceMarkerKind.TIMESTAMP,
+                LrcSourceMarkerKind.INLINE_TIME,
+                LrcSourceMarkerKind.INLINE_OFFSET,
+                LrcSourceMarkerKind.INLINE_TIME,
+            ),
+            first.sourceMarkers.map { it.kind },
+        )
+        first.sourceMarkers.forEach { marker ->
+            assertEquals(marker.tagText, source.substring(marker.sourceStartOffset, marker.sourceEndOffset))
+        }
+        assertEquals(1_000L, first.sourceMarkers[0].rawTimeMs)
+        assertEquals(1_500L, first.sourceMarkers[1].rawTimeMs)
+        assertEquals(250L, first.sourceMarkers[2].rawOffsetMs)
+        assertEquals(2_500L, first.sourceMarkers[3].rawTimeMs)
+        assertEquals(250L, first.sourceMarkers[2].rawOffsetMs)
+
+        val second = result.lines[1]
+        assertEquals(3, second.lineNumber)
+        assertEquals("[00:03.00]Second", second.rawSourceLine)
+        assertEquals("[00:03.00]Second", second.rawLine)
+        assertEquals("Second", second.text)
+        assertEquals(3_000L, second.startTimeMs)
+        val secondStart = source.indexOf("[00:03.00]Second")
+        assertEquals(secondStart, second.sourceRowStartOffset)
+        assertEquals(secondStart + "[00:03.00]Second".length, second.sourceRowEndOffset)
+        assertEquals("Second", source.substring(second.sourceBodyStartOffset, second.sourceBodyEndOffset))
+        assertEquals(listOf("[00:03.00]"), second.sourceMarkers.map { it.tagText })
+    }
+
+    @Test
+    fun `multi timestamp lines share source row metadata and record every timestamp marker`() {
+        val source = "[00:11.00][00:22.00]  Shared lyric  \n"
+        val result = parseSuccess(source)
+
+        assertEquals(2, result.lines.size)
+        assertEquals(listOf(11_000L, 22_000L), result.lines.map { it.startTimeMs })
+        assertEquals(listOf(1, 1), result.lines.map { it.lineNumber })
+        assertEquals(
+            listOf("[00:11.00][00:22.00]  Shared lyric"),
+            result.lines.map { it.rawLine }.distinct(),
+        )
+        assertEquals(
+            listOf("[00:11.00][00:22.00]  Shared lyric  ", "[00:11.00][00:22.00]  Shared lyric  "),
+            result.lines.map { it.rawSourceLine },
+        )
+        result.lines.forEach { line ->
+            assertEquals(0, line.sourceRowStartOffset)
+            assertEquals(source.length - 1, line.sourceRowEndOffset)
+            assertEquals("Shared lyric", source.substring(line.sourceBodyStartOffset, line.sourceBodyEndOffset))
+            assertEquals(listOf("[00:11.00]", "[00:22.00]"), line.sourceMarkers.map { it.tagText })
+            assertEquals(listOf(11_000L, 22_000L), line.sourceMarkers.map { it.rawTimeMs })
+        }
+    }
+
     private fun parseSuccess(lrc: String): LrcParseResult {
         val outcome = LrcParser.parse(lrc)
         assertTrue(outcome is LrcParseOutcome.Success)

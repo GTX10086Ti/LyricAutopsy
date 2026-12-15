@@ -56,6 +56,7 @@ import com.lyricautopsy.app.library.ImportCancellationGate
 import com.lyricautopsy.app.library.ImportRecoveryAction
 import com.lyricautopsy.app.library.ImportStage
 import com.lyricautopsy.app.library.ImportState
+import com.lyricautopsy.app.library.ImportWriteOutcome
 import com.lyricautopsy.app.library.SongDisplayName
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportResult
@@ -65,11 +66,10 @@ import com.lyricautopsy.app.library.statusText
 import com.lyricautopsy.app.lyricimport.GetContentLrcDocument
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.lyricimport.LrcLoadOutcome
-import com.lyricautopsy.app.lyricimport.LrcParseOutcome
-import com.lyricautopsy.app.lyricimport.LrcParseResult
-import com.lyricautopsy.app.lyricimport.LrcParser
 import com.lyricautopsy.app.lyricimport.LrcSelectionResult
 import com.lyricautopsy.app.lyricimport.OpenLrcDocument
+import com.lyricautopsy.app.lyricimport.ReviewedLyrics
+import com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder
 import com.lyricautopsy.app.trackbundle.TrackBundle
 import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.ui.PrimaryStudyButton
@@ -85,19 +85,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-private data class CachedBundle(
+private data class CachedReviewedImport(
     val audio: AudioImportDraft,
     val lrcFileName: String?,
     val lrcRawText: String,
+    val languageTag: String,
+    val mixedLanguage: Boolean,
+    val reviewed: ReviewedLyrics,
     val bundle: TrackBundle,
 ) {
     fun matches(
         audio: AudioImportDraft,
         lrcFileName: String?,
         lrcRawText: String,
+        languageTag: String,
+        mixedLanguage: Boolean,
+        reviewed: ReviewedLyrics,
     ): Boolean = this.audio == audio &&
         this.lrcFileName == lrcFileName &&
-        this.lrcRawText == lrcRawText
+        this.lrcRawText == lrcRawText &&
+        this.languageTag == languageTag &&
+        this.mixedLanguage == mixedLanguage &&
+        this.reviewed === reviewed
 }
 
 /**
@@ -163,7 +172,7 @@ fun SongLearningScreen(
     var audioJob by remember { mutableStateOf<Job?>(null) }
     var lrcJob by remember { mutableStateOf<Job?>(null) }
     var saveJob by remember { mutableStateOf<Job?>(null) }
-    var cachedBundle by remember { mutableStateOf<CachedBundle?>(null) }
+    var cachedReviewedImport by remember { mutableStateOf<CachedReviewedImport?>(null) }
     val scope = rememberCoroutineScope()
 
     // Library data for the entry screen and the success screen's 打开歌曲.
@@ -179,15 +188,26 @@ fun SongLearningScreen(
         runCatching { trackImportRepository.refreshLibraryMediaHealth() }
     }
 
-    // Re-derive the accepted preview from the preserved source so recreation
-    // never loses the reviewed lines or their detected language suggestion.
-    val lrcResult: LrcParseResult? = remember(draft.lrcRawText) {
-        draft.lrcRawText?.let { text ->
-            (LrcParser.parse(text) as? LrcParseOutcome.Success)?.result
-        }
+    // Build the immutable reviewed result from the preserved source and refresh
+    // it when the audio/lyrics selection changes. Language confirmation only
+    // updates the primary/mixed copy; rows, line languages and digest stay put.
+    val reviewedBase: ReviewedLyrics? = remember(draft.lrcRawText, draft.lrcFileName, draft.audio) {
+        val sourceText = draft.lrcRawText ?: return@remember null
+        runCatching {
+            ReviewedLyricsBuilder.build(
+                sourceText = sourceText,
+                audioFileName = draft.audio?.fileName ?: "",
+                lyricsFileName = draft.lrcFileName,
+            )
+        }.getOrNull()
     }
-    val detection: TrackLanguageDetection? = remember(lrcResult) {
-        lrcResult?.let { result -> LanguageDetector.detect(result.lines.map { it.text }) }
+    val reviewed: ReviewedLyrics? = remember(reviewedBase, draft.languageTag, draft.mixedLanguage) {
+        reviewedBase?.withLanguageConfirmation(draft.languageTag, draft.mixedLanguage)
+    }
+    val detection: TrackLanguageDetection? = remember(reviewedBase) {
+        reviewedBase?.let { result ->
+            LanguageDetector.detect(result.rows.map { row -> row.normalizedOriginal })
+        }
     }
     val savedTrack: LibraryTrack? = draft.success?.let { success ->
         library?.firstOrNull { it.trackId == success.trackId }
@@ -206,7 +226,7 @@ fun SongLearningScreen(
         lrcJob = null
         saveJob?.cancel()
         saveJob = null
-        cachedBundle = null
+        cachedReviewedImport = null
         sessionRun += 1
     }
 
@@ -265,7 +285,7 @@ fun SongLearningScreen(
                     val previous = draft.audio
                     draft = draft.completeAudioValidation(requestId, candidate)
                     routeStore.setRoute(ImportFileKind.AUDIO, usedRoute)
-                    if (previous != candidate) cachedBundle = null
+                    if (previous != candidate) cachedReviewedImport = null
                 } else {
                     val detail = (candidate.permissionState as? AudioUriPermissionState.Error)?.message
                         ?.takeIf { it.isNotBlank() }
@@ -337,7 +357,7 @@ fun SongLearningScreen(
                             suggestedMixed = detected.isMixed,
                         )
                         routeStore.setRoute(ImportFileKind.LYRICS, usedRoute)
-                        cachedBundle = null
+                        cachedReviewedImport = null
                     }
                     is LrcLoadOutcome.Failure -> {
                         val reason = outcome.fileName?.let { "${it}：${outcome.reason}" }
@@ -513,37 +533,61 @@ fun SongLearningScreen(
         val rawText = draft.lrcRawText ?: return
         val languageTag = draft.languageTag ?: return
         val mixed = draft.mixedLanguage
-        val result = lrcResult ?: return
-        val lineLanguages = detection?.lineLanguages
+        val reviewedForSave = reviewed ?: return
+        if (reviewedForSave.primaryLanguage != languageTag ||
+            reviewedForSave.isMixedLanguage != mixed
+        ) {
+            return
+        }
         val activeGate = gate
         draft = draft.beginSaving()
         if (draft.busy != ImportBusy.SAVING) return
         saveJob?.cancel()
         saveJob = scope.launch {
             try {
-                val bundle = cachedBundle
-                    ?.takeIf { it.matches(audio, fileName, rawText) }
-                    ?.bundle
-                    ?: withContext(Dispatchers.IO) {
-                        trackImporter.createBundle(audio, fileName, result)
-                    }.also { built ->
-                        cachedBundle = CachedBundle(audio, fileName, rawText, built)
-                    }
-                val outcome = activeGate.runIfActive {
-                    trackImportRepository.persist(
-                        bundle = bundle,
-                        primaryLanguage = languageTag,
-                        isMixedLanguage = mixed,
-                        lineLanguages = lineLanguages,
+                // Reuse the exact immutable reviewed result and bundle across
+                // retries; only a changed selection/language builds a new one.
+                val cached = cachedReviewedImport
+                val prepared = if (cached != null && cached.matches(
+                        audio = audio,
+                        lrcFileName = fileName,
+                        lrcRawText = rawText,
+                        languageTag = languageTag,
+                        mixedLanguage = mixed,
+                        reviewed = reviewedForSave,
                     )
-                } ?: run {
-                    // The run was cancelled (discard/reset): never publish success.
-                    return@launch
+                ) {
+                    cached
+                } else {
+                    val bundle = withContext(Dispatchers.IO) {
+                        trackImporter.createBundle(audio, fileName, reviewedForSave.parseResult)
+                    }
+                    CachedReviewedImport(
+                        audio = audio,
+                        lrcFileName = fileName,
+                        lrcRawText = rawText,
+                        languageTag = languageTag,
+                        mixedLanguage = mixed,
+                        reviewed = reviewedForSave,
+                        bundle = bundle,
+                    ).also { cachedReviewedImport = it }
+                }
+                val outcome = when (val tracked = activeGate.runTracked {
+                    trackImportRepository.persistReviewed(prepared.bundle, prepared.reviewed)
+                }) {
+                    ImportWriteOutcome.CancelledBeforeWrite -> return@launch
+                    is ImportWriteOutcome.CancelledAfterCommit -> {
+                        // The write committed before cancellation; it is a
+                        // completed record, not a rollback. Never publish it as
+                        // success into a cancelled/discarded run.
+                        return@launch
+                    }
+                    is ImportWriteOutcome.Committed -> tracked.value
                 }
                 currentCoroutineContext().ensureActive()
                 if (draft.busy != ImportBusy.SAVING) return@launch
                 fun savedTitle(trackId: Long): String = SongDisplayName.title(
-                    library?.firstOrNull { it.trackId == trackId }?.title ?: bundle.title,
+                    library?.firstOrNull { it.trackId == trackId }?.title ?: prepared.bundle.title,
                     audioFileName = audio.fileName,
                 )
                 val success = when (outcome) {
@@ -693,7 +737,7 @@ fun SongLearningScreen(
     } else {
         SingleSongImportFlow(
             draft = draft,
-            lrcResult = lrcResult,
+            reviewed = reviewed,
             detection = detection,
             savedTrack = savedTrack,
             onToolbarBack = { handleBack() },
@@ -708,7 +752,15 @@ fun SongLearningScreen(
             onCloseLanguageSheet = { draft = draft.dismissLanguageSheet() },
             onChooseSheetLanguage = { draft = draft.chooseSheetLanguage(it) },
             onToggleSheetMixed = { draft = draft.toggleSheetMixed() },
-            onApplyLanguageSheet = { draft = draft.applyLanguageSheet() },
+            onApplyLanguageSheet = {
+                val before = draft
+                draft = draft.applyLanguageSheet()
+                if (before.languageTag != draft.languageTag ||
+                    before.mixedLanguage != draft.mixedLanguage
+                ) {
+                    cachedReviewedImport = null
+                }
+            },
             onConfirmImport = { startSaving() },
             onRetryImport = { startSaving() },
             onDismissDiscard = { draft = draft.dismissDiscardConfirm() },

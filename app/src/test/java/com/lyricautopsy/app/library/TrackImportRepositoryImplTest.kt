@@ -7,6 +7,8 @@ import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
+import com.lyricautopsy.app.data.LyricVersionEntity
+import com.lyricautopsy.app.data.LyricVersionSourceEntity
 import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.TrackEntity
@@ -15,6 +17,7 @@ import com.lyricautopsy.app.data.TrackPersistDuplicateReason
 import com.lyricautopsy.app.data.TrackPersistOutcome
 import com.lyricautopsy.app.lyricimport.LrcParseResult
 import com.lyricautopsy.app.lyricimport.ParsedLyricLine
+import com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder
 import com.lyricautopsy.app.trackbundle.AudioMetadata
 import com.lyricautopsy.app.trackbundle.TrackBundle
 import com.lyricautopsy.app.trackbundle.TrackBundleFingerprint
@@ -374,6 +377,90 @@ class TrackImportRepositoryImplTest {
         assertTrue(dataSource.lyricLines.all { it.language == null })
     }
 
+    @Test
+    fun `persistReviewed stores exact source digest fresh version and reviewed lines`() = runBlocking {
+        val dataSource = FakeTrackLibraryDataSource()
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
+        val source = "\uFEFF[ti:Title]\r\n  [00:01.00] Hello  \r\n[00:03.00]こんにちは\r\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "Midnight Static.flac",
+            lyricsFileName = "  Midnight Static.lrc  ",
+        ).withLanguageConfirmation(primaryLanguage = "ja", isMixedLanguage = true)
+        val baseBundle = bundle().let { bundle ->
+            bundle.copy(lyrics = bundle.lyrics.copy(fileName = "  Midnight Static.lrc  "))
+        }
+
+        val result = repository.persistReviewed(baseBundle, reviewed)
+
+        assertTrue(result is TrackImportResult.Saved)
+        val saved = result as TrackImportResult.Saved
+        val track = dataSource.tracks.single()
+        assertEquals(saved.trackId, track.trackId)
+        assertEquals("ja", track.primaryLanguage)
+        assertTrue(track.isMixedLanguage)
+        assertEquals(baseBundle.sourceFingerprint, track.sourceFingerprint)
+        assertEquals(64, track.sourceFingerprint.length)
+
+        val version = dataSource.versions.single()
+        assertEquals("NONE", version.splitRule)
+        assertNull(version.separator)
+        assertEquals(reviewed.contentFingerprint, version.contentFingerprint)
+        assertNotEquals(track.externalUuid, version.versionUuid)
+        assertNotEquals(track.sourceFingerprint, version.contentFingerprint)
+        assertEquals("ja", version.primaryLanguage)
+        assertTrue(version.isMixedLanguage)
+        assertEquals("Midnight Static.lrc", version.displayName)
+        assertEquals("  Midnight Static.lrc  ", version.fileName)
+        assertEquals(track.createdAt, version.createdAt)
+        assertNotEquals("原有歌词", version.displayName)
+        assertNotEquals("LEGACY", version.splitRule)
+
+        val storedSource = dataSource.sources.single()
+        assertEquals(version.versionUuid, storedSource.versionUuid)
+        assertEquals(source, storedSource.sourceText)
+
+        val lines = dataSource.lyricLines
+        assertEquals(listOf("Hello", "こんにちは"), lines.map { it.normalizedText })
+        assertEquals(listOf(version.versionUuid, version.versionUuid), lines.map { it.versionUuid })
+        assertEquals(listOf(2, 3), lines.map { it.rawLineNumber })
+        assertEquals("  [00:01.00] Hello  ", lines[0].rawText)
+        assertEquals("[00:03.00]こんにちは", lines[1].rawText)
+        assertEquals(listOf("en", "ja"), lines.map { it.language })
+        assertEquals(listOf("en|Hello|1", "ja|こんにちは|1"), lines.map { it.lineKey })
+        assertTrue(lines.all { it.translationText == null && it.translationRow == null })
+        assertTrue(lines.all { it.inlineRangesJson == null })
+    }
+
+    @Test
+    fun `persistReviewed falls back to localized display name and keeps duplicate writes out`() = runBlocking {
+        val dataSource = FakeTrackLibraryDataSource()
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
+        val source = "[00:01.00]Hello\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "Midnight Static.flac",
+            lyricsFileName = null,
+        ).withLanguageConfirmation("en", false)
+        val baseBundle = bundle().let { bundle ->
+            bundle.copy(lyrics = bundle.lyrics.copy(fileName = "   "))
+        }
+
+        val first = repository.persistReviewed(baseBundle, reviewed)
+        val duplicate = repository.persistReviewed(baseBundle, reviewed)
+
+        assertTrue(first is TrackImportResult.Saved)
+        assertTrue(duplicate is TrackImportResult.Duplicate)
+        assertEquals(DuplicateReason.SOURCE_FINGERPRINT, (duplicate as TrackImportResult.Duplicate).reason)
+        assertEquals(1, dataSource.tracks.size)
+        assertEquals(1, dataSource.versions.size)
+        assertEquals(1, dataSource.sources.size)
+        val version = dataSource.versions.single()
+        assertEquals("未命名歌词", version.displayName)
+        assertNull(version.fileName)
+        assertEquals(1, dataSource.lyricLines.count { it.versionUuid == version.versionUuid })
+    }
+
     private fun bundle(
         uriString: String = sampleUri,
         lines: List<String> = listOf("[00:03.00]Hello", "[00:05.00]World"),
@@ -409,6 +496,8 @@ class TrackImportRepositoryImplTest {
         val tracks = mutableListOf<TrackEntity>()
         val mediaSources = mutableListOf<MediaSourceEntity>()
         val lyricLines = mutableListOf<LyricLineEntity>()
+        val versions = mutableListOf<LyricVersionEntity>()
+        val sources = mutableListOf<LyricVersionSourceEntity>()
         private val library = MutableStateFlow<List<LibraryTrack>>(emptyList())
         private val mediaSourceFlow = MutableStateFlow<MediaSourceEntity?>(null)
         private val persistMutex = Mutex()
@@ -434,7 +523,7 @@ class TrackImportRepositoryImplTest {
             track: TrackEntity,
             mediaSource: MediaSourceEntity,
             lyricLines: List<LyricLineEntity>,
-            version: com.lyricautopsy.app.data.LyricVersionEntity?,
+            version: LyricVersionEntity?,
         ): TrackPersistOutcome = persistMutex.withLock {
             persistIfAbsentCalls += 1
             findByExternalUuid(track.externalUuid)?.let { existing ->
@@ -455,6 +544,38 @@ class TrackImportRepositoryImplTest {
             writes += 1
             this@FakeTrackLibraryDataSource.lyricLines += lyricLines.map {
                 it.copy(trackId = trackId)
+            }
+            TrackPersistOutcome.Saved(trackId = trackId, externalUuid = track.externalUuid)
+        }
+
+        override suspend fun persistIfAbsentWithSource(
+            track: TrackEntity,
+            mediaSource: MediaSourceEntity,
+            lyricLines: List<LyricLineEntity>,
+            version: LyricVersionEntity,
+            sourceText: String,
+        ): TrackPersistOutcome = persistMutex.withLock {
+            persistIfAbsentCalls += 1
+            findByExternalUuid(track.externalUuid)?.let { existing ->
+                return@withLock TrackPersistOutcome.Duplicate(
+                    trackId = existing.trackId,
+                    externalUuid = existing.externalUuid,
+                    reason = TrackPersistDuplicateReason.EXTERNAL_UUID,
+                )
+            }
+            findBySourceFingerprint(track.sourceFingerprint)?.let { existing ->
+                return@withLock TrackPersistOutcome.Duplicate(
+                    trackId = existing.trackId,
+                    externalUuid = existing.externalUuid,
+                    reason = TrackPersistDuplicateReason.SOURCE_FINGERPRINT,
+                )
+            }
+            val trackId = insertTrackWithMediaSource(track, mediaSource, emptyList())
+            writes += 1
+            versions += version.copy(trackId = trackId)
+            sources += LyricVersionSourceEntity(version.versionUuid, sourceText)
+            this@FakeTrackLibraryDataSource.lyricLines += lyricLines.map {
+                it.copy(trackId = trackId, versionUuid = version.versionUuid)
             }
             TrackPersistOutcome.Saved(trackId = trackId, externalUuid = track.externalUuid)
         }

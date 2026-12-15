@@ -278,6 +278,7 @@ data class SingleSongImportDraft(
             languageTag = choice,
             mixedLanguage = languageSheetMixed,
             languageConfirmed = if (changed) false else languageConfirmed,
+            saveError = if (changed) null else saveError,
             languageSheetOpen = false,
         )
     }

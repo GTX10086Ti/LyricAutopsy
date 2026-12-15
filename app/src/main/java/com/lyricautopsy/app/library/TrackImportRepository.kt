@@ -3,6 +3,7 @@ package com.lyricautopsy.app.library
 import com.lyricautopsy.app.audioimport.AudioImportDraft
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.MediaHealthState
+import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.trackbundle.TrackBundle
 import kotlinx.coroutines.flow.Flow
 
@@ -74,6 +75,22 @@ interface TrackImportRepository {
         isMixedLanguage: Boolean = false,
         lineLanguages: List<String?>? = null,
     ): TrackImportResult
+
+    /**
+     * Saves one immutable [ReviewedLyrics] result as the Song's first version:
+     * Song, recording, fresh non-LEGACY version with the `lyrics-v1` digest,
+     * exact source, ordered lines and one active state row are written in one
+     * transaction. The default delegates to [persist] for test doubles.
+     */
+    suspend fun persistReviewed(
+        bundle: TrackBundle,
+        reviewed: ReviewedLyrics,
+    ): TrackImportResult = persist(
+        bundle = bundle,
+        primaryLanguage = reviewed.primaryLanguage,
+        isMixedLanguage = reviewed.isMixedLanguage,
+        lineLanguages = reviewed.lineLanguages,
+    )
 
     fun observeMediaHealth(trackId: Long): Flow<MediaHealthSnapshot?>
 

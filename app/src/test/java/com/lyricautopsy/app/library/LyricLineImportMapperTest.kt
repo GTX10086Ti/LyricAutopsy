@@ -275,6 +275,73 @@ class LyricLineImportMapperTest {
         assertEquals(first.map { it.lineKey }, second.map { it.lineKey })
     }
 
+    @Test
+    fun `raw source row normalized text line number and translation fields are mapped separately`() {
+        val sourceRow = "  [00:01.00] Hello  "
+        val lines = LyricLineImportMapper.map(
+            lines = listOf(
+                ParsedLyricLine(
+                    startTimeMs = 1_000L,
+                    text = "Hello",
+                    rawLine = "[00:01.00] Hello",
+                    lineNumber = 4,
+                    endTimeMs = 1_500L,
+                    inlineTimingMs = listOf(1_100L),
+                    rawSourceLine = sourceRow,
+                    sourceRowStartOffset = 10,
+                    sourceRowEndOffset = 10 + sourceRow.length,
+                ),
+            ),
+            durationMs = 8_000L,
+            lineLanguages = listOf("en"),
+            versionUuid = "version-a",
+        )
+
+        val line = lines.single()
+        assertEquals(sourceRow, line.rawText)
+        assertEquals("[00:01.00] Hello", line.rawText.trim())
+        assertEquals("Hello", line.normalizedText)
+        assertEquals(4, line.rawLineNumber)
+        assertEquals(1_000L, line.rawStartTimeMs)
+        assertEquals(1_500L, line.rawEndTimeMs)
+        assertEquals(LyricTimingSource.RAW.storageKey, line.timingSource)
+        assertEquals("en", line.language)
+        assertEquals("1100", line.inlineTimingMs)
+        assertEquals("version-a", line.versionUuid)
+        assertNull(line.translationText)
+        assertNull(line.translationRow)
+        assertNull(line.inlineRangesJson)
+        assertEquals("en|Hello|1", line.lineKey)
+    }
+
+    @Test
+    fun `line keys are assigned per version and duplicates reset per version`() {
+        val sourceLines = listOf(
+            parsed(1_000L, "Go", "[00:01.00]Go"),
+            parsed(3_000L, "Go", "[00:03.00]Go"),
+            parsed(5_000L, "Home", "[00:05.00]Home"),
+        )
+        val firstVersion = LyricLineImportMapper.map(
+            lines = sourceLines,
+            durationMs = 8_000L,
+            lineLanguages = listOf("en", "en", "en"),
+            versionUuid = "version-a",
+        )
+        val secondVersion = LyricLineImportMapper.map(
+            lines = sourceLines,
+            durationMs = 8_000L,
+            lineLanguages = listOf("en", "en", "en"),
+            versionUuid = "version-b",
+        )
+
+        assertEquals(listOf("en|Go|1", "en|Go|2", "en|Home|1"), firstVersion.map { it.lineKey })
+        assertEquals(firstVersion.map { it.lineKey }, secondVersion.map { it.lineKey })
+        assertTrue(firstVersion.all { it.versionUuid == "version-a" })
+        assertTrue(secondVersion.all { it.versionUuid == "version-b" })
+        assertEquals(firstVersion.size, firstVersion.map { it.lineKey }.distinct().size)
+        assertEquals(secondVersion.size, secondVersion.map { it.lineKey }.distinct().size)
+    }
+
     private fun parsed(
         startTimeMs: Long,
         text: String,

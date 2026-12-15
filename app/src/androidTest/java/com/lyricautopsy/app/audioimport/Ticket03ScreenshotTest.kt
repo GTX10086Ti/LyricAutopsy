@@ -22,9 +22,8 @@ import com.lyricautopsy.app.fileimport.NO_OTHER_APP_HANDLER_MESSAGE
 import com.lyricautopsy.app.fileimport.PickerRoute
 import com.lyricautopsy.app.language.LanguageDetector
 import com.lyricautopsy.app.language.TrackLanguageDetection
-import com.lyricautopsy.app.lyricimport.LrcParseOutcome
-import com.lyricautopsy.app.lyricimport.LrcParseResult
-import com.lyricautopsy.app.lyricimport.LrcParser
+import com.lyricautopsy.app.lyricimport.ReviewedLyrics
+import com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder
 import com.lyricautopsy.app.ui.LyricAutopsyTheme
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -173,15 +172,22 @@ class Ticket03ScreenshotTest {
         var current by mutableStateOf(states.first())
         composeRule.setContent {
             EvidenceFrame {
-                val result: LrcParseResult? = current.draft.lrcRawText?.let { raw ->
-                    (LrcParser.parse(raw) as? LrcParseOutcome.Success)?.result
-                }
-                val detection: TrackLanguageDetection? = result?.let {
-                    LanguageDetector.detect(it.lines.map { line -> line.text })
+                val reviewed: ReviewedLyrics? = current.draft.lrcRawText?.let { raw ->
+                    ReviewedLyricsBuilder.build(
+                        sourceText = raw,
+                        audioFileName = current.draft.audio?.fileName ?: "",
+                        lyricsFileName = current.draft.lrcFileName,
+                    )
+                }?.withLanguageConfirmation(
+                    current.draft.languageTag,
+                    current.draft.mixedLanguage,
+                )
+                val detection: TrackLanguageDetection? = reviewed?.let {
+                    LanguageDetector.detect(it.rows.map { row -> row.normalizedOriginal })
                 }
                 SingleSongImportFlow(
                     draft = current.draft,
-                    lrcResult = result,
+                    reviewed = reviewed,
                     detection = detection,
                     savedTrack = null,
                     onToolbarBack = {},
