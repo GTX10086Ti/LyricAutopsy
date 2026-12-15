@@ -8,6 +8,7 @@ import com.lyricautopsy.app.migration.ExportedGrammarLine
 import com.lyricautopsy.app.migration.ExportedGrammarPack
 import com.lyricautopsy.app.migration.ExportedGrammarPackMetadata
 import com.lyricautopsy.app.migration.ExportedGrammarPoint
+import com.lyricautopsy.app.migration.ExportedHiddenGrammarPoint
 import com.lyricautopsy.app.migration.ExportedLanguagePack
 import com.lyricautopsy.app.migration.ExportedLexeme
 import com.lyricautopsy.app.migration.ExportedLyricLine
@@ -26,11 +27,13 @@ import com.lyricautopsy.app.migration.MigrationManifest
 import com.lyricautopsy.app.migration.MigrationMediaPolicy
 import com.lyricautopsy.app.migration.MigrationPackage
 import com.lyricautopsy.app.migration.MigrationTrackExport
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -239,6 +242,47 @@ class MigrationImportDaoTest {
         }
     }
 
+    @Test
+    fun mergeRestoresLegacyVersionsStatesLinesAndVersionScopedGrammar() = runBlocking {
+        val result = dao.applyImport(snapshot(), MigrationImportMode.MERGE, emptyMap(), relinkReasons())
+        assertEquals(2, result.insertedTracks)
+        for ((uuid, expectedLineKey) in listOf(TRACK_A to LINE_A, TRACK_B to LINE_B)) {
+            val trackId = dao.trackIdFor(uuid)!!
+            val versions = database.lyricVersionDao().versionsForTrack(trackId)
+            assertEquals(1, versions.size)
+            val version = versions.single()
+            assertEquals(uuid, version.versionUuid)
+            assertEquals("原有歌词", version.displayName)
+            assertEquals("LEGACY", version.splitRule)
+            assertEquals("en", version.primaryLanguage)
+            assertFalse(version.isMixedLanguage)
+            assertEquals(1L, version.createdAt)
+            assertNull(database.lyricVersionSourceDao().sourceFor(version.versionUuid))
+            val state = database.trackLyricStateDao().stateFor(trackId)!!
+            assertEquals(uuid, state.activeVersionUuid)
+            assertTrue(state.showTranslations)
+            val line = database.trackDao().observeLyricLines(trackId).first().single()
+            assertEquals(expectedLineKey, line.lineKey)
+            assertEquals(uuid, line.versionUuid)
+            assertNull(line.translationText)
+            assertNull(line.translationRow)
+            assertNull(line.inlineRangesJson)
+        }
+        val pack = database.grammarPackDao().observePack(TRACK_A).first()!!
+        assertEquals(TRACK_A, pack.versionUuid)
+        assertEquals(
+            TRACK_A,
+            database.openHelper.readableDatabase.query(
+                "SELECT versionUuid FROM hidden_grammar_points WHERE trackExternalUuid = ?",
+                arrayOf(TRACK_A),
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                cursor.getString(0)
+            },
+        )
+        assertEquals(1, database.lexemeDao().occurrences().size)
+    }
+
     private fun relinkReasons(): Map<String, String> = mapOf(
         TRACK_A to "音频未打包，导入后需要重新关联",
         TRACK_B to "音频未打包，导入后需要重新关联",
@@ -307,7 +351,8 @@ class MigrationImportDaoTest {
             lines = listOf(
                 ExportedGrammarLine(LINE_A, 1, "Every memory seems to linger", "hash", "en", listOf(point)),
             ),
-            hiddenPointKeys = emptyList(), stateAtExport = "READY",
+            hiddenPointKeys = listOf(ExportedHiddenGrammarPoint(LINE_A, point.pointKey)),
+            stateAtExport = "READY",
         )
         val sections = linkedMapOf<String, String>()
         val summary = MigrationDataSummary(tracks = 2)

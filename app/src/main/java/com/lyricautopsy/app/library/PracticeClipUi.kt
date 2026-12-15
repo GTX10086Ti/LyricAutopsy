@@ -76,6 +76,7 @@ internal fun buildPracticeClip(
 ): PracticeClipEntity = PracticeClipEntity(
     externalUuid = UUID.randomUUID().toString(),
     trackId = line.trackId,
+    sourceVersionUuid = line.versionUuid.takeIf(String::isNotBlank),
     lyricLineId = line.lyricLineId,
     lineKey = line.lineKey,
     lineOrder = line.lineOrder,

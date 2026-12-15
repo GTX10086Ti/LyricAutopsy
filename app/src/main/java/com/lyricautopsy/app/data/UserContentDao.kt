@@ -195,11 +195,30 @@ interface UserContentDao {
      * point keeps applying across a pack re-import — the import never writes this
      * table, and this read never touches the pack tables.
      */
-    @Query("SELECT pointKey FROM hidden_grammar_points WHERE trackExternalUuid = :trackExternalUuid")
+    @Query(
+        "SELECT s.activeVersionUuid FROM track_lyric_state s " +
+            "JOIN tracks t ON t.id = s.trackId " +
+            "WHERE t.externalUuid = :trackExternalUuid LIMIT 1",
+    )
+    suspend fun activeVersionUuidForTrackExternal(trackExternalUuid: String): String?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM tracks WHERE externalUuid = :externalUuid)")
+    suspend fun trackExistsByExternalUuid(externalUuid: String): Boolean
+
+    @Query(
+        "SELECT h.pointKey FROM hidden_grammar_points h " +
+            "WHERE h.trackExternalUuid = :trackExternalUuid " +
+            "AND h.versionUuid = COALESCE((SELECT s.activeVersionUuid FROM track_lyric_state s " +
+            "JOIN tracks t ON t.id = s.trackId WHERE t.externalUuid = :trackExternalUuid LIMIT 1), " +
+            ":trackExternalUuid)",
+    )
     fun observeHiddenGrammarPointKeys(trackExternalUuid: String): Flow<List<String>>
 
     @Query(
         "DELETE FROM hidden_grammar_points WHERE trackExternalUuid = :trackExternalUuid " +
+            "AND versionUuid = COALESCE((SELECT s.activeVersionUuid FROM track_lyric_state s " +
+            "JOIN tracks t ON t.id = s.trackId WHERE t.externalUuid = :trackExternalUuid LIMIT 1), " +
+            ":trackExternalUuid) " +
             "AND lineKey = :lineKey AND pointKey = :pointKey",
     )
     suspend fun deleteHiddenGrammarPoint(
@@ -216,7 +235,12 @@ interface UserContentDao {
      * would otherwise survive as orphans and a re-import of the same song would
      * silently inherit the old hidden set.
      */
-    @Query("DELETE FROM hidden_grammar_points WHERE trackExternalUuid = :trackExternalUuid")
+    @Query(
+        "DELETE FROM hidden_grammar_points WHERE trackExternalUuid = :trackExternalUuid " +
+            "AND versionUuid = COALESCE((SELECT s.activeVersionUuid FROM track_lyric_state s " +
+            "JOIN tracks t ON t.id = s.trackId WHERE t.externalUuid = :trackExternalUuid LIMIT 1), " +
+            ":trackExternalUuid)",
+    )
     suspend fun deleteHiddenGrammarPointsForTrack(trackExternalUuid: String)
 
     @Query(

@@ -30,12 +30,15 @@ class RoomGrammarPackAtomicWriter(
     private val dao: GrammarPackDao,
     private val source: String = GRAMMAR_PACK_SOURCE_EXTERNAL_LLM,
     private val importedAt: Long = System.currentTimeMillis(),
+    /** Optional explicit target version; null resolves the Song's active state. */
+    private val versionUuid: String? = null,
 ) : GrammarPackAtomicWriter {
     override suspend fun write(
         trackId: Long,
         pack: GrammarPack,
         lines: List<GrammarLinePersistence>,
-    ): Long = GrammarPackRoomSink(dao, pack, source, importedAt).commitAll(trackId, lines)
+    ): Long = GrammarPackRoomSink(dao, pack, source, importedAt, versionUuid)
+        .commitAll(trackId, lines)
 }
 
 /**

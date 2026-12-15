@@ -2,6 +2,7 @@ package com.lyricautopsy.app.data
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
@@ -29,7 +30,32 @@ const val PRACTICE_CLIP_SOURCE_EXTERNAL = "外部标注"
  */
 @Entity(
     tableName = "practice_clips",
+    foreignKeys = [
+        ForeignKey(
+            entity = TrackEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["trackId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = LyricLineEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["lyricLineId"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
+        ForeignKey(
+            entity = OccurrenceEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["occurrenceId"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
+    ],
     indices = [
+        Index(
+            value = ["externalUuid"],
+            name = "index_practice_clips_externalUuid",
+            unique = true,
+        ),
         Index(
             value = ["trackId", "createdAt"],
             name = "index_practice_clips_trackId_createdAt",
@@ -37,6 +63,14 @@ const val PRACTICE_CLIP_SOURCE_EXTERNAL = "外部标注"
         Index(
             value = ["trackId", "lyricLineId"],
             name = "index_practice_clips_trackId_lyricLineId",
+        ),
+        Index(
+            value = ["lyricLineId"],
+            name = "index_practice_clips_lyricLineId",
+        ),
+        Index(
+            value = ["occurrenceId"],
+            name = "index_practice_clips_occurrenceId",
         ),
     ],
 )
@@ -48,8 +82,11 @@ data class PracticeClipEntity(
     val externalUuid: String,
     @ColumnInfo(name = "trackId")
     val trackId: Long,
+    /** Snapshot provenance of the lyric version this clip was created from. */
+    @ColumnInfo(name = "sourceVersionUuid")
+    val sourceVersionUuid: String? = null,
     @ColumnInfo(name = "lyricLineId")
-    val lyricLineId: Long,
+    val lyricLineId: Long?,
     @ColumnInfo(name = "lineKey")
     val lineKey: String,
     @ColumnInfo(name = "lineOrder")

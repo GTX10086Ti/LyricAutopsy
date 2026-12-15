@@ -634,7 +634,7 @@ fun TrackDetailScreen(
         // Reopen selects the saved interval in the one editor available in this
         // build; the global layout preference will select the matching editor
         // once additional layouts land, without changing these times.
-        practiceLineId = clip.lyricLineId
+        practiceLineId = clip.lyricLineId ?: -1L
         practiceStartMs = clip.startMs
         practiceEndMs = clip.endMs
         practiceFocusEnd = false
@@ -670,13 +670,14 @@ fun TrackDetailScreen(
         // A preserved interval on a shorter recording is listed with an
         // explanation but never sent to the player as a silent request.
         if (clipIssue(clip) != null) return
+        val lineId = clip.lyricLineId ?: return
         val uri = audioUri ?: return
         if (!canPlayAudio) return
         claimPracticePlayback()
         playback?.previewLine(
             PreviewRequest(
                 trackId = track.trackId,
-                lineId = clip.lyricLineId,
+                lineId = lineId,
                 uri = uri,
                 startMs = clip.startMs,
                 endMs = clip.endMs,

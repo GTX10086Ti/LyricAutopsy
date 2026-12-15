@@ -1,0 +1,92 @@
+package com.lyricautopsy.app.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * One row per Song: the active lyric version and the Song-wide translation
+ * visibility preference. No delete method is exposed: a committed Song always
+ * keeps exactly one owned state row.
+ */
+@Dao
+interface TrackLyricStateDao {
+    @Query("SELECT * FROM track_lyric_state WHERE trackId = :trackId LIMIT 1")
+    suspend fun stateFor(trackId: Long): TrackLyricStateEntity?
+
+    @Query("SELECT * FROM track_lyric_state WHERE trackId = :trackId LIMIT 1")
+    fun observeState(trackId: Long): Flow<TrackLyricStateEntity?>
+
+    @Query("SELECT activeVersionUuid FROM track_lyric_state WHERE trackId = :trackId LIMIT 1")
+    suspend fun activeVersionUuid(trackId: Long): String?
+
+    suspend fun requireActiveVersionUuid(trackId: Long): String =
+        activeVersionUuid(trackId)
+            ?: error("Song $trackId has no track_lyric_state row")
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(state: TrackLyricStateEntity)
+
+    /**
+     * Guarded activation: only succeeds when the current active version matches
+     * [expectedActiveVersionUuid] and [nextVersionUuid] is owned by [trackId].
+     * Returns the affected row count (0 for a stale or foreign selection).
+     */
+    @Query(
+        "UPDATE track_lyric_state SET activeVersionUuid = :nextVersionUuid " +
+            "WHERE trackId = :trackId AND activeVersionUuid = :expectedActiveVersionUuid " +
+            "AND EXISTS (SELECT 1 FROM lyric_versions " +
+            "WHERE trackId = :trackId AND versionUuid = :nextVersionUuid)",
+    )
+    suspend fun activateGuarded(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        nextVersionUuid: String,
+    ): Int
+
+    @Query(
+        "SELECT * FROM lyric_versions WHERE trackId = :trackId AND versionUuid = :versionUuid LIMIT 1",
+    )
+    suspend fun versionFor(trackId: Long, versionUuid: String): LyricVersionEntity?
+
+    @Query(
+        "UPDATE tracks SET primaryLanguage = :primaryLanguage, isMixedLanguage = :isMixedLanguage " +
+            "WHERE id = :trackId",
+    )
+    suspend fun updateLanguageProjection(
+        trackId: Long,
+        primaryLanguage: String?,
+        isMixedLanguage: Boolean,
+    ): Int
+
+    /**
+     * Activates an owned version and copies its language projection to the Song
+     * in one transaction. A stale expected value or foreign version affects 0
+     * rows and leaves both the state and the projection untouched.
+     */
+    @Transaction
+    suspend fun activate(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        nextVersionUuid: String,
+    ): Int {
+        val updated = activateGuarded(trackId, expectedActiveVersionUuid, nextVersionUuid)
+        if (updated != 1) return updated
+        val target = versionFor(trackId, nextVersionUuid)
+            ?: error("Target lyric version $nextVersionUuid is missing for Song $trackId")
+        val projected = updateLanguageProjection(
+            trackId = trackId,
+            primaryLanguage = target.primaryLanguage,
+            isMixedLanguage = target.isMixedLanguage,
+        )
+        check(projected == 1) { "Song $trackId is missing while activating version $nextVersionUuid" }
+        return updated
+    }
+
+    /** Updates only translation visibility on the one owned state row. */
+    @Query("UPDATE track_lyric_state SET showTranslations = :show WHERE trackId = :trackId")
+    suspend fun setShowTranslations(trackId: Long, show: Boolean): Int
+}

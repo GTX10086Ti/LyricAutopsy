@@ -436,6 +436,7 @@ class TrackDaoTest {
                 LyricAutopsyMigrations.MIGRATION_10_11,
                 LyricAutopsyMigrations.MIGRATION_11_12,
                 LyricAutopsyMigrations.MIGRATION_12_13,
+                LyricAutopsyMigrations.MIGRATION_13_14,
             )
             .build()
         try {
@@ -528,6 +529,7 @@ class TrackDaoTest {
                 LyricAutopsyMigrations.MIGRATION_10_11,
                 LyricAutopsyMigrations.MIGRATION_11_12,
                 LyricAutopsyMigrations.MIGRATION_12_13,
+                LyricAutopsyMigrations.MIGRATION_13_14,
             )
             .build()
         try {
@@ -543,8 +545,14 @@ class TrackDaoTest {
                     .first { it.key == "contract_version" }
                 assertEquals("2", metadata.value)
             }
-            assertTrue(indexNames(migrated, "lyric_lines").containsKey("index_lyric_lines_trackId"))
-            assertTrue(indexNames(migrated, "lyric_lines").containsKey("index_lyric_lines_lineOrder"))
+            assertTrue(
+                indexNames(migrated, "lyric_lines")
+                    .containsKey("index_lyric_lines_versionUuid_lineKey"),
+            )
+            assertTrue(
+                indexNames(migrated, "lyric_lines")
+                    .containsKey("index_lyric_lines_trackId_versionUuid_lineOrder"),
+            )
         } finally {
             migrated.close()
             if (dbPath.exists()) {
@@ -682,6 +690,7 @@ class TrackDaoTest {
                 LyricAutopsyMigrations.MIGRATION_10_11,
                 LyricAutopsyMigrations.MIGRATION_11_12,
                 LyricAutopsyMigrations.MIGRATION_12_13,
+                LyricAutopsyMigrations.MIGRATION_13_14,
             )
             .build()
         try {

@@ -89,14 +89,36 @@ interface MigrationImportDao {
     @Query("SELECT id FROM lexemes WHERE externalUuid = :uuid LIMIT 1")
     suspend fun lexemeIdFor(uuid: String): Long?
 
-    @Query("SELECT id FROM lyric_lines WHERE trackId = :trackId AND lineKey = :lineKey LIMIT 1")
+    @Query(
+        "SELECT l.id FROM lyric_lines l " +
+            "JOIN track_lyric_state s ON s.trackId = l.trackId AND s.activeVersionUuid = l.versionUuid " +
+            "WHERE l.trackId = :trackId AND l.lineKey = :lineKey LIMIT 1",
+    )
     suspend fun lineIdFor(trackId: Long, lineKey: String): Long?
+
+    @Query(
+        "SELECT s.activeVersionUuid FROM track_lyric_state s " +
+            "JOIN tracks t ON t.id = s.trackId " +
+            "WHERE t.externalUuid = :trackExternalUuid LIMIT 1",
+    )
+    suspend fun activeVersionUuidForTrackExternal(trackExternalUuid: String): String?
 
     @Query("SELECT tagId FROM tags WHERE name = :name LIMIT 1")
     suspend fun tagIdFor(name: String): Long?
 
-    @Query("SELECT id FROM grammar_packs WHERE trackExternalUuid = :uuid LIMIT 1")
+    @Query(
+        "SELECT gp.id FROM grammar_packs gp " +
+            "JOIN tracks t ON t.externalUuid = gp.trackExternalUuid " +
+            "JOIN track_lyric_state s ON s.trackId = t.id AND s.activeVersionUuid = gp.versionUuid " +
+            "WHERE gp.trackExternalUuid = :uuid LIMIT 1",
+    )
     suspend fun packIdFor(uuid: String): Long?
+
+    @Query(
+        "SELECT id FROM grammar_packs " +
+            "WHERE trackExternalUuid = :uuid AND versionUuid = :versionUuid LIMIT 1",
+    )
+    suspend fun packIdForVersion(uuid: String, versionUuid: String): Long?
 
     @Query("SELECT EXISTS(SELECT 1 FROM review_states WHERE lexemeId = :lexemeId)")
     suspend fun hasReviewState(lexemeId: Long): Boolean
@@ -108,7 +130,46 @@ interface MigrationImportDao {
     suspend fun hasUserContent(lexemeId: Long): Boolean
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertTrack(track: TrackEntity): Long
+    suspend fun insertTrackRow(track: TrackEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLyricVersion(version: LyricVersionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertTrackLyricState(state: TrackLyricStateEntity)
+
+    /**
+     * Restores/creates one local Song together with its deterministic LEGACY
+     * version and active state row. Old v1 backups have no version field, so
+     * this is the exact convention the in-place upgrade uses.
+     */
+    @Transaction
+    suspend fun insertTrack(track: TrackEntity): Long {
+        val trackId = insertTrackRow(track)
+        val legacyVersion = legacyLyricVersion(track, trackId)
+        insertLyricVersion(legacyVersion)
+        insertTrackLyricState(
+            TrackLyricStateEntity(
+                trackId = trackId,
+                activeVersionUuid = legacyVersion.versionUuid,
+                showTranslations = true,
+            ),
+        )
+        return trackId
+    }
+
+    @Query(
+        "UPDATE lyric_versions SET primaryLanguage = :primaryLanguage, " +
+            "isMixedLanguage = :isMixedLanguage " +
+            "WHERE trackId = (SELECT id FROM tracks WHERE externalUuid = :uuid) " +
+            "AND versionUuid = (SELECT s.activeVersionUuid FROM track_lyric_state s " +
+            "WHERE s.trackId = (SELECT id FROM tracks WHERE externalUuid = :uuid))",
+    )
+    suspend fun updateActiveVersionLanguage(
+        uuid: String,
+        primaryLanguage: String?,
+        isMixedLanguage: Boolean,
+    )
 
     @Query(
         "UPDATE tracks SET title = :title, artist = :artist, durationMs = :durationMs, " +
@@ -181,10 +242,11 @@ interface MigrationImportDao {
             "lyricsFingerprint = :lyricsFingerprint, trackFingerprint = :trackFingerprint, " +
             "primaryLanguage = :primaryLanguage, batchIndex = :batchIndex, " +
             "batchTotal = :batchTotal, packGeneratedAt = :packGeneratedAt, " +
-            "importedAt = :importedAt WHERE trackExternalUuid = :uuid",
+            "importedAt = :importedAt WHERE trackExternalUuid = :uuid AND versionUuid = :versionUuid",
     )
     suspend fun updateGrammarPack(
         uuid: String,
+        versionUuid: String,
         schemaVersion: Int,
         source: String,
         model: String?,
@@ -268,6 +330,11 @@ interface MigrationImportDao {
                         primaryLanguage = track.primaryLanguage,
                         isMixedLanguage = track.isMixedLanguage,
                     )
+                    updateActiveVersionLanguage(
+                        uuid = track.externalUuid,
+                        primaryLanguage = track.primaryLanguage,
+                        isMixedLanguage = track.isMixedLanguage,
+                    )
                 }
                 continue
             }
@@ -288,6 +355,7 @@ interface MigrationImportDao {
                 snapshot.lyricLines.filter { it.trackUuid == track.externalUuid }.map { line ->
                     LyricLineEntity(
                         trackId = trackId,
+                        versionUuid = track.externalUuid,
                         lineOrder = line.lineOrder,
                         rawStartTimeMs = line.rawStartTimeMs,
                         rawEndTimeMs = line.rawEndTimeMs,
@@ -450,15 +518,18 @@ interface MigrationImportDao {
         )
     }
 
-    /** One pack per track; REPLACE swaps its lines and points in the same transaction. */
+    /** One pack per track version; REPLACE swaps its lines and points in the same transaction. */
     private suspend fun applyGrammarPack(pack: ExportedGrammarPack, mode: MigrationImportMode) {
         val uuid = pack.metadata.trackExternalUuid
-        val existing = packIdFor(uuid)
+        val versionUuid = activeVersionUuidForTrackExternal(uuid)
+            ?: error("Restored Song $uuid has no track_lyric_state row")
+        val existing = packIdForVersion(uuid, versionUuid)
         if (existing != null && mode == MigrationImportMode.MERGE) return
         val metadata = pack.metadata
         val packId = if (existing != null) {
             updateGrammarPack(
                 uuid = uuid,
+                versionUuid = versionUuid,
                 schemaVersion = metadata.schemaVersion,
                 source = metadata.source,
                 model = metadata.model,
@@ -490,6 +561,7 @@ interface MigrationImportDao {
                     batchTotal = metadata.batchTotal,
                     packGeneratedAt = metadata.packGeneratedAt,
                     importedAt = metadata.importedAt,
+                    versionUuid = versionUuid,
                 ),
             )
         }
@@ -524,6 +596,7 @@ interface MigrationImportDao {
                     lineKey = hidden.lineKey,
                     pointKey = hidden.pointKey,
                     createdAt = metadata.importedAt,
+                    versionUuid = versionUuid,
                 )
             },
         )

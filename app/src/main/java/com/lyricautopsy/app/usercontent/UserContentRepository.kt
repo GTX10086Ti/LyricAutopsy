@@ -262,12 +262,23 @@ class UserContentRepositoryImpl @Inject constructor(
         hidden: Boolean,
     ) {
         if (hidden) {
+            val activeVersion = userContentDao.activeVersionUuidForTrackExternal(trackExternalUuid)
+            val versionUuid = when {
+                activeVersion != null -> activeVersion
+                userContentDao.trackExistsByExternalUuid(trackExternalUuid) ->
+                    error("Song $trackExternalUuid has no track_lyric_state row")
+                // A marker may be stored before its Song exists; use the same
+                // deterministic legacy scope the upgrade/v1 restore convention uses.
+                else -> trackExternalUuid
+            }
+            require(versionUuid.isNotBlank()) { "Hidden grammar marker needs a nonblank track/version scope" }
             userContentDao.insertHiddenGrammarPoint(
                 HiddenGrammarPointEntity(
                     trackExternalUuid = trackExternalUuid,
                     lineKey = lineKey,
                     pointKey = pointKey,
                     createdAt = now(),
+                    versionUuid = versionUuid,
                 ),
             )
         } else {
@@ -382,6 +393,9 @@ class UserContentRepositoryImpl @Inject constructor(
                 lineKey = it.lineKey,
                 pointKey = it.pointKey,
                 createdAt = timestamp,
+                // v1 user-content carries no version; map it to the deterministic
+                // legacy scope, which matches upgraded and restored legacy Songs.
+                versionUuid = it.trackExternalUuid,
             )
         }
 

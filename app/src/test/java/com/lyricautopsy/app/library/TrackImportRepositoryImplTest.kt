@@ -434,6 +434,7 @@ class TrackImportRepositoryImplTest {
             track: TrackEntity,
             mediaSource: MediaSourceEntity,
             lyricLines: List<LyricLineEntity>,
+            version: com.lyricautopsy.app.data.LyricVersionEntity?,
         ): TrackPersistOutcome = persistMutex.withLock {
             persistIfAbsentCalls += 1
             findByExternalUuid(track.externalUuid)?.let { existing ->
