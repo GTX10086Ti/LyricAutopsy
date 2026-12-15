@@ -1,0 +1,5 @@
+package=com.lyricautopsy.app
+openDocumentDefault audio/* -> com.android.documentsui/com.android.documentsui.picker.PickActivity
+openDocumentDefault text/* -> com.android.documentsui/com.android.documentsui.picker.PickActivity
+AUDIO query=audio/* handlers=[com.android.documentsui/com.android.documentsui.picker.PickActivity(exported=true,enabled=true,label=文件)] resolvedOther=null/null
+LYRICS query=text/* handlers=[com.android.documentsui/com.android.documentsui.picker.PickActivity(exported=true,enabled=true,label=文件)] resolvedOther=null/null
