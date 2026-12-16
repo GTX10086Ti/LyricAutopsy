@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
@@ -1020,7 +1021,20 @@ class PracticeClipUiDeviceTest {
 
         composeRule.onNodeWithTag("lexeme_browser")
             .performScrollToNode(hasTestTag("lexeme30_practice_save"))
-        composeRule.onNodeWithTag("lexeme30_practice_save").performClick()
+        // The default WAVEFORM editor makes the expanded card taller than the
+        // lazy viewport, so scrollToNode only brings its single slot in. Bring
+        // the button itself fully on screen before tapping it.
+        composeRule.onNodeWithTag("lexeme30_practice_save")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        // The naming dialog is composed after the save tap; wait for it before
+        // typing so the marker's pending boundary audition cannot race it.
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("lexeme30_practice_save_name")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextClearance()
         composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextInput("relinked full")
         composeRule.onNodeWithTag("lexeme30_practice_save_confirm").performClick()

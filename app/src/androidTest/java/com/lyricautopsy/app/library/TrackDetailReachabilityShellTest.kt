@@ -239,14 +239,22 @@ class TrackDetailReachabilityShellTest {
                 val trackLexemes = runBlocking {
                     lexemeDao.observeTrackLexemes(testTrackId).first()
                 }
-                val lexemeCount = trackLexemes.map { it.lexemeId }.distinct().size
                 composeRule.waitUntil(timeoutMillis = 10_000) {
                     composeRule.onAllNodesWithTag("lexeme_browser")
                         .fetchSemanticsNodes().isNotEmpty()
                 }
-                composeRule.onNodeWithTag("lexeme_browser")
-                    .performScrollToIndex(lexemeCount - 1)
-                val lastCardTag = visibleLexemeCardTags().first()
+                // A short song renders every card in one lazy slot at index 0.
+                // A saved scroll offset can leave the fresh browser parked on
+                // its footer slot, which composes no cards at all, so return to
+                // the card slot before reading them.
+                composeRule.onNodeWithTag("lexeme_browser").performScrollToIndex(0)
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    visibleLexemeCardTags().isNotEmpty()
+                }
+                // Short lists are rendered as one lazy slot holding every card,
+                // so index-based scrolling is out of bounds here. Pick the
+                // bottommost composed card directly instead.
+                val lastCardTag = visibleLexemeCardTags().last()
                 val lastCardId = lastCardTag.removePrefix("lexeme_card_").toLong()
                 val contextLine = trackLexemes.first { it.lexemeId == lastCardId }.lineText
                 composeRule.onNodeWithTag(lastCardTag)

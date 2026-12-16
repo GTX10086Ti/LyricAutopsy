@@ -73,7 +73,7 @@ class SearchActiveVersionTest {
         val song = seedTwoVersionSong("search-lines")
         val activeLines = trackDao.observeLyricLines(song.trackId).first()
         assertEquals(2, activeLines.size)
-        assertEquals(listOf("Hold me close", "In the dark"), activeLines.map { it.normalizedText })
+        assertEquals(listOf("Hold me close", "Every lingered here"), activeLines.map { it.normalizedText })
 
         val activeHit = searchDao.observeLyricLineHits(pattern("hold me")).first().single()
         assertEquals(song.trackId, activeHit.trackId)

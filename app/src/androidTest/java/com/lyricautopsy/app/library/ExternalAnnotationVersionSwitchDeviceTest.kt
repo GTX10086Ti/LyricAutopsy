@@ -234,8 +234,15 @@ class ExternalAnnotationVersionSwitchDeviceTest {
                 callback(ExternalAnnotationFileRead.Text(homeJson()))
             }
         }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("external_pending_count").assertIsDisplayed()
+        // The pending-count text sits below the pick action inside the dialog's
+        // vertical scroll container. Wait for the parsed rows, then scroll the
+        // node into view before asserting visibility.
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("external_pending_count")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("external_pending_count")
+            .performScrollTo().assertIsDisplayed()
 
         // Simulate an audio relink: revision increments in storage and the
         // media source flow emits the new recording revision.
