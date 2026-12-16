@@ -24,6 +24,7 @@ class GrammarPackParserTest {
 
         val manifest = pack.manifest
         assertEquals("track-uuid-1", manifest.trackExternalUuid)
+        assertEquals("track-version-1", manifest.versionUuid)
         assertEquals("track-fingerprint", manifest.trackFingerprint)
         assertEquals("lyrics-fingerprint", manifest.lyricsFingerprint)
         assertEquals("en", manifest.primaryLanguage)
@@ -78,12 +79,107 @@ class GrammarPackParserTest {
 
     @Test
     fun `an unsupported schema version is rejected and names the version`() {
-        val result = GrammarPackParser.parse(pack(schemaVersion = 2))
+        val result = GrammarPackParser.parse(pack(schemaVersion = 3))
 
         assertTrue("expected a rejection, got $result", result is GrammarPackParse.Rejected)
         val reason = (result as GrammarPackParse.Rejected).reason
-        assertTrue("reason should name the version: $reason", reason.contains("2"))
+        assertTrue("reason should name the version: $reason", reason.contains("3"))
         assertTrue("reason should name the field: $reason", reason.contains("schemaVersion"))
+    }
+
+    @Test
+    fun `a legacy v1 pack without a version uuid still parses and keeps its schema value`() {
+        val legacy = """
+            {
+              "format": "$GRAMMAR_PACK_FORMAT",
+              "schemaVersion": $GRAMMAR_PACK_LEGACY_SCHEMA_VERSION,
+              "manifest": {
+                "trackExternalUuid": "track-uuid-1",
+                "trackFingerprint": "track-fingerprint",
+                "lyricsFingerprint": "lyrics-fingerprint"
+              },
+              "lines": []
+            }
+        """.trimIndent()
+
+        val result = GrammarPackParser.parse(legacy)
+
+        assertTrue("expected a parsed pack, got $result", result is GrammarPackParse.Parsed)
+        val pack = (result as GrammarPackParse.Parsed).pack
+        assertEquals(GRAMMAR_PACK_LEGACY_SCHEMA_VERSION, pack.schemaVersion)
+        assertNull(pack.manifest.versionUuid)
+    }
+
+    @Test
+    fun `a legacy v1 pack carrying a non-null version uuid is rejected as a whole`() {
+        listOf("\"track-version-1\"", "\"   \"", "123").forEach { raw ->
+            val legacy = """
+                {
+                  "format": "$GRAMMAR_PACK_FORMAT",
+                  "schemaVersion": $GRAMMAR_PACK_LEGACY_SCHEMA_VERSION,
+                  "manifest": {
+                    "trackExternalUuid": "track-uuid-1",
+                    "trackFingerprint": "track-fingerprint",
+                    "lyricsFingerprint": "lyrics-fingerprint",
+                    "versionUuid": $raw
+                  },
+                  "lines": []
+                }
+            """.trimIndent()
+
+            val result = GrammarPackParser.parse(legacy)
+
+            assertTrue(
+                "expected rejection for legacy versionUuid=$raw, got $result",
+                result is GrammarPackParse.Rejected,
+            )
+            val reason = (result as GrammarPackParse.Rejected).reason
+            assertTrue("reason should name versionUuid: $reason", reason.contains("versionUuid"))
+            assertTrue(
+                "reason should name the legacy schema: $reason",
+                reason.contains("schemaVersion $GRAMMAR_PACK_LEGACY_SCHEMA_VERSION"),
+            )
+        }
+    }
+
+    @Test
+    fun `a legacy v1 pack with an explicit JSON null version uuid parses as legacy`() {
+        val legacy = """
+            {
+              "format": "$GRAMMAR_PACK_FORMAT",
+              "schemaVersion": $GRAMMAR_PACK_LEGACY_SCHEMA_VERSION,
+              "manifest": {
+                "trackExternalUuid": "track-uuid-1",
+                "trackFingerprint": "track-fingerprint",
+                "lyricsFingerprint": "lyrics-fingerprint",
+                "versionUuid": null
+              },
+              "lines": []
+            }
+        """.trimIndent()
+
+        val result = GrammarPackParser.parse(legacy)
+
+        assertTrue("expected a parsed pack, got $result", result is GrammarPackParse.Parsed)
+        assertNull((result as GrammarPackParse.Parsed).pack.manifest.versionUuid)
+    }
+
+    @Test
+    fun `a v2 pack without a version uuid is rejected and names versionUuid`() {
+        val result = GrammarPackParser.parse(pack(manifest = manifestJson(missingField = "versionUuid")))
+
+        assertTrue("expected a rejection, got $result", result is GrammarPackParse.Rejected)
+        assertTrue((result as GrammarPackParse.Rejected).reason.contains("versionUuid"))
+    }
+
+    @Test
+    fun `a v2 pack with a blank version uuid is rejected`() {
+        val result = GrammarPackParser.parse(
+            pack(manifest = manifestJson(overrides = mapOf("versionUuid" to "\"   \""))),
+        )
+
+        assertTrue("expected a rejection, got $result", result is GrammarPackParse.Rejected)
+        assertTrue((result as GrammarPackParse.Rejected).reason.contains("versionUuid"))
     }
 
     @Test
@@ -342,6 +438,7 @@ class GrammarPackParserTest {
             "trackExternalUuid" to "\"track-uuid-1\"",
             "trackFingerprint" to "\"track-fingerprint\"",
             "lyricsFingerprint" to "\"$lyricsFingerprint\"",
+            "versionUuid" to "\"track-version-1\"",
             "primaryLanguage" to "\"en\"",
             "promptVersion" to "\"grammar-request-v1\"",
             "model" to "\"gpt-test\"",

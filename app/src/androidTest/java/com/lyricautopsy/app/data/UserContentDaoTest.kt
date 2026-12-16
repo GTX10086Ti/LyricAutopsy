@@ -63,7 +63,7 @@ class UserContentDaoTest {
         repository.setHidden(lexemeId, true)
         repository.addTag(lexemeId, "  副歌  Chorus ")
         repository.setOverride(lexemeId, UserOverrideField.MEANING, "（此处）久久不散")
-        repository.setGrammarPointHidden("track-uuid", "en|line|1", "participle", true)
+        repository.setGrammarPointHidden("track-uuid", "track-uuid", "en|line|1", "participle", true)
 
         // Source/generated layers are untouched, field for field.
         assertEquals(beforeLexemes, lexemeDao.lexemes())
@@ -230,12 +230,12 @@ class UserContentDaoTest {
 
     @Test
     fun hiddenGrammarPointsAreOneMarkerPerStableKey() = runBlocking {
-        repository.setGrammarPointHidden("track-uuid", "ja|昨日|1", "te-form", true)
-        repository.setGrammarPointHidden("track-uuid", "ja|昨日|1", "te-form", true)
+        repository.setGrammarPointHidden("track-uuid", "track-uuid", "ja|昨日|1", "te-form", true)
+        repository.setGrammarPointHidden("track-uuid", "track-uuid", "ja|昨日|1", "te-form", true)
 
         assertEquals(1, userContentDao.hiddenGrammarPoints().size)
 
-        repository.setGrammarPointHidden("track-uuid", "ja|昨日|1", "te-form", false)
+        repository.setGrammarPointHidden("track-uuid", "track-uuid", "ja|昨日|1", "te-form", false)
         assertTrue(userContentDao.hiddenGrammarPoints().isEmpty())
     }
 

@@ -275,6 +275,7 @@ class GrammarHintSectionTest {
     private fun lyricLine() = LyricLineEntity(
         lyricLineId = 1L,
         trackId = 7L,
+        versionUuid = TRACK_UUID,
         lineOrder = 1,
         rawStartTimeMs = 1_000L,
         rawEndTimeMs = null,

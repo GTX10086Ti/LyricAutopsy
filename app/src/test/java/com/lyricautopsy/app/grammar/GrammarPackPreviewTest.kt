@@ -504,9 +504,12 @@ class GrammarPackPreviewTest {
         trackFingerprint: String = TRACK_FINGERPRINT,
     ) = GrammarPackExpectation(
         trackExternalUuid = TRACK_UUID,
+        versionUuid = VERSION,
         trackFingerprint = trackFingerprint,
         lyricsFingerprint = lyricsFingerprintOf(lines),
         primaryLanguage = primaryLanguage,
+        targetIsActive = true,
+        matchingVersionUuids = setOf(VERSION),
     )
 
     private fun packFor(
@@ -520,6 +523,7 @@ class GrammarPackPreviewTest {
             trackExternalUuid = expectation.trackExternalUuid,
             trackFingerprint = manifestTrackFingerprint,
             lyricsFingerprint = expectation.lyricsFingerprint,
+            versionUuid = expectation.versionUuid,
             primaryLanguage = manifestPrimaryLanguage,
             promptVersion = null,
             model = null,
@@ -576,6 +580,7 @@ class GrammarPackPreviewTest {
 
     private companion object {
         const val TRACK_UUID = "11111111-1111-1111-1111-111111111111"
+        const val VERSION = "ffff0001-2222-3333-4444-555555555555"
 
         const val TRACK_FINGERPRINT = "fingerprint-of-source-audio"
 

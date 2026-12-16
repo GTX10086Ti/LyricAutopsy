@@ -3,6 +3,7 @@ package com.lyricautopsy.app.migration
 import com.lyricautopsy.app.data.GrammarPackEntity
 import com.lyricautopsy.app.data.grammarPointKey
 import com.lyricautopsy.app.grammar.ENGLISH_GRAMMAR_TYPES
+import com.lyricautopsy.app.grammar.GRAMMAR_PACK_LEGACY_SCHEMA_VERSION
 import com.lyricautopsy.app.grammar.GRAMMAR_PACK_SCHEMA_VERSION
 import com.lyricautopsy.app.grammar.GrammarPackState
 import com.lyricautopsy.app.grammar.GrammarPackStateInput
@@ -278,7 +279,11 @@ object MigrationGrammarExport {
      *    [ExportedGrammarPackMetadata.source], `lyricsFingerprint` and
      *    `trackFingerprint` (without them a restore could never re-validate it),
      *    and a positive `importedAt` — the app's own clock, unlike the
-     *    producer-supplied timestamp and batch counters noted below;
+     *    producer-supplied timestamp and batch counters noted below. This v1
+     *    section stores no `versionUuid` and therefore allows one pack per
+     *    Song only: a Song with several lyric versions' packs is necessarily
+     *    refused here, and backing up every version's pack belongs to Ticket
+     *    16's v2 backup package;
      * 2. every line must have a non-blank, unique `lineKey` and a non-negative
      *    `lineOrder` (the document position the sink assigned);
      * 3. every point must have a non-blank `pointKey`, `type`, `quote` and
@@ -324,12 +329,26 @@ object MigrationGrammarExport {
                 return "Grammar Pack 缺少非空 trackExternalUuid：本地 row id 不能替代稳定身份导出"
             }
             if (!seenTracks.add(metadata.trackExternalUuid)) {
+                // The app stores one pack per (track, lyric version), but this
+                // v1 section carries no versionUuid: one entry per track is all
+                // it can represent. A whole backup of every version's packs is
+                // the v2 migration package reserved for Ticket 16, so a second
+                // pack for the same Song is refused explicitly instead of
+                // being merged or silently dropped.
                 return "Grammar Pack trackExternalUuid 重复：${metadata.trackExternalUuid}" +
-                    "（一首歌最多一个 pack，合并会丢失其中一个的行与点）"
+                    "（当前迁移备份限制每个 track 至多一个 Grammar Pack；" +
+                    "多歌词版本的完整备份属于 Ticket 16 的 v2 备份包，" +
+                    "合并会丢失其中一个版本的行与点）"
             }
-            if (metadata.schemaVersion != GRAMMAR_PACK_SCHEMA_VERSION) {
+            // Ticket 13: legacy stored packs keep their actual v1 schema value;
+            // a v2 pack is also accepted. Anything else cannot be restored.
+            if (metadata.schemaVersion != GRAMMAR_PACK_SCHEMA_VERSION &&
+                metadata.schemaVersion != GRAMMAR_PACK_LEGACY_SCHEMA_VERSION
+            ) {
                 return "Grammar Pack ${metadata.trackExternalUuid} 的 schemaVersion 必须是 " +
-                    "$GRAMMAR_PACK_SCHEMA_VERSION，收到 ${metadata.schemaVersion}" +
+                    "$GRAMMAR_PACK_SCHEMA_VERSION" +
+                    "（兼容旧版 $GRAMMAR_PACK_LEGACY_SCHEMA_VERSION），" +
+                    "收到 ${metadata.schemaVersion}" +
                     "（无法识别的 pack 版本不能恢复）"
             }
             if (metadata.source.isBlank()) {

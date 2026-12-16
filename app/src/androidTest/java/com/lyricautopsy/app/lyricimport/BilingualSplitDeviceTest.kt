@@ -371,6 +371,7 @@ class BilingualSplitDeviceTest {
             // Grammar request/fingerprint read only the normalized originals.
             val request = buildRequest(
                 trackExternalUuid = saved.externalUuid,
+                versionUuid = lines.first().versionUuid,
                 trackTitle = "Fixture Song",
                 primaryLanguage = "en",
                 trackFingerprint = bundle.sourceFingerprint,

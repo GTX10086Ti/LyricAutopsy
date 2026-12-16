@@ -45,6 +45,7 @@ class GrammarHintControlsTest {
     fun hidingAPointGoesThroughTheRepositoryAndWritesNoPackRow() = runBlocking {
         actions.setHidden(
             trackId = TRACK_ID,
+            versionUuid = TRACK_VERSION,
             lineKey = LINE_KEY,
             pointKey = POINT_KEY,
             hidden = true,
@@ -53,19 +54,21 @@ class GrammarHintControlsTest {
         // AC4: the source layer saw no write at all, not even a no-op update.
         assertEquals(emptyList<String>(), packDao.writes)
         // One writer for the marker: the repository, exactly once, with the
-        // pack's stable identities rather than anything re-derived on screen.
+        // pack's stable identities and the captured active version, never
+        // anything re-derived on screen.
         assertEquals(
-            listOf(HiddenCall(TRACK_UUID, LINE_KEY, POINT_KEY, hidden = true)),
+            listOf(HiddenCall(TRACK_UUID, TRACK_VERSION, LINE_KEY, POINT_KEY, hidden = true)),
             userContent.hiddenCalls,
         )
-        // Hiding is not deleting, so no song's markers were cleared.
-        assertEquals(emptyList<String>(), userContent.clearedTracks)
+        // Hiding is not deleting, so no version's markers were cleared.
+        assertEquals(emptyList<Pair<String, String>>(), userContent.clearedVersions)
     }
 
     @Test
     fun restoringAPointAsksTheRepositoryForExactlyThatMarker() = runBlocking {
         actions.setHidden(
             trackId = TRACK_ID,
+            versionUuid = TRACK_VERSION,
             lineKey = LINE_KEY,
             pointKey = POINT_KEY,
             hidden = false,
@@ -73,23 +76,24 @@ class GrammarHintControlsTest {
 
         assertEquals(emptyList<String>(), packDao.writes)
         assertEquals(
-            listOf(HiddenCall(TRACK_UUID, LINE_KEY, POINT_KEY, hidden = false)),
+            listOf(HiddenCall(TRACK_UUID, TRACK_VERSION, LINE_KEY, POINT_KEY, hidden = false)),
             userContent.hiddenCalls,
         )
-        assertEquals(emptyList<String>(), userContent.clearedTracks)
+        assertEquals(emptyList<Pair<String, String>>(), userContent.clearedVersions)
     }
 
     @Test
     fun deletingThePackIsOneStatementPlusOneMarkerClear() = runBlocking {
-        actions.deletePack(TRACK_ID)
+        actions.deletePack(TRACK_ID, TRACK_VERSION)
 
-        // AC5/source layer: the pack row is removed once, and its lines/points go
-        // with it by cascade — never by a per-line or per-point delete here.
-        assertEquals(listOf("deletePack"), packDao.writes)
-        assertEquals(listOf(TRACK_UUID), packDao.deletedPacks)
+        // AC5/source layer: exactly this version's pack row is removed once, and
+        // its lines/points go with it by cascade — never a per-line/per-point
+        // delete here and never another version's pack.
+        assertEquals(listOf("deletePackForVersion"), packDao.writes)
+        assertEquals(listOf(TRACK_UUID to TRACK_VERSION), packDao.deletedPacks)
         // The markers are a separate table with no FK: an explicit delete must
-        // clear this song's hidden set too, or a re-import inherits it.
-        assertEquals(listOf(TRACK_UUID), userContent.clearedTracks)
+        // clear this exact version's hidden set too, or a re-import inherits it.
+        assertEquals(listOf(TRACK_UUID to TRACK_VERSION), userContent.clearedVersions)
         assertEquals(emptyList<HiddenCall>(), userContent.hiddenCalls)
     }
 
@@ -98,9 +102,9 @@ class GrammarHintControlsTest {
         packDao.externalUuid = null
 
         val hide = runCatching {
-            actions.setHidden(TRACK_ID, LINE_KEY, POINT_KEY, hidden = true)
+            actions.setHidden(TRACK_ID, TRACK_VERSION, LINE_KEY, POINT_KEY, hidden = true)
         }.exceptionOrNull()
-        val delete = runCatching { actions.deletePack(TRACK_ID) }.exceptionOrNull()
+        val delete = runCatching { actions.deletePack(TRACK_ID, TRACK_VERSION) }.exceptionOrNull()
 
         // A song the pack layer cannot identify is a broken navigation state, so
         // both actions refuse it loudly instead of silently doing nothing.
@@ -114,20 +118,60 @@ class GrammarHintControlsTest {
         )
         assertEquals(emptyList<String>(), packDao.writes)
         assertEquals(emptyList<HiddenCall>(), userContent.hiddenCalls)
-        assertEquals(emptyList<String>(), userContent.clearedTracks)
+        assertEquals(emptyList<Pair<String, String>>(), userContent.clearedVersions)
+    }
+
+    @Test
+    fun aVersionNotOwnedByTheSongIsRejectedBeforeWritingAnything() = runBlocking {
+        val staleVersion = "cccccccc-1111-2222-3333-444444444444"
+
+        val hide = runCatching {
+            actions.setHidden(TRACK_ID, staleVersion, LINE_KEY, POINT_KEY, hidden = true)
+        }.exceptionOrNull()
+        val delete = runCatching { actions.deletePack(TRACK_ID, staleVersion) }.exceptionOrNull()
+
+        assertTrue(
+            "setHidden should refuse a version the Song does not own, got $hide",
+            hide is IllegalArgumentException,
+        )
+        assertTrue(
+            "deletePack should refuse a version the Song does not own, got $delete",
+            delete is IllegalArgumentException,
+        )
+        assertEquals(emptyList<String>(), packDao.writes)
+        assertEquals(emptyList<HiddenCall>(), userContent.hiddenCalls)
+        assertEquals(emptyList<Pair<String, String>>(), userContent.clearedVersions)
+    }
+
+    @Test
+    fun aBlankCapturedVersionIsRejectedBeforeWritingAnything() = runBlocking {
+        val hide = runCatching {
+            actions.setHidden(TRACK_ID, "   ", LINE_KEY, POINT_KEY, hidden = true)
+        }.exceptionOrNull()
+        val delete = runCatching { actions.deletePack(TRACK_ID, "   ") }.exceptionOrNull()
+
+        assertTrue("setHidden should refuse a blank version, got $hide", hide is IllegalArgumentException)
+        assertTrue("deletePack should refuse a blank version, got $delete", delete is IllegalArgumentException)
+        assertEquals(emptyList<String>(), packDao.writes)
+        assertEquals(emptyList<HiddenCall>(), userContent.hiddenCalls)
+        assertEquals(emptyList<Pair<String, String>>(), userContent.clearedVersions)
     }
 
     private companion object {
         const val TRACK_ID = 7L
         const val TRACK_UUID = "aaaaaaaa-1111-2222-3333-444444444444"
+        const val TRACK_VERSION = "bbbbbbbb-1111-2222-3333-444444444444"
         const val LINE_KEY = "en|Hello world|1"
         const val POINT_KEY = "en|Hello world|1#tense#Hello#1"
     }
 }
 
+private const val HINT_VERSION = "bbbbbbbb-1111-2222-3333-444444444444"
+
 /** One hide/restore as the controller asked the repository for it. */
 private data class HiddenCall(
     val trackExternalUuid: String,
+    val versionUuid: String,
     val lineKey: String,
     val pointKey: String,
     val hidden: Boolean,
@@ -140,22 +184,26 @@ private data class HiddenCall(
  * The write log is the AC4 evidence: an empty log means the source layer was not
  * touched, whatever the fake was asked to do.
  */
-private class RecordingPackDao(var externalUuid: String?) : GrammarPackDao {
+private class RecordingPackDao(
+    var externalUuid: String?,
+    var activeVersion: String? = HINT_VERSION,
+) : GrammarPackDao {
     val writes = mutableListOf<String>()
-    val deletedPacks = mutableListOf<String>()
+    val deletedPacks = mutableListOf<Pair<String, String>>()
+    var ownedVersions: Set<String> = setOf(HINT_VERSION)
 
     override suspend fun externalUuidForTrack(trackId: Long): String? = externalUuid
 
-    override suspend fun activeVersionUuidForTrack(trackId: Long): String? = externalUuid
+    override suspend fun activeVersionUuidForTrack(trackId: Long): String? = activeVersion
 
-    override suspend fun activeVersionUuidForTrackExternal(trackExternalUuid: String): String? = externalUuid
+    override suspend fun activeVersionUuidForTrackExternal(trackExternalUuid: String): String? = activeVersion
 
     override suspend fun versionExistsForTrack(trackId: Long, versionUuid: String): Boolean = false
 
     override suspend fun versionOwnedByTrackUuid(
         trackExternalUuid: String,
         versionUuid: String,
-    ): Boolean = false
+    ): Boolean = trackExternalUuid == externalUuid && versionUuid in ownedVersions
 
     override suspend fun insertPack(pack: GrammarPackEntity): Long = record("insertPack")
 
@@ -163,35 +211,14 @@ private class RecordingPackDao(var externalUuid: String?) : GrammarPackDao {
 
     override suspend fun insertPoint(point: GrammarPackPointEntity): Long = record("insertPoint")
 
-    override suspend fun deletePack(trackExternalUuid: String) {
-        writes += "deletePack"
-        deletedPacks += trackExternalUuid
-    }
-
     override suspend fun deletePackForVersion(trackExternalUuid: String, versionUuid: String) {
         writes += "deletePackForVersion"
-        deletedPacks += trackExternalUuid
+        deletedPacks += trackExternalUuid to versionUuid
     }
 
     override suspend fun deleteLine(packId: Long, lineKey: String) = Unit.also {
         writes += "deleteLine"
     }
-
-    override suspend fun updatePackMetadata(
-        trackExternalUuid: String,
-        schemaVersion: Int,
-        source: String,
-        model: String?,
-        promptVersion: String?,
-        explanationLanguage: String?,
-        lyricsFingerprint: String,
-        trackFingerprint: String,
-        primaryLanguage: String?,
-        batchIndex: Int?,
-        batchTotal: Int?,
-        packGeneratedAt: Long?,
-        importedAt: Long,
-    ) = Unit.also { writes += "updatePackMetadata" }
 
     override suspend fun updatePackMetadataForVersion(
         trackExternalUuid: String,
@@ -213,6 +240,11 @@ private class RecordingPackDao(var externalUuid: String?) : GrammarPackDao {
     override fun observePack(trackExternalUuid: String): Flow<GrammarPackEntity?> =
         refuse("observePack")
 
+    override fun observePackForVersion(
+        trackExternalUuid: String,
+        versionUuid: String,
+    ): Flow<GrammarPackEntity?> = refuse("observePackForVersion")
+
     override fun observeLines(packId: Long): Flow<List<GrammarPackLineEntity>> =
         refuse("observeLines")
 
@@ -228,7 +260,10 @@ private class RecordingPackDao(var externalUuid: String?) : GrammarPackDao {
     override suspend fun pointsForTrack(trackId: Long): List<StoredGrammarPointRow> =
         refuse("pointsForTrack")
 
-    override suspend fun packIdFor(trackExternalUuid: String): Long? = refuse("packIdFor")
+    override suspend fun pointsForTrackVersion(
+        trackId: Long,
+        versionUuid: String,
+    ): List<StoredGrammarPointRow> = refuse("pointsForTrackVersion")
 
     override suspend fun packIdForVersion(trackExternalUuid: String, versionUuid: String): Long? =
         refuse("packIdForVersion")
@@ -247,19 +282,20 @@ private class RecordingPackDao(var externalUuid: String?) : GrammarPackDao {
  */
 private class RecordingUserContentRepository : UserContentRepository {
     val hiddenCalls = mutableListOf<HiddenCall>()
-    val clearedTracks = mutableListOf<String>()
+    val clearedVersions = mutableListOf<Pair<String, String>>()
 
     override suspend fun setGrammarPointHidden(
         trackExternalUuid: String,
+        versionUuid: String,
         lineKey: String,
         pointKey: String,
         hidden: Boolean,
     ) {
-        hiddenCalls += HiddenCall(trackExternalUuid, lineKey, pointKey, hidden)
+        hiddenCalls += HiddenCall(trackExternalUuid, versionUuid, lineKey, pointKey, hidden)
     }
 
-    override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String) {
-        clearedTracks += trackExternalUuid
+    override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String, versionUuid: String) {
+        clearedVersions += trackExternalUuid to versionUuid
     }
 
     override fun observeContent(lexemeId: Long): Flow<LexemeUserContent?> = refuse("observeContent")

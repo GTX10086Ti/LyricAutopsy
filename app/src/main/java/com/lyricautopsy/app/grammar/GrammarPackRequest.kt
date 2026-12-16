@@ -13,8 +13,14 @@ import com.lyricautopsy.app.usercontent.JsonValue
  */
 const val GRAMMAR_PACK_REQUEST_FORMAT = "lyricautopsy-grammar-pack-request"
 
-/** Bumped only when the request/response document shape changes incompatibly. */
-const val GRAMMAR_PACK_REQUEST_SCHEMA_VERSION = 1
+/**
+ * Bumped only when the request/response document shape changes incompatibly.
+ * Ticket 13: v2 adds `versionUuid` so a request — and the answer produced from
+ * it — is bound to one lyric version. Independent of
+ * [GRAMMAR_PACK_SCHEMA_VERSION]: the input and the output are separate
+ * contracts.
+ */
+const val GRAMMAR_PACK_REQUEST_SCHEMA_VERSION = 2
 
 /**
  * Version of the prewritten prompt. It is written into the request so an
@@ -23,9 +29,11 @@ const val GRAMMAR_PACK_REQUEST_SCHEMA_VERSION = 1
  *
  * v2 added the closed type-token list (the same constants T14.4 validates
  * against) and the pack header the parser requires, so a pack written by a v1
- * prompt is not interchangeable with one written by v2.
+ * prompt is not interchangeable with one written by v2. v3 (ticket 13) asks for
+ * a v2 pack whose manifest copies `versionUuid` verbatim and whose schema
+ * version is [GRAMMAR_PACK_SCHEMA_VERSION].
  */
-const val GRAMMAR_PACK_PROMPT_VERSION = "grammar-request-v2"
+const val GRAMMAR_PACK_PROMPT_VERSION = "grammar-request-v3"
 
 /**
  * Lines per batch. Long songs are exported in pieces of about this size so one
@@ -99,6 +107,8 @@ data class GrammarRequestBatch(
  */
 data class GrammarPackRequest(
     val trackExternalUuid: String,
+    /** The lyric version this request was built for; never blank. */
+    val versionUuid: String,
     val trackTitle: String?,
     val primaryLanguage: String?,
     val trackFingerprint: String,
@@ -192,6 +202,7 @@ fun lyricsFingerprintOf(lines: List<LyricLineEntity>): String =
 @Suppress("LongParameterList")
 fun buildRequest(
     trackExternalUuid: String,
+    versionUuid: String,
     trackTitle: String?,
     primaryLanguage: String?,
     trackFingerprint: String,
@@ -200,6 +211,7 @@ fun buildRequest(
     batchSize: Int = GRAMMAR_PACK_BATCH_SIZE,
     explanationLanguage: String = GRAMMAR_PACK_EXPLANATION_LANGUAGE,
 ): GrammarPackRequest {
+    require(versionUuid.isNotBlank()) { "Grammar request version UUID must not be blank" }
     val effectiveBatchSize = batchSize.coerceAtLeast(1)
     val requestLines = lines.toRequestLines()
     val chunks = if (requestLines.isEmpty()) {
@@ -209,6 +221,7 @@ fun buildRequest(
     }
     return GrammarPackRequest(
         trackExternalUuid = trackExternalUuid,
+        versionUuid = versionUuid,
         trackTitle = trackTitle,
         primaryLanguage = primaryLanguage,
         trackFingerprint = trackFingerprint,
@@ -301,7 +314,7 @@ Hard rules:
 6. `explanation` must be plain text in ${explanationLanguageName(explanationLanguage)}. Never emit HTML, scripts, links or any markup.
 7. Never change, translate or shorten the requested lines.
 8. The answer must carry the pack header: `format` (the literal "$GRAMMAR_PACK_FORMAT"), `schemaVersion` (`$GRAMMAR_PACK_SCHEMA_VERSION`) and `manifest`.
-9. `manifest` must copy `trackExternalUuid`, `trackFingerprint`, `lyricsFingerprint`, `primaryLanguage`, `promptVersion` and `explanationLanguage` verbatim from the request. Do not rewrite a fingerprint.
+9. `manifest` must copy `trackExternalUuid`, `versionUuid`, `trackFingerprint`, `lyricsFingerprint`, `primaryLanguage`, `promptVersion` and `explanationLanguage` verbatim from the request. Do not rewrite a fingerprint and never invent or substitute a version UUID.
 10. Answer exactly one batch: copy that batch's index and total into `batchIndex` and `batchTotal`, and put your model name in `model`.
 11. `type` must be exactly one of these tokens, copied verbatim in lowercase. Never invent a synonym or a phrase of your own (not "articles", not "tense and aspect"): ${grammarTypes.joinToString(", ")}.
 """.trimIndent()
@@ -311,9 +324,10 @@ private val OUTPUT_TITLE = "Output structure:"
 private val OUTPUT_SHAPE = """
 {
   "format": "lyricautopsy-grammar-pack",
-  "schemaVersion": 1,
+  "schemaVersion": ${GRAMMAR_PACK_SCHEMA_VERSION},
   "manifest": {
     "trackExternalUuid": "<copy verbatim from the request>",
+    "versionUuid": "<copy verbatim from the request>",
     "trackFingerprint": "<copy verbatim from the request>",
     "lyricsFingerprint": "<copy verbatim from the request>",
     "primaryLanguage": "<copy from the request, or null>",
@@ -379,6 +393,7 @@ fun encode(request: GrammarPackRequest): String = Json.write(
             "explanationLanguage" to JsonValue.Str(request.explanationLanguage),
             "primaryLanguage" to (request.primaryLanguage?.let(JsonValue::Str) ?: JsonValue.Null),
             "trackExternalUuid" to JsonValue.Str(request.trackExternalUuid),
+            "versionUuid" to JsonValue.Str(request.versionUuid),
             "trackTitle" to (request.trackTitle?.let(JsonValue::Str) ?: JsonValue.Null),
             "trackFingerprint" to JsonValue.Str(request.trackFingerprint),
             "lyricsFingerprint" to JsonValue.Str(request.lyricsFingerprint),

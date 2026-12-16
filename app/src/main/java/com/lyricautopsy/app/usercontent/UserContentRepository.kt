@@ -112,23 +112,31 @@ interface UserContentRepository {
 
     suspend fun clearOverride(lexemeId: Long, field: UserOverrideField)
 
-    /** A hidden grammar point is a marker keyed by the pack's stable keys. */
+    /**
+     * A hidden grammar point is a marker keyed by the pack's stable keys and
+     * one exact `(trackExternalUuid, versionUuid)` scope. The version must be
+     * non-blank; a normal write on an existing Song requires verified ownership
+     * of that version. An unbound marker may only use the deterministic legacy
+     * scope (the Song UUID) before its Song exists.
+     */
     suspend fun setGrammarPointHidden(
         trackExternalUuid: String,
+        versionUuid: String,
         lineKey: String,
         pointKey: String,
         hidden: Boolean,
     )
 
     /**
-     * Clears every hidden grammar point of one song (T15).
+     * Clears every hidden grammar point of one exact Song/version pair (T13/T15).
      *
-     * Deleting the song's whole Grammar Pack clears the markers in the same
-     * user action, because the markers are a separate override table with no
-     * foreign key to the pack: left behind, they would be orphans and a
-     * re-import of the same song would silently inherit the old hidden set.
+     * Deleting a version's Grammar Pack clears that version's markers in the
+     * same user action, because the markers are a separate override table with
+     * no foreign key to the pack: left behind, they would be orphans and a
+     * re-import of the same version would silently inherit the old hidden set.
+     * Other versions' markers stay untouched.
      */
-    suspend fun clearHiddenGrammarPoints(trackExternalUuid: String)
+    suspend fun clearHiddenGrammarPoints(trackExternalUuid: String, versionUuid: String)
 
     suspend fun hiddenGrammarPoints(): List<ExportedHiddenGrammarPoint>
 
@@ -257,21 +265,26 @@ class UserContentRepositoryImpl @Inject constructor(
 
     override suspend fun setGrammarPointHidden(
         trackExternalUuid: String,
+        versionUuid: String,
         lineKey: String,
         pointKey: String,
         hidden: Boolean,
     ) {
+        require(trackExternalUuid.isNotBlank()) { "Hidden grammar marker needs a Song UUID" }
+        require(versionUuid.isNotBlank()) { "Hidden grammar marker needs a nonblank version UUID" }
         if (hidden) {
-            val activeVersion = userContentDao.activeVersionUuidForTrackExternal(trackExternalUuid)
-            val versionUuid = when {
-                activeVersion != null -> activeVersion
-                userContentDao.trackExistsByExternalUuid(trackExternalUuid) ->
-                    error("Song $trackExternalUuid has no track_lyric_state row")
-                // A marker may be stored before its Song exists; use the same
-                // deterministic legacy scope the upgrade/v1 restore convention uses.
-                else -> trackExternalUuid
+            if (userContentDao.trackExistsByExternalUuid(trackExternalUuid)) {
+                // A normal grammar write requires verified ownership of the version.
+                require(userContentDao.versionOwnedByTrackUuid(trackExternalUuid, versionUuid)) {
+                    "Lyric version $versionUuid is not owned by Song $trackExternalUuid"
+                }
+            } else {
+                // A marker may be stored before its Song exists; only the
+                // deterministic legacy scope (the Song UUID) is allowed unbound.
+                require(versionUuid == trackExternalUuid) {
+                    "Unbound hidden grammar marker must use the legacy Song scope"
+                }
             }
-            require(versionUuid.isNotBlank()) { "Hidden grammar marker needs a nonblank track/version scope" }
             userContentDao.insertHiddenGrammarPoint(
                 HiddenGrammarPointEntity(
                     trackExternalUuid = trackExternalUuid,
@@ -282,12 +295,15 @@ class UserContentRepositoryImpl @Inject constructor(
                 ),
             )
         } else {
-            userContentDao.deleteHiddenGrammarPoint(trackExternalUuid, lineKey, pointKey)
+            // Only the exact pair's marker is removed; other versions' hidden
+            // hints for the same line/point stay hidden for their own owner.
+            userContentDao.deleteHiddenGrammarPoint(trackExternalUuid, versionUuid, lineKey, pointKey)
         }
     }
 
-    override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String) {
-        userContentDao.deleteHiddenGrammarPointsForTrack(trackExternalUuid)
+    override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String, versionUuid: String) {
+        require(versionUuid.isNotBlank()) { "Hidden grammar marker needs a nonblank version UUID" }
+        userContentDao.deleteHiddenGrammarPointsForVersion(trackExternalUuid, versionUuid)
     }
 
     override suspend fun hiddenGrammarPoints(): List<ExportedHiddenGrammarPoint> =
@@ -296,6 +312,11 @@ class UserContentRepositoryImpl @Inject constructor(
                 trackExternalUuid = it.trackExternalUuid,
                 lineKey = it.lineKey,
                 pointKey = it.pointKey,
+                // The stored column is already the exact (Song, version)
+                // scope (migration backfills legacy rows); no second fallback
+                // is applied on export. restoreJson defensively refuses a
+                // blank versionUuid before writing.
+                versionUuid = it.versionUuid,
             )
         }
 
@@ -386,16 +407,19 @@ class UserContentRepositoryImpl @Inject constructor(
         }
 
         // A hidden grammar point needs no local row to exist: it is already keyed
-        // by the pack's stable identity, so it restores even before a pack exists.
+        // by the pack's stable identity and its version scope, so it restores
+        // even before a pack exists. The decoder already mapped v1 markers to the
+        // legacy scope and rejected v2 markers without a non-blank versionUuid.
+        if (document.hiddenGrammarPoints.any { it.versionUuid.isBlank() }) {
+            return UserContentRestoreResult.Rejected("隐藏语法点缺少版本标识，未写入任何内容")
+        }
         val hiddenPoints = document.hiddenGrammarPoints.map {
             HiddenGrammarPointEntity(
                 trackExternalUuid = it.trackExternalUuid,
                 lineKey = it.lineKey,
                 pointKey = it.pointKey,
                 createdAt = timestamp,
-                // v1 user-content carries no version; map it to the deterministic
-                // legacy scope, which matches upgraded and restored legacy Songs.
-                versionUuid = it.trackExternalUuid,
+                versionUuid = it.versionUuid,
             )
         }
 

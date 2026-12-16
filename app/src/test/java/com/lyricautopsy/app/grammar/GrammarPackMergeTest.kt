@@ -156,7 +156,7 @@ class GrammarPackMergeTest {
     @Test
     fun `a different schemaVersion rejects the merge`() {
         val first = pack(lines = listOf(line(LINE_A)))
-        val second = pack(schemaVersion = 2, lines = listOf(line(LINE_B)))
+        val second = pack(schemaVersion = 3, lines = listOf(line(LINE_B)))
 
         val rejected = assertRejected(mergeGrammarPacks(listOf(first, second)))
 
@@ -218,6 +218,7 @@ class GrammarPackMergeTest {
         lyricsFingerprint: String = LYRICS_FINGERPRINT,
         trackFingerprint: String = TRACK_FINGERPRINT,
         schemaVersion: Int = GRAMMAR_PACK_SCHEMA_VERSION,
+        versionUuid: String? = VERSION,
         model: String? = "model-a",
         primaryLanguage: String? = "en",
         lines: List<GrammarLine>,
@@ -227,6 +228,7 @@ class GrammarPackMergeTest {
             trackExternalUuid = uuid,
             trackFingerprint = trackFingerprint,
             lyricsFingerprint = lyricsFingerprint,
+            versionUuid = versionUuid,
             primaryLanguage = primaryLanguage,
             promptVersion = "prompt-v1",
             model = model,
@@ -256,6 +258,7 @@ class GrammarPackMergeTest {
     private companion object {
         const val NOW = 1_700_000_000_000L
         const val UUID = "66666666-1111-2222-3333-444444444444"
+        const val VERSION = "eeee0001-2222-3333-4444-555555555555"
         const val OTHER_UUID = "77777777-1111-2222-3333-444444444444"
         const val TRACK_FINGERPRINT = "fingerprint-of-merge-track"
         const val LYRICS_FINGERPRINT =

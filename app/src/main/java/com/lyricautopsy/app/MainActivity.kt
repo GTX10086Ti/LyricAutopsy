@@ -13,6 +13,7 @@ import com.lyricautopsy.app.baseline.BaselineContentProvider
 import com.lyricautopsy.app.data.GrammarPackDao
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
+import com.lyricautopsy.app.data.LyricAutopsyDatabase
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.PracticeClipDao
 import com.lyricautopsy.app.data.TrackLyricStateDao
@@ -99,6 +100,10 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var grammarPackDao: GrammarPackDao
 
+    /** Ticket 13: same Room database, for one-transaction hint-control actions. */
+    @Inject
+    lateinit var database: LyricAutopsyDatabase
+
     /** Ticket 09: the same Room clip store is used by song detail and review. */
     @Inject
     lateinit var practiceClipDao: PracticeClipDao
@@ -181,6 +186,7 @@ class MainActivity : ComponentActivity() {
                         trackLyricStateDao = trackLyricStateDao,
                         importRoutePreferencesStore = importRoutePreferencesStore,
                         lyricImportPreferencesStore = lyricImportPreferencesStore,
+                        database = database,
                     )
                 }
             }

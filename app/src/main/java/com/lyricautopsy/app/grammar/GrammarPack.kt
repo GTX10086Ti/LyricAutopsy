@@ -11,18 +11,28 @@ package com.lyricautopsy.app.grammar
 const val GRAMMAR_PACK_FORMAT = "lyricautopsy-grammar-pack"
 
 /**
- * Version of the pack document shape. An unknown version is rejected outright —
- * the app never guesses at a newer or older layout, because a misread pack
+ * Version of the pack document shape (ticket 13: every pack is bound to one
+ * lyric version through `manifest.versionUuid`). Unknown versions are rejected
+ * outright; the app never guesses at a newer layout, because a misread pack
  * would attach wrong hints to real lyrics.
  *
  * Deliberately independent from `GRAMMAR_PACK_REQUEST_SCHEMA_VERSION`: the
  * request (input) and the pack (output) are separate contracts that may evolve
- * on their own. They hold the same value today; changing one requires assessing
- * whether the parser in [GrammarPackParser] must move with it. Keeping two
- * constants (rather than sharing one) is what stops a request-side bump from
- * silently reinterpreting every stored pack.
+ * on their own. Changing one requires assessing whether the parser in
+ * [GrammarPackParser] must move with it. Keeping the pack schema, the legacy
+ * pack schema ([GRAMMAR_PACK_LEGACY_SCHEMA_VERSION]) and the request schema as
+ * three separate constants (rather than sharing one) is what stops a
+ * request-side bump from silently reinterpreting every stored pack.
  */
-const val GRAMMAR_PACK_SCHEMA_VERSION = 1
+const val GRAMMAR_PACK_SCHEMA_VERSION = 2
+
+/**
+ * Legacy v1 pack documents (no `manifest.versionUuid`) stay readable so stored
+ * legacy packs keep their actual schema value and an old answer is not lost.
+ * A legacy pack is only accepted for one unambiguous, active, confirmed target
+ * version (see [matchManifest]); otherwise a fresh request is required.
+ */
+const val GRAMMAR_PACK_LEGACY_SCHEMA_VERSION = 1
 
 /**
  * One grammar hint inside a lyric line.
@@ -68,6 +78,11 @@ data class GrammarPackManifest(
     val trackExternalUuid: String,
     val trackFingerprint: String,
     val lyricsFingerprint: String,
+    /**
+     * The lyric version this pack was produced for. Required and non-blank in
+     * a v2 pack; `null` only for a legacy stored/returned v1 pack.
+     */
+    val versionUuid: String?,
     val primaryLanguage: String?,
     val promptVersion: String?,
     val model: String?,

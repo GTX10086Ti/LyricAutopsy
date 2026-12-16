@@ -62,6 +62,7 @@ import com.lyricautopsy.app.data.GrammarPackEntity
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.data.LyricAutopsyDatabase
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.PracticeClipDao
@@ -168,6 +169,12 @@ fun LyricAutopsyApp(
     lyricImportPreferencesStore: LyricImportPreferencesStore? = null,
     /** Ticket 10: song-scoped translation visibility; null keeps previews visible. */
     trackLyricStateDao: TrackLyricStateDao? = null,
+    /**
+     * Ticket 13: the same Room database behind the injected DAOs. Production
+     * passes it so one hint action's ownership check, pack delete and marker
+     * clear share a single transaction; null keeps previews/tests on fake DAOs.
+     */
+    database: LyricAutopsyDatabase? = null,
 ) {
     // Ticket 22 / P17, P19: one preparation seam for the whole app. Song detail,
     // a lexeme context and a revealed review answer all prepare the same
@@ -325,10 +332,12 @@ fun LyricAutopsyApp(
     }
     // One controller for the song on screen; it writes only the override layer
     // (a hidden marker, through the repository's single writer) or, on an
-    // explicit delete, the pack row itself plus that song's markers.
-    val grammarHintActions = remember(grammarPackDao, userContentRepository) {
+    // explicit delete, the captured version's pack row plus that version's
+    // markers in one transaction. The version always comes from the screen
+    // that displayed the hint, never from a second active-version lookup.
+    val grammarHintActions = remember(grammarPackDao, userContentRepository, database) {
         if (grammarPackDao != null && userContentRepository != null) {
-            RoomGrammarHintControlActions(grammarPackDao, userContentRepository)
+            RoomGrammarHintControlActions(grammarPackDao, userContentRepository, database)
         } else {
             null
         }
@@ -336,13 +345,18 @@ fun LyricAutopsyApp(
     val grammarHintScope = rememberCoroutineScope()
     // A failure is stated instead of swallowed: a hint that looks hidden but is
     // not (or the reverse) would be worse than a visible one-line notice.
-    val onToggleGrammarHintHidden: (GrammarHintView) -> Unit = { hint ->
+    val onToggleGrammarHintHidden: (GrammarHintView, String?) -> Unit = { hint, versionUuid ->
         val actions = grammarHintActions
-        if (actions != null) {
-            grammarHintScope.launch {
+        val capturedVersion = versionUuid?.takeIf { it.isNotBlank() }
+        when {
+            actions == null -> Unit
+            capturedVersion == null -> unavailableMessage =
+                "无法保存语法提示状态：歌词版本尚未就绪"
+            else -> grammarHintScope.launch {
                 runCatching {
                     actions.setHidden(
                         trackId = openTrack.trackId,
+                        versionUuid = capturedVersion,
                         lineKey = hint.lineKey,
                         pointKey = hint.pointKey,
                         hidden = !hint.hidden,
@@ -354,12 +368,16 @@ fun LyricAutopsyApp(
             }
         }
     }
-    val onDeleteGrammarPack: () -> Unit = {
+    val onDeleteGrammarPack: (String?) -> Unit = { versionUuid ->
         val actions = grammarHintActions
-        if (actions != null) {
-            grammarHintScope.launch {
+        val capturedVersion = versionUuid?.takeIf { it.isNotBlank() }
+        when {
+            actions == null -> Unit
+            capturedVersion == null -> unavailableMessage =
+                "无法删除语法提示：歌词版本尚未就绪"
+            else -> grammarHintScope.launch {
                 runCatching {
-                    actions.deletePack(openTrack.trackId)
+                    actions.deletePack(openTrack.trackId, capturedVersion)
                 }.onFailure {
                     unavailableMessage =
                         "无法删除语法提示：${it.message ?: "本机数据不可用"}"

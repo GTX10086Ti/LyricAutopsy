@@ -22,8 +22,12 @@ import com.lyricautopsy.app.usercontent.stringOrNull
  *   outer fence is stripped; whatever remains must still be valid JSON. A second
  *   fence, or prose around the fence, still fails.
  * - The document must be JSON, an object, carry
- *   [GRAMMAR_PACK_FORMAT] and schema version [GRAMMAR_PACK_SCHEMA_VERSION];
- *   anything else is rejected with the received value in the reason.
+ *   [GRAMMAR_PACK_FORMAT] and schema version [GRAMMAR_PACK_SCHEMA_VERSION] (or
+ *   the legacy [GRAMMAR_PACK_LEGACY_SCHEMA_VERSION]); anything else is rejected
+ *   with the received value in the reason. A v2 pack must also carry a
+ *   non-blank `manifest.versionUuid`; a legacy v1 pack leaves it absent (or
+ *   JSON `null`) — a v1 document carrying any non-null `versionUuid` is
+ *   rejected as a whole.
  * - Manifest `trackExternalUuid`, `trackFingerprint` and `lyricsFingerprint`
  *   are required non-blank strings (a whitespace-only string is as missing as an
  *   absent one). The optional manifest fields (language, prompt version, model,
@@ -67,11 +71,13 @@ object GrammarPackParser {
         }
 
         val schemaVersion = root.longOrNull("schemaVersion")
-        if (schemaVersion != GRAMMAR_PACK_SCHEMA_VERSION.toLong()) {
+        if (schemaVersion != GRAMMAR_PACK_SCHEMA_VERSION.toLong() &&
+            schemaVersion != GRAMMAR_PACK_LEGACY_SCHEMA_VERSION.toLong()
+        ) {
             return reject(
                 "不支持的 Grammar Pack schemaVersion：" +
                     "${root.entries["schemaVersion"].describeForError()}，" +
-                    "仅支持 $GRAMMAR_PACK_SCHEMA_VERSION",
+                    "仅支持 $GRAMMAR_PACK_SCHEMA_VERSION（并兼容旧版 $GRAMMAR_PACK_LEGACY_SCHEMA_VERSION）",
             )
         }
 
@@ -80,7 +86,7 @@ object GrammarPackParser {
             return reject("Grammar Pack 的 manifest 必须是 JSON 对象，收到 ${manifestNode.describeForError()}")
         }
         val manifest = try {
-            parseManifest(manifestNode)
+            parseManifest(manifestNode, schemaVersion)
         } catch (exception: PackRejection) {
             return reject(exception.reason)
         }
@@ -106,20 +112,43 @@ object GrammarPackParser {
         )
     }
 
-    private fun parseManifest(node: JsonValue.Obj): GrammarPackManifest = GrammarPackManifest(
-        trackExternalUuid = node.requiredString("trackExternalUuid", "manifest"),
-        trackFingerprint = node.requiredString("trackFingerprint", "manifest"),
-        lyricsFingerprint = node.requiredString("lyricsFingerprint", "manifest"),
-        primaryLanguage = node.stringOrNull("primaryLanguage"),
-        promptVersion = node.stringOrNull("promptVersion"),
-        model = node.stringOrNull("model"),
-        explanationLanguage = node.stringOrNull("explanationLanguage"),
-        generatedAt = node.longOrNull("generatedAt"),
-        // Out-of-range counts are treated as absent, like any other unreadable
-        // optional field: batching is metadata, not an identity of the pack.
-        batchIndex = node.longOrNull("batchIndex")?.takeIf { it in INT_RANGE }?.toInt(),
-        batchTotal = node.longOrNull("batchTotal")?.takeIf { it in INT_RANGE }?.toInt(),
-    )
+    private fun parseManifest(node: JsonValue.Obj, schemaVersion: Long): GrammarPackManifest {
+        // v2 binds the pack to one lyric version: a missing or blank
+        // versionUuid cannot be guessed from the lyrics (two versions may
+        // share identical originals), so it rejects the whole pack.
+        // Legacy v1 never carried the field; it stays null and is matched
+        // under the strict legacy rule in [matchManifest]. A v1 document that
+        // nevertheless carries a non-null versionUuid is rejected outright:
+        // accepting it under the legacy rule could bind a version-marked pack
+        // to the wrong version.
+        val versionUuid = if (schemaVersion == GRAMMAR_PACK_SCHEMA_VERSION.toLong()) {
+            node.requiredString("versionUuid", "manifest")
+        } else {
+            val raw = node.entries["versionUuid"]
+            if (raw != null && raw != JsonValue.Null) {
+                throw PackRejection(
+                    "旧版 Grammar Pack（schemaVersion $GRAMMAR_PACK_LEGACY_SCHEMA_VERSION）的 manifest " +
+                        "不能携带 versionUuid，收到 ${raw.describeForError()}（请重新导出 v2 请求）",
+                )
+            }
+            null
+        }
+        return GrammarPackManifest(
+            trackExternalUuid = node.requiredString("trackExternalUuid", "manifest"),
+            trackFingerprint = node.requiredString("trackFingerprint", "manifest"),
+            lyricsFingerprint = node.requiredString("lyricsFingerprint", "manifest"),
+            versionUuid = versionUuid,
+            primaryLanguage = node.stringOrNull("primaryLanguage"),
+            promptVersion = node.stringOrNull("promptVersion"),
+            model = node.stringOrNull("model"),
+            explanationLanguage = node.stringOrNull("explanationLanguage"),
+            generatedAt = node.longOrNull("generatedAt"),
+            // Out-of-range counts are treated as absent, like any other unreadable
+            // optional field: batching is metadata, not an identity of the pack.
+            batchIndex = node.longOrNull("batchIndex")?.takeIf { it in INT_RANGE }?.toInt(),
+            batchTotal = node.longOrNull("batchTotal")?.takeIf { it in INT_RANGE }?.toInt(),
+        )
+    }
 
     private fun parseLine(index: Int, node: JsonValue): GrammarLine {
         val label = "第 ${index + 1} 个 line"

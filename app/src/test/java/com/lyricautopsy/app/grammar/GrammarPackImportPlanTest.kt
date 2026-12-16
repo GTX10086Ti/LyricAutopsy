@@ -536,9 +536,12 @@ class GrammarPackImportPlanTest {
         trackFingerprint: String = TRACK_FINGERPRINT,
     ) = GrammarPackExpectation(
         trackExternalUuid = TRACK_UUID,
+        versionUuid = VERSION,
         trackFingerprint = trackFingerprint,
         lyricsFingerprint = lyricsFingerprintOf(lines),
         primaryLanguage = primaryLanguage,
+        targetIsActive = true,
+        matchingVersionUuids = setOf(VERSION),
     )
 
     /**
@@ -556,6 +559,7 @@ class GrammarPackImportPlanTest {
             trackExternalUuid = expectation.trackExternalUuid,
             trackFingerprint = manifestTrackFingerprint,
             lyricsFingerprint = expectation.lyricsFingerprint,
+            versionUuid = expectation.versionUuid,
             primaryLanguage = manifestPrimaryLanguage,
             promptVersion = null,
             model = null,
@@ -613,6 +617,7 @@ class GrammarPackImportPlanTest {
 
     private companion object {
         const val TRACK_UUID = "11111111-1111-1111-1111-111111111111"
+        const val VERSION = "bbbb0001-2222-3333-4444-555555555555"
 
         /** Another song's identifier, for the wrong-pack case. */
         const val OTHER_TRACK_UUID = "22222222-2222-2222-2222-222222222222"
