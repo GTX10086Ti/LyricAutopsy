@@ -61,6 +61,7 @@ class SearchNavigationUiTest {
                     lyricLineDataSource = FakeLyricLineDataSource(lines()),
                     lexemeDataSource = FakeLexemeDataSource(rows()),
                     onBack = {},
+                    activeVersionUuid = ACTIVE_VERSION,
                     sessionShuffleSeed = 42L,
                 )
             }
@@ -79,6 +80,7 @@ class SearchNavigationUiTest {
         LyricLineEntity(
             lyricLineId = order.toLong(),
             trackId = 7L,
+            versionUuid = ACTIVE_VERSION,
             lineOrder = order,
             rawStartTimeMs = order * 1_000L,
             rawEndTimeMs = null,
@@ -98,13 +100,16 @@ class SearchNavigationUiTest {
         )
     }
 
-    private fun rows() = (100..107).map { id ->
+    // More than 16 rows so the browser uses one lazy item per card; the compact
+    // single-slot layout cannot scroll an individual deep-linked card into view.
+    private fun rows() = (100..120).map { id ->
         val text = "word$id"
         LineLexeme(
             occurrenceId = id.toLong(),
             lexemeId = id.toLong(),
             lyricLineId = 1L,
             lineOrder = 1,
+            versionUuid = ACTIVE_VERSION,
             language = "en",
             surface = text,
             utf16Start = 0,
@@ -147,5 +152,9 @@ class SearchNavigationUiTest {
         override fun observeLineLexemes(lyricLineId: Long): Flow<List<LineLexeme>> = flowOf(rows)
 
         override fun observeTrackLexemes(trackId: Long): Flow<List<LineLexeme>> = flowOf(rows)
+    }
+
+    private companion object {
+        const val ACTIVE_VERSION = "search-nav-version-A"
     }
 }

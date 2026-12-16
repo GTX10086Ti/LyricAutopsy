@@ -32,6 +32,7 @@ import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.MediaSourceKind
 import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_SONG
 import com.lyricautopsy.app.data.PracticeClipEntity
+import com.lyricautopsy.app.data.TrackEntity
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackState
@@ -467,8 +468,36 @@ class Ticket35WaveformRestartDeviceTest {
         evidence.put("prepare.durationMs", envelope.durationMs)
         evidence.putPeaks("prepare.decodedPeaks", envelope)
         patientPreferences()
+        val db = clipDatabase()
         runBlocking {
-            val dao = clipDatabase().practiceClipDao()
+            val dao = db.practiceClipDao()
+            // Room v14 enforces practice_clips' foreign keys in this on-disk
+            // database. Seed the owning Song, its active version and the live
+            // line first so the clip's trackId/lyricLineId actually resolve
+            // (occurrenceId stays null, which SET NULL permits). Idempotent: a
+            // repeated prepare run reuses its own Song and replaces its clip.
+            val versionUuid = db.trackDao().activeVersionUuidFor(TRACK_ID)
+                ?: run {
+                    db.trackDao().insertTrack(
+                        TrackEntity(
+                            trackId = TRACK_ID,
+                            externalUuid = "ticket35-seed-track",
+                            title = "Midnight Static",
+                            artist = "Paper Satellites",
+                            durationMs = 18_000L,
+                            primaryLanguage = "en",
+                            isMixedLanguage = false,
+                            sourceFingerprint = "ticket35-seed-fingerprint",
+                            createdAt = 1_700_000_000_000L,
+                        ),
+                    )
+                    db.trackDao().insertLyricLinesForVersion(
+                        TRACK_ID,
+                        requireNotNull(db.trackDao().activeVersionUuidFor(TRACK_ID)),
+                        listOf(restartLine(3, "Remember your name", 7_200L, 10_800L)),
+                    )
+                    requireNotNull(db.trackDao().activeVersionUuidFor(TRACK_ID))
+                }
             // Idempotent: a repeated prepare run replaces its own clip instead of
             // stacking another copy of the same passage.
             dao.observeTrackClips(TRACK_ID).first().forEach { dao.deleteById(it.id) }
@@ -476,6 +505,7 @@ class Ticket35WaveformRestartDeviceTest {
                 PracticeClipEntity(
                     externalUuid = SEED_CLIP_UUID,
                     trackId = TRACK_ID,
+                    sourceVersionUuid = versionUuid,
                     lyricLineId = 3L,
                     lineKey = "en|Remember your name|1",
                     lineOrder = 3,

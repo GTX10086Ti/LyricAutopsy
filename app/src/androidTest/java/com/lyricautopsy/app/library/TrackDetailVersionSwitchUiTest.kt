@@ -11,6 +11,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -201,6 +203,11 @@ class TrackDetailVersionSwitchUiTest {
         composeRule.onNodeWithTag("current_lyric_text")
             .assertTextContains("B first", substring = true)
         composeRule.onNodeWithTag("lyric_line_1").assertIsSelected()
+        // The lazy list only composes the rows near the viewport, so bring B's
+        // second row into view before checking that the stale A line-2 deep link
+        // did not land on it (same ordinal / same line key).
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_2"))
         composeRule.onNodeWithTag("lyric_line_2").assertIsNotSelected()
         composeRule.onAllNodesWithText("A second", substring = true).assertCountEquals(0)
     }

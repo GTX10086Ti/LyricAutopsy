@@ -2397,24 +2397,32 @@ class TrackDetailPlaybackUiTest {
      */
     @Test
     fun lexemeCardUsesMatchedAnnotationTimingAndOmitsAnAmbiguousClip() {
-        // Plain line: no recovered LRC timing competes with the annotation.
-        val stored = line(order = 3, text = "go go home", start = 12_500L, end = 14_500L)
+        // Ticket 14: annotation timing only binds to a clip that carries the
+        // live line's exact version/key/order and UTF-16 span. Give the fixture
+        // a real active version and matching snapshot fields; the ambiguous
+        // line-level clip keeps no occurrence span and must still be ignored.
+        val stored = line(
+            order = 3, text = "go go home", start = 12_500L, end = 14_500L,
+        ).copy(versionUuid = "v-t14-match", lineKey = "en|go go home|1")
         val clips = FakePracticeClipDao()
         kotlinx.coroutines.runBlocking {
             clips.insert(externalGoClip(
                 uuid = "matched", trackId = stored.trackId, lyricLineId = stored.lyricLineId,
                 start = 12_900L, end = 13_250L, estimated = true, utf16Start = 3,
+                sourceVersionUuid = stored.versionUuid, lineKey = stored.lineKey,
             ))
             // No occurrence span: a line-level excerpt must never bind a word.
             clips.insert(externalGoClip(
                 uuid = "ambiguous", trackId = stored.trackId, lyricLineId = stored.lyricLineId,
                 start = 12_950L, end = 13_200L, estimated = false, utf16Start = null,
+                sourceVersionUuid = stored.versionUuid, lineKey = stored.lineKey,
             ))
         }
         setLexemeWordsContent(
             lines = listOf(stored),
             lexemes = listOf(goLexemeRow(line = stored)),
             clipDao = clips,
+            activeVersionUuid = stored.versionUuid,
         )
 
         composeRule.onNodeWithTag("lexeme11_practice_expand").performClick()
@@ -2437,9 +2445,12 @@ class TrackDetailPlaybackUiTest {
         end: Long,
         estimated: Boolean,
         utf16Start: Int?,
+        sourceVersionUuid: String? = null,
+        lineKey: String = "en|go go home|1",
     ) = PracticeClipEntity(
         externalUuid = uuid, trackId = trackId, lyricLineId = lyricLineId,
-        lineKey = "en|go go home|1", lineOrder = 3, contextText = "go go home",
+        sourceVersionUuid = sourceVersionUuid,
+        lineKey = lineKey, lineOrder = 3, contextText = "go go home",
         occurrenceId = null, utf16Start = utf16Start,
         utf16End = utf16Start?.plus(2), selectedText = "go", name = "go",
         startMs = start, endMs = end, source = PRACTICE_CLIP_SOURCE_EXTERNAL,
@@ -2458,12 +2469,14 @@ class TrackDetailPlaybackUiTest {
         lineRawText = line.rawText, lineRawStartMs = line.rawStartTimeMs,
         lineRawEndMs = line.rawEndTimeMs, lineInlineTimingMs = line.inlineTimingMs,
         lineTimingSource = line.timingSource,
+        versionUuid = line.versionUuid, lineKey = line.lineKey,
     )
 
     private fun setLexemeWordsContent(
         lines: List<LyricLineEntity>,
         lexemes: List<LineLexeme>,
         clipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
+        activeVersionUuid: String? = null,
     ) {
         practicePrefsStore.setLayout(PracticeLayout.WORDS)
         composeRule.setContent {
@@ -2479,6 +2492,7 @@ class TrackDetailPlaybackUiTest {
                     practicePreferencesStore = practicePrefsStore,
                     practiceClipDao = clipDao,
                     practiceWaveformLoader = defaultWaveformLoader,
+                    activeVersionUuid = activeVersionUuid,
                 )
             }
         }

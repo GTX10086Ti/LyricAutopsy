@@ -150,10 +150,17 @@ class Ticket34TouchTargetDeviceTest {
             composeRule.onNodeWithTag("practice_editor_3").assertIsDisplayed()
             composeRule.onNodeWithTag("practice_expand_3")
                 .assertContentDescriptionEquals("精听，已展开")
+            // Expanding reflows the list: the editor grows and the auto-scroll
+            // can leave the 精听 action partly out of view. Re-seat it before
+            // tapping its right edge to collapse again.
+            composeRule.onNodeWithTag("lyric_study_body")
+                .performScrollToNode(hasTestTag("practice_expand_3"))
             tapRightEdge("practice_expand_3")
-            composeRule.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("practice_editor_3")
+                    .fetchSemanticsNodes().isEmpty()
+            }
             assertEquals(0, controller.previewCalls.size)
-            composeRule.onNodeWithTag("practice_editor_3").assertDoesNotExist()
         }
     }
 
@@ -332,6 +339,10 @@ class Ticket34TouchTargetDeviceTest {
     }
 
     private fun assertAtLeast48(tag: String) {
+        // Lazy rows outside the viewport are not composed; scroll the target
+        // into view before measuring its hit rectangle.
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag(tag))
         val node = composeRule.onNodeWithTag(tag).fetchSemanticsNode()
         val width = node.boundsInRoot.width
         val height = node.boundsInRoot.height

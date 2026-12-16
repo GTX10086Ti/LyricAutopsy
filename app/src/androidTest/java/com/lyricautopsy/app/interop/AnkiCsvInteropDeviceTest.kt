@@ -292,7 +292,10 @@ class AnkiCsvInteropDeviceTest {
         assertTrue(contexts.all { it.versionUuid == activeVersion })
         assertTrue(contexts.none { it.surface == "oldlinger" })
         val csv = exportAnkiCsv(RoomAnkiCsvExportSource(database.interopExportDao()))
-        assertTrue(csv.contains("她说 \"stay\", 然后离开"))
+        // csvEscape quotes the cell and doubles its embedded quotes, so compare
+        // the decoded lyricLine against the real active original instead of a
+        // raw substring of the escaped CSV.
+        assertTrue(parseCsv(csv).any { it["lyricLine"] == "她说 \"stay\", 然后离开\r\n又回来" })
         assertFalse(csv.contains("Inactive version lyric"))
         assertFalse(csv.contains("旧版本语境"))
 
