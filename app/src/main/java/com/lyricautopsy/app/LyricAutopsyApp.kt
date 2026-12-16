@@ -97,7 +97,9 @@ import com.lyricautopsy.app.review.ReviewRepository
 import com.lyricautopsy.app.review.recordReviewEventOrNull
 import com.lyricautopsy.app.search.SearchRepository
 import com.lyricautopsy.app.search.SearchResult
-import com.lyricautopsy.app.search.SearchResultKind
+import com.lyricautopsy.app.search.SearchOpenTarget
+import com.lyricautopsy.app.search.SEARCH_NO_CURRENT_CONTEXT_MESSAGE
+import com.lyricautopsy.app.search.searchOpenTarget
 import com.lyricautopsy.app.search.SearchScreen
 import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.usercontent.UserContentRepository
@@ -195,6 +197,8 @@ fun LyricAutopsyApp(
     // Search is a local overlay over both destinations; it hides any open detail
     // while it is on screen and closes first on system back.
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    // Explains a global search hit that has no active Song context to open.
+    var searchNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var dataSheetOpen by rememberSaveable { mutableStateOf(false) }
     var topBarMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -440,24 +444,38 @@ fun LyricAutopsyApp(
     }
 
     fun openSearchResult(result: SearchResult) {
-        searchOpen = false
-        if (detailDataSource == null) {
-            // Same explicit, user-facing reason as the library entry point.
-            unavailableMessage =
-                "无法打开逐句浏览：歌词数据层不可用，请重新导入该歌曲后重试。"
-            return
+        when (val target = searchOpenTarget(result)) {
+            SearchOpenTarget.NoCurrentContext -> {
+                // A global headword/note/tag can outlive its last active lyric
+                // example. There is no Song to land on, so stay in search and
+                // explain the safe no-op instead of opening Song id 0.
+                searchNotice = SEARCH_NO_CURRENT_CONTEXT_MESSAGE
+            }
+            is SearchOpenTarget.TrackContext -> {
+                searchNotice = null
+                searchOpen = false
+                if (detailDataSource == null) {
+                    // Same explicit, user-facing reason as the library entry point.
+                    unavailableMessage =
+                        "无法打开逐句浏览：歌词数据层不可用，请重新导入该歌曲后重试。"
+                    return
+                }
+                unavailableMessage = null
+                openTrack = TrackDetailIdentity(
+                    trackId = target.trackId,
+                    title = target.title,
+                    initialLineId = target.initialLineId,
+                    initialLexemeId = target.initialLexemeId,
+                )
+            }
         }
-        unavailableMessage = null
-        openTrack = TrackDetailIdentity(
-            trackId = result.trackId,
-            title = result.title.takeIf { result.kind == SearchResultKind.TRACK },
-            initialLineId = result.lyricLineId,
-            initialLexemeId = result.lexemeId,
-        )
     }
 
     BackHandler(enabled = dataSheetOpen) { dataSheetOpen = false }
-    BackHandler(enabled = searchOpen) { searchOpen = false }
+    BackHandler(enabled = searchOpen) {
+        searchNotice = null
+        searchOpen = false
+    }
     // System back leaves the detail screen instead of finishing the activity.
     BackHandler(enabled = detailOpen && !searchOpen) { closeDetail() }
 
@@ -482,7 +500,10 @@ fun LyricAutopsyApp(
                     actions = {
                         if (searchOpen) {
                             TextButton(
-                                onClick = { searchOpen = false },
+                                onClick = {
+                                    searchNotice = null
+                                    searchOpen = false
+                                },
                                 modifier = Modifier.testTag("search_back"),
                             ) { Text("返回") }
                         } else {
@@ -493,6 +514,7 @@ fun LyricAutopsyApp(
                                     } else {
                                         closeDetail()
                                         unavailableMessage = null
+                                        searchNotice = null
                                         searchOpen = true
                                     }
                                 },
@@ -524,6 +546,7 @@ fun LyricAutopsyApp(
                             onClick = {
                                 // Switching a bottom tab leaves both overlay and detail.
                                 closeDetail()
+                                searchNotice = null
                                 searchOpen = false
                                 selectedDestination = destination
                             },
@@ -689,9 +712,14 @@ fun LyricAutopsyApp(
                 SearchScreen(
                     repository = searchRepository,
                     onOpenResult = { result -> openSearchResult(result) },
-                    onBack = { searchOpen = false },
+                    onBack = {
+                        searchNotice = null
+                        searchOpen = false
+                    },
                     showHeader = false,
                     library = trackImportRepository.library,
+                    notice = searchNotice,
+                    onQueryChanged = { searchNotice = null },
                     modifier = Modifier
                         .fillMaxSize(),
                 )

@@ -98,6 +98,40 @@ class SearchRepositoryTest {
     }
 
     @Test
+    fun globalHitsWithoutCurrentOccurrenceKeepIdentityAndNeverOpenSongZero() = runBlocking {
+        val dao = FakeSearchDao(
+            lexemes = listOf(
+                LexemeHit(60L, 0L, 0L, "linger", "linger", null, "", "逗留"),
+            ),
+            userHits = listOf(
+                UserContentHit(60L, 0L, 0L, "linger", "副歌里出现", 0),
+                UserContentHit(70L, 0L, 0L, "linger", "副歌", 1, tagId = 8L),
+            ),
+        )
+
+        val results = SearchRepositoryImpl(dao).search("linger").first()
+
+        assertEquals(setOf(LEXEME, NOTE, TAG), results.map { it.kind }.toSet())
+        val lexeme = results.single { it.kind == LEXEME }
+        assertEquals(60L, lexeme.lexemeId)
+        assertEquals(0L, lexeme.trackId)
+        assertEquals(null, lexeme.lyricLineId)
+        assertEquals("逗留", lexeme.detail)
+        val note = results.single { it.kind == NOTE }
+        assertEquals(0L, note.trackId)
+        assertEquals(null, note.lyricLineId)
+        assertEquals(60L, note.lexemeId)
+        val tag = results.single { it.kind == TAG }
+        assertEquals(0L, tag.trackId)
+        assertEquals(null, tag.lyricLineId)
+        assertEquals(8L, tag.tagId)
+
+        assertEquals(SearchOpenTarget.NoCurrentContext, searchOpenTarget(lexeme))
+        assertEquals(SearchOpenTarget.NoCurrentContext, searchOpenTarget(note))
+        assertEquals(SearchOpenTarget.NoCurrentContext, searchOpenTarget(tag))
+    }
+
+    @Test
     fun daoFailureIsSurfacedToTheCallerInsteadOfLookingLikeNoResults() = runBlocking {
         val repository = SearchRepositoryImpl(FakeSearchDao(fail = true))
 

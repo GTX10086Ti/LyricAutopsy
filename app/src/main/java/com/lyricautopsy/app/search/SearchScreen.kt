@@ -87,6 +87,10 @@ fun SearchScreen(
     modifier: Modifier = Modifier,
     showHeader: Boolean = true,
     library: Flow<List<LibraryTrack>>? = null,
+    /** Explains why a global hit without a current Song context did not jump. */
+    notice: String? = null,
+    /** Called on every user edit of the query, including clearing it. */
+    onQueryChanged: () -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var retryToken by remember { mutableIntStateOf(0) }
@@ -158,9 +162,22 @@ fun SearchScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("search_subtitle"),
         )
+        if (notice != null) {
+            Text(
+                text = notice,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .testTag("search_notice")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
         OutlinedTextField(
             value = query,
-            onValueChange = { query = it },
+            onValueChange = {
+                query = it
+                onQueryChanged()
+            },
             label = { Text("搜索本机曲库") },
             placeholder = { Text("搜索 linger / 残る / 标签") },
             singleLine = true,
@@ -171,6 +188,7 @@ fun SearchScreen(
                     IconButton(
                         onClick = {
                             query = ""
+                            onQueryChanged()
                             focusRequester.requestFocus()
                         },
                         modifier = Modifier.testTag("search_clear"),

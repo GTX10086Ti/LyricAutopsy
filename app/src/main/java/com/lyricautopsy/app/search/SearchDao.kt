@@ -27,8 +27,12 @@ data class LyricLineHit(
 
 /**
  * Flat projection of one lexeme plus its first context. `trackId`, `lyricLineId`
- * and `surface` come from one correlated subquery ordered by line, offset and
- * occurrence id, so the result always reopens the same original sentence.
+ * and `surface` come from one correlated subquery restricted to occurrences in
+ * each Song's active version and ordered by line, offset and occurrence id, so
+ * the hit lands on that active context. When the lexeme has no active
+ * occurrence, the sentinels `trackId = 0`, `lyricLineId = 0` and an empty
+ * `surface` mean "no current context": navigation must not open Song 0 or a
+ * line owned by an inactive version.
  *
  * `meaning` is the displayed meaning: a user MEANING override replaces the
  * dictionary gloss for presentation only; `lexemes.baseMeaning` is never read
@@ -61,7 +65,7 @@ data class UserContentHit(
 
 /**
  * Read-only local search. There is no FTS table, no network client and no write
- * statement: every projection is a plain Room query over the existing v7 schema.
+ * statement: every projection is a plain Room query over the existing schema.
  *
  * All text comparisons use bound parameters with `ESCAPE '\'`, so `%`, `_` and
  * `\` in a learner's query stay literal. Japanese readings match either the
@@ -81,24 +85,43 @@ interface SearchDao {
     )
     fun observeTrackHits(pattern: String): Flow<List<TrackHit>>
 
+    /**
+     * Ticket 12: lyric hits read only each Song's active version. The state
+     * join happens before the match, ordering and any limit/pagination, and
+     * only `normalizedText` (the plain original) is searched — never the raw
+     * bilingual source row or a translation.
+     */
     @Query(
         """
         SELECT ll.id AS lyricLineId, ll.trackId AS trackId, t.title AS trackTitle,
                ll.lineOrder AS lineOrder, ll.normalizedText AS text
         FROM lyric_lines ll
         JOIN tracks t ON t.id = ll.trackId
+        JOIN track_lyric_state s
+          ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid
         WHERE ll.normalizedText LIKE :pattern ESCAPE '\'
         ORDER BY ll.trackId ASC, ll.lineOrder ASC, ll.id ASC
         """,
     )
     fun observeLyricLineHits(pattern: String): Flow<List<LyricLineHit>>
 
+    /**
+     * Ticket 12: every first-hit subquery (track, line, surface) reads only
+     * occurrences of each Song's active version, and the surface OR branch
+     * matches only active surfaces. The outer occurrence gate is deliberately
+     * absent: a global headword, reading, dictionary gloss or user override
+     * stays findable even when its last active example disappeared. With no
+     * active occurrence the sentinels are `trackId = 0`, `lyricLineId = 0` and
+     * an empty `surface`, which navigation treats as "no Song context".
+     */
     @Query(
         """
         SELECT l.id AS lexemeId,
                COALESCE((
                  SELECT ll.trackId FROM occurrences o
                  JOIN lyric_lines ll ON ll.id = o.lyricLineId
+                 JOIN track_lyric_state s
+                   ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid
                  WHERE o.lexemeId = l.id
                  ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC
                  LIMIT 1
@@ -106,6 +129,8 @@ interface SearchDao {
                COALESCE((
                  SELECT ll.id FROM occurrences o
                  JOIN lyric_lines ll ON ll.id = o.lyricLineId
+                 JOIN track_lyric_state s
+                   ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid
                  WHERE o.lexemeId = l.id
                  ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC
                  LIMIT 1
@@ -113,6 +138,8 @@ interface SearchDao {
                COALESCE((
                  SELECT o.surface FROM occurrences o
                  JOIN lyric_lines ll ON ll.id = o.lyricLineId
+                 JOIN track_lyric_state s
+                   ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid
                  WHERE o.lexemeId = l.id
                  ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC
                  LIMIT 1
@@ -126,12 +153,7 @@ interface SearchDao {
                  ORDER BY v.overrideId DESC LIMIT 1
                ), l.baseMeaning) AS meaning
         FROM lexemes l
-        WHERE EXISTS (
-                SELECT 1 FROM occurrences o
-                JOIN lyric_lines ll ON ll.id = o.lyricLineId
-                WHERE o.lexemeId = l.id
-              )
-          AND (
+        WHERE (
                 l.normalizedForm LIKE :pattern ESCAPE '\'
              OR l.displayForm LIKE :pattern ESCAPE '\'
              OR l.reading LIKE :pattern ESCAPE '\'
@@ -144,6 +166,9 @@ interface SearchDao {
                 ), l.baseMeaning) LIKE :pattern ESCAPE '\'
              OR EXISTS (
                   SELECT 1 FROM occurrences o
+                  JOIN lyric_lines ll ON ll.id = o.lyricLineId
+                  JOIN track_lyric_state s
+                    ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid
                   WHERE o.lexemeId = l.id AND o.surface LIKE :pattern ESCAPE '\'
                 )
           )
@@ -155,12 +180,20 @@ interface SearchDao {
         foldedPattern: String,
     ): Flow<List<LexemeHit>>
 
+    /**
+     * Ticket 12: notes and tags are global learner data, so they remain
+     * findable even when their Lexeme has no active occurrence (and therefore
+     * no Song context). Their first-hit subqueries still read only active
+     * occurrences; `trackId = 0` / `lyricLineId = 0` mean "no current context".
+     */
     @Query(
         """
         SELECT u.lexemeId AS lexemeId,
                COALESCE((
                  SELECT ll.trackId FROM occurrences o
                  JOIN lyric_lines ll ON ll.id = o.lyricLineId
+                 JOIN track_lyric_state s
+                   ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid
                  WHERE o.lexemeId = u.lexemeId
                  ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC
                  LIMIT 1
@@ -168,6 +201,8 @@ interface SearchDao {
                COALESCE((
                  SELECT ll.id FROM occurrences o
                  JOIN lyric_lines ll ON ll.id = o.lyricLineId
+                 JOIN track_lyric_state s
+                   ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid
                  WHERE o.lexemeId = u.lexemeId
                  ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC
                  LIMIT 1
@@ -179,16 +214,13 @@ interface SearchDao {
         FROM user_lexeme_content u
         JOIN lexemes l ON l.id = u.lexemeId
         WHERE COALESCE(u.note, '') LIKE :pattern ESCAPE '\'
-          AND EXISTS (
-                SELECT 1 FROM occurrences o
-                JOIN lyric_lines ll ON ll.id = o.lyricLineId
-                WHERE o.lexemeId = u.lexemeId
-              )
         UNION ALL
         SELECT lt.lexemeId AS lexemeId,
                COALESCE((
                  SELECT ll.trackId FROM occurrences o
                  JOIN lyric_lines ll ON ll.id = o.lyricLineId
+                 JOIN track_lyric_state s
+                   ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid
                  WHERE o.lexemeId = lt.lexemeId
                  ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC
                  LIMIT 1
@@ -196,6 +228,8 @@ interface SearchDao {
                COALESCE((
                  SELECT ll.id FROM occurrences o
                  JOIN lyric_lines ll ON ll.id = o.lyricLineId
+                 JOIN track_lyric_state s
+                   ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid
                  WHERE o.lexemeId = lt.lexemeId
                  ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC
                  LIMIT 1
@@ -208,11 +242,6 @@ interface SearchDao {
         JOIN tags t ON t.tagId = lt.tagId
         JOIN lexemes l ON l.id = lt.lexemeId
         WHERE t.name LIKE :pattern ESCAPE '\'
-          AND EXISTS (
-                SELECT 1 FROM occurrences o
-                JOIN lyric_lines ll ON ll.id = o.lyricLineId
-                WHERE o.lexemeId = lt.lexemeId
-              )
         ORDER BY lexemeId ASC, isTag ASC, content ASC
         """,
     )

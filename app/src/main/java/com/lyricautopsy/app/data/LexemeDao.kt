@@ -159,8 +159,10 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
      * track only for its title and id (playback / return-to-lyrics), and the
      * order is stable by track, line and text offset.
      *
-     * Cross-song search/review expansion over inactive versions stays out of
-     * this read and belongs to Ticket 12.
+     * Ticket 12 completes the read-path audit: search first-hit queries, track
+     * user-content projections and context-based interop exports use the same
+     * active join, while global review counts/queue stay Lexeme-based and full
+     * backups / per-Song transfer ownership keep all versions.
      */
     @Query(
         "SELECT o.id AS occurrenceId, o.lexemeId AS lexemeId, " +
