@@ -623,6 +623,19 @@ internal fun ExternalAnnotationDialog(
                                 )
                             }
                             if (row.repeatedTextInLine) {
+                                // Ticket 14a: the effective occurrence, its
+                                // wording and the selected chip all come from
+                                // the decision helpers shared with the write
+                                // plan; the preview never rebuilds labels.
+                                val boundIndex = decision?.boundMatchIndex()
+                                val binding = decision?.matchBinding
+                                if (decision != null) {
+                                    Text(
+                                        text = decision.effectiveOccurrenceLabel(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.testTag("external_row_effective_${row.index}"),
+                                    )
+                                }
                                 Text(
                                     text = "本句有多处相同文本；请选择具体出现，或保留整句片段。",
                                     style = MaterialTheme.typography.bodySmall,
@@ -634,8 +647,7 @@ internal fun ExternalAnnotationDialog(
                                 ) {
                                     row.matches.forEachIndexed { ordinal, match ->
                                         FilterChip(
-                                            selected = matchChoices[row.index] ==
-                                                ExternalMatchChoice.Occurrence(ordinal),
+                                            selected = boundIndex == ordinal,
                                             onClick = {
                                                 matchChoices = matchChoices + (
                                                     row.index to ExternalMatchChoice.Occurrence(ordinal)
@@ -648,8 +660,8 @@ internal fun ExternalAnnotationDialog(
                                         )
                                     }
                                     FilterChip(
-                                        selected = matchChoices[row.index] ==
-                                            ExternalMatchChoice.LineLevel,
+                                        selected = binding == ExternalMatchBinding.EXPLICIT_LINE_LEVEL ||
+                                            binding == ExternalMatchBinding.UNRESOLVED,
                                         onClick = {
                                             matchChoices = matchChoices +
                                                 (row.index to ExternalMatchChoice.LineLevel)

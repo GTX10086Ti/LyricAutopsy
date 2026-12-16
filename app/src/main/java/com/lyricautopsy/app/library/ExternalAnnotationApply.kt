@@ -25,11 +25,34 @@ enum class ExternalRowOutcome {
     REJECTED,
 }
 
+/**
+ * Ticket 14a: how the effective occurrence for a previewed row was decided.
+ * Preview renders this value and confirmation writes the same plan, so the
+ * learner always sees exactly which occurrence (if any) will receive timing.
+ */
+enum class ExternalMatchBinding {
+    /** Excerpt occurs once in its line; its only occurrence is bound. */
+    UNIQUE,
+    /** Repeated excerpt bound from valid rows in audio order (same as writes). */
+    AUTOMATIC,
+    /** Repeated excerpt bound to the learner's explicit occurrence choice. */
+    EXPLICIT,
+    /** Learner explicitly chose to keep the row as a line-level clip. */
+    EXPLICIT_LINE_LEVEL,
+    /** Repeated excerpt with no automatic binding yet: never first-match. */
+    UNRESOLVED,
+    /** Omitted or rejected row: contributes no occurrence binding. */
+    NOT_BOUND,
+}
+
 data class ExternalRowDecision(
     val row: ExternalAnnotationRow,
     val outcome: ExternalRowOutcome,
     val note: String,
     val clip: PracticeClipEntity? = null,
+    /** Effective occurrence index used for the passage, or null for line-level. */
+    val effectiveMatchIndex: Int? = null,
+    val matchBinding: ExternalMatchBinding = ExternalMatchBinding.NOT_BOUND,
 )
 
 data class ExternalApplyCounts(
@@ -243,33 +266,149 @@ private fun PracticeClipEntity.passageInterval(): PassageInterval = PassageInter
 )
 
 /**
- * Ticket 38: rows that share a song, lyric line and excerpt and carry more
- * than one occurrence get a stable default, so "go go home" adds both words
- * without any learner input. Earlier audio maps to earlier occurrences, with
- * the file index as a tiebreak, which keeps the result identical in either row
- * order. A lone ambiguous row is left unresolved: the app must never silently
- * bind the first occurrence. Explicit [matchChoices] always win, and are
- * re-evaluated on every call so a changed match recomputes every verdict.
+ * Ticket 14a: the single validity predicate for taking part in automatic
+ * occurrence binding. Rows that fail it are rejected (or skipped if the
+ * learner omitted them) and never take an ordinal. A valid row that the
+ * learner skipped still takes part: a skip is not an invalid row, so adding
+ * or removing a skip must not shift other valid rows' automatic ordinals.
+ *
+ * The plan loop reuses this same predicate, so the eligible set used by
+ * [automaticMatchChoices] and the accepted/rejected decision can never drift.
  */
-private fun defaultMatchChoices(
-    rows: List<ExternalAnnotationRow>,
+private fun ExternalAnnotationRow.isEligibleForAutoBinding(
+    lines: List<LyricLineEntity>,
+): Boolean {
+    val lineNumber = line
+    return canBeApplied &&
+        !text.isNullOrBlank() &&
+        startMs != null && endMs != null &&
+        lineNumber != null && lines.getOrNull(lineNumber - 1) != null
+}
+
+/**
+ * Ticket 38 / Ticket 14a: rows that share a song, lyric line and excerpt and
+ * carry more than one occurrence get a stable default, so "go go home" adds
+ * both words without any learner input. Earlier audio maps to earlier
+ * occurrences, with the file index as a tiebreak, which keeps the result
+ * identical in either row order.
+ *
+ * Ticket 14a: only eligible rows (see [isEligibleForAutoBinding]) take part;
+ * rejected rows (invalid duration, missing line/excerpt, ...) never take an
+ * ordinal or shift a valid row's binding. A lone valid ambiguous row receives
+ * no automatic choice: the app must never silently bind the first occurrence.
+ * Explicit [explicit] choices always win and are not assigned an automatic
+ * ordinal at all.
+ */
+private fun automaticMatchChoices(
+    eligibleRows: List<ExternalAnnotationRow>,
     explicit: Map<Int, ExternalMatchChoice>,
 ): Map<Int, ExternalMatchChoice> {
-    val result = explicit.toMutableMap()
-    rows.groupBy { row -> row.line to row.text }.values.forEach { group ->
-        val ambiguous = group.filter { it.matches.size > 1 }
-            .sortedWith(compareBy<ExternalAnnotationRow> { it.startMs ?: Long.MAX_VALUE }
-                .thenBy { it.index })
-        if (ambiguous.size < 2) return@forEach
-        ambiguous.forEachIndexed { ordinal, row ->
-            if (row.index !in result) {
+    val result = LinkedHashMap<Int, ExternalMatchChoice>()
+    eligibleRows.filter { it.matches.size > 1 }
+        .groupBy { row -> row.line to row.text }
+        .values.forEach { group ->
+            if (group.size < 2) return@forEach
+            val ordered = group.sortedWith(
+                compareBy<ExternalAnnotationRow> { it.startMs ?: Long.MAX_VALUE }
+                    .thenBy { it.index },
+            )
+            ordered.forEachIndexed { ordinal, row ->
+                if (row.index in explicit) return@forEachIndexed
                 result[row.index] = ExternalMatchChoice.Occurrence(
                     ordinal.coerceAtMost(row.matches.lastIndex),
                 )
             }
         }
-    }
     return result
+}
+
+/**
+ * Ticket 14a: one row's effective occurrence and how it was chosen.
+ *
+ * Explicit choices always take precedence, even when the excerpt has a single
+ * occurrence: an explicit [ExternalMatchChoice.Occurrence] binds that index,
+ * while an out-of-range index resolves to UNRESOLVED and never falls back to
+ * the unique/first match or an automatic ordinal. An explicit
+ * [ExternalMatchChoice.LineLevel] always yields EXPLICIT_LINE_LEVEL. Only when
+ * no explicit choice exists does a single occurrence bind, followed by an
+ * automatic occurrence and finally UNRESOLVED.
+ */
+private fun resolveMatchBinding(
+    row: ExternalAnnotationRow,
+    explicit: ExternalMatchChoice?,
+    automatic: ExternalMatchChoice?,
+): Pair<Int?, ExternalMatchBinding> {
+    if (explicit is ExternalMatchChoice.Occurrence) {
+        val index = explicit.matchIndex.takeIf { it in row.matches.indices }
+            ?: return null to ExternalMatchBinding.UNRESOLVED
+        return index to ExternalMatchBinding.EXPLICIT
+    }
+    if (explicit == ExternalMatchChoice.LineLevel) {
+        return null to ExternalMatchBinding.EXPLICIT_LINE_LEVEL
+    }
+    if (row.matches.size == 1) return 0 to ExternalMatchBinding.UNIQUE
+    if (automatic is ExternalMatchChoice.Occurrence) {
+        val index = automatic.matchIndex.takeIf { it in row.matches.indices }
+            ?: return null to ExternalMatchBinding.UNRESOLVED
+        return index to ExternalMatchBinding.AUTOMATIC
+    }
+    return null to ExternalMatchBinding.UNRESOLVED
+}
+
+/**
+ * Ticket 14a: the concrete occurrence a previewed row actually binds, or null
+ * when it binds none (line-level, unresolved, omitted or rejected). The
+ * preview's selected chip and its effective-occurrence label both read this
+ * helper, so they always agree with [planExternalAnnotationApply].
+ */
+internal fun ExternalRowDecision.boundMatchIndex(): Int? {
+    if (matchBinding != ExternalMatchBinding.AUTOMATIC &&
+        matchBinding != ExternalMatchBinding.EXPLICIT &&
+        matchBinding != ExternalMatchBinding.UNIQUE
+    ) {
+        return null
+    }
+    return effectiveMatchIndex?.takeIf { it in row.matches.indices }
+}
+
+/**
+ * Ticket 14a: learner-facing text for a repeated row. The wording depends on
+ * both [ExternalRowDecision.outcome] and [ExternalRowDecision.matchBinding]:
+ * only an ADD row that binds an occurrence promises a write; alternatives,
+ * duplicates, skipped and rejected rows explicitly say that nothing is
+ * written (yet). Preview renders this single source; it never rebuilds labels.
+ */
+internal fun ExternalRowDecision.effectiveOccurrenceLabel(): String {
+    val boundIndex = boundMatchIndex()
+    val boundPhrase = when {
+        boundIndex != null -> when (matchBinding) {
+            ExternalMatchBinding.AUTOMATIC ->
+                "自动：${row.matches[boundIndex].label}（按音频先后分配；可改选）"
+            ExternalMatchBinding.EXPLICIT -> "已选择：${row.matches[boundIndex].label}"
+            else -> "将使用：${row.matches[boundIndex].label}"
+        }
+        matchBinding == ExternalMatchBinding.EXPLICIT_LINE_LEVEL ->
+            "整句：不绑定具体出现"
+        else -> "未绑定：保留整句片段，不绑定任何出现"
+    }
+    return when (outcome) {
+        ExternalRowOutcome.ADD ->
+            if (boundIndex != null && matchBinding == ExternalMatchBinding.EXPLICIT) {
+                "$boundPhrase（将写入此出现）"
+            } else {
+                boundPhrase
+            }
+        ExternalRowOutcome.ALTERNATIVE -> when {
+            boundIndex != null -> "$boundPhrase（备选时间，显式加入前不写入）"
+            matchBinding == ExternalMatchBinding.EXPLICIT_LINE_LEVEL ->
+                "整句备选：不绑定具体出现（显式加入前不写入）"
+            else -> "整句备选：保留整句片段，不绑定任何出现（显式加入前不写入）"
+        }
+        ExternalRowOutcome.DUPLICATE_FILE, ExternalRowOutcome.DUPLICATE_SAVED ->
+            "$boundPhrase（重复：不会再次写入）"
+        ExternalRowOutcome.OMITTED -> "已跳过：不会写入"
+        ExternalRowOutcome.REJECTED -> "无效行：不会写入"
+    }
 }
 
 /**
@@ -291,7 +430,12 @@ internal fun planExternalAnnotationApply(
     createdAt: Long = System.currentTimeMillis(),
 ): ExternalApplyPlan {
     val saved = existingClips.map { it.passageInterval() }
-    val effectiveChoices = defaultMatchChoices(rows, matchChoices)
+    // Ticket 14a: automatic occurrence choices come from eligible rows only
+    // (same predicate the decision loop uses). A rejected row never takes an
+    // ordinal and never changes another valid row's binding; an omitted valid
+    // row still keeps its place (skip is not invalid).
+    val eligibleRows = rows.filter { it.isEligibleForAutoBinding(lines) }
+    val automaticChoices = automaticMatchChoices(eligibleRows, matchChoices)
     val accepted = mutableListOf<PassageInterval>()
 
     val decisions = mutableListOf<ExternalRowDecision>()
@@ -307,56 +451,68 @@ internal fun planExternalAnnotationApply(
                 row, ExternalRowOutcome.REJECTED,
                 "无效行；未写入。${row.issues.joinToString(" ")}",
             )
+            !row.isEligibleForAutoBinding(lines) -> ExternalRowDecision(
+                row, ExternalRowOutcome.REJECTED, "行或时间不可用；未写入。",
+            )
             else -> {
-                val line = lines.getOrNull((row.line ?: 0) - 1)
-                val text = row.text
-                val start = row.startMs
-                val end = row.endMs
-                if (line == null || text.isNullOrBlank() || start == null || end == null) {
-                    ExternalRowDecision(row, ExternalRowOutcome.REJECTED, "行或时间不可用；未写入。")
-                } else {
-                    val matchIndex = when {
-                        row.matches.size == 1 -> 0
-                        else -> (effectiveChoices[row.index] as? ExternalMatchChoice.Occurrence)
-                            ?.matchIndex?.takeIf { it in row.matches.indices }
-                    }
-                    val match = matchIndex?.let { row.matches[it] }
-                    val interval = PassageInterval(
-                        PassageIdentity(trackId, line.lyricLineId,
-                            match?.utf16Start, match?.utf16End, text),
-                        start, end,
+                // The eligibility predicate above guarantees every field here.
+                val line = requireNotNull(lines.getOrNull(requireNotNull(row.line) - 1))
+                val text = requireNotNull(row.text)
+                val start = requireNotNull(row.startMs)
+                val end = requireNotNull(row.endMs)
+                val (matchIndex, matchBinding) = resolveMatchBinding(
+                    row = row,
+                    explicit = matchChoices[row.index],
+                    automatic = automaticChoices[row.index],
+                )
+                val match = matchIndex?.let { row.matches[it] }
+                val interval = PassageInterval(
+                    PassageIdentity(trackId, line.lyricLineId,
+                        match?.utf16Start, match?.utf16End, text),
+                    start, end,
+                )
+                when {
+                    accepted.any { sameInterval(it, interval) } -> ExternalRowDecision(
+                        row, ExternalRowOutcome.DUPLICATE_FILE, "与文件中已包含行完全重复；未重复写入。",
+                        effectiveMatchIndex = matchIndex,
+                        matchBinding = matchBinding,
                     )
-                    when {
-                        accepted.any { sameInterval(it, interval) } -> ExternalRowDecision(
-                            row, ExternalRowOutcome.DUPLICATE_FILE, "与文件中已包含行完全重复；未重复写入。",
-                        )
-                        saved.any { sameInterval(it, interval) } -> ExternalRowDecision(
-                            row, ExternalRowOutcome.DUPLICATE_SAVED, "与已保存片段完全重复；未重复写入。",
-                        )
-                        accepted.any { samePassage(it.passage, interval.passage) } ||
-                            saved.any { samePassage(it.passage, interval.passage) } -> {
-                            if (row.index in includedAlternatives) {
-                                val clip = buildClip(line, row, text, match, start, end,
-                                    createdAt + row.index)
-                                accepted += interval
-                                clips += clip
-                                ExternalRowDecision(
-                                    row, ExternalRowOutcome.ADD, "已显式加入备选时间。", clip,
-                                )
-                            } else {
-                                ExternalRowDecision(
-                                    row, ExternalRowOutcome.ALTERNATIVE,
-                                    "同一段落的不同时间；可试听，需显式加入才会写入。",
-                                )
-                            }
-                        }
-                        else -> {
+                    saved.any { sameInterval(it, interval) } -> ExternalRowDecision(
+                        row, ExternalRowOutcome.DUPLICATE_SAVED, "与已保存片段完全重复；未重复写入。",
+                        effectiveMatchIndex = matchIndex,
+                        matchBinding = matchBinding,
+                    )
+                    accepted.any { samePassage(it.passage, interval.passage) } ||
+                        saved.any { samePassage(it.passage, interval.passage) } -> {
+                        if (row.index in includedAlternatives) {
                             val clip = buildClip(line, row, text, match, start, end,
                                 createdAt + row.index)
                             accepted += interval
                             clips += clip
-                            ExternalRowDecision(row, ExternalRowOutcome.ADD, "将写入练习片段。", clip)
+                            ExternalRowDecision(
+                                row, ExternalRowOutcome.ADD, "已显式加入备选时间。", clip,
+                                effectiveMatchIndex = matchIndex,
+                                matchBinding = matchBinding,
+                            )
+                        } else {
+                            ExternalRowDecision(
+                                row, ExternalRowOutcome.ALTERNATIVE,
+                                "同一段落的不同时间；可试听，需显式加入才会写入。",
+                                effectiveMatchIndex = matchIndex,
+                                matchBinding = matchBinding,
+                            )
                         }
+                    }
+                    else -> {
+                        val clip = buildClip(line, row, text, match, start, end,
+                            createdAt + row.index)
+                        accepted += interval
+                        clips += clip
+                        ExternalRowDecision(
+                            row, ExternalRowOutcome.ADD, "将写入练习片段。", clip,
+                            effectiveMatchIndex = matchIndex,
+                            matchBinding = matchBinding,
+                        )
                     }
                 }
             }

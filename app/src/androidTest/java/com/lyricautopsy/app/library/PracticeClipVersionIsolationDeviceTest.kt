@@ -269,6 +269,90 @@ class PracticeClipVersionIsolationDeviceTest {
         }
     }
 
+    /**
+     * Ticket 14a / AC3: two valid "go" rows plus an invalid-duration "go" are
+     * parsed, planned and applied to a file-backed Room database. The two
+     * valid timings keep distinct occurrences in audio order, and after
+     * closing and reopening the file the saved UTF-16 offsets still address
+     * the two "go" words and feed their exact word timings.
+     */
+    @Test
+    fun repeatedGoOffsetsStayDistinctAndReadableAfterReopeningTheDatabaseFile() = runBlocking {
+        val dbName = "ticket14a-go-${System.nanoTime()}.db"
+        try {
+            var fileDb = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
+                .allowMainThreadQueries()
+                .build()
+            fileDb.openHelper.writableDatabase
+            val song = seedSong(fileDb.trackDao(), fileDb.lyricVersionDao())
+            val linesA = fileDb.lexemeDao().lyricLinesForVersion(song.trackId, song.versionA)
+            val parsed = ExternalAnnotationFileParser.parse(
+                text = """{"version":1,"segments":[
+                    {"line":1,"text":"go","startMs":12350,"endMs":12800},
+                    {"line":1,"text":"go","startMs":1000,"endMs":1010},
+                    {"line":1,"text":"go","startMs":12000,"endMs":12350}
+                ]}""",
+                lines = linesA,
+                durationMs = 20_000L,
+            ) as ExternalAnnotationParse.Preview
+            val plan = planExternalAnnotationApply(
+                rows = parsed.rows,
+                lines = linesA,
+                trackId = song.trackId,
+                existingClips = emptyList(),
+                createdAt = 7L,
+            )
+            assertEquals(2, plan.clips.size)
+            assertEquals(1, plan.counts.rejected)
+            assertEquals(setOf(0 to 2, 3 to 5),
+                plan.clips.map { it.utf16Start to it.utf16End }.toSet())
+            assertEquals(0, plan.clips.single { it.startMs == 12_000L }.utf16Start)
+            assertEquals(3, plan.clips.single { it.startMs == 12_350L }.utf16Start)
+            val target = ExternalAnnotationTarget(song.trackId, song.versionA, 3, 20_000L)
+            assertEquals(
+                ExternalAnnotationApplyResult.Applied,
+                RoomExternalAnnotationApplyGuard(fileDb).apply(plan.clips, target, linesA),
+            )
+            assertEquals(2, fileDb.practiceClipDao().observeTrackClips(song.trackId).first().size)
+            fileDb.close()
+
+            fileDb = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, dbName)
+                .allowMainThreadQueries()
+                .build()
+            fileDb.openHelper.writableDatabase
+            val reopenedClips = fileDb.practiceClipDao().observeTrackClips(song.trackId).first()
+            assertEquals(2, reopenedClips.size)
+            val reopenedLine = fileDb.lexemeDao()
+                .lyricLinesForVersion(song.trackId, song.versionA).single()
+            assertEquals("go go home", reopenedLine.normalizedText)
+            val earlyClip = reopenedClips.single { it.startMs == 12_000L }
+            val lateClip = reopenedClips.single { it.startMs == 12_350L }
+            assertEquals("go", earlyClip.selectedText)
+            assertEquals("go", lateClip.selectedText)
+            assertEquals(0, earlyClip.utf16Start)
+            assertEquals(2, earlyClip.utf16End)
+            assertEquals(3, lateClip.utf16Start)
+            assertEquals(5, lateClip.utf16End)
+            assertEquals(song.versionA, earlyClip.sourceVersionUuid)
+            assertEquals(song.versionA, lateClip.sourceVersionUuid)
+            assertEquals("go",
+                reopenedLine.normalizedText.substring(earlyClip.utf16Start!!, earlyClip.utf16End!!))
+            assertEquals("go",
+                reopenedLine.normalizedText.substring(lateClip.utf16Start!!, lateClip.utf16End!!))
+            val timings = annotationClipWordTimingSource(
+                reopenedClips, PracticeWordTimingSource.Empty, song.versionA,
+            ).timingsFor(reopenedLine)
+            assertEquals(2, timings.size)
+            assertEquals(12_000L, timings.single { it.utf16Start == 0 }.startMs)
+            assertEquals(12_350L, timings.single { it.utf16Start == 0 }.endMs)
+            assertEquals(12_350L, timings.single { it.utf16Start == 3 }.startMs)
+            assertEquals(12_800L, timings.single { it.utf16Start == 3 }.endMs)
+            fileDb.close()
+        } finally {
+            context.deleteDatabase(dbName)
+        }
+    }
+
     private suspend fun planClips(
         trackId: Long,
         lines: List<LyricLineEntity>,
