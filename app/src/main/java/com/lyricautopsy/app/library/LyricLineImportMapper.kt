@@ -3,7 +3,9 @@ package com.lyricautopsy.app.library
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
+import com.lyricautopsy.app.lyricimport.LrcReliableSpan
 import com.lyricautopsy.app.lyricimport.ParsedLyricLine
+import com.lyricautopsy.app.lyricimport.ReliableInlineSpans
 import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.trackbundle.TrackBundle
 
@@ -79,6 +81,9 @@ object LyricLineImportMapper {
                 } else {
                     null
                 },
+                // Ticket 09: compact ordered reliable spans on the final
+                // original only. The raw inlineTimingMs list stays untouched.
+                inlineRangesJson = serializeInlineRangesJson(row.reliableSpans),
             )
         }
     }
@@ -184,4 +189,12 @@ object LyricLineImportMapper {
         ?.split(',')
         ?.map { it.toLong() }
         ?: emptyList()
+
+    /** Ticket 09: compact ordered JSON of reliable spans, or null when none. */
+    fun serializeInlineRangesJson(spans: List<LrcReliableSpan>): String? =
+        ReliableInlineSpans.serialize(spans)
+
+    /** Null means absent or malformed; practice falls back to V1.1 recovery. */
+    fun deserializeInlineRangesJson(value: String?): List<LrcReliableSpan>? =
+        ReliableInlineSpans.deserialize(value)
 }

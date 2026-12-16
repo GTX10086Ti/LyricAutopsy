@@ -2311,6 +2311,52 @@ class TrackDetailPlaybackUiTest {
         assertEquals(14_500L, controller.previewCalls.last().endMs)
     }
 
+    // ---- Ticket 09: stored reliable spans drive the exact audio request ----
+
+    private fun storedSpanEmojiLines(
+        text: String = "Hold me close 😀 go go home",
+        spans: String = "[{\"utf16Start\":0,\"utf16End\":19,\"timeMs\":12000}," +
+            "{\"utf16Start\":20,\"utf16End\":22,\"timeMs\":12350}," +
+            "{\"utf16Start\":23,\"utf16End\":27,\"timeMs\":12800}]",
+    ) = listOf(
+        line(order = 1, text = "First line", start = 1_000L, end = 3_000L),
+        line(order = 2, text = "Neighbor line", start = 3_000L, end = 5_000L),
+        line(order = 3, text = text, start = 12_000L, end = 14_000L).copy(
+            rawText = "[00:12.00]<00:12.00>Hold me close 😀 go <00:12.35>go <00:12.80>home",
+            rawStartTimeMs = 12_000L,
+            inlineTimingMs = "12000,12350,12800",
+            inlineRangesJson = spans,
+        ),
+    )
+
+    @Test
+    fun storedSpansRequestTheSecondRepeatedGoAfterTheEmoji() {
+        setDetailContentWithRecoveredLrc(storedSpanEmojiLines())
+        openRecoveredWords()
+        // Chips: Hold(0) me(1) close(2) 😀(3) go(4) go(5) home(6).
+        composeRule.onNodeWithTag("practice_word_5").assertTextContains("go", substring = true)
+
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_5").performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_350L, controller.previewCalls.last().startMs)
+        assertEquals(12_800L, controller.previewCalls.last().endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+    }
+
+    @Test
+    fun unreliableStoredSpanFallsBackToManualSelectionAfterReopen() {
+        // Adjusted original no longer agrees with the stored spans: no fabricated time.
+        val tampered = storedSpanEmojiLines(text = "Hold me close 😀 go GO home")
+        setDetailContentWithRecoveredLrc(tampered)
+        openRecoveredWords()
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_5").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, controller.previewCalls.size)
+        composeRule.onNodeWithTag("practice_words_manual_notice").assertIsDisplayed()
+    }
+
     /**
      * Ticket 29: the lexeme card uses the chosen occurrence's original lyric
      * data, so the second "go" recovered from a stored file offset requests the

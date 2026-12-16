@@ -186,7 +186,7 @@ object ReviewedLyricsBuilder {
                 translationText = split.translationText,
                 translationRow = translationRow,
                 originalInlineTimingMs = split.originalInlineTimingMs,
-                reliableSpans = emptyList(),
+                reliableSpans = split.reliableSpans,
                 rawLineNumber = line.lineNumber,
                 rawSourceRow = line.rawSourceLine,
                 sourceRowStartOffset = line.sourceRowStartOffset,

@@ -31,7 +31,14 @@ class ReviewedLyricsTest {
         assertEquals(listOf(1_000L, 2_000L, 4_000L, 5_000L), reviewed.rows.map { it.startTimeMs })
         assertEquals(listOf("Hello", "World", "Repeat", "Repeat"), reviewed.rows.map { it.normalizedOriginal })
         assertTrue(reviewed.rows.all { it.translationText == null })
-        assertTrue(reviewed.rows.all { it.reliableSpans.isEmpty() })
+        // Ticket 09: only the inline-tagged "World" row has a reliable span;
+        // untagged rows keep null inlineRangesJson after mapping.
+        assertEquals(
+            listOf(LrcReliableSpan(0, 5, 2_500L)),
+            reviewed.rows[1].reliableSpans,
+        )
+        assertTrue(listOf(reviewed.rows[0], reviewed.rows[2], reviewed.rows[3])
+            .all { it.reliableSpans.isEmpty() })
         assertTrue(reviewed.rows.all { it.explicitEndTimeMs == null })
 
         // Metadata and blank source rows are skipped; raw row numbers stay one-based.
@@ -454,6 +461,30 @@ class ReviewedLyricsTest {
         assertEquals(spaces.rows.map { it.toDigestRow() }, custom.rows.map { it.toDigestRow() })
         assertEquals(spaces.contentFingerprint, custom.contentFingerprint)
         assertNotEquals(spaces.splitRule, custom.splitRule)
+    }
+
+    @Test
+    fun `digest includes reliable spans once they exist`() {
+        val source = "[00:12.00]<00:12.00>Hold me close 😀 go <00:12.35>go <00:12.80>home\n"
+        val reviewed = ReviewedLyricsBuilder.build(source, "song.wav", "song.lrc")
+        val row = reviewed.rows.single()
+        assertEquals(3, row.reliableSpans.size)
+
+        val json = LyricsContentFingerprint.compactJson(source, reviewed.rows.map { it.toDigestRow() })
+        assertTrue(json.contains("[[0,19,12000],[20,22,12350],[23,27,12800]]"))
+        assertEquals(
+            LyricsContentFingerprint.calculate(source, reviewed.rows.map { it.toDigestRow() }),
+            reviewed.contentFingerprint,
+        )
+
+        val bare = ReviewedLyricsBuilder.build("[00:12.00]Go\t走", "song.wav", "song.lrc", splitRule = "TAB")
+        assertEquals(
+            """["lyrics-v1","[00:12.00]Go\t走",[[12000,null,"Go","走",[],[]]]]""",
+            LyricsContentFingerprint.compactJson(
+                "[00:12.00]Go\t走", bare.rows.map { it.toDigestRow() },
+            ),
+        )
+        assertEquals(LyricsContentFingerprint.PUBLISHED_VECTOR_SHA256, bare.contentFingerprint)
     }
 
     private object LanguageDetectorForTest {

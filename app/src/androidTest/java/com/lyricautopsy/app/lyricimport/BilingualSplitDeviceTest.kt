@@ -358,7 +358,14 @@ class BilingualSplitDeviceTest {
                 listOf("en|Hold me close|1", "en|Hold me close|2", "en|Every memory seems to linger|1"),
                 lines.map { it.lineKey },
             )
-            assertTrue(lines.all { it.inlineRangesJson == null })
+            // Ticket 09: only the original-side inline marker becomes a reliable
+            // span; translation markers and untagged rows keep null.
+            assertEquals(
+                "[{\"utf16Start\":0,\"utf16End\":13,\"timeMs\":12200}]",
+                lines[1].inlineRangesJson,
+            )
+            assertNull(lines[0].inlineRangesJson)
+            assertNull(lines[2].inlineRangesJson)
             assertFalse(lines.any { it.lineKey.contains("remember") || it.lineKey.contains("抱紧我") })
 
             // Grammar request/fingerprint read only the normalized originals.
@@ -415,6 +422,91 @@ class BilingualSplitDeviceTest {
         assertTrue(contexts.isNotEmpty())
         assertTrue(contexts.all { it.lineText == "Every memory seems to linger" })
         assertTrue(contexts.none { it.lineText.contains("remember") || it.lineText.contains("抱紧我") })
+    }
+
+    /**
+     * Ticket 09: the exact second "go" after a supplementary character keeps
+     * its own UTF-16 span through a real Room save/close/reopen, and the V1.1
+     * source derives the same audio boundaries from the reopened row.
+     */
+    @Test
+    fun reliableSpansPersistAcrossReopenAndSelectSecondGoAfterEmoji() = runBlocking {
+        val dbName = newFileDatabaseName()
+        var database = openDatabase(dbName)
+        val source = "[00:12.00]<00:12.00>Hold me close 😀 go <00:12.35>go <00:12.80>home\n" +
+            "[00:17.00]Let the streetlights lead us home\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "Fixture.flac",
+            lyricsFileName = "bilingual.lrc",
+        ).withLanguageConfirmation("en", false)
+        val result = repository(database).persistReviewed(bundleFor(reviewed), reviewed)
+        assertTrue(result is TrackImportResult.Saved)
+        val trackId = (result as TrackImportResult.Saved).trackId
+
+        suspend fun assertReopened(db: LyricAutopsyDatabase) {
+            val lines = db.trackDao().observeLyricLines(trackId).first()
+            assertEquals(2, lines.size)
+            assertEquals("Hold me close 😀 go go home", lines[0].normalizedText)
+            assertEquals("12000,12350,12800", lines[0].inlineTimingMs)
+            assertEquals(
+                "[{\"utf16Start\":0,\"utf16End\":19,\"timeMs\":12000}," +
+                    "{\"utf16Start\":20,\"utf16End\":22,\"timeMs\":12350}," +
+                    "{\"utf16Start\":23,\"utf16End\":27,\"timeMs\":12800}]",
+                lines[0].inlineRangesJson,
+            )
+            assertNull(lines[1].inlineRangesJson)
+            val second = com.lyricautopsy.app.library.EnhancedLrcWordTimingSource
+                .timingsFor(lines[0]).single { it.utf16Start == 20 && it.utf16End == 22 }
+            assertEquals("go", lines[0].normalizedText.substring(second.utf16Start, second.utf16End))
+            assertEquals(12_350L, second.startMs)
+            assertEquals(12_800L, second.endMs)
+        }
+
+        assertReopened(database)
+        database.close()
+        database = openDatabase(dbName)
+        assertReopened(database)
+    }
+
+    /** Ticket 09 with Ticket 08's SAME_TIME pairing: only original markers survive. */
+    @Test
+    fun pairedRowFixtureKeepsOriginalSpansAndDropsTranslationTiming() = runBlocking {
+        val dbName = newFileDatabaseName()
+        var database = openDatabase(dbName)
+        val source = "[00:12.00]<00:12.00>Hold me close 😀 go <00:12.35>go <00:12.80>home\n" +
+            "[00:12.00]<00:13.00>抱紧我 go <00:13.50>\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "Fixture.flac",
+            lyricsFileName = "paired.lrc",
+            splitRule = "SAME_TIME",
+        ).withLanguageConfirmation("en", false)
+        val result = repository(database).persistReviewed(bundleFor(reviewed), reviewed)
+        assertTrue(result is TrackImportResult.Saved)
+        val trackId = (result as TrackImportResult.Saved).trackId
+
+        suspend fun assertReopened(db: LyricAutopsyDatabase) {
+            val lines = db.trackDao().observeLyricLines(trackId).first()
+            assertEquals(1, lines.size)
+            assertEquals("Hold me close 😀 go go home", lines[0].normalizedText)
+            assertEquals("抱紧我 go", lines[0].translationText)
+            assertEquals(2, lines[0].translationRow)
+            // The translation row's <00:13.00>/<00:13.50> tags never enter the
+            // original's inlineTimingMs or inlineRangesJson.
+            assertEquals("12000,12350,12800", lines[0].inlineTimingMs)
+            assertEquals(
+                "[{\"utf16Start\":0,\"utf16End\":19,\"timeMs\":12000}," +
+                    "{\"utf16Start\":20,\"utf16End\":22,\"timeMs\":12350}," +
+                    "{\"utf16Start\":23,\"utf16End\":27,\"timeMs\":12800}]",
+                lines[0].inlineRangesJson,
+            )
+        }
+
+        assertReopened(database)
+        database.close()
+        database = openDatabase(dbName)
+        assertReopened(database)
     }
 
     private fun sameTimestampStoryboardSource(): String {
