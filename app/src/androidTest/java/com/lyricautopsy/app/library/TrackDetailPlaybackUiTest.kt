@@ -3309,23 +3309,24 @@ class TrackDetailPlaybackUiTest {
         assertEquals(14f, fontSizeSp("lyric_line_translation_2"), 0.1f)
         assertEquals(12f, fontSizeSp("lyric_line_time_2"), 0.1f)
 
-        // Tapping a visible translation neither changes selection nor starts audio.
+        // Ticket 10: tapping a visible translation hides only that line and
+        // neither changes selection nor starts audio.
         controller.resetCalls()
-        composeRule.onNodeWithTag("lyric_line_translation_2").performTouchInput {
-            down(center)
-            up()
-        }
+        composeRule.onNodeWithTag("translation_tap_line_2")
+            .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         assertEquals(0, controller.previewCalls.size)
+        composeRule.onNodeWithTag("translation_view_line_2").assertExists()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Hold me close")
         composeRule.onNodeWithTag("lyric_line_1").assertIsSelected()
+        composeRule.onNodeWithTag("translation_view_line_2")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
 
         // Only the original owns the interval and opens practice for this line.
         composeRule.onNodeWithTag("lyric_line_2").performClick()
-        composeRule.onNodeWithTag("lyric_line_translation_2").performTouchInput {
-            down(center)
-            up()
-        }
+        composeRule.onNodeWithTag("translation_tap_line_2")
+            .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         assertEquals(0, controller.previewCalls.size)
         composeRule.onNodeWithTag("original_line_2").performClick()

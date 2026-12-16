@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -100,6 +101,34 @@ class ReviewRecallUiTest {
         assertEquals(3L, selectedLexemeId)
         composeRule.onNodeWithTag("review_recall_lexeme").assertTextEquals("apple")
         composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 1 / 3 词条")
+    }
+
+    @Test
+    fun ticket10RecallPromptHasNoTranslationClueInTextOrAccessibility() {
+        // S6.03 / Stories 28–29: even when the reader has hidden or revealed
+        // lines, the recall stage sees only the lexeme head and its language.
+        val entries = listOf(ReviewLexemeEntry(9L, "en", "river"))
+        setRecall(ReviewQueueState.fromEntries(entries, ReviewQueueMode.SINGLE, "en"), entries)
+
+        val root = composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode()
+        val readable = mutableListOf<String>()
+        fun collect(node: SemanticsNode) {
+            node.config.getOrNull(SemanticsProperties.Text)
+                ?.forEach { readable += it.text }
+            node.config.getOrNull(SemanticsProperties.ContentDescription)
+                ?.forEach { readable += it }
+            node.children.forEach(::collect)
+        }
+        collect(root)
+
+        val forbidden = listOf("译文", "译", "查看译文", "隐藏译文", "抱紧我", "Hold me close", "river 的译文")
+        forbidden.forEach { clue ->
+            assertFalse(
+                "recall prompt leaked '$clue' in text or semantics: $readable",
+                readable.any { it.contains(clue, ignoreCase = true) },
+            )
+        }
+        assertTrue(readable.any { it.contains("river") })
     }
 
     @Test
