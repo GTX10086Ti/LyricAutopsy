@@ -325,9 +325,6 @@ class LyricVersionWriterTest {
         failWith<IllegalStateException> {
             db.trackDao().insertLyricLines(listOf(line(trackAId, 1, "No state")))
         }
-        failWith<IllegalStateException> {
-            db.grammarPackDao().upsertPackMetadata("songA", grammarMetadata(), 100L)
-        }
         failWith<IllegalArgumentException> {
             db.grammarPackDao().applyImportForVersion(
                 trackExternalUuid = "songA",
@@ -353,7 +350,7 @@ class LyricVersionWriterTest {
             isMixedLanguage = true,
         )
 
-        val firstPack = db.grammarPackDao().upsertPackMetadata("songA", grammarMetadata(), 100L)
+        val firstPack = db.grammarPackDao().upsertPackMetadataForVersion("songA", "songA", grammarMetadata(), 100L)
         assertEquals(
             "songA",
             columnString(db, "SELECT versionUuid FROM grammar_packs WHERE id = $firstPack"),
@@ -379,10 +376,11 @@ class LyricVersionWriterTest {
             )
         }
 
-        // Switch to the second version: a legacy call site resolves the active version.
+        // Switch to the second version, then write its pack explicitly by version UUID.
         assertEquals(1, db.trackLyricStateDao().activate(trackAId, "songA", v2.versionUuid))
-        val secondPack = db.grammarPackDao().applyImport(
+        val secondPack = db.grammarPackDao().applyImportForVersion(
             trackExternalUuid = "songA",
+            versionUuid = v2.versionUuid,
             metadata = grammarMetadata().copy(model = "model-v2"),
             importedAt = 200L,
             lines = listOf(
@@ -432,7 +430,7 @@ class LyricVersionWriterTest {
         }
 
         // Hidden markers follow the active version and reject duplicates inside one version.
-        userContentRepository.setGrammarPointHidden("songA", "en|Go|1", "p1", true)
+        userContentRepository.setGrammarPointHidden("songA", v2.versionUuid, "en|Go|1", "p1", true)
         assertEquals(
             listOf("p1"),
             db.userContentDao().observeHiddenGrammarPointKeys("songA").first(),
@@ -472,8 +470,8 @@ class LyricVersionWriterTest {
 
         // Back on the legacy version, the same point key may be hidden independently.
         assertEquals(1, db.trackLyricStateDao().activate(trackAId, v2.versionUuid, "songA"))
-        userContentRepository.setGrammarPointHidden("songA", "en|Go|1", "p1", true)
-        userContentRepository.setGrammarPointHidden("songA", "en|Go|1", "p2", true)
+        userContentRepository.setGrammarPointHidden("songA", "songA", "en|Go|1", "p1", true)
+        userContentRepository.setGrammarPointHidden("songA", "songA", "en|Go|1", "p2", true)
         assertEquals(
             setOf("p1", "p2"),
             db.userContentDao().observeHiddenGrammarPointKeys("songA").first().toSet(),

@@ -437,12 +437,13 @@ class UserContentCardUiTest {
 
         override suspend fun setGrammarPointHidden(
             trackExternalUuid: String,
+            versionUuid: String,
             lineKey: String,
             pointKey: String,
             hidden: Boolean,
         ) = Unit
 
-        override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String) = Unit
+        override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String, versionUuid: String) = Unit
 
         override suspend fun hiddenGrammarPoints(): List<ExportedHiddenGrammarPoint> = emptyList()
 

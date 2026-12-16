@@ -339,14 +339,14 @@ class GrammarPackContractInstrumentedTest {
         importedAt: Long,
         writer: ((Long) -> GrammarPackAtomicWriter)? = null,
     ) = GrammarPackImportCoordinator(
-        writer = writer?.invoke(importedAt) ?: RoomGrammarPackAtomicWriter(dao, importedAt = importedAt),
+        writer = writer?.invoke(importedAt) ?: RoomGrammarPackAtomicWriter(dao, versionUuid = GrammarPackContractFixtures.TRACK_UUID, importedAt = importedAt),
         trackId = trackId,
         expectation = expectation(),
         currentLines = lines,
     )
 
     private fun batchCoordinator() = GrammarPackBatchImportCoordinator(
-        writer = RoomGrammarPackAtomicWriter(dao, importedAt = GrammarPackContractFixtures.FIXED_AT),
+        writer = RoomGrammarPackAtomicWriter(dao, versionUuid = GrammarPackContractFixtures.TRACK_UUID, importedAt = GrammarPackContractFixtures.FIXED_AT),
         trackId = trackId,
         expectation = expectation(),
         currentLines = lines,
@@ -354,7 +354,7 @@ class GrammarPackContractInstrumentedTest {
 
     private fun replacementSession() = GrammarPackReplacementSession(
         dao = dao,
-        writerFor = { importedAt -> RoomGrammarPackAtomicWriter(dao, importedAt = importedAt) },
+        writerFor = { importedAt -> RoomGrammarPackAtomicWriter(dao, versionUuid = GrammarPackContractFixtures.TRACK_UUID, importedAt = importedAt) },
         trackId = trackId,
         expectation = expectation(),
         currentLines = lines,
@@ -539,7 +539,7 @@ class GrammarPackContractInstrumentedTest {
                     line
                 }
             }
-            return GrammarPackRoomSink(dao, pack, importedAt = importedAt).commitAll(trackId, poisoned)
+            return GrammarPackRoomSink(dao, pack, versionUuid = GrammarPackContractFixtures.TRACK_UUID, importedAt = importedAt).commitAll(trackId, poisoned)
         }
     }
 }

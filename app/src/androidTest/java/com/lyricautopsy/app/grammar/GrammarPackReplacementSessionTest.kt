@@ -184,7 +184,7 @@ class GrammarPackReplacementSessionTest {
 
     private suspend fun seedOldPack() {
         val result = GrammarPackImportCoordinator(
-            writer = RoomGrammarPackAtomicWriter(dao, importedAt = OLD_IMPORTED_AT),
+            writer = RoomGrammarPackAtomicWriter(dao, versionUuid = TRACK_UUID, importedAt = OLD_IMPORTED_AT),
             trackId = trackId,
             expectation = expectation(),
             currentLines = lines,
@@ -197,7 +197,7 @@ class GrammarPackReplacementSessionTest {
         // A Room writer built from the confirmation stamp: the same value the
         // Replaced result reports back, which is what AC4 asserts. Tests that
         // want a spy would pass { _ -> fakeWriter } instead.
-        writerFor = { ts -> RoomGrammarPackAtomicWriter(dao, importedAt = ts) },
+        writerFor = { ts -> RoomGrammarPackAtomicWriter(dao, versionUuid = TRACK_UUID, importedAt = ts) },
         trackId = trackId,
         expectation = expectation(),
         currentLines = lines,
@@ -206,9 +206,12 @@ class GrammarPackReplacementSessionTest {
 
     private fun expectation() = GrammarPackExpectation(
         trackExternalUuid = TRACK_UUID,
+        versionUuid = TRACK_UUID,
         trackFingerprint = TRACK_FINGERPRINT,
         lyricsFingerprint = lyricsFingerprintOf(lines),
         primaryLanguage = "en",
+        targetIsActive = true,
+        matchingVersionUuids = setOf(TRACK_UUID),
     )
 
     private fun oldPack() = GrammarPack(
@@ -267,6 +270,7 @@ class GrammarPackReplacementSessionTest {
     private fun manifest(model: String, promptVersion: String, generatedAt: Long) =
         GrammarPackManifest(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = TRACK_UUID,
             trackFingerprint = TRACK_FINGERPRINT,
             lyricsFingerprint = lyricsFingerprintOf(lines),
             primaryLanguage = "en",

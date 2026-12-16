@@ -225,7 +225,7 @@ class MigrationGrammarExportTest {
             hiddenPointKeys = emptyList(),
             stateAtExport = READY_STATE,
         )
-        val expected = "[{\"trackExternalUuid\":\"$TRACK_UUID\",\"schemaVersion\":1," +
+        val expected = "[{\"trackExternalUuid\":\"$TRACK_UUID\",\"schemaVersion\":$GRAMMAR_PACK_SCHEMA_VERSION," +
             "\"source\":\"$SOURCE\",\"model\":null,\"promptVersion\":null," +
             "\"explanationLanguage\":null,\"lyricsFingerprint\":\"fp\"," +
             "\"trackFingerprint\":\"$TRACK_FINGERPRINT\",\"primaryLanguage\":null," +

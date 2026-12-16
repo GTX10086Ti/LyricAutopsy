@@ -150,6 +150,7 @@ class SearchGrammarExportEntryTest {
         private val line = LyricLineEntity(
             lyricLineId = LINE_ID,
             trackId = TRACK_ID,
+            versionUuid = TRACK_UUID,
             lineOrder = 1,
             rawStartTimeMs = 0L,
             rawEndTimeMs = null,

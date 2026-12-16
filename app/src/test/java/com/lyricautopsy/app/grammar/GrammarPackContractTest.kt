@@ -94,7 +94,7 @@ class GrammarPackContractTest {
     fun `error class05 an unsupported schemaVersion is rejected`() {
         // The received value is named, so "unsupported" is distinguishable from
         // "missing" and neither can pass as a format rejection.
-        assertParseRejected(GrammarPackParser.parse(document(schemaVersion = 2)), "schemaVersion", "2")
+        assertParseRejected(GrammarPackParser.parse(document(schemaVersion = 3)), "schemaVersion", "3")
         assertParseRejected(GrammarPackParser.parse(document(schemaVersion = null)), "schemaVersion", "缺失")
     }
 

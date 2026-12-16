@@ -33,6 +33,7 @@ class UserContentExportTest {
                 trackExternalUuid = "33333333-3333-3333-3333-333333333333",
                 lineKey = "en|Every memory seems to linger|1",
                 pointKey = "present-participle-clause",
+                versionUuid = "66666666-6666-6666-6666-666666666666",
             ),
         ),
     )
@@ -69,7 +70,7 @@ class UserContentExportTest {
     @Test
     fun `unsupported version is rejected`() {
         val rejected = decodeUserContent(
-            """{"format":"$USER_CONTENT_EXPORT_FORMAT","version":2,"exportedAt":1,"lexemes":[]}""",
+            """{"format":"$USER_CONTENT_EXPORT_FORMAT","version":99,"exportedAt":1,"lexemes":[]}""",
         )
 
         assertTrue(rejected is UserContentDecode.Rejected)
@@ -144,5 +145,87 @@ class UserContentExportTest {
         assertTrue(decoded.document.lexemes.isEmpty())
         assertTrue(decoded.document.hiddenGrammarPoints.isEmpty())
         assertEquals(7L, decoded.document.exportedAt)
+    }
+    // ------------------------------------------------------------------
+    // Ticket 13: user-content v2 carries a nonblank versionUuid per hidden
+    // marker; v1 is read as the deterministic legacy scope.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `v2 round trip keeps each hidden marker bound to its own version`() {
+        val track = "33333333-3333-3333-3333-333333333333"
+        val versionA = "aaaaaaaa-3333-3333-3333-333333333333"
+        val versionB = "bbbbbbbb-3333-3333-3333-333333333333"
+        val scoped = UserContentExportDocument(
+            exportedAt = 99L,
+            hiddenGrammarPoints = listOf(
+                ExportedHiddenGrammarPoint(track, "en|Same line|1", "tense#Hello#1", versionA),
+                ExportedHiddenGrammarPoint(track, "en|Same line|1", "tense#Hello#1", versionB),
+                ExportedHiddenGrammarPoint(track, "en|Same line|1", "tense#Hello#1", track),
+            ),
+        )
+
+        val json = encodeUserContent(scoped)
+        val decoded = decodeUserContent(json) as UserContentDecode.Valid
+
+        assertEquals(USER_CONTENT_EXPORT_VERSION, decoded.document.version)
+        assertEquals(2, USER_CONTENT_EXPORT_VERSION)
+        assertEquals(scoped.hiddenGrammarPoints, decoded.document.hiddenGrammarPoints)
+        // Every marker is exported with a non-empty versionUuid.
+        assertTrue(json.contains("\"versionUuid\":\"$versionA\""))
+        assertTrue(json.contains("\"versionUuid\":\"$versionB\""))
+        assertTrue(json.contains("\"versionUuid\":\"$track\""))
+    }
+
+    @Test
+    fun `v1 markers are read as the deterministic legacy scope and decode as v2`() {
+        val track = "44444444-4444-4444-4444-444444444444"
+        val v1 = """{"format":"$USER_CONTENT_EXPORT_FORMAT","version":1,"exportedAt":5,
+            "lexemes":[],
+            "hiddenGrammarPoints":[{"trackExternalUuid":"$track","lineKey":"en|line|1",
+            "pointKey":"p1","versionUuid":"ignored-in-v1"}]}"""
+
+        val decoded = decodeUserContent(v1) as UserContentDecode.Valid
+
+        assertEquals(USER_CONTENT_EXPORT_VERSION, decoded.document.version)
+        assertEquals(
+            listOf(ExportedHiddenGrammarPoint(track, "en|line|1", "p1", track)),
+            decoded.document.hiddenGrammarPoints,
+        )
+    }
+
+    @Test
+    fun `v2 rejects a hidden marker with a missing or blank version uuid`() {
+        listOf(
+            """{"trackExternalUuid":"t","lineKey":"l","pointKey":"p"}""",
+            """{"trackExternalUuid":"t","lineKey":"l","pointKey":"p","versionUuid":""}""",
+            """{"trackExternalUuid":"t","lineKey":"l","pointKey":"p","versionUuid":"   "}""",
+        ).forEach { marker ->
+            val rejected = decodeUserContent(
+                """{"format":"$USER_CONTENT_EXPORT_FORMAT","version":2,"exportedAt":1,
+                   "lexemes":[],"hiddenGrammarPoints":[$marker]}""",
+            )
+            assertTrue("marker should be rejected: $marker -> $rejected", rejected is UserContentDecode.Rejected)
+            assertTrue((rejected as UserContentDecode.Rejected).reason.contains("versionUuid"))
+        }
+    }
+
+    @Test
+    fun `v2 encode writes the markers version uuid verbatim without a fallback`() {
+        val track = "55555555-5555-5555-5555-555555555555"
+        val version = "77777777-7777-7777-7777-777777777777"
+        val document = UserContentExportDocument(
+            exportedAt = 1L,
+            hiddenGrammarPoints = listOf(
+                ExportedHiddenGrammarPoint(track, "en|line|1", "p1", version),
+            ),
+        )
+
+        val json = encodeUserContent(document)
+
+        assertTrue(json.contains("\"versionUuid\":\"$version\""))
+        assertFalse(json.contains("\"versionUuid\":\"$track\""))
+        val decoded = decodeUserContent(json) as UserContentDecode.Valid
+        assertEquals(version, decoded.document.hiddenGrammarPoints.single().versionUuid)
     }
 }

@@ -72,7 +72,7 @@ sealed interface GrammarPackReplacementResult {
  * [writerFor] builds the write path from that stamp, so the writer and the
  * [GrammarPackReplacementResult.Replaced.importedAt] the caller is handed come
  * from one fact rather than a guess. Production passes
- * `{ ts -> RoomGrammarPackAtomicWriter(dao, importedAt = ts) }` — `source` is set
+ * `{ ts -> RoomGrammarPackAtomicWriter(dao, versionUuid = expectation.versionUuid, importedAt = ts) }` — `source` is set
  * by that constructor and is never overwritten here — while tests pass
  * `{ _ -> fakeWriter }` and pin the stamp through [now] themselves.
  *
@@ -99,10 +99,12 @@ class GrammarPackReplacementSession(
      * because acknowledging a metadata warning is a different question from
      * replacing hints. Only a READY plan is diffed.
      *
-     * **Read-only.** The DAO is asked for [GrammarPackDao.pointsForTrack] and
-     * nothing else; no writer is reachable from here. A read failure is reported
-     * as [GrammarPackReplacementResult.Failed] rather than thrown, so a screen
-     * never has to wrap this call.
+     * **Read-only.** The DAO is asked for [GrammarPackDao.pointsForTrackVersion]
+     * (and the live active-version check) and nothing else; no writer is
+     * reachable from here. Any read failure — including the target-activity
+     * read — is reported as [GrammarPackReplacementResult.Failed] rather than
+     * thrown (cancellation is still rethrown), so a screen never has to wrap
+     * this call.
      *
      * [metadataWarningsConfirmed] is passed through to T14.5 unchanged: the
      * caller decides whether the warning was already acknowledged.
@@ -113,22 +115,26 @@ class GrammarPackReplacementSession(
     ): GrammarPackReplacementResult {
         // A new preview invalidates the previous one, whatever its outcome.
         pending = null
-        val plan = planGrammarPackImport(pack, expectation, currentLines, metadataWarningsConfirmed)
-        when (plan.decision) {
-            GrammarPackImportDecision.REJECTED -> {
-                return GrammarPackReplacementResult.Rejected(plan.rejection?.message().orEmpty())
-            }
-            GrammarPackImportDecision.NEEDS_CONFIRMATION -> {
-                return GrammarPackReplacementResult.NeedsConfirmation(
-                    pack = pack,
-                    plan = plan,
-                    preview = buildGrammarPackPreview(plan, currentLines),
+        return try {
+            if (!targetStillActive()) {
+                return GrammarPackReplacementResult.Rejected(
+                    GrammarPackRejection.STALE_TARGET.message(),
                 )
             }
-            GrammarPackImportDecision.READY -> Unit
-        }
-
-        return try {
+            val plan = planGrammarPackImport(pack, expectation, currentLines, metadataWarningsConfirmed)
+            when (plan.decision) {
+                GrammarPackImportDecision.REJECTED -> {
+                    return GrammarPackReplacementResult.Rejected(plan.rejection?.message().orEmpty())
+                }
+                GrammarPackImportDecision.NEEDS_CONFIRMATION -> {
+                    return GrammarPackReplacementResult.NeedsConfirmation(
+                        pack = pack,
+                        plan = plan,
+                        preview = buildGrammarPackPreview(plan, currentLines),
+                    )
+                }
+                GrammarPackImportDecision.READY -> Unit
+            }
             val existing = existingPoints()
             val diff = diffGrammarPack(existing, plan)
             pending = Pending(pack = pack, plan = plan, diff = diff)
@@ -151,12 +157,15 @@ class GrammarPackReplacementSession(
      * Writes the previewed replacement. Nothing happens without a [Ready] from
      * [prepare].
      *
-     * The write is T14.9's atomic import path — provenance plus every accepted
-     * line, in one Room transaction — so the lines the incoming pack does not
-     * name keep their old hints and a failure leaves the whole pack intact. On
-     * success the pending preview is consumed: a repeated [confirm] does not
-     * stamp a second import time. On failure it is kept, because the rollback
-     * means the learner may simply retry.
+     * The write is T14.9's atomic import path — active-target validation,
+     * provenance plus every accepted line in one Room transaction — so the
+     * lines the incoming pack does not name keep their old hints and a failure
+     * leaves the whole pack intact. The live active-version read before writing
+     * is inside the same try: an unreadable database is reported as [Failed]
+     * (cancellation is rethrown), never thrown to the UI. On success the
+     * pending preview is consumed: a repeated [confirm] does not stamp a second
+     * import time. On failure it is kept, because the rollback means the
+     * learner may simply retry.
      *
      * The stamp handed to [writerFor] is the very value reported back on
      * [GrammarPackReplacementResult.Replaced.importedAt], so the result can never
@@ -168,9 +177,16 @@ class GrammarPackReplacementSession(
                 reason = "尚未计算替换预览",
                 cause = IllegalStateException("confirm() called before a successful prepare()"),
             )
-        val importedAt = now()
-        val writer = writerFor(importedAt)
         return try {
+            // Revalidate the captured target at apply time: a switch after
+            // preview drops the pending plan instead of replacing another
+            // version's pack.
+            if (!targetStillActive()) {
+                this.pending = null
+                return GrammarPackReplacementResult.Rejected(GrammarPackRejection.STALE_TARGET.message())
+            }
+            val importedAt = now()
+            val writer = writerFor(importedAt)
             val lines = grammarPackPersistenceLines(pending.pack, pending.plan)
             val packId = writer.write(trackId, pending.pack, lines)
             this.pending = null
@@ -181,12 +197,24 @@ class GrammarPackReplacementSession(
             )
         } catch (cancellation: CancellationException) {
             throw cancellation
+        } catch (rejected: GrammarPackTargetRejectedException) {
+            this.pending = null
+            GrammarPackReplacementResult.Rejected(
+                rejected.message ?: GrammarPackRejection.STALE_TARGET.message(),
+            )
         } catch (exception: Exception) {
             GrammarPackReplacementResult.Failed(
                 reason = exception.message ?: "Grammar Pack 替换失败",
                 cause = exception,
             )
         }
+    }
+
+    /** True only while the captured target is still this Song's active version. */
+    private suspend fun targetStillActive(): Boolean {
+        val expected = expectation.versionUuid
+        if (expected.isBlank()) return false
+        return dao.activeVersionUuidForTrack(trackId) == expected
     }
 
     /**
@@ -200,7 +228,7 @@ class GrammarPackReplacementSession(
      * before the `pointKey` column existed.
      */
     private suspend fun existingPoints(): Map<String, List<GrammarPointRef>> =
-        dao.pointsForTrack(trackId)
+        dao.pointsForTrackVersion(trackId, expectation.versionUuid)
             .map { row -> row.toRef() }
             .groupBy { ref -> ref.lineKey }
 

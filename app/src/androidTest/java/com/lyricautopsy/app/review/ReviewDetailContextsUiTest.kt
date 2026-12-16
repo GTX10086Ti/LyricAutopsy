@@ -426,11 +426,12 @@ private class FakeReviewUserContentRepository : UserContentRepository {
     override suspend fun clearOverride(lexemeId: Long, field: UserOverrideField) = Unit
     override suspend fun setGrammarPointHidden(
         trackExternalUuid: String,
+        versionUuid: String,
         lineKey: String,
         pointKey: String,
         hidden: Boolean,
     ) = Unit
-    override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String) = Unit
+    override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String, versionUuid: String) = Unit
     override suspend fun hiddenGrammarPoints() = emptyList<com.lyricautopsy.app.usercontent.ExportedHiddenGrammarPoint>()
     override suspend fun exportJson(exportedAt: Long): String = ""
     override suspend fun restoreJson(text: String): UserContentRestoreResult =

@@ -28,6 +28,7 @@ class GrammarPackRequestTest {
     fun `request carries format version fingerprints language and stable line keys`() {
         val request = buildRequest(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = VERSION,
             trackTitle = "Midnight Static",
             primaryLanguage = "en",
             trackFingerprint = TRACK_FINGERPRINT,
@@ -86,6 +87,7 @@ class GrammarPackRequestTest {
 
         val request = buildRequest(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = VERSION,
             trackTitle = "Midnight Static",
             primaryLanguage = "ja",
             trackFingerprint = TRACK_FINGERPRINT,
@@ -110,6 +112,7 @@ class GrammarPackRequestTest {
     fun `a batch size below one is clamped and still covers every line`() {
         val request = buildRequest(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = VERSION,
             trackTitle = "Midnight Static",
             primaryLanguage = "en",
             trackFingerprint = TRACK_FINGERPRINT,
@@ -131,6 +134,7 @@ class GrammarPackRequestTest {
     fun `the prompt explains in the declared explanation language`() {
         val english = buildRequest(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = VERSION,
             trackTitle = "Midnight Static",
             primaryLanguage = "en",
             trackFingerprint = TRACK_FINGERPRINT,
@@ -150,6 +154,7 @@ class GrammarPackRequestTest {
     fun `a long song is exported in batches of twenty with index and total`() {
         val request = buildRequest(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = VERSION,
             trackTitle = "Long song",
             primaryLanguage = "en",
             trackFingerprint = TRACK_FINGERPRINT,
@@ -186,6 +191,7 @@ class GrammarPackRequestTest {
     fun `lines are exported in line order whatever order they arrive in`() {
         val request = buildRequest(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = VERSION,
             trackTitle = "Out of order",
             primaryLanguage = "en",
             trackFingerprint = TRACK_FINGERPRINT,
@@ -331,6 +337,7 @@ class GrammarPackRequestTest {
     fun `a request survives a JSON round trip field by field`() {
         val request = buildRequest(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = VERSION,
             trackTitle = "Midnight Static",
             primaryLanguage = "en",
             trackFingerprint = TRACK_FINGERPRINT,
@@ -385,6 +392,7 @@ class GrammarPackRequestTest {
         generatedAt: Long = 1L,
     ): GrammarPackRequest = buildRequest(
         trackExternalUuid = TRACK_UUID,
+        versionUuid = VERSION,
         trackTitle = "Midnight Static",
         primaryLanguage = "en",
         trackFingerprint = TRACK_FINGERPRINT,
@@ -437,6 +445,7 @@ class GrammarPackRequestTest {
 
     private companion object {
         const val TRACK_UUID = "11111111-1111-1111-1111-111111111111"
+        const val VERSION = "12345678-1111-1111-1111-111111111111"
         const val TRACK_FINGERPRINT = "fingerprint-of-source-audio"
     }
 }

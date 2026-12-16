@@ -15,10 +15,54 @@ package com.lyricautopsy.app.grammar
  */
 data class GrammarPackExpectation(
     val trackExternalUuid: String,
+    /**
+     * The confirmed lyric version this import targets. Captured before preview
+     * starts; blank means no confirmed target, so nothing may be applied.
+     */
+    val versionUuid: String,
     val trackFingerprint: String,
     val lyricsFingerprint: String,
     val primaryLanguage: String?,
+    /**
+     * Whether [versionUuid] was the Song's active version when the target was
+     * captured. Required — there is no default, so every caller states the
+     * active state it observed. A stale target rejects every pack at match
+     * time, and the writer re-checks the live state inside the write
+     * transaction at apply time.
+     */
+    val targetIsActive: Boolean,
+    /**
+     * Every version of this Song whose original-lyrics fingerprint (computed
+     * with [lyricsFingerprintOf] over that version's own lines) equals
+     * [lyricsFingerprint] — see [matchingVersionsFor]. Required: callers must
+     * compute the full candidate set from all of the Song's versions rather
+     * than assuming the confirmed target is the only one.
+     *
+     * A standalone legacy v1 response carries no version UUID, so it is
+     * accepted only when this set is exactly the confirmed, active target;
+     * several matching versions require a fresh request.
+     */
+    val matchingVersionUuids: Set<String>,
 )
+
+/**
+ * The versions of one Song whose original lyrics share [lyricsFingerprint].
+ *
+ * [versionFingerprints] maps each version UUID owned by the Song to the
+ * lyrics fingerprint of that version's original lines (the same
+ * [lyricsFingerprintOf] the request and pack use). The result is the candidate
+ * set a [GrammarPackExpectation.matchingVersionUuids] must carry: a legacy v1
+ * pack names no version, so it may be accepted only when the Song has exactly
+ * one matching version and that version is the confirmed, active target. A
+ * blank fingerprint matches nothing.
+ */
+fun matchingVersionsFor(
+    lyricsFingerprint: String,
+    versionFingerprints: Map<String, String>,
+): Set<String> {
+    if (lyricsFingerprint.isBlank()) return emptySet()
+    return versionFingerprints.filterValues { it == lyricsFingerprint }.keys
+}
 
 /**
  * Why a pack is refused outright.
@@ -39,6 +83,18 @@ enum class GrammarPackRejection {
 
     /** Either side's lyrics fingerprint is not 64 lowercase hex characters. */
     MALFORMED_FINGERPRINT,
+
+    /** A v2 pack names another lyric version than the confirmed target. */
+    VERSION_UUID_MISMATCH,
+
+    /** The captured target is blank, unconfirmed or no longer the active version. */
+    STALE_TARGET,
+
+    /**
+     * A legacy v1 response cannot be tied to one unambiguous matching version
+     * (several versions match, or the candidate set is unknown).
+     */
+    LEGACY_VERSION_AMBIGUOUS,
 }
 
 /**
@@ -85,6 +141,10 @@ fun GrammarPackRejection.message(): String = when (this) {
     GrammarPackRejection.TRACK_UUID_MISMATCH -> "该 Grammar Pack 属于另一首歌，整包拒绝。"
     GrammarPackRejection.LYRICS_FINGERPRINT_MISMATCH -> "歌词已变化，整包拒绝（请重新导出请求）。"
     GrammarPackRejection.MALFORMED_FINGERPRINT -> "指纹格式无效（应为 64 位小写十六进制），整包拒绝。"
+    GrammarPackRejection.VERSION_UUID_MISMATCH -> "该 Grammar Pack 属于另一个歌词版本，整包拒绝。"
+    GrammarPackRejection.STALE_TARGET -> "目标歌词版本已切换或未确认，整包拒绝（请重新导出请求）。"
+    GrammarPackRejection.LEGACY_VERSION_AMBIGUOUS ->
+        "旧版 Grammar Pack 无法唯一确定歌词版本，整包拒绝（请重新导出请求）。"
 }
 
 /**
@@ -199,6 +259,43 @@ fun matchManifest(
             detail = "${GrammarPackRejection.LYRICS_FINGERPRINT_MISMATCH.message()}" +
                 "（包=${manifest.lyricsFingerprint}，本机=${expected.lyricsFingerprint}）",
         )
+    }
+
+    // Ticket 13: the package must target the confirmed, still-active lyric
+    // version. The fingerprints alone cannot separate two versions with
+    // identical originals, so the version checks come after them.
+    if (expected.versionUuid.isBlank() || !expected.targetIsActive) {
+        return GrammarPackManifestMatch.Rejected(
+            cause = GrammarPackRejection.STALE_TARGET,
+            detail = "${GrammarPackRejection.STALE_TARGET.message()}" +
+                "（目标=${expected.versionUuid.ifBlank { "未确认" }}，" +
+                "激活=${if (expected.targetIsActive) "是" else "否"}）",
+        )
+    }
+    val packVersion = manifest.versionUuid
+    if (packVersion != null) {
+        // v2 pack: its manifest names exactly one version, which must be the
+        // confirmed target. A stale answer never silently follows a switch.
+        if (packVersion != expected.versionUuid) {
+            return GrammarPackManifestMatch.Rejected(
+                cause = GrammarPackRejection.VERSION_UUID_MISMATCH,
+                detail = "${GrammarPackRejection.VERSION_UUID_MISMATCH.message()}" +
+                    "（包=$packVersion，目标=${expected.versionUuid}）",
+            )
+        }
+    } else {
+        // Standalone legacy v1 response: no versionUuid to trust, so accept it
+        // only when there is one unambiguous matching version and it is the
+        // confirmed, active target. Otherwise the learner needs a fresh request.
+        val candidates = expected.matchingVersionUuids
+        if (candidates != setOf(expected.versionUuid)) {
+            return GrammarPackManifestMatch.Rejected(
+                cause = GrammarPackRejection.LEGACY_VERSION_AMBIGUOUS,
+                detail = "${GrammarPackRejection.LEGACY_VERSION_AMBIGUOUS.message()}" +
+                    "（候选=${candidates.sorted().joinToString("、").ifEmpty { "未知" }}，" +
+                    "目标=${expected.versionUuid}）",
+            )
+        }
     }
 
     val reasons = buildMetadataReasons(manifest, expected)

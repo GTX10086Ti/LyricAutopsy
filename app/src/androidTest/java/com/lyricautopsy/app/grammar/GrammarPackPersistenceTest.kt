@@ -68,7 +68,7 @@ class GrammarPackPersistenceTest {
         val dao = database.grammarPackDao()
         val lines = trackDao.observeLyricLines(trackId).first()
         val pack = packFor(lines, promptVersion = "prompt-v7", model = "model-x")
-        val sink = GrammarPackRoomSink(dao, pack, importedAt = IMPORTED_AT)
+        val sink = GrammarPackRoomSink(dao, pack, versionUuid = TRACK_UUID, importedAt = IMPORTED_AT)
 
         val result = confirm(pack, lines, sink)
 
@@ -122,7 +122,7 @@ class GrammarPackPersistenceTest {
         val dao = database.grammarPackDao()
         val lines = trackDao.observeLyricLines(trackId).first()
         val firstPack = packFor(lines, promptVersion = "prompt-v7", model = "model-x")
-        val firstSink = GrammarPackRoomSink(dao, firstPack, importedAt = IMPORTED_AT)
+        val firstSink = GrammarPackRoomSink(dao, firstPack, versionUuid = TRACK_UUID, importedAt = IMPORTED_AT)
         confirm(firstPack, lines, firstSink)
         val oldPack = dao.observePack(TRACK_UUID).first()!!
         val oldLines = dao.observeLines(oldPack.id).first().associateBy { it.lineKey }
@@ -142,7 +142,7 @@ class GrammarPackPersistenceTest {
                 ),
             ),
         )
-        val secondSink = GrammarPackRoomSink(dao, secondPack, importedAt = IMPORTED_AT + 1_000L)
+        val secondSink = GrammarPackRoomSink(dao, secondPack, versionUuid = TRACK_UUID, importedAt = IMPORTED_AT + 1_000L)
         val result = confirm(secondPack, lines, secondSink)
         assertEquals(1, result.writtenLineCount)
         assertEquals(1, result.writtenPointCount)
@@ -176,7 +176,7 @@ class GrammarPackPersistenceTest {
         val dao = database.grammarPackDao()
         val lines = trackDao.observeLyricLines(trackId).first()
         val pack = packFor(lines, promptVersion = "prompt-v7", model = "model-x")
-        confirm(pack, lines, GrammarPackRoomSink(dao, pack, importedAt = IMPORTED_AT))
+        confirm(pack, lines, GrammarPackRoomSink(dao, pack, versionUuid = TRACK_UUID, importedAt = IMPORTED_AT))
 
         val storedPack = dao.observePack(TRACK_UUID).first()!!
         val storedLines = dao.observeLines(storedPack.id).first()
@@ -186,7 +186,7 @@ class GrammarPackPersistenceTest {
         assertEquals(2, count("grammar_pack_lines"))
         assertEquals(3, count("grammar_pack_points"))
 
-        dao.deletePack(TRACK_UUID)
+        dao.deletePackForVersion(TRACK_UUID, TRACK_UUID)
 
         assertNull(dao.observePack(TRACK_UUID).first())
         assertTrue(dao.observeLines(storedPack.id).first().isEmpty())
@@ -200,7 +200,7 @@ class GrammarPackPersistenceTest {
         val dao = database.grammarPackDao()
         val lines = trackDao.observeLyricLines(trackId).first()
         val pack = packFor(lines, promptVersion = "prompt-v7", model = "model-x")
-        val sink = GrammarPackRoomSink(dao, pack, importedAt = IMPORTED_AT)
+        val sink = GrammarPackRoomSink(dao, pack, versionUuid = TRACK_UUID, importedAt = IMPORTED_AT)
         val session = GrammarPackImportSession(
             planGrammarPackImport(pack, expectation(lines), lines, false),
             buildGrammarPackPreview(
@@ -243,9 +243,12 @@ class GrammarPackPersistenceTest {
 
     private suspend fun expectation(lines: List<LyricLineEntity>) = GrammarPackExpectation(
         trackExternalUuid = trackDao.findByExternalUuid(TRACK_UUID)!!.externalUuid,
+        versionUuid = TRACK_UUID,
         trackFingerprint = TRACK_FINGERPRINT,
         lyricsFingerprint = lyricsFingerprintOf(lines),
         primaryLanguage = "en",
+        targetIsActive = true,
+        matchingVersionUuids = setOf(TRACK_UUID),
     )
 
     private suspend fun packFor(
@@ -256,6 +259,7 @@ class GrammarPackPersistenceTest {
         schemaVersion = GRAMMAR_PACK_SCHEMA_VERSION,
         manifest = GrammarPackManifest(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = TRACK_UUID,
             trackFingerprint = TRACK_FINGERPRINT,
             lyricsFingerprint = lyricsFingerprintOf(lines),
             primaryLanguage = "en",

@@ -185,9 +185,12 @@ class GrammarPackImportCoordinatorTest {
 
     private fun expectationFor(lines: List<LyricLineEntity>) = GrammarPackExpectation(
         trackExternalUuid = TRACK_UUID,
+        versionUuid = VERSION,
         trackFingerprint = TRACK_FINGERPRINT,
         lyricsFingerprint = lyricsFingerprintOf(lines),
         primaryLanguage = "en",
+        targetIsActive = true,
+        matchingVersionUuids = setOf(VERSION),
     )
 
     private fun packFor(
@@ -202,6 +205,7 @@ class GrammarPackImportCoordinatorTest {
             trackExternalUuid = expectation.trackExternalUuid,
             trackFingerprint = expectation.trackFingerprint,
             lyricsFingerprint = expectation.lyricsFingerprint,
+            versionUuid = expectation.versionUuid,
             primaryLanguage = expectation.primaryLanguage,
             promptVersion = "prompt-v1",
             model = "model-a",
@@ -256,6 +260,7 @@ class GrammarPackImportCoordinatorTest {
           "schemaVersion": ${pack.schemaVersion},
           "manifest": {
             "trackExternalUuid": "${manifest.trackExternalUuid}",
+            "versionUuid": "${manifest.versionUuid.orEmpty()}",
             "trackFingerprint": "${manifest.trackFingerprint}",
             "lyricsFingerprint": "${manifest.lyricsFingerprint}",
             "primaryLanguage": "${manifest.primaryLanguage.orEmpty()}",
@@ -334,6 +339,7 @@ class GrammarPackImportCoordinatorTest {
     private companion object {
         const val TRACK_ID = 7L
         const val TRACK_UUID = "33333333-1111-2222-3333-444444444444"
+        const val VERSION = "aaaa0001-2222-3333-4444-555555555555"
         const val TRACK_FINGERPRINT = "fingerprint-of-coordinator-track"
         const val OTHER_FINGERPRINT =
             "0000000000000000000000000000000000000000000000000000000000000000"

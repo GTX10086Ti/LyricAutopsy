@@ -217,47 +217,59 @@ interface UserContentDao {
     @Query("SELECT EXISTS(SELECT 1 FROM tracks WHERE externalUuid = :externalUuid)")
     suspend fun trackExistsByExternalUuid(externalUuid: String): Boolean
 
+    /** Verified ownership for a normal hidden-marker write (ticket 13). */
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM lyric_versions v " +
+            "JOIN tracks t ON t.id = v.trackId " +
+            "WHERE t.externalUuid = :trackExternalUuid AND v.versionUuid = :versionUuid)",
+    )
+    suspend fun versionOwnedByTrackUuid(trackExternalUuid: String, versionUuid: String): Boolean
+
+    /**
+     * The `pointKey`s of the active version's hidden hints (ticket 13).
+     *
+     * Exact owner match: the marker's `versionUuid` must equal the Song's
+     * active version UUID. There is no COALESCE fallback, so an unbound legacy
+     * marker (scoped to the Song UUID) stays invisible until a version with
+     * exactly that UUID is active.
+     */
     @Query(
         "SELECT h.pointKey FROM hidden_grammar_points h " +
             "WHERE h.trackExternalUuid = :trackExternalUuid " +
-            "AND h.versionUuid = COALESCE((SELECT s.activeVersionUuid FROM track_lyric_state s " +
-            "JOIN tracks t ON t.id = s.trackId WHERE t.externalUuid = :trackExternalUuid LIMIT 1), " +
-            ":trackExternalUuid)",
+            "AND h.versionUuid = (SELECT s.activeVersionUuid FROM track_lyric_state s " +
+            "JOIN tracks t ON t.id = s.trackId WHERE t.externalUuid = :trackExternalUuid LIMIT 1)",
     )
     fun observeHiddenGrammarPointKeys(trackExternalUuid: String): Flow<List<String>>
 
     @Query(
         "DELETE FROM hidden_grammar_points WHERE trackExternalUuid = :trackExternalUuid " +
-            "AND versionUuid = COALESCE((SELECT s.activeVersionUuid FROM track_lyric_state s " +
-            "JOIN tracks t ON t.id = s.trackId WHERE t.externalUuid = :trackExternalUuid LIMIT 1), " +
-            ":trackExternalUuid) " +
+            "AND versionUuid = :versionUuid " +
             "AND lineKey = :lineKey AND pointKey = :pointKey",
     )
     suspend fun deleteHiddenGrammarPoint(
         trackExternalUuid: String,
+        versionUuid: String,
         lineKey: String,
         pointKey: String,
     )
 
     /**
-     * Drops every hidden marker of one song (T15).
+     * Drops every hidden marker of one exact `(Song, version)` pair (T13/T15).
      *
-     * Used when the learner deletes the song's whole Grammar Pack: the markers
-     * are a separate override table with no foreign key to the pack, so they
-     * would otherwise survive as orphans and a re-import of the same song would
-     * silently inherit the old hidden set.
+     * Used when the learner deletes one version's Grammar Pack: the markers are
+     * a separate override table with no foreign key to the pack, so they would
+     * otherwise survive as orphans and a re-import of the same version would
+     * silently inherit the old hidden set. Other versions are untouched.
      */
     @Query(
         "DELETE FROM hidden_grammar_points WHERE trackExternalUuid = :trackExternalUuid " +
-            "AND versionUuid = COALESCE((SELECT s.activeVersionUuid FROM track_lyric_state s " +
-            "JOIN tracks t ON t.id = s.trackId WHERE t.externalUuid = :trackExternalUuid LIMIT 1), " +
-            ":trackExternalUuid)",
+            "AND versionUuid = :versionUuid",
     )
-    suspend fun deleteHiddenGrammarPointsForTrack(trackExternalUuid: String)
+    suspend fun deleteHiddenGrammarPointsForVersion(trackExternalUuid: String, versionUuid: String)
 
     @Query(
         "SELECT * FROM hidden_grammar_points ORDER BY trackExternalUuid ASC, " +
-            "lineKey ASC, pointKey ASC",
+            "versionUuid ASC, lineKey ASC, pointKey ASC",
     )
     suspend fun hiddenGrammarPoints(): List<HiddenGrammarPointEntity>
 
@@ -286,7 +298,7 @@ interface UserContentDao {
 
     @Query(
         "SELECT * FROM hidden_grammar_points ORDER BY trackExternalUuid ASC, " +
-            "lineKey ASC, pointKey ASC",
+            "versionUuid ASC, lineKey ASC, pointKey ASC",
     )
     suspend fun exportHiddenGrammarPoints(): List<HiddenGrammarPointEntity>
 

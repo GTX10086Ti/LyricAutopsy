@@ -1,5 +1,6 @@
 package com.lyricautopsy.app.data
 
+import androidx.annotation.VisibleForTesting
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -44,21 +45,31 @@ data class GrammarHintRow(
 )
 
 /**
- * Source-layer storage for Grammar Packs.
+ * Raised inside a pack write transaction when the targeted lyric version is
+ * not the Song's current active version (or its `track_lyric_state` row is
+ * missing). The write transaction rolls back; [com.lyricautopsy.app.grammar.GrammarPackRoomSink]
+ * translates it into a target rejection so callers never report a stale
+ * target as a database failure.
+ */
+class LyricVersionNotActiveException(message: String) : IllegalStateException(message)
+
+/**
+ * Source-layer storage for Grammar Packs, scoped per `(trackExternalUuid,
+ * versionUuid)` pair (ticket 13: one Song can hold one pack per lyric version).
  *
  * Every write here touches only `grammar_packs`, `grammar_pack_lines` and
  * `grammar_pack_points`; the learner override tables are never modified. A
- * track has at most one pack row (unique `trackExternalUuid`), and cascading
- * foreign keys remove all lines/points only when that row is explicitly
- * [deletePack]-ed. A re-import updates provenance in place through
- * [upsertPackMetadata] and overwrites accepted lines one by one, so lines the
- * new pack skipped keep their old hints (T14.7 AC1).
+ * track/version pair holds at most one pack row (unique
+ * `trackExternalUuid` + `versionUuid`), and cascading foreign keys remove all
+ * lines/points only when that row is explicitly [deletePackForVersion]-ed or
+ * its owning lyric version is deleted. A re-import refreshes provenance in
+ * place and overwrites accepted lines one by one, so lines the new pack
+ * skipped keep their old hints (T14.7 AC1).
  *
- * The two compound transactions are the atomic unit available in T14.8:
- * [upsertPackMetadata] keeps one provenance row, and
- * [replaceLinePointsInPack] swaps one line. T14.9 adds [applyImport], which wraps
- * both in one transaction so a whole import can roll back without undoing the
- * previous pack's untouched lines.
+ * Every write transaction ([upsertPackMetadataForVersion],
+ * [replaceLinePointsForVersion], [applyImportForVersion]) validates inside the
+ * transaction that the target version is still owned by the Song and is its
+ * live active version, so a stale response can never land after a switch.
  */
 @Dao
 interface GrammarPackDao {
@@ -69,6 +80,16 @@ interface GrammarPackDao {
             "WHERE gp.trackExternalUuid = :trackExternalUuid LIMIT 1",
     )
     fun observePack(trackExternalUuid: String): Flow<GrammarPackEntity?>
+
+    /** Exact-version read (ticket 13): never falls back to the active version. */
+    @Query(
+        "SELECT * FROM grammar_packs WHERE trackExternalUuid = :trackExternalUuid " +
+            "AND versionUuid = :versionUuid LIMIT 1",
+    )
+    fun observePackForVersion(
+        trackExternalUuid: String,
+        versionUuid: String,
+    ): Flow<GrammarPackEntity?>
 
     @Query(
         "SELECT * FROM grammar_pack_lines WHERE packId = :packId " +
@@ -129,6 +150,12 @@ interface GrammarPackDao {
     )
     suspend fun versionOwnedByTrackUuid(trackExternalUuid: String, versionUuid: String): Boolean
 
+    /**
+     * Active-version convenience read: only tests use it to inspect the
+     * current hints; production reads go through [pointsForTrackVersion] with
+     * an explicitly captured version.
+     */
+    @VisibleForTesting
     @Query(
         "SELECT gpl.lineKey AS lineKey, gpp.type AS type, gpp.quote AS quote, " +
             "gpp.explanation AS explanation, gpp.`order` AS `order` " +
@@ -142,6 +169,28 @@ interface GrammarPackDao {
             "ORDER BY gpl.lineOrder ASC, gpl.lineKey ASC, gpp.`order` ASC, gpp.id ASC",
     )
     suspend fun pointsForTrack(trackId: Long): List<StoredGrammarPointRow>
+
+    /**
+     * Points of one explicit `(trackExternalUuid, versionUuid)` pack, never
+     * resolved through the active state. Replacement previews read the version
+     * they captured, so a switch mid-session cannot diff against another
+     * version's hints.
+     */
+    @Query(
+        "SELECT gpl.lineKey AS lineKey, gpp.type AS type, gpp.quote AS quote, " +
+            "gpp.explanation AS explanation, gpp.`order` AS `order` " +
+            "FROM grammar_packs gp " +
+            "JOIN grammar_pack_lines gpl ON gpl.packId = gp.id " +
+            "JOIN grammar_pack_points gpp ON gpp.lineId = gpl.id " +
+            "WHERE gp.trackExternalUuid = " +
+            "(SELECT externalUuid FROM tracks WHERE id = :trackId LIMIT 1) " +
+            "AND gp.versionUuid = :versionUuid " +
+            "ORDER BY gpl.lineOrder ASC, gpl.lineKey ASC, gpp.`order` ASC, gpp.id ASC",
+    )
+    suspend fun pointsForTrackVersion(
+        trackId: Long,
+        versionUuid: String,
+    ): List<StoredGrammarPointRow>
 
     /**
      * Every hint of this song in reading order (T15), read-only.
@@ -171,14 +220,6 @@ interface GrammarPackDao {
     fun observeHintsForTrack(trackId: Long): Flow<List<GrammarHintRow>>
 
     @Query(
-        "SELECT gp.id FROM grammar_packs gp " +
-            "JOIN tracks t ON t.externalUuid = gp.trackExternalUuid " +
-            "JOIN track_lyric_state s ON s.trackId = t.id AND s.activeVersionUuid = gp.versionUuid " +
-            "WHERE gp.trackExternalUuid = :trackExternalUuid LIMIT 1",
-    )
-    suspend fun packIdFor(trackExternalUuid: String): Long?
-
-    @Query(
         "SELECT id FROM grammar_packs " +
             "WHERE trackExternalUuid = :trackExternalUuid AND versionUuid = :versionUuid LIMIT 1",
     )
@@ -193,13 +234,11 @@ interface GrammarPackDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertPoint(point: GrammarPackPointEntity): Long
 
-    @Query(
-        "DELETE FROM grammar_packs WHERE trackExternalUuid = :trackExternalUuid " +
-            "AND versionUuid = (SELECT s.activeVersionUuid FROM track_lyric_state s " +
-            "JOIN tracks t ON t.id = s.trackId WHERE t.externalUuid = :trackExternalUuid LIMIT 1)",
-    )
-    suspend fun deletePack(trackExternalUuid: String)
-
+    /**
+     * Deletes exactly one version's pack (ticket 13). There is deliberately no
+     * active-resolving delete: a caller captures the target version first and
+     * removes the exact pair, so a switch cannot delete another version's pack.
+     */
     @Query(
         "DELETE FROM grammar_packs WHERE trackExternalUuid = :trackExternalUuid " +
             "AND versionUuid = :versionUuid",
@@ -209,42 +248,7 @@ interface GrammarPackDao {
     @Query("DELETE FROM grammar_pack_lines WHERE packId = :packId AND lineKey = :lineKey")
     suspend fun deleteLine(packId: Long, lineKey: String)
 
-    /**
-     * Refreshes provenance of the pack already attached to this track. It never
-     * touches `grammar_pack_lines` or `grammar_pack_points`: accepted lines are
-     * overwritten separately by [replaceLinePointsInPack], and skipped lines
-     * keep the hints they already had.
-     */
-    @Query(
-        "UPDATE grammar_packs SET " +
-            "schemaVersion = :schemaVersion, source = :source, model = :model, " +
-            "promptVersion = :promptVersion, " +
-            "explanationLanguage = :explanationLanguage, " +
-            "lyricsFingerprint = :lyricsFingerprint, " +
-            "trackFingerprint = :trackFingerprint, " +
-            "primaryLanguage = :primaryLanguage, batchIndex = :batchIndex, " +
-            "batchTotal = :batchTotal, packGeneratedAt = :packGeneratedAt, " +
-            "importedAt = :importedAt " +
-            "WHERE trackExternalUuid = :trackExternalUuid " +
-            "AND versionUuid = (SELECT s.activeVersionUuid FROM track_lyric_state s " +
-            "JOIN tracks t ON t.id = s.trackId WHERE t.externalUuid = :trackExternalUuid LIMIT 1)",
-    )
-    suspend fun updatePackMetadata(
-        trackExternalUuid: String,
-        schemaVersion: Int,
-        source: String,
-        model: String?,
-        promptVersion: String?,
-        explanationLanguage: String?,
-        lyricsFingerprint: String,
-        trackFingerprint: String,
-        primaryLanguage: String?,
-        batchIndex: Int?,
-        batchTotal: Int?,
-        packGeneratedAt: Long?,
-        importedAt: Long,
-    )
-
+    /** Explicit-version metadata refresh; the only metadata update path. */
     @Query(
         "UPDATE grammar_packs SET " +
             "schemaVersion = :schemaVersion, source = :source, model = :model, " +
@@ -275,22 +279,11 @@ interface GrammarPackDao {
     )
 
     /**
-     * Keeps exactly one provenance row for the Song's active version and returns
-     * its id. Legacy call sites that lack a version resolve the active state;
-     * a Song without state is an integrity error, never a fallback.
+     * Keeps exactly one provenance row for the Song and version, and returns
+     * its id. The pair is required and verified inside the transaction: the
+     * version must be owned by the Song and still be its live active version,
+     * so a stale target can never write another version's pack.
      */
-    @Transaction
-    suspend fun upsertPackMetadata(
-        trackExternalUuid: String,
-        metadata: GrammarPackMetadata,
-        importedAt: Long,
-    ): Long {
-        val versionUuid = activeVersionUuidForTrackExternal(trackExternalUuid)
-            ?: error("Song $trackExternalUuid has no track_lyric_state row")
-        return upsertPackMetadataForVersion(trackExternalUuid, versionUuid, metadata, importedAt)
-    }
-
-    /** Explicit-version variant of [upsertPackMetadata]; never writes an empty version UUID. */
     @Transaction
     suspend fun upsertPackMetadataForVersion(
         trackExternalUuid: String,
@@ -302,68 +295,18 @@ interface GrammarPackDao {
         require(versionOwnedByTrackUuid(trackExternalUuid, versionUuid)) {
             "Grammar Pack version $versionUuid is not owned by Song $trackExternalUuid"
         }
-        val existingId = packIdForVersion(trackExternalUuid, versionUuid)
-        if (existingId != null) {
-            updatePackMetadataForVersion(
-                trackExternalUuid = trackExternalUuid,
-                versionUuid = versionUuid,
-                schemaVersion = metadata.schemaVersion,
-                source = metadata.source,
-                model = metadata.model,
-                promptVersion = metadata.promptVersion,
-                explanationLanguage = metadata.explanationLanguage,
-                lyricsFingerprint = metadata.lyricsFingerprint,
-                trackFingerprint = metadata.trackFingerprint,
-                primaryLanguage = metadata.primaryLanguage,
-                batchIndex = metadata.batchIndex,
-                batchTotal = metadata.batchTotal,
-                packGeneratedAt = metadata.packGeneratedAt,
-                importedAt = importedAt,
-            )
-            return existingId
-        }
-        return insertPack(
-            GrammarPackEntity(
-                trackExternalUuid = trackExternalUuid,
-                schemaVersion = metadata.schemaVersion,
-                source = metadata.source,
-                model = metadata.model,
-                promptVersion = metadata.promptVersion,
-                explanationLanguage = metadata.explanationLanguage,
-                lyricsFingerprint = metadata.lyricsFingerprint,
-                trackFingerprint = metadata.trackFingerprint,
-                primaryLanguage = metadata.primaryLanguage,
-                batchIndex = metadata.batchIndex,
-                batchTotal = metadata.batchTotal,
-                packGeneratedAt = metadata.packGeneratedAt,
-                importedAt = importedAt,
-                versionUuid = versionUuid,
-            ),
-        )
+        requireActiveVersionForWrite(trackExternalUuid, versionUuid)
+        return upsertVersionPackRow(trackExternalUuid, versionUuid, metadata, importedAt)
     }
 
     /**
-     * Atomic boundary for one complete Grammar Pack import (T14.9) against the
-     * Song's active version. Provenance is refreshed first, then each accepted
-     * line is replaced in turn. Because the whole method is one Room
-     * transaction, a failure anywhere rolls every line and the provenance back.
+     * Atomic import into one explicit, owned and active lyric version
+     * (ticket 13). Ownership and the live active version are re-checked inside
+     * this transaction, provenance is refreshed first, then each accepted line
+     * is replaced in turn. Because the whole method is one Room transaction, a
+     * failure anywhere — including a stale active version — rolls every line
+     * and the provenance back.
      */
-    @Transaction
-    suspend fun applyImport(
-        trackExternalUuid: String,
-        metadata: GrammarPackMetadata,
-        importedAt: Long,
-        lines: List<GrammarLinePersistence>,
-    ): Long = applyImportForVersion(
-        trackExternalUuid = trackExternalUuid,
-        versionUuid = activeVersionUuidForTrackExternal(trackExternalUuid)
-            ?: error("Song $trackExternalUuid has no track_lyric_state row"),
-        metadata = metadata,
-        importedAt = importedAt,
-        lines = lines,
-    )
-
-    /** Explicit-version atomic import; the version must be owned by the Song. */
     @Transaction
     suspend fun applyImportForVersion(
         trackExternalUuid: String,
@@ -376,29 +319,128 @@ interface GrammarPackDao {
         require(versionOwnedByTrackUuid(trackExternalUuid, versionUuid)) {
             "Grammar Pack version $versionUuid is not owned by Song $trackExternalUuid"
         }
-        val packId = upsertPackMetadataForVersion(trackExternalUuid, versionUuid, metadata, importedAt)
+        requireActiveVersionForWrite(trackExternalUuid, versionUuid)
+        val packId = upsertVersionPackRow(trackExternalUuid, versionUuid, metadata, importedAt)
         for (line in lines) {
-            replaceLinePointsInPack(packId, line, line.points)
+            replaceLinePointsInternal(packId, line, line.points)
         }
         return packId
     }
 
     /**
-     * Atomically replaces every point of one line. The delete relies on the
-     * cascade to remove the old points, then the accepted points are inserted
-     * with their stable keys. A failed point insert rolls the whole line back.
+     * Atomically refreshes provenance and replaces one line's points for an
+     * explicit, owned and active version (the T14.7 per-line write path).
+     * Ownership and the live active version are validated inside the same
+     * transaction, so a stale target writes neither provenance nor points.
+     * Returns the pack row id that was written.
      */
     @Transaction
-    suspend fun replaceLinePointsInPack(
-        packId: Long,
+    suspend fun replaceLinePointsForVersion(
+        trackExternalUuid: String,
+        versionUuid: String,
+        metadata: GrammarPackMetadata,
+        importedAt: Long,
         line: GrammarLinePersistence,
         points: List<GrammarPointPersistence>,
-    ) {
-        deleteLine(packId, line.lineKey)
-        val lineId = insertLine(line.copy(points = points).toEntity(packId))
-        for (point in points) {
-            insertPoint(point.toEntity(lineId, line.lineKey))
+    ): Long {
+        require(versionUuid.isNotBlank()) { "Grammar Pack version UUID must not be blank" }
+        require(versionOwnedByTrackUuid(trackExternalUuid, versionUuid)) {
+            "Grammar Pack version $versionUuid is not owned by Song $trackExternalUuid"
         }
+        requireActiveVersionForWrite(trackExternalUuid, versionUuid)
+        val packId = upsertVersionPackRow(trackExternalUuid, versionUuid, metadata, importedAt)
+        replaceLinePointsInternal(packId, line, points)
+        return packId
+    }
+}
+
+/**
+ * Atomically replaces every point of one line inside the enclosing write
+ * transaction. The delete relies on the cascade to remove the old points, then
+ * the accepted points are inserted with their stable keys. Private to this
+ * file's write transactions: callers must go through
+ * [GrammarPackDao.upsertPackMetadataForVersion],
+ * [GrammarPackDao.replaceLinePointsForVersion] or
+ * [GrammarPackDao.applyImportForVersion] so ownership and the active version
+ * are checked.
+ */
+private suspend fun GrammarPackDao.replaceLinePointsInternal(
+    packId: Long,
+    line: GrammarLinePersistence,
+    points: List<GrammarPointPersistence>,
+) {
+    deleteLine(packId, line.lineKey)
+    val lineId = insertLine(line.copy(points = points).toEntity(packId))
+    for (point in points) {
+        insertPoint(point.toEntity(lineId, line.lineKey))
+    }
+}
+
+/** Keeps one provenance row for the pair; callers validate ownership + active first. */
+private suspend fun GrammarPackDao.upsertVersionPackRow(
+    trackExternalUuid: String,
+    versionUuid: String,
+    metadata: GrammarPackMetadata,
+    importedAt: Long,
+): Long {
+    val existingId = packIdForVersion(trackExternalUuid, versionUuid)
+    if (existingId != null) {
+        updatePackMetadataForVersion(
+            trackExternalUuid = trackExternalUuid,
+            versionUuid = versionUuid,
+            schemaVersion = metadata.schemaVersion,
+            source = metadata.source,
+            model = metadata.model,
+            promptVersion = metadata.promptVersion,
+            explanationLanguage = metadata.explanationLanguage,
+            lyricsFingerprint = metadata.lyricsFingerprint,
+            trackFingerprint = metadata.trackFingerprint,
+            primaryLanguage = metadata.primaryLanguage,
+            batchIndex = metadata.batchIndex,
+            batchTotal = metadata.batchTotal,
+            packGeneratedAt = metadata.packGeneratedAt,
+            importedAt = importedAt,
+        )
+        return existingId
+    }
+    return insertPack(
+        GrammarPackEntity(
+            trackExternalUuid = trackExternalUuid,
+            schemaVersion = metadata.schemaVersion,
+            source = metadata.source,
+            model = metadata.model,
+            promptVersion = metadata.promptVersion,
+            explanationLanguage = metadata.explanationLanguage,
+            lyricsFingerprint = metadata.lyricsFingerprint,
+            trackFingerprint = metadata.trackFingerprint,
+            primaryLanguage = metadata.primaryLanguage,
+            batchIndex = metadata.batchIndex,
+            batchTotal = metadata.batchTotal,
+            packGeneratedAt = metadata.packGeneratedAt,
+            importedAt = importedAt,
+            versionUuid = versionUuid,
+        ),
+    )
+}
+
+/**
+ * Re-checks inside the write transaction that [versionUuid] is still the
+ * Song's live active version. A missing state row is treated as a mismatch
+ * (never as permission to write), rolling the transaction back.
+ */
+private suspend fun GrammarPackDao.requireActiveVersionForWrite(
+    trackExternalUuid: String,
+    versionUuid: String,
+) {
+    val active = activeVersionUuidForTrackExternal(trackExternalUuid)
+    if (active != versionUuid) {
+        throw LyricVersionNotActiveException(
+            if (active == null) {
+                "目标歌词版本状态缺失，无法写入 Grammar Pack"
+            } else {
+                "目标歌词版本已切换，请重新预览后再导入"
+            },
+        )
     }
 }
 

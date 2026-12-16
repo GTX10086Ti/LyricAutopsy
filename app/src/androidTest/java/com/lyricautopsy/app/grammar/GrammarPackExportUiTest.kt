@@ -91,6 +91,8 @@ class GrammarPackExportUiTest {
         assertTrue(json.contains("\"generatedAt\":1234"))
         assertTrue(json.contains("\"primaryLanguage\":\"en\""))
         assertTrue(json.contains("\"trackExternalUuid\":\"$TRACK_UUID\""))
+        // Ticket 13: the request is bound to the rendered lyric version.
+        assertTrue(json.contains("\"versionUuid\":\"$VERSION\""))
         // Batches are labelled so a long song can be merged back.
         assertTrue(json.contains("\"index\":1"))
         assertTrue(json.contains("\"total\":1"))
@@ -153,6 +155,8 @@ class GrammarPackExportUiTest {
         assertTrue(json.contains("Selected song lyric"))
         assertFalse(json.contains("Other song lyric"))
         assertTrue(json.contains("\"trackExternalUuid\":\"$TRACK_UUID\""))
+        // Ticket 13: the request is bound to the rendered lyric version.
+        assertTrue(json.contains("\"versionUuid\":\"$VERSION\""))
     }
 
     @Test
@@ -218,6 +222,7 @@ class GrammarPackExportUiTest {
     private fun lyricLine(order: Int, text: String, start: Long) = LyricLineEntity(
         lyricLineId = order.toLong(),
         trackId = 7L,
+        versionUuid = VERSION,
         lineOrder = order,
         rawStartTimeMs = start,
         rawEndTimeMs = null,
@@ -256,5 +261,6 @@ class GrammarPackExportUiTest {
 
     private companion object {
         const val TRACK_UUID = "11111111-1111-1111-1111-111111111111"
+        const val VERSION = "11111111-2222-3333-4444-111111111111"
     }
 }

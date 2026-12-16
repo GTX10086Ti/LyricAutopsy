@@ -329,13 +329,14 @@ fun TrackDetailScreen(
      */
     grammarHintsFlow: Flow<List<GrammarHintView>> = flowOf(emptyList()),
     /**
-     * T15 hide/restore. The screen only reports the tapped hint; the override
-     * write belongs to the app-level controller, which is the only writer of the
-     * hidden-marker table.
+     * T15 hide/restore. The screen reports the tapped hint together with the
+     * lyric version it is currently displaying (`displayedVersion`), so the
+     * app-level controller writes the marker for that exact version instead of
+     * re-resolving the active version.
      */
-    onToggleGrammarHintHidden: (GrammarHintView) -> Unit = {},
-    /** T15: explicit removal of the song's whole pack (hints disappear). */
-    onDeleteGrammarPack: () -> Unit = {},
+    onToggleGrammarHintHidden: (GrammarHintView, String?) -> Unit = { _, _ -> },
+    /** T15: explicit removal of the displayed version's pack (hints disappear). */
+    onDeleteGrammarPack: (String?) -> Unit = {},
     /** Ticket 04 seam: injected by tests; production uses the app's SharedPreferences store. */
     practicePreferencesStore: PracticePreferencesStore? = null,
     /**
@@ -1356,11 +1357,12 @@ fun TrackDetailScreen(
                         ) { Text("关闭") }
                         GrammarPackExportControls(
                             track = track,
+                            versionUuid = displayedVersion,
                             lyricLines = contexts?.map { it.current },
                             now = now,
                             sink = grammarPackSink,
                             hasPack = grammarPack != null,
-                            onDeletePack = onDeleteGrammarPack,
+                            onDeletePack = { onDeleteGrammarPack(displayedVersion) },
                         )
                     }
                 }
@@ -1537,7 +1539,9 @@ fun TrackDetailScreen(
                                     GrammarHintSection(
                                         hints = grammarHints,
                                         state = grammarState,
-                                        onToggleHidden = onToggleGrammarHintHidden,
+                                        onToggleHidden = { hint ->
+                                            onToggleGrammarHintHidden(hint, displayedVersion)
+                                        },
                                         scrollable = false,
                                     )
                                 }
@@ -2369,13 +2373,16 @@ private fun UserContentTransferDialog(
  * whose lyrics changed is stale, and the cure is a fresh request over the
  * current lyrics, not a second export implementation. Both remain enabled in the
  * STALE state; deletion goes through the app-level controller, which removes the
- * pack row (and, by cascade, its lines and points) plus that song's hidden
- * markers. Because that is irreversible and sits next to "重新导出", the delete
- * takes two taps on the same button: the first arms it and spells out what goes.
+ * displayed version's pack row (and, by cascade, its lines and points) plus that
+ * version's hidden markers. Because that is irreversible and sits next to
+ * "重新导出", the delete takes two taps on the same button: the first arms it and
+ * spells out what goes.
  */
 @Composable
 private fun GrammarPackExportControls(
     track: TrackDetailIdentity,
+    /** Displayed lyric version captured for the request; blank disables export. */
+    versionUuid: String?,
     lyricLines: List<LyricLineEntity>?,
     now: () -> Long,
     sink: ((String) -> Unit)? = null,
@@ -2393,6 +2400,7 @@ private fun GrammarPackExportControls(
     val unavailableReason = when {
         track.externalUuid == null || track.sourceFingerprint == null ->
             "暂时无法为这首歌创建语法请求，请返回曲库重新打开歌曲后重试。"
+        versionUuid.isNullOrBlank() -> "无法导出语法请求：歌词版本尚未就绪。"
         lyricLines == null -> "无法导出语法请求：歌词仍在加载。"
         lyricLines.isEmpty() -> "无法导出语法请求：该歌曲没有歌词行。"
         else -> null
@@ -2401,6 +2409,7 @@ private fun GrammarPackExportControls(
     fun requestPayload(): Pair<String, String> {
         val built = buildRequest(
             trackExternalUuid = track.externalUuid.orEmpty(),
+            versionUuid = versionUuid.orEmpty(),
             trackTitle = track.title,
             primaryLanguage = track.primaryLanguage,
             trackFingerprint = track.sourceFingerprint.orEmpty(),
