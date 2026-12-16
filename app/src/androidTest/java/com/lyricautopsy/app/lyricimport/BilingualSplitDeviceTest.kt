@@ -7,6 +7,7 @@ import com.lyricautopsy.app.audioimport.AudioImportEnvironment
 import com.lyricautopsy.app.audioimport.AudioUriPermissionState
 import com.lyricautopsy.app.data.LanguagePackRepositoryImpl
 import com.lyricautopsy.app.data.LyricAutopsyDatabase
+import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.grammar.buildRequest
 import com.lyricautopsy.app.lexicon.LanguagePackRegistry
 import com.lyricautopsy.app.lexicon.LexemeExtractionResult
@@ -125,6 +126,188 @@ class BilingualSplitDeviceTest {
     }
 
     @Test
+    fun sameTimePairingPersistsSixPlayableLinesAndReopensWithTranslations() = runBlocking {
+        val dbName = newFileDatabaseName()
+        var database = openDatabase(dbName)
+        val source = sameTimestampStoryboardSource()
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "Fixture.flac",
+            lyricsFileName = "同时间戳.lrc",
+            splitRule = "SAME_TIME",
+        ).withLanguageConfirmation("en", false)
+        val bundle = bundleFor(reviewed)
+
+        val result = repository(database).persistReviewed(bundle, reviewed)
+        assertTrue(result is TrackImportResult.Saved)
+        val trackId = (result as TrackImportResult.Saved).trackId
+
+        suspend fun assertPersisted(db: LyricAutopsyDatabase) {
+            val version = db.lyricVersionDao().versionsForTrack(trackId).single()
+            assertEquals("SAME_TIME", version.splitRule)
+            assertNull(version.separator)
+
+            val lines = db.trackDao().observeLyricLines(trackId).first()
+            assertEquals(6, lines.size)
+            val holdMe = lines.single { it.normalizedText == "Hold me close" }
+            assertEquals("抱紧我", holdMe.translationText)
+            assertEquals(5, holdMe.translationRow)
+            assertEquals(12_000L, holdMe.startTimeMs)
+            assertEquals(17_000L, holdMe.endTimeMs)
+            val river = lines.single { it.normalizedText == "We follow the river" }
+            assertNull(river.translationText)
+            assertNull(river.translationRow)
+            // One interval per pair; no translation occupies a playback interval.
+            assertEquals(
+                listOf(12_000L, 17_000L, 22_000L, 28_000L, 34_000L, 60_000L),
+                lines.map { it.endTimeMs },
+            )
+            assertTrue(lines.none { it.normalizedText in setOf("抱紧我", "雨已离开长街", "让街灯带我们回家") })
+            fun highlightAt(positionMs: Long): Int =
+                lines.indexOfLast { it.startTimeMs <= positionMs }.coerceAtLeast(0)
+            assertEquals(1, highlightAt(12_000L))
+            assertEquals("抱紧我", lines[highlightAt(12_000L)].translationText)
+            assertEquals(2, highlightAt(17_000L))
+            assertEquals("让街灯带我们回家", lines[highlightAt(17_000L)].translationText)
+        }
+
+        assertPersisted(database)
+        database.close()
+        database = openDatabase(dbName)
+        assertPersisted(database)
+    }
+
+    @Test
+    fun equalStartsUnderNonePersistAsDistinctValidLinesWithSharedEndAndReopen() = runBlocking {
+        val dbName = newFileDatabaseName()
+        var database = openDatabase(dbName)
+        val source = "[00:12.00]<00:12.20>First<00:12.60>\n" +
+            "[00:12.00]Second\n" +
+            "[00:14.00]Third\n" +
+            "[00:14.01]Near equal\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "Fixture.flac",
+            lyricsFileName = "equal.lrc",
+        ).withLanguageConfirmation("en", false)
+        val result = repository(database).persistReviewed(bundleFor(reviewed), reviewed)
+        assertTrue(result is TrackImportResult.Saved)
+        val trackId = (result as TrackImportResult.Saved).trackId
+
+        suspend fun assertPersisted(db: LyricAutopsyDatabase) {
+            val lines = db.trackDao().observeLyricLines(trackId).first()
+            assertEquals(4, lines.size)
+            assertEquals(listOf(12_000L, 12_000L, 14_000L, 14_010L), lines.map { it.startTimeMs })
+            assertEquals(listOf(14_000L, 14_000L, 14_010L, 60_000L), lines.map { it.endTimeMs })
+            assertEquals(listOf("First", "Second", "Third", "Near equal"), lines.map { it.normalizedText })
+            assertTrue(lines.all { it.validityState == LyricLineValidityState.VALID.storageKey })
+            assertEquals("12200,12600", lines[0].inlineTimingMs)
+            assertTrue(lines.all { it.translationText == null && it.translationRow == null })
+            // Follow-playback selects the last original whose start <= playhead.
+            fun highlightAt(position: Long): Int =
+                lines.indexOfLast { it.startTimeMs <= position }.coerceAtLeast(0)
+            assertEquals(1, highlightAt(12_000L))
+            assertEquals(2, highlightAt(14_000L))
+            assertEquals(3, highlightAt(14_010L))
+        }
+
+        assertPersisted(database)
+        database.close()
+        database = openDatabase(dbName)
+        assertPersisted(database)
+    }
+
+    @Test
+    fun noneRulePersistsElevenUntouchedOriginalsAndReopensWithRepeatedChorus() = runBlocking {
+        val dbName = newFileDatabaseName()
+        var database = openDatabase(dbName)
+        val source = "[ti:晚风]\n" +
+            "[00:06.00]The rain has left the avenue\n" +
+            "[00:06.00]雨已离开长街\n" +
+            "[00:12.00]<00:12.20>Hold me close<00:12.60>\n" +
+            "[00:12.00]抱紧我\n" +
+            "[00:17.00]Let the streetlights lead us home\n" +
+            "[00:17.00]让街灯带我们回家\n" +
+            "[00:22.00]Hold me close\n" +
+            "[00:22.00]每个转弯我都记得\n" +
+            "[00:28.00]We follow the river\n" +
+            "[00:34.00]Until the morning comes\n" +
+            "[00:34.00]直到清晨来临\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "Fixture.flac",
+            lyricsFileName = "同时间戳.lrc",
+        ).withLanguageConfirmation("en", false)
+        val result = repository(database).persistReviewed(bundleFor(reviewed), reviewed)
+        assertTrue(result is TrackImportResult.Saved)
+        val trackId = (result as TrackImportResult.Saved).trackId
+
+        suspend fun assertPersisted(db: LyricAutopsyDatabase) {
+            val lines = db.trackDao().observeLyricLines(trackId).first()
+            assertEquals(11, lines.size)
+            assertTrue(lines.all { it.translationText == null && it.translationRow == null })
+            assertTrue(lines.all { it.validityState == LyricLineValidityState.VALID.storageKey })
+            assertEquals(11, lines.map { it.lineKey }.distinct().size)
+            assertEquals(
+                listOf(6_000L, 6_000L, 12_000L, 12_000L, 17_000L, 17_000L, 22_000L, 22_000L, 28_000L, 34_000L, 34_000L),
+                lines.map { it.startTimeMs },
+            )
+            assertEquals(12_000L, lines[0].endTimeMs)
+            assertEquals(17_000L, lines[2].endTimeMs)
+            // Repeated chorus keeps distinct keys and intervals, never one translation interval.
+            val chorus = lines.filter { it.normalizedText == "Hold me close" }
+            assertEquals(2, chorus.size)
+            assertEquals(listOf("en|Hold me close|1", "en|Hold me close|2"), chorus.map { it.lineKey })
+            assertEquals(17_000L, chorus[0].endTimeMs)
+            assertEquals(28_000L, chorus[1].endTimeMs)
+            assertEquals("12200,12600", lines[2].inlineTimingMs)
+        }
+
+        assertPersisted(database)
+        database.close()
+        database = openDatabase(dbName)
+        assertPersisted(database)
+    }
+
+    @Test
+    fun untimedNextPersistsMultiTimestampOriginalWithOneCompanionAndReopen() = runBlocking {
+        val dbName = newFileDatabaseName()
+        var database = openDatabase(dbName)
+        val source = "[00:04.00][00:05.00]Repeat\n副歌译文\n[00:08.00]Unmatched original\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "Fixture.flac",
+            lyricsFileName = "相邻译文.lrc",
+            splitRule = "UNTIMED_NEXT",
+        ).withLanguageConfirmation("en", false)
+        val result = repository(database).persistReviewed(bundleFor(reviewed), reviewed)
+        assertTrue(result is TrackImportResult.Saved)
+        val trackId = (result as TrackImportResult.Saved).trackId
+
+        suspend fun assertPersisted(db: LyricAutopsyDatabase) {
+            val lines = db.trackDao().observeLyricLines(trackId).first()
+            assertEquals(3, lines.size)
+            assertEquals(listOf(4_000L, 5_000L, 8_000L), lines.map { it.startTimeMs })
+            assertEquals("副歌译文", lines[0].translationText)
+            assertEquals("副歌译文", lines[1].translationText)
+            assertEquals(2, lines[0].translationRow)
+            assertEquals(2, lines[1].translationRow)
+            assertEquals("副歌译文", lines[1].translationText)
+            assertNull(lines[2].translationText)
+            assertNull(lines[2].translationRow)
+            assertEquals("Unmatched original", lines[2].normalizedText)
+            // No interval is allocated to the companion: two originals, two intervals.
+            assertEquals(listOf(5_000L, 8_000L, 60_000L), lines.map { it.endTimeMs })
+            assertTrue(lines.all { it.language == "en" })
+        }
+
+        assertPersisted(database)
+        database.close()
+        database = openDatabase(dbName)
+        assertPersisted(database)
+    }
+
+    @Test
     fun customSplitPersistsTranslationsSeparatelyAndOnlyOriginalsEnterStudyMaterial() = runBlocking {
         val dbName = newFileDatabaseName()
         var database = openDatabase(dbName)
@@ -232,6 +415,36 @@ class BilingualSplitDeviceTest {
         assertTrue(contexts.isNotEmpty())
         assertTrue(contexts.all { it.lineText == "Every memory seems to linger" })
         assertTrue(contexts.none { it.lineText.contains("remember") || it.lineText.contains("抱紧我") })
+    }
+
+    private fun sameTimestampStoryboardSource(): String {
+        val orig = listOf(
+            "The rain has left the avenue",
+            "Hold me close",
+            "Let the streetlights lead us home",
+            "I remember every turn",
+            "We follow the river",
+            "Until the morning comes",
+        )
+        val cn = listOf(
+            "雨已离开长街",
+            "抱紧我",
+            "让街灯带我们回家",
+            "每个转弯我都记得",
+            "",
+            "直到清晨来临",
+        )
+        val times = listOf(6, 12, 17, 22, 28, 34)
+        return buildString {
+            appendLine("[ti:晚风]")
+            orig.indices.forEach { index ->
+                val stamp = String.format("00:%02d.00", times[index])
+                appendLine("[$stamp]${orig[index]}")
+                if (cn[index].isNotEmpty()) {
+                    appendLine("[$stamp]${cn[index]}")
+                }
+            }
+        }
     }
 
     private object FakeEnvironment : AudioImportEnvironment {

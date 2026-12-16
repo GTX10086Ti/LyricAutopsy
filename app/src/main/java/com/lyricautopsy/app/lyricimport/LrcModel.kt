@@ -75,6 +75,10 @@ data class ParsedLyricLine(
     val sourceBodyStartOffset: Int = 0,
     val sourceBodyEndOffset: Int = 0,
     val sourceMarkers: List<LrcSourceMarker> = emptyList(),
+    /** Effective start before non-negative clamping; used for SAME_TIME equality only. */
+    val unclampedStartTimeMs: Long = startTimeMs,
+    /** True for a nonempty source row with no timestamp (UNTIMED_NEXT pairing only). */
+    val isUntimedText: Boolean = false,
 )
 
 data class LrcInlineTextRange(

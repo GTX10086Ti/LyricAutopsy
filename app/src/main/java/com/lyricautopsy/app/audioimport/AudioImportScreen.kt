@@ -206,7 +206,7 @@ fun SongLearningScreen(
     // Build the immutable reviewed result from the preserved source and refresh
     // it when the audio/lyrics selection changes. Language confirmation only
     // updates the primary/mixed copy; rows, line languages and digest stay put.
-    val reviewedBase: ReviewedLyrics? = remember(
+    val reviewedBuild = remember(
         draft.lrcRawText,
         draft.lrcFileName,
         draft.audio,
@@ -215,15 +215,21 @@ fun SongLearningScreen(
     ) {
         val sourceText = draft.lrcRawText ?: return@remember null
         if (draft.splitRuleError != null) return@remember null
-        runCatching {
-            ReviewedLyricsBuilder.build(
-                sourceText = sourceText,
-                audioFileName = draft.audio?.fileName ?: "",
-                lyricsFileName = draft.lrcFileName,
-                splitRule = draft.splitRule,
-                separator = draft.activeSeparator,
-            )
-        }.getOrNull()
+        ReviewedLyricsBuilder.buildOutcome(
+            sourceText = sourceText,
+            audioFileName = draft.audio?.fileName ?: "",
+            lyricsFileName = draft.lrcFileName,
+            splitRule = draft.splitRule,
+            separator = draft.activeSeparator,
+        )
+    }
+    val reviewedBase: ReviewedLyrics? = when (val outcome = reviewedBuild) {
+        is ReviewedLyricsBuilder.BuildOutcome.Success -> outcome.reviewed
+        else -> null
+    }
+    val reviewedBuildError: String? = when (val outcome = reviewedBuild) {
+        is ReviewedLyricsBuilder.BuildOutcome.RecoverableError -> outcome.message
+        else -> null
     }
     val reviewed: ReviewedLyrics? = remember(reviewedBase, draft.languageTag, draft.mixedLanguage) {
         reviewedBase?.withLanguageConfirmation(draft.languageTag, draft.mixedLanguage)
@@ -564,6 +570,7 @@ fun SongLearningScreen(
         val mixed = draft.mixedLanguage
         val reviewedForSave = reviewed ?: return
         if (draft.splitRuleError != null ||
+            reviewedBuildError != null ||
             reviewedForSave.splitRule != draft.splitRule ||
             reviewedForSave.separator != draft.activeSeparator ||
             reviewedForSave.primaryLanguage != languageTag ||
@@ -784,6 +791,7 @@ fun SongLearningScreen(
         SingleSongImportFlow(
             draft = draft,
             reviewed = reviewed,
+            reviewedBuildError = reviewedBuildError,
             detection = detection,
             savedTrack = savedTrack,
             onToolbarBack = { handleBack() },

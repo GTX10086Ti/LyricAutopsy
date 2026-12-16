@@ -462,4 +462,308 @@ class ReviewedLyricsTest {
                 .detect(LrcParser.parse(source).let { (it as LrcParseOutcome.Success).result.lines.map { line -> line.text } })
                 .primaryLanguage?.tag
     }
+
+    @Test
+    fun `storyboard same timestamp sample pairs six originals and five translations`() {
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = StoryboardSamples.sameTimestampSource,
+            audioFileName = "Riverbend_Live.wav",
+            lyricsFileName = "同时间戳.lrc",
+            splitRule = "SAME_TIME",
+        )
+        assertEquals("SAME_TIME", reviewed.splitRule)
+        assertEquals(6, reviewed.rows.size)
+        assertEquals(
+            listOf(
+                "The rain has left the avenue",
+                "Hold me close",
+                "Let the streetlights lead us home",
+                "I remember every turn",
+                "We follow the river",
+                "Until the morning comes",
+            ),
+            reviewed.rows.map { it.normalizedOriginal },
+        )
+        assertEquals(
+            listOf(
+                "雨已离开长街",
+                "抱紧我",
+                "让街灯带我们回家",
+                "每个转弯我都记得",
+                null,
+                "直到清晨来临",
+            ),
+            reviewed.rows.map { it.translationText },
+        )
+        assertEquals(listOf(3, 5, 7, 9, null, 12), reviewed.rows.map { it.translationRow })
+        assertEquals("Hold me close", reviewed.rows[1].normalizedOriginal)
+        assertEquals("抱紧我", reviewed.rows[1].translationText)
+    }
+
+    @Test
+    fun `storyboard same timestamp source keeps eleven playable lines under none rule`() {
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = StoryboardSamples.sameTimestampSource,
+            audioFileName = "Riverbend_Live.wav",
+            lyricsFileName = "同时间戳.lrc",
+        )
+        assertEquals(11, reviewed.rows.size)
+        assertTrue(reviewed.rows.all { it.translationText == null })
+    }
+
+    @Test
+    fun `storyboard adjacent untimed sample pairs six originals and five translations`() {
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = StoryboardSamples.adjacentUntimedSource,
+            audioFileName = "Riverbend_Live.wav",
+            lyricsFileName = "相邻译文.lrc",
+            splitRule = "UNTIMED_NEXT",
+        )
+        assertEquals("UNTIMED_NEXT", reviewed.splitRule)
+        assertEquals(6, reviewed.rows.size)
+        assertEquals(5, reviewed.rows.count { it.translationText != null })
+        assertNull(reviewed.rows.single { it.normalizedOriginal == "We follow the river" }.translationText)
+        assertEquals("抱紧我", reviewed.rows.single { it.normalizedOriginal == "Hold me close" }.translationText)
+        assertEquals(5, reviewed.rows.single { it.normalizedOriginal == "Hold me close" }.translationRow)
+    }
+
+    @Test
+    fun `untimed next applies one adjacent translation to every start of the original`() {
+        val source = "[00:04.00][00:05.00]Repeat\n副歌译文\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "UNTIMED_NEXT",
+        )
+        assertEquals(2, reviewed.rows.size)
+        assertEquals(listOf(4_000L, 5_000L), reviewed.rows.map { it.startTimeMs })
+        assertEquals(listOf("Repeat", "Repeat"), reviewed.rows.map { it.normalizedOriginal })
+        assertTrue(reviewed.rows.all { it.translationText == "副歌译文" })
+        assertEquals(2, reviewed.rows.first().translationRow)
+    }
+
+    @Test
+    fun `same time refuses a third row at the same effective start`() {
+        val source = "[00:12.00]Hold me close\n" +
+            "[00:12.00]抱紧我\n" +
+            "[00:12.00]Third\n"
+        val outcome = ReviewedLyricsBuilder.buildOutcome(
+            sourceText = source,
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SAME_TIME",
+        )
+        assertTrue(outcome is ReviewedLyricsBuilder.BuildOutcome.RecoverableError)
+        assertEquals(
+            "第 3 行：同一时间戳下不支持额外的译文行。",
+            (outcome as ReviewedLyricsBuilder.BuildOutcome.RecoverableError).message,
+        )
+    }
+
+    @Test
+    fun `untimed next rejects unpaired untimed text`() {
+        val source = "[00:01.00]Hello\n" +
+            "第一句译文\n" +
+            "孤立的译文\n"
+        val outcome = ReviewedLyricsBuilder.buildOutcome(
+            sourceText = source,
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "UNTIMED_NEXT",
+        )
+        assertTrue(outcome is ReviewedLyricsBuilder.BuildOutcome.RecoverableError)
+        assertTrue(
+            (outcome as ReviewedLyricsBuilder.BuildOutcome.RecoverableError).message
+                .contains("第 3 行"),
+        )
+    }
+
+    @Test
+    fun `same time pairs at effective milliseconds before clamping and applies offsets once`() {
+        val source = "[offset:-12000]\n" +
+            "[00:12.00]Zero one\n" +
+            "[00:12.00]零一\n" +
+            "[00:12.01]Near\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SAME_TIME",
+        )
+
+        // Both first rows have unclamped effective 0 and clamp to 0; the +10 ms
+        // row is near but not equal, so it stays a separate untranslated original.
+        assertEquals(2, reviewed.rows.size)
+        assertEquals(listOf(0L, 10L), reviewed.rows.map { it.startTimeMs })
+        assertEquals("Zero one", reviewed.rows[0].normalizedOriginal)
+        assertEquals("零一", reviewed.rows[0].translationText)
+        assertEquals(3, reviewed.rows[0].translationRow)
+        assertEquals(2, reviewed.rows[0].rawLineNumber)
+        assertEquals("Near", reviewed.rows[1].normalizedOriginal)
+        assertNull(reviewed.rows[1].translationText)
+        // The parser applied the global offset once; the splitter and mapper do not reapply it.
+        assertEquals(0L, reviewed.rows[0].startTimeMs)
+    }
+
+    @Test
+    fun `same time pairs after multi timestamp expansion ignoring metadata and empty markers`() {
+        val source = "[ti:Title]\n[ar:Artist]\n" +
+            "\n" +
+            "[00:05.00][00:10.00]Chorus\n" +
+            "\n" +
+            "[00:05.00][00:10.00]副歌\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SAME_TIME",
+        )
+
+        assertEquals(2, reviewed.rows.size)
+        assertEquals(listOf(5_000L, 10_000L), reviewed.rows.map { it.startTimeMs })
+        assertEquals(listOf("Chorus", "Chorus"), reviewed.rows.map { it.normalizedOriginal })
+        assertTrue(reviewed.rows.all { it.translationText == "副歌" })
+        assertTrue(reviewed.rows.all { it.translationRow == 6 })
+        assertEquals(listOf(4, 4), reviewed.rows.map { it.rawLineNumber })
+        assertEquals(listOf(1, 2), reviewed.rows.map { it.lineOrder })
+        assertEquals("Title", reviewed.parseResult.title)
+        assertEquals("Artist", reviewed.parseResult.artist)
+    }
+
+    @Test
+    fun `untimed next assigns line order after pairing and detection uses originals only`() {
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = StoryboardSamples.adjacentUntimedSource,
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "UNTIMED_NEXT",
+        )
+
+        assertEquals((1..6).toList(), reviewed.rows.map { it.lineOrder })
+        assertEquals(6, reviewed.rows.size)
+        assertEquals(5, reviewed.rows.count { it.translationText != null })
+        // Chinese translations never create a zh line language.
+        assertTrue(reviewed.lineLanguages.all { it == "en" })
+        val unmatched = reviewed.rows.single { it.normalizedOriginal == "We follow the river" }
+        assertNull(unmatched.translationText)
+        assertNull(unmatched.translationRow)
+        assertEquals("直到清晨来临", reviewed.rows.last().translationText)
+        assertEquals(12, reviewed.rows.last().translationRow)
+    }
+
+    @Test
+    fun `untimed next does not consume an empty row and keeps unmatched timed originals`() {
+        val source = "[00:01.00]Hello\n" +
+            "   \n" +
+            "[00:03.00]World\n" +
+            "你好\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "UNTIMED_NEXT",
+        )
+
+        assertEquals(2, reviewed.rows.size)
+        assertEquals(listOf(1, 2), reviewed.rows.map { it.lineOrder })
+        assertNull(reviewed.rows[0].translationText)
+        assertEquals("World", reviewed.rows[1].normalizedOriginal)
+        assertEquals("你好", reviewed.rows[1].translationText)
+        assertEquals(4, reviewed.rows[1].translationRow)
+    }
+
+    @Test
+    fun `near equal starts do not pair outside same time rule`() {
+        val source = "[00:12.00]First\n[00:12.01]Second\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SAME_TIME",
+        )
+        assertEquals(2, reviewed.rows.size)
+        assertNull(reviewed.rows[0].translationText)
+        assertNull(reviewed.rows[1].translationText)
+
+        val noneRule = ReviewedLyricsBuilder.build(source, "song.wav", "song.lrc")
+        assertEquals(2, noneRule.rows.size)
+    }
+
+    @Test
+    fun `clamped equal starts do not pair when unclamped millis differ`() {
+        val source = "[offset:-12000]\n" +
+            "[00:11.90]Earlier\n" +
+            "[00:12.10]Later\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SAME_TIME",
+        )
+        assertEquals(2, reviewed.rows.size)
+        assertTrue(reviewed.rows.all { it.translationText == null })
+    }
+
+    @Test
+    fun `adjacent untimed under none rule is a recoverable error with source row`() {
+        val outcome = ReviewedLyricsBuilder.buildOutcome(
+            sourceText = "[00:01.00]Hello\n译文行\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+        )
+        assertTrue(outcome is ReviewedLyricsBuilder.BuildOutcome.RecoverableError)
+        assertTrue(
+            (outcome as ReviewedLyricsBuilder.BuildOutcome.RecoverableError).message
+                .contains("第 2 行"),
+        )
+        assertTrue(outcome.message.contains("时间戳"))
+    }
+
+    private object StoryboardSamples {
+        private val orig = listOf(
+            "The rain has left the avenue",
+            "Hold me close",
+            "Let the streetlights lead us home",
+            "I remember every turn",
+            "We follow the river",
+            "Until the morning comes",
+        )
+        private val cn = listOf(
+            "雨已离开长街",
+            "抱紧我",
+            "让街灯带我们回家",
+            "每个转弯我都记得",
+            "",
+            "直到清晨来临",
+        )
+        private val times = listOf(6, 12, 17, 22, 28, 34)
+
+        private fun timestamp(seconds: Int): String =
+            String.format("00:%02d.00", seconds)
+
+        val sameTimestampSource: String = buildString {
+            appendLine("[ti:晚风]")
+            orig.indices.forEach { index ->
+                val stamp = timestamp(times[index])
+                appendLine("[$stamp]${orig[index]}")
+                val translation = cn[index]
+                if (translation.isNotEmpty()) {
+                    appendLine("[$stamp]$translation")
+                }
+            }
+        }
+
+        val adjacentUntimedSource: String = buildString {
+            appendLine("[ti:晚风]")
+            orig.indices.forEach { index ->
+                val stamp = timestamp(times[index])
+                appendLine("[$stamp]${orig[index]}")
+                val translation = cn[index]
+                if (translation.isNotEmpty()) {
+                    appendLine(translation)
+                }
+            }
+        }
+    }
 }

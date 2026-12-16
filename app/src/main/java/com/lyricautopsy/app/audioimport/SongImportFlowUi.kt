@@ -87,9 +87,11 @@ import androidx.compose.ui.unit.dp
 import android.view.ViewTreeObserver
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_CUSTOM
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_NONE
+import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_SAME_TIME
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_SPACE_BOUNDARY
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_SPACES
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_TAB
+import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_UNTIMED_NEXT
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.fileimport.ImportFileKind
 import com.lyricautopsy.app.fileimport.PickerRoute
@@ -133,6 +135,7 @@ data class RouteSheetUiState(
 internal fun SingleSongImportFlow(
     draft: SingleSongImportDraft,
     reviewed: ReviewedLyrics?,
+    reviewedBuildError: String? = null,
     detection: TrackLanguageDetection?,
     savedTrack: LibraryTrack?,
     onToolbarBack: () -> Unit,
@@ -303,6 +306,7 @@ internal fun SingleSongImportFlow(
                     SingleSongImportStep.REVIEW -> ReviewStepContent(
                         draft = draft,
                         reviewed = reviewed,
+                        reviewedBuildError = reviewedBuildError,
                         enabled = draft.busy == null,
                         onPickLyrics = onPickLyrics,
                         onRetryImport = onRetryImport,
@@ -318,6 +322,7 @@ internal fun SingleSongImportFlow(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         FlowFooter(
             draft = draft,
+            reviewedBuildError = reviewedBuildError,
             enabled = draft.busy == null,
             audioRoute = audioRoute,
             lrcRoute = lrcRoute,
@@ -650,6 +655,7 @@ private fun LyricsStepContent(
 private fun ReviewStepContent(
     draft: SingleSongImportDraft,
     reviewed: ReviewedLyrics?,
+    reviewedBuildError: String?,
     enabled: Boolean,
     onPickLyrics: () -> Unit,
     onRetryImport: () -> Unit,
@@ -675,6 +681,15 @@ private fun ReviewStepContent(
             actionTag = "retry_import",
             enabled = enabled,
             onAction = onRetryImport,
+        )
+    }
+    if (reviewedBuildError != null) {
+        ImportErrorNotice(
+            message = reviewedBuildError,
+            actionLabel = "重新选择歌词",
+            actionTag = "reselect_lrc_file",
+            enabled = enabled,
+            onAction = onPickLyrics,
         )
     }
     val audio = draft.audio ?: return
@@ -861,6 +876,8 @@ private fun splitRuleDisplayLabel(rule: String): String = when (rule) {
     LYRIC_SPLIT_RULE_SPACES -> "连续空格"
     LYRIC_SPLIT_RULE_CUSTOM -> "自定义分隔符"
     LYRIC_SPLIT_RULE_SPACE_BOUNDARY -> "单空格 · 语言边界"
+    LYRIC_SPLIT_RULE_SAME_TIME -> "相同时间戳"
+    LYRIC_SPLIT_RULE_UNTIMED_NEXT -> "相邻无时间戳"
     else -> rule
 }
 
@@ -1020,6 +1037,7 @@ private fun ImportErrorNotice(
 @Composable
 private fun FlowFooter(
     draft: SingleSongImportDraft,
+    reviewedBuildError: String? = null,
     enabled: Boolean,
     audioRoute: PickerRoute,
     lrcRoute: PickerRoute,
@@ -1125,6 +1143,17 @@ private fun FlowFooter(
                             .heightIn(min = 48.dp)
                             .testTag("focus_separator"),
                     ) { Text("填写分隔符") }
+                    return@Column
+                }
+                if (reviewedBuildError != null) {
+                    PrimaryStudyButton(
+                        onClick = onPickLyrics,
+                        enabled = enabled,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("reselect_lrc_file"),
+                    ) { Text("重新选择歌词") }
                     return@Column
                 }
                 val language = SupportedLanguage.fromTag(draft.languageTag)

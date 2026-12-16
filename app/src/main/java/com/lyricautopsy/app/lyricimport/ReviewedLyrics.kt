@@ -80,6 +80,43 @@ data class ReviewedLyrics(
  * display translation text for the digest) only.
  */
 object ReviewedLyricsBuilder {
+    sealed interface BuildOutcome {
+        data class Success(val reviewed: ReviewedLyrics) : BuildOutcome
+        data class RecoverableError(val message: String) : BuildOutcome
+    }
+
+    fun buildOutcome(
+        sourceText: String,
+        audioFileName: String,
+        lyricsFileName: String?,
+        primaryLanguage: String? = null,
+        isMixedLanguage: Boolean = false,
+        splitRule: String = LYRIC_SPLIT_RULE_NONE,
+        separator: String? = null,
+    ): BuildOutcome {
+        val rule = LyricSplitRule.fromStorageKey(splitRule)
+            ?: return BuildOutcome.RecoverableError("不支持的拆分规则：$splitRule")
+        LyricSplitRules.validationError(rule.storageKey, separator)?.let { reason ->
+            return BuildOutcome.RecoverableError(reason)
+        }
+        return when (val rows = buildRows(sourceText, rule, separator)) {
+            is RowBuild.Success -> BuildOutcome.Success(
+                finishReviewed(
+                    sourceText = sourceText,
+                    audioFileName = audioFileName,
+                    lyricsFileName = lyricsFileName,
+                    primaryLanguage = primaryLanguage,
+                    isMixedLanguage = isMixedLanguage,
+                    rule = rule,
+                    separator = separator,
+                    parseResult = rows.parseResult,
+                    rows = rows.rows,
+                ),
+            )
+            is RowBuild.RecoverableError -> BuildOutcome.RecoverableError(rows.message)
+        }
+    }
+
     fun build(
         sourceText: String,
         audioFileName: String,
@@ -88,33 +125,66 @@ object ReviewedLyricsBuilder {
         isMixedLanguage: Boolean = false,
         splitRule: String = LYRIC_SPLIT_RULE_NONE,
         separator: String? = null,
-    ): ReviewedLyrics {
-        val rule = LyricSplitRule.fromStorageKey(splitRule)
-            ?: throw IllegalArgumentException("不支持的拆分规则：$splitRule")
-        LyricSplitRules.validationError(rule.storageKey, separator)?.let { reason ->
-            throw IllegalArgumentException(reason)
-        }
+    ): ReviewedLyrics = when (
+        val outcome = buildOutcome(
+            sourceText = sourceText,
+            audioFileName = audioFileName,
+            lyricsFileName = lyricsFileName,
+            primaryLanguage = primaryLanguage,
+            isMixedLanguage = isMixedLanguage,
+            splitRule = splitRule,
+            separator = separator,
+        )
+    ) {
+        is BuildOutcome.Success -> outcome.reviewed
+        is BuildOutcome.RecoverableError -> throw IllegalArgumentException(outcome.message)
+    }
+
+    private sealed interface RowBuild {
+        data class Success(val parseResult: LrcParseResult, val rows: List<ReviewedLyricRow>) : RowBuild
+        data class RecoverableError(val message: String) : RowBuild
+    }
+
+    private fun buildRows(
+        sourceText: String,
+        rule: LyricSplitRule,
+        separator: String?,
+    ): RowBuild {
         val effectiveSeparator = if (rule == LyricSplitRule.CUSTOM) separator else null
-        val parseResult = when (val outcome = LrcParser.parse(sourceText)) {
+        val retainUntimed = rule == LyricSplitRule.UNTIMED_NEXT
+        val parseResult = when (val outcome = LrcParser.parse(sourceText, retainUntimedTextRows = retainUntimed)) {
             is LrcParseOutcome.Success -> outcome.result
             is LrcParseOutcome.Failure ->
-                throw IllegalArgumentException("无法解析 LRC：${outcome.failure.describe()}")
+                return RowBuild.RecoverableError("无法解析 LRC：${outcome.failure.describe()}")
         }
-        val rows = parseResult.lines.mapIndexed { index, line ->
-            val split = LrcRuleSplitter.split(
-                sourceText = sourceText,
+        val splitRows = parseResult.lines.map { line ->
+            LyricRowPairer.SplitRow(
                 line = line,
-                globalOffsetMs = parseResult.globalOffsetMs,
-                rule = rule,
-                separator = effectiveSeparator,
+                split = LrcRuleSplitter.split(
+                    sourceText = sourceText,
+                    line = line,
+                    globalOffsetMs = parseResult.globalOffsetMs,
+                    rule = rule,
+                    separator = effectiveSeparator,
+                ),
             )
+        }
+        val paired = when (val outcome = LyricRowPairer.pair(rule, parseResult.globalOffsetMs, splitRows)) {
+            is LyricRowPairer.Outcome.Success -> outcome.rows
+            is LyricRowPairer.Outcome.Error -> return RowBuild.RecoverableError(outcome.message)
+        }
+        val rows = paired.mapIndexed { index, entry ->
+            val line = entry.line
+            val split = entry.split
+            val translationRow = entry.translationLineNumber
+                ?: if (split.translationText != null) line.lineNumber else null
             ReviewedLyricRow(
                 lineOrder = index + 1,
                 startTimeMs = split.startTimeMs,
                 explicitEndTimeMs = line.endTimeMs,
                 normalizedOriginal = split.normalizedOriginal,
                 translationText = split.translationText,
-                translationRow = if (split.translationText != null) line.lineNumber else null,
+                translationRow = translationRow,
                 originalInlineTimingMs = split.originalInlineTimingMs,
                 reliableSpans = emptyList(),
                 rawLineNumber = line.lineNumber,
@@ -127,6 +197,21 @@ object ReviewedLyricsBuilder {
                 inlineTextRanges = split.inlineTextRanges,
             )
         }
+        return RowBuild.Success(parseResult, rows)
+    }
+
+    private fun finishReviewed(
+        sourceText: String,
+        audioFileName: String,
+        lyricsFileName: String?,
+        primaryLanguage: String?,
+        isMixedLanguage: Boolean,
+        rule: LyricSplitRule,
+        separator: String?,
+        parseResult: LrcParseResult,
+        rows: List<ReviewedLyricRow>,
+    ): ReviewedLyrics {
+        val effectiveSeparator = if (rule == LyricSplitRule.CUSTOM) separator else null
         // Language detection uses originals only, never translations or metadata.
         val detection = LanguageDetector.detect(rows.map { it.normalizedOriginal })
         val fingerprint = LyricsContentFingerprint.calculate(

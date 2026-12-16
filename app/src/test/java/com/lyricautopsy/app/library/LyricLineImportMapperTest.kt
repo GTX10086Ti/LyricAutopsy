@@ -135,7 +135,7 @@ class LyricLineImportMapperTest {
     }
 
     @Test
-    fun `negative duplicate reversed and reversed inline timings are marked invalid`() {
+    fun `negative reversed and reversed inline timings are invalid while equal starts stay valid`() {
         val lines = LyricLineImportMapper.map(
             lines = listOf(
                 parsed(-1L, "Negative", "[00:00.00]Negative", lineNumber = 1),
@@ -157,14 +157,16 @@ class LyricLineImportMapperTest {
             listOf(
                 LyricLineValidityState.INVALID_TIMING.storageKey,
                 LyricLineValidityState.VALID.storageKey,
-                LyricLineValidityState.INVALID_TIMING.storageKey,
+                LyricLineValidityState.VALID.storageKey,
                 LyricLineValidityState.INVALID_TIMING.storageKey,
                 LyricLineValidityState.INVALID_TIMING.storageKey,
             ),
             lines.map { it.validityState },
         )
         assertEquals(-1L, lines[0].startTimeMs)
-        assertEquals(3_000L, lines[2].endTimeMs)
+        // Equal starts share the next strictly greater start as their end.
+        assertEquals(8_000L, lines[1].endTimeMs)
+        assertEquals(8_000L, lines[2].endTimeMs)
         assertEquals(8_000L, lines[3].endTimeMs)
         // Inline word timing 7s sits before the 8s line start, so it never becomes
         // the raw or normalized end; the normalized end falls back to the duration.
@@ -367,6 +369,56 @@ class LyricLineImportMapperTest {
         assertEquals("Let the streetlights lead us home", lines[1].normalizedText)
         assertEquals(17_000L, lines[0].endTimeMs)
         assertTrue(lines.all { it.inlineRangesJson == null })
+    }
+
+    @Test
+    fun `equal starts outside same time stay separate valid lines with the next strictly greater end`() {
+        val source = "[00:12.00]First\n[00:12.00]Second\n[00:12.00]Third\n[00:17.00]Later\n"
+        val reviewed = com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+        )
+        val lines = LyricLineImportMapper.from(reviewed, durationMs = 20_000L, versionUuid = "version-a")
+
+        assertEquals(4, lines.size)
+        assertEquals(listOf(12_000L, 12_000L, 12_000L, 17_000L), lines.map { it.startTimeMs })
+        assertEquals(listOf(17_000L, 17_000L, 17_000L, 20_000L), lines.map { it.endTimeMs })
+        assertEquals(listOf("First", "Second", "Third", "Later"), lines.map { it.normalizedText })
+        assertTrue(lines.all { it.validityState == LyricLineValidityState.VALID.storageKey })
+        assertTrue(lines.all { it.translationText == null && it.translationRow == null })
+        assertEquals(listOf("en|First|1", "en|Second|1", "en|Third|1", "en|Later|1"), lines.map { it.lineKey })
+    }
+
+    @Test
+    fun `equal starts keep explicit ends and reversed times remain invalid`() {
+        val lines = LyricLineImportMapper.map(
+            lines = listOf(
+                parsed(1_000L, "A", "[00:01.00]A", lineNumber = 1),
+                parsed(1_000L, "B", "[00:01.00]B", lineNumber = 2, endTimeMs = 1_400L),
+                parsed(1_000L, "C", "[00:01.00]C", lineNumber = 3),
+                parsed(3_000L, "D", "[00:03.00]D", lineNumber = 4),
+                parsed(2_000L, "Backwards", "[00:02.00]Backwards", lineNumber = 5),
+            ),
+            durationMs = 8_000L,
+        )
+
+        assertEquals(1_400L, lines[1].rawEndTimeMs!!)
+        assertEquals(1_400L, lines[1].endTimeMs)
+        assertEquals(LyricTimingSource.RAW.storageKey, lines[1].timingSource)
+        assertEquals(3_000L, lines[0].endTimeMs)
+        assertEquals(3_000L, lines[2].endTimeMs)
+        assertEquals(8_000L, lines[3].endTimeMs)
+        assertEquals(
+            listOf(
+                LyricLineValidityState.VALID.storageKey,
+                LyricLineValidityState.VALID.storageKey,
+                LyricLineValidityState.VALID.storageKey,
+                LyricLineValidityState.VALID.storageKey,
+                LyricLineValidityState.INVALID_TIMING.storageKey,
+            ),
+            lines.map { it.validityState },
+        )
     }
 
     private fun parsed(
