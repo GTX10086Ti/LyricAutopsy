@@ -50,7 +50,8 @@ interface InteropExportDao {
             "ll.endTimeMs AS lineEndMs, ll.rawText AS lineRawText, " +
             "ll.rawStartTimeMs AS lineRawStartMs, ll.rawEndTimeMs AS lineRawEndMs, " +
             "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource, " +
-            "t.id AS trackId, t.title AS trackTitle, ll.versionUuid AS versionUuid " +
+            "t.id AS trackId, t.title AS trackTitle, ll.versionUuid AS versionUuid, " +
+            "ll.lineKey AS lineKey " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +

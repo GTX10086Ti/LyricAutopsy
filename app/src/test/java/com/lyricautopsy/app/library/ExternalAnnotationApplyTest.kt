@@ -7,6 +7,7 @@ import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_EXTERNAL
 import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_SONG
 import com.lyricautopsy.app.data.PracticeClipEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -183,8 +184,11 @@ class ExternalAnnotationApplyTest {
         from: Long,
         to: Long,
         source: String = PRACTICE_CLIP_SOURCE_EXTERNAL,
+        lyricLineId: Long? = 1L,
+        sourceVersionUuid: String? = "v-A",
     ) = PracticeClipEntity(
-        externalUuid = uuid, trackId = 7L, lyricLineId = 1L,
+        externalUuid = uuid, trackId = 7L, sourceVersionUuid = sourceVersionUuid,
+        lyricLineId = lyricLineId,
         lineKey = "en|go go home|1", lineOrder = 1, contextText = "go go home",
         occurrenceId = null, utf16Start = start, utf16End = end,
         selectedText = "go", name = "go", startMs = from, endMs = to,
@@ -211,7 +215,7 @@ class ExternalAnnotationApplyTest {
             assertEquals(setOf(0 to 2, 3 to 5),
                 result.clips.map { it.utf16Start to it.utf16End }.toSet())
             val timings = annotationClipWordTimingSource(
-                result.clips, PracticeWordTimingSource.Empty,
+                result.clips, PracticeWordTimingSource.Empty, "v-A",
             ).timingsFor(lines[0])
             assertEquals(2, timings.size)
             assertEquals(12_000L, timings.single { it.utf16Start == 0 }.startMs)
@@ -288,6 +292,7 @@ class ExternalAnnotationApplyTest {
                     source = com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_SONG),
             ),
             PracticeWordTimingSource.Empty,
+            "v-A",
         )
         val timings = source.timingsFor(lines[0])
         assertEquals(2, timings.size)
@@ -364,8 +369,9 @@ class ExternalAnnotationApplyTest {
         val external = { uuid: String, trackId: Long, lineId: Long, text: String,
                          utf16Start: Int?, start: Long, end: Long, estimated: Boolean ->
             PracticeClipEntity(
-                externalUuid = uuid, trackId = trackId, lyricLineId = lineId,
-                lineKey = "en|$text|1", lineOrder = 1,
+                externalUuid = uuid, trackId = trackId, sourceVersionUuid = "v-A",
+                lyricLineId = lineId,
+                lineKey = "en|go go home|1", lineOrder = 1,
                 contextText = "go go home", occurrenceId = null,
                 utf16Start = utf16Start, utf16End = utf16Start?.plus(text.length),
                 selectedText = text, name = text, startMs = start, endMs = end,
@@ -380,6 +386,7 @@ class ExternalAnnotationApplyTest {
                 external("c", 7L, 1L, "home", null, 2_100L, 2_500L, false),
             ),
             PracticeWordTimingSource.Empty,
+            "v-A",
         )
 
         val own = source.timingsFor(lines[0])
@@ -391,6 +398,139 @@ class ExternalAnnotationApplyTest {
         assertEquals(PRACTICE_CLIP_SOURCE_EXTERNAL, own.single().source)
         assertTrue("another song's clip never appears here",
             source.timingsFor(lines[1]).isEmpty())
+    }
+
+    /**
+     * Ticket 14 / AC3: two versions share identical line keys and text. A clip
+     * from version A never supplies word timing to B, while B's active line
+     * gets none from A; switching back to A restores it. A detached clip
+     * (null live line) keeps its snapshot absolute range but never supplies
+     * timing anywhere.
+     */
+    @Test
+    fun clipsFromAnotherVersionOrDetachedNeverSupplyTimingButKeepAbsoluteSnapshot() {
+        val lineA = line(1, "go go home", 2_000L, 3_000L, versionUuid = "v-A", lyricLineId = 1L)
+        val lineB = line(1, "go go home", 2_000L, 3_000L, versionUuid = "v-B", lyricLineId = 11L)
+        assertEquals("identical line keys across versions", lineA.lineKey, lineB.lineKey)
+        val clipA = goClip("a", 0, 2, 12_000L, 12_350L)
+        val detached = goClip(
+            "detached", 0, 2, 12_000L, 12_350L,
+            lyricLineId = null, sourceVersionUuid = "v-A",
+        )
+
+        val activeB = annotationClipWordTimingSource(listOf(clipA), PracticeWordTimingSource.Empty, "v-B")
+        assertTrue(activeB.timingsFor(lineB).isEmpty())
+        assertTrue(activeB.timingsFor(lineA).isEmpty())
+
+        val activeA = annotationClipWordTimingSource(listOf(clipA), PracticeWordTimingSource.Empty, "v-A")
+        assertEquals(1, activeA.timingsFor(lineA).size)
+        assertTrue(activeA.timingsFor(lineB).isEmpty())
+
+        val detachedSource = annotationClipWordTimingSource(
+            listOf(detached), PracticeWordTimingSource.Empty, "v-A",
+        )
+        assertTrue(detachedSource.timingsFor(lineA).isEmpty())
+        assertTrue(detachedSource.timingsFor(lineB).isEmpty())
+        assertEquals(12_000L, detached.startMs)
+        assertEquals(12_350L, detached.endMs)
+        assertEquals("go go home", detached.contextText)
+        assertEquals("en|go go home|1", detached.lineKey)
+
+        // Fail closed: a missing or blank active version never supplies timing.
+        assertTrue(
+            annotationClipWordTimingSource(listOf(clipA), PracticeWordTimingSource.Empty, null)
+                .timingsFor(lineA).isEmpty(),
+        )
+        assertTrue(
+            annotationClipWordTimingSource(listOf(clipA), PracticeWordTimingSource.Empty, "")
+                .timingsFor(lineA).isEmpty(),
+        )
+        assertTrue(
+            annotationClipWordTimingSource(listOf(clipA), PracticeWordTimingSource.Empty, " ")
+                .timingsFor(lineA).isEmpty(),
+        )
+        // A blank live line key is never skipped or matched loosely.
+        assertFalse(annotationClipSuppliesWordTiming(clipA, lineA.copy(lineKey = ""), "v-A"))
+        assertFalse(annotationClipSuppliesWordTiming(clipA.copy(lineKey = ""), lineA, "v-A"))
+        assertTrue(annotationClipSuppliesWordTiming(clipA, lineA, "v-A"))
+    }
+
+    /**
+     * Ticket 14 / AC2: apply revalidation passes on the captured active version,
+     * original lines, exact range/interval and revision (including a live line
+     * with no dictionary occurrence); any switched version, changed revision,
+     * replaced line, mismatched version or tampered range rejects it.
+     */
+    @Test
+    fun applySnapshotAndTargetRevalidationAcceptsLiveLinesOnly() {
+        val target = ExternalAnnotationTarget(
+            trackId = 7L,
+            versionUuid = "v-A",
+            recordingRevision = 3,
+            durationMs = 18_000L,
+        )
+        val result = plan(listOf(row(1, 1, "home", 2_600, 3_000), row(2, 2, "name", 9_400, 9_800)))
+        assertEquals(2, result.clips.size)
+        assertTrue(result.clips.all { it.occurrenceId == null })
+        assertTrue(result.clips.all { it.sourceVersionUuid == "v-A" })
+        assertEquals(null, validateExternalAnnotationClipsAgainstSnapshot(result.clips, target, lines))
+        assertEquals(
+            null,
+            verifyExternalAnnotationTarget(
+                target = target,
+                snapshotLines = lines,
+                liveLines = lines,
+                activeVersionUuid = "v-A",
+                liveRecordingRevision = 3,
+            ),
+        )
+
+        assertNotNull(
+            "switching active version invalidates the captured target",
+            verifyExternalAnnotationTarget(target, lines, lines, "v-B", 3),
+        )
+        assertNotNull(
+            "a changed recording revision invalidates the captured target",
+            verifyExternalAnnotationTarget(target, lines, lines, "v-A", 4),
+        )
+        val replaced = lines.mapIndexed { index, line ->
+            if (index == 0) line.copy(normalizedText = "go go far") else line
+        }
+        assertNotNull(
+            "a replaced original line invalidates the preview",
+            verifyExternalAnnotationTarget(target, lines, replaced, "v-A", 3),
+        )
+        assertNotNull(
+            "a deleted original line invalidates the preview",
+            verifyExternalAnnotationTarget(target, lines, lines.drop(1), "v-A", 3),
+        )
+
+        val wrongVersion = result.clips.map { it.copy(sourceVersionUuid = "v-B") }
+        assertNotNull(validateExternalAnnotationClipsAgainstSnapshot(wrongVersion, target, lines))
+        val wrongRange = result.clips.mapIndexed { index, clip ->
+            if (index == 0) clip.copy(utf16End = clip.utf16End!! + 1) else clip
+        }
+        assertNotNull(validateExternalAnnotationClipsAgainstSnapshot(wrongRange, target, lines))
+        val wrongInterval = result.clips.map { it.copy(endMs = it.startMs) }
+        assertNotNull(validateExternalAnnotationClipsAgainstSnapshot(wrongInterval, target, lines))
+        val outOfDuration = result.clips.map { it.copy(endMs = 19_000L) }
+        assertNotNull(
+            validateExternalAnnotationClipsAgainstSnapshot(
+                outOfDuration, target.copy(durationMs = 18_000L), lines,
+            ),
+        )
+        assertNotNull(
+            validateExternalAnnotationClipsAgainstSnapshot(
+                result.clips, target.copy(versionUuid = ""), lines,
+            ),
+        )
+        val withOccurrence = result.clips.mapIndexed { index, clip ->
+            if (index == 0) clip.copy(occurrenceId = 42L) else clip
+        }
+        assertNotNull(
+            "external clips never carry a dictionary occurrence",
+            validateExternalAnnotationClipsAgainstSnapshot(withOccurrence, target, lines),
+        )
     }
 
     /** In-memory DAO with the same failure-injection seam as the device double. */
@@ -427,8 +567,15 @@ class ExternalAnnotationApplyTest {
         }
     }
 
-    private fun line(order: Int, text: String, start: Long, end: Long) = LyricLineEntity(
-        lyricLineId = order.toLong(), trackId = 7L, lineOrder = order,
+    private fun line(
+        order: Int,
+        text: String,
+        start: Long,
+        end: Long,
+        versionUuid: String = "v-A",
+        lyricLineId: Long = order.toLong(),
+    ) = LyricLineEntity(
+        lyricLineId = lyricLineId, trackId = 7L, versionUuid = versionUuid, lineOrder = order,
         rawStartTimeMs = start, rawEndTimeMs = end, rawLineNumber = order + 40,
         rawText = "[raw]$text", startTimeMs = start, endTimeMs = end,
         timingSource = LyricTimingSource.DERIVED.storageKey, normalizedText = text,

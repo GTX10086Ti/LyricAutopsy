@@ -437,6 +437,14 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
     @Query("SELECT * FROM media_sources WHERE trackId = :trackId ORDER BY id")
     override suspend fun mediaSourcesForTrack(trackId: Long): List<MediaSourceEntity>
 
+    /**
+     * Ticket 14: current known recording duration of one Song, read inside the
+     * apply transaction so interval bounds never rely only on a captured
+     * snapshot. Null when the Song row or its duration is unknown.
+     */
+    @Query("SELECT durationMs FROM tracks WHERE id = :trackId LIMIT 1")
+    suspend fun trackDurationMsFor(trackId: Long): Long?
+
     @Query("SELECT * FROM media_sources WHERE trackId = :trackId ORDER BY id ASC LIMIT 1")
     override fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?>
 

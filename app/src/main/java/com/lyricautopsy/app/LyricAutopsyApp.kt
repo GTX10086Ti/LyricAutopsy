@@ -77,6 +77,7 @@ import com.lyricautopsy.app.library.AndroidPracticeWaveformLoader
 import com.lyricautopsy.app.library.AndroidRecordingAccessProbe
 import com.lyricautopsy.app.library.GrammarHintView
 import com.lyricautopsy.app.library.PracticeWaveformRepository
+import com.lyricautopsy.app.library.RoomExternalAnnotationApplyGuard
 import com.lyricautopsy.app.library.TrackDetailIdentity
 import com.lyricautopsy.app.library.TrackDetailScreen
 import com.lyricautopsy.app.library.fileWaveformEnvelopeStore
@@ -625,6 +626,11 @@ fun LyricAutopsyApp(
                     mediaSourceDataSource = trackMediaSourceDataSource,
                     playback = playbackController,
                     practiceClipDao = practiceClipDao,
+                    // Ticket 14: apply revalidates owner, active version, live
+                    // lines and recording revision in one Room transaction.
+                    externalAnnotationApplyGuard = remember(database) {
+                        database?.let { RoomExternalAnnotationApplyGuard(it) }
+                    },
                     // Ticket 10: only this Song's state row is read and written.
                     showTranslationsFlow = showTranslationsFlow,
                     onSetShowTranslations = onSetShowTranslations,
