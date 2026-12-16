@@ -317,4 +317,121 @@ class EnhancedLrcWordTimingTest {
         assertEquals(13_300L, second.endMs)
         assertEquals(ENHANCED_LRC_SOURCE, second.source)
     }
+
+    // ---- Ticket 09: stored reliable spans take precedence, V1.1 stays fallback ----
+
+    private fun importedLine(
+        source: String,
+        rule: String = "NONE",
+        separator: String? = null,
+        durationMs: Long = 60_000L,
+    ): LyricLineEntity = LyricLineImportMapper.from(
+        reviewed = com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = rule,
+            separator = separator,
+        ).withLanguageConfirmation("en", false),
+        durationMs = durationMs,
+        versionUuid = "v9",
+    ).first()
+
+    @Test
+    fun storedSpansSelectTheSecondRepeatedGoAfterAnEmoji() {
+        val line = importedLine(
+            "[00:12.00]<00:12.00>Hold me close 😀 go <00:12.35>go <00:12.80>home\n",
+        )
+        assertEquals(
+            "[{\"utf16Start\":0,\"utf16End\":19,\"timeMs\":12000}," +
+                "{\"utf16Start\":20,\"utf16End\":22,\"timeMs\":12350}," +
+                "{\"utf16Start\":23,\"utf16End\":27,\"timeMs\":12800}]",
+            line.inlineRangesJson,
+        )
+        val second = EnhancedLrcWordTimingSource.timingsFor(line)
+            .single { it.utf16Start == 20 && it.utf16End == 22 }
+        assertEquals("go", line.normalizedText.substring(second.utf16Start, second.utf16End))
+        assertEquals(12_350L, second.startMs)
+        assertEquals(12_800L, second.endMs)
+        assertEquals(ENHANCED_LRC_SOURCE, second.source)
+        // The untimed first "go" and the emoji still get their own spans.
+        assertEquals(listOf(0, 20, 23), EnhancedLrcWordTimingSource.timingsFor(line).map { it.utf16Start })
+    }
+
+    @Test
+    fun storedSpansAndLegacyAgreeAfterFileOffsetWithoutDoubleShifting() {
+        val line = importedLine(
+            "[offset:+500][00:12.00]<00:12.00>go <00:12.35>go <00:12.80>home\n",
+        ).copy(endTimeMs = 14_500L)
+        val stored = EnhancedLrcWordTimingSource.timingsFor(line)
+        assertEquals(12_850L, stored.single { it.utf16Start == 3 }.startMs)
+        assertEquals(13_300L, stored.single { it.utf16Start == 3 }.endMs)
+        // Temporarily hide the stored layer: the V1.1 fallback must produce the
+        // exact same spans and times, proving no double shift or disagreement.
+        // candidateId is only an alternative's label, not timing evidence.
+        val legacy = EnhancedLrcWordTimingSource.timingsFor(line.copy(inlineRangesJson = null))
+        assertEquals(
+            stored.map { listOf(it.utf16Start, it.utf16End, it.startMs, it.endMs) },
+            legacy.map { listOf(it.utf16Start, it.utf16End, it.startMs, it.endMs) },
+        )
+    }
+
+    @Test
+    fun storedSpansOnASplitRowDropTranslationMarkers() {
+        val line = importedLine(
+            "[00:12.00]<00:12.20>Hold me close<00:12.60> | <00:13.00>抱紧我<00:13.50>\n",
+            rule = "CUSTOM",
+            separator = " | ",
+        ).copy(endTimeMs = 17_000L)
+        assertEquals("Hold me close", line.normalizedText)
+        assertEquals("12200,12600", line.inlineTimingMs)
+        val timings = EnhancedLrcWordTimingSource.timingsFor(line)
+        assertEquals(1, timings.size)
+        assertEquals(0, timings.single().utf16Start)
+        assertEquals(13, timings.single().utf16End)
+        assertEquals(12_200L, timings.single().startMs)
+        // No later reliable original marker, so the last segment uses the line end.
+        assertEquals(17_000L, timings.single().endMs)
+    }
+
+    @Test
+    fun unreliableStoredSpanFallsBackToEmptyRatherThanFabricatingATime() {
+        val good = importedLine(
+            "[00:12.00]<00:12.00>go <00:12.35>go <00:12.80>home\n",
+        )
+        // Adjusted original no longer agrees with the stored spans' text.
+        val tampered = good.copy(normalizedText = "go GO home")
+        assertTrue(EnhancedLrcWordTimingSource.timingsFor(tampered).isEmpty())
+
+        // A surrogate-splitting span is structurally invalid on reopen.
+        val emojiSpans = importedLine(
+            "[00:12.00]<00:12.00>Hold me close 😀 go <00:12.35>go <00:12.80>home\n",
+        )
+        // The emoji occupies UTF-16 [14,16); [15,17) cuts a surrogate pair.
+        val surrogateSplit = emojiSpans.copy(
+            inlineRangesJson = "[{\"utf16Start\":15,\"utf16End\":17,\"timeMs\":12000}]",
+        )
+        assertTrue(EnhancedLrcWordTimingSource.timingsFor(surrogateSplit).isEmpty())
+
+        // A translation-only marker's span does not agree with any raw original time.
+        val fakeTranslation = good.copy(
+            inlineRangesJson = "[{\"utf16Start\":3,\"utf16End\":5,\"timeMs\":99999}]",
+        )
+        assertTrue(EnhancedLrcWordTimingSource.timingsFor(fakeTranslation).isEmpty())
+
+        // Malformed JSON degrades to the V1.1 path, which on a good raw line
+        // still recovers the exact same timings (never a fabricated word).
+        val malformed = good.copy(inlineRangesJson = "{not-json")
+        assertEquals(
+            EnhancedLrcWordTimingSource.timingsFor(good.copy(inlineRangesJson = null)),
+            EnhancedLrcWordTimingSource.timingsFor(malformed),
+        )
+    }
+
+    @Test
+    fun legacyUnreliableRowKeepsEmptyTimingWithoutStoredSpans() {
+        val line = existingSongLine(text = "go GO home")
+        assertTrue(line.inlineRangesJson == null)
+        assertTrue(EnhancedLrcWordTimingSource.timingsFor(line).isEmpty())
+    }
 }

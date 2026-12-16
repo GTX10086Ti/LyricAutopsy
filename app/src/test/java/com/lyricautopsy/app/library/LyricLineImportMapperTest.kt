@@ -368,7 +368,13 @@ class LyricLineImportMapperTest {
         assertNull(lines[1].translationRow)
         assertEquals("Let the streetlights lead us home", lines[1].normalizedText)
         assertEquals(17_000L, lines[0].endTimeMs)
-        assertTrue(lines.all { it.inlineRangesJson == null })
+        // Ticket 09: the original-side inline time maps to one reliable span;
+        // the translation-side markers produce no span and no extra line.
+        assertEquals(
+            "[{\"utf16Start\":0,\"utf16End\":13,\"timeMs\":12200}]",
+            lines[0].inlineRangesJson,
+        )
+        assertNull(lines[1].inlineRangesJson)
     }
 
     @Test
@@ -419,6 +425,48 @@ class LyricLineImportMapperTest {
             ),
             lines.map { it.validityState },
         )
+    }
+
+    @Test
+    fun `reliable spans persist as compact json on the original only`() {
+        val reviewed = com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder.build(
+            sourceText = "[00:12.00]<00:12.00>Hold me close 😀 go <00:12.35>go <00:12.80>home | " +
+                "<00:13.00>抱紧我\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "CUSTOM",
+            separator = " | ",
+        ).withLanguageConfirmation("en", false)
+        val lines = LyricLineImportMapper.from(reviewed, durationMs = 60_000L, versionUuid = "v9")
+
+        val original = lines.single()
+        assertEquals("Hold me close 😀 go go home", original.normalizedText)
+        assertEquals("抱紧我", original.translationText)
+        // The original-side marker list is untouched; translation tags are absent.
+        assertEquals("12000,12350,12800", original.inlineTimingMs)
+        assertEquals(
+            "[{\"utf16Start\":0,\"utf16End\":19,\"timeMs\":12000}," +
+                "{\"utf16Start\":20,\"utf16End\":22,\"timeMs\":12350}," +
+                "{\"utf16Start\":23,\"utf16End\":27,\"timeMs\":12800}]",
+            original.inlineRangesJson,
+        )
+        assertEquals(
+            listOf(0, 20, 23),
+            LyricLineImportMapper.deserializeInlineRangesJson(original.inlineRangesJson)
+                ?.map { it.utf16Start },
+        )
+    }
+
+    @Test
+    fun `no reliable mapping leaves inline ranges null`() {
+        val lines = LyricLineImportMapper.map(
+            lines = listOf(
+                parsed(1_000L, "go go home", "[00:01.00]go go home", inlineTimingMs = listOf(1_000L)),
+            ),
+            durationMs = 5_000L,
+        )
+        assertNull(lines.single().inlineRangesJson)
+        assertNull(LyricLineImportMapper.deserializeInlineRangesJson(null))
     }
 
     private fun parsed(

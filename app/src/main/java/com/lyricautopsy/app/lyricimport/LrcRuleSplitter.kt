@@ -18,6 +18,8 @@ internal object LrcRuleSplitter {
         val originalInlineTimingMs: List<Long>,
         val inlineTextRanges: List<LrcInlineTextRange>?,
         val splitApplied: Boolean,
+        /** Ticket 09: reliable UTF-16 spans on [normalizedOriginal], ordered. */
+        val reliableSpans: List<LrcReliableSpan> = emptyList(),
     )
 
     private data class BodyMarker(
@@ -41,6 +43,7 @@ internal object LrcRuleSplitter {
             originalInlineTimingMs = line.inlineTimingMs,
             inlineTextRanges = line.inlineTextRanges,
             splitApplied = false,
+            reliableSpans = ReliableInlineSpans.fromParsedRanges(line.text, line.inlineTextRanges),
         )
         if (rule == LyricSplitRule.NONE ||
             rule == LyricSplitRule.SAME_TIME ||
@@ -109,6 +112,28 @@ internal object LrcRuleSplitter {
         val adjustedStart = (line.startTimeMs - allLineOffset + originalLineOffset)
             .coerceAtLeast(0L)
 
+        // Ticket 09: map only original-side inline TIME markers into the final
+        // original. Translation-side markers (including a marker sitting at the
+        // split boundary) never contribute a word span.
+        val reliableSpans = ReliableInlineSpans.fromSplitView(
+            view = viewText,
+            markers = bodyMarkers
+                .filter {
+                    it.marker.kind == LrcSourceMarkerKind.INLINE_TIME &&
+                        it.viewIndex < boundary.start
+                }
+                .mapNotNull { bodyMarker ->
+                    bodyMarker.marker.rawTimeMs?.let { raw ->
+                        ReliableInlineSpans.ViewTimeMarker(
+                            viewIndex = bodyMarker.viewIndex,
+                            timeMs = raw + globalOffsetMs + originalLineOffset,
+                        )
+                    }
+                },
+            boundaryStart = boundary.start,
+            finalOriginal = originalText,
+        )
+
         return SplitResult(
             startTimeMs = adjustedStart,
             normalizedOriginal = originalText,
@@ -116,6 +141,7 @@ internal object LrcRuleSplitter {
             originalInlineTimingMs = originalInlineTimings,
             inlineTextRanges = null,
             splitApplied = true,
+            reliableSpans = reliableSpans,
         )
     }
 

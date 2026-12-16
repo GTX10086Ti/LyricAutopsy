@@ -218,7 +218,12 @@ class LyricSourcePersistenceDeviceTest {
             assertTrue(lines.all { it.versionUuid == version.versionUuid })
             assertEquals(listOf(null, null, null, null, "7500,8000"), lines.map { it.inlineTimingMs })
             assertTrue(lines.all { it.translationText == null && it.translationRow == null })
-            assertTrue(lines.all { it.inlineRangesJson == null })
+            // Ticket 09: only the enhanced-LRC row carries a reliable span; the
+            // marker list stays untouched and untagged rows keep null.
+            assertEquals(
+                listOf(null, null, null, null, "[{\"utf16Start\":0,\"utf16End\":5,\"timeMs\":7500}]"),
+                lines.map { it.inlineRangesJson },
+            )
             // List/read queries work while the full source stays off version projections.
             val library = trackDao.observeLibrary().first()
             assertEquals(listOf(trackId), library.map { it.trackId })
