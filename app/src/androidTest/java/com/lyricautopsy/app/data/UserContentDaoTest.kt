@@ -317,14 +317,32 @@ class UserContentDaoTest {
     }
 
     private suspend fun seedLexeme(line: LyricLineEntity): Long {
-        lexemeDao.upsertLexemesForTrack(
+        lexemeDao.upsertLexemesForVersion(
+            line.trackId,
+            line.versionUuid,
             listOf(write("linger", listOf(line.lyricLineId))),
         )
         return lexemeDao.findByExternalUuid(LEXEME_UUID)!!.lexemeId
     }
 
     private suspend fun seedLexeme(write: LexemeWrite): Long {
-        lexemeDao.upsertLexemesForTrack(listOf(write))
+        val lineId = write.occurrences.first().lyricLineId
+        var trackId = 0L
+        var versionUuid = ""
+        database.openHelper.readableDatabase.query(
+            "SELECT trackId, versionUuid FROM lyric_lines WHERE id = ?",
+            arrayOf(lineId),
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                trackId = cursor.getLong(0)
+                versionUuid = cursor.getString(1)
+            }
+        }
+        lexemeDao.upsertLexemesForVersion(
+            trackId,
+            versionUuid,
+            listOf(write),
+        )
         return lexemeDao.findByExternalUuid(write.lexeme.externalUuid)!!.lexemeId
     }
 

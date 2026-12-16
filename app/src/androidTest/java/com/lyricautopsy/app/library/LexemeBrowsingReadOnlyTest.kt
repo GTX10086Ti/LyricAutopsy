@@ -177,7 +177,10 @@ class LexemeBrowsingReadOnlyTest {
         val occurrencesBefore = lexemeDao.occurrences()
         var extractions = 0
         val extraction = object : LexemeExtraction {
-            override suspend fun extractTrack(trackId: Long): LexemeExtractionResult {
+            override suspend fun extractTrack(
+                trackId: Long,
+                versionUuid: String,
+            ): LexemeExtractionResult {
                 extractions += 1
                 // Re-run the same writes the seed made: identity keys make it a
                 // no-op, exactly like LexemeExtractionService on a re-visit.
@@ -224,7 +227,10 @@ class LexemeBrowsingReadOnlyTest {
     }
 
     private suspend fun upsertSeedLexemes() {
-        lexemeDao.upsertLexemesForTrack(
+        val versionUuid = requireNotNull(trackDao.activeVersionUuidFor(trackId))
+        lexemeDao.upsertLexemesForVersion(
+            trackId,
+            versionUuid,
             listOf(
                 write(
                     "linger",

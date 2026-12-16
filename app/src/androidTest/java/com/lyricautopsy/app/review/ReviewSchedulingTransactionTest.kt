@@ -300,8 +300,11 @@ class ReviewSchedulingTransactionTest {
                     ),
                 ),
             )
-            val lineId = trackDao.observeLyricLines(trackId).first().single().lyricLineId
-            lexemeDao.upsertLexemesForTrack(
+            val activeLine = trackDao.observeLyricLines(trackId).first().single()
+            val lineId = activeLine.lyricLineId
+            lexemeDao.upsertLexemesForVersion(
+                trackId,
+                activeLine.versionUuid,
                 listOf(
                     LexemeWrite(
                         lexeme = LexemeEntity(

@@ -57,7 +57,8 @@ class MigrationLexemeExportDeviceTest {
     fun englishAndJapaneseLexemesSurviveTheMigrationPackageRoundTrip() = runBlocking {
         val trackId = seedSong()
         seedLyricLines(trackId)
-        val lines = database.lexemeDao().lyricLinesForTrack(trackId)
+        val activeVersion = requireNotNull(database.trackLyricStateDao().activeVersionUuid(trackId))
+        val lines = database.lexemeDao().lyricLinesForVersion(trackId, activeVersion)
         val englishLine = lines.first { it.language == "en" }
         val japaneseLine = lines.first { it.language == "ja" }
         seedLexemes(englishLine, japaneseLine)
