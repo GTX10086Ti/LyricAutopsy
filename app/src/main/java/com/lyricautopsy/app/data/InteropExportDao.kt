@@ -21,13 +21,15 @@ interface InteropExportDao {
     suspend fun lexemes(): List<LexemeEntity>
 
     /**
-     * Every occurrence's cross-song context, with the same projection and stable
-     * order rule as T12's `observeLexemeContexts`, but without its lexeme filter.
+     * Every **active** occurrence's cross-song context, with the same projection
+     * and stable order rule as `observeLexemeContexts`, but without its lexeme
+     * filter. Ticket 12: this is a context-based interoperability export, not a
+     * backup, so the `track_lyric_state` join runs before ordering/limits and
+     * inactive versions contribute no rows. Full migration backups (the
+     * `Migration*ExportDao` family) deliberately keep every version.
      *
-     * Unlike `observeLexemeContexts` (active version only per Song since Ticket
-     * 11), the export still covers occurrences of all versions: it is a whole
-     * library backup, not a reading surface. Narrowing or annotating the export
-     * for versions is left to T12/T18.
+     * A Lexeme with no active context still exports through `lexemes()`; the
+     * row mapper emits its blank-context row with review state/history.
      *
      * Ticket 29 raw LRC evidence (`lineRawText`, `lineRawStartMs`,
      * `lineRawEndMs`, `lineInlineTimingMs`, `lineTimingSource`) travels with the
@@ -53,6 +55,8 @@ interface InteropExportDao {
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
             "JOIN tracks t ON t.id = ll.trackId " +
+            "JOIN track_lyric_state s " +
+            "ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid " +
             "ORDER BY l.language ASC, t.id ASC, ll.lineOrder ASC, " +
             "o.utf16Start ASC, o.id ASC",
     )

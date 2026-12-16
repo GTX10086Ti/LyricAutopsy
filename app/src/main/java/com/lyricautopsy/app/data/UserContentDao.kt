@@ -77,10 +77,17 @@ interface UserContentDao {
     )
     fun observeOverride(lexemeId: Long, field: String): Flow<String?>
 
-    /** Hidden lexemes of one track; `DISTINCT` because a lexeme has many occurrences. */
+    /**
+     * Hidden lexemes of one Song's active lyric version; `DISTINCT` because a
+     * lexeme has many occurrences. Ticket 12: the active-state join runs before
+     * distinct/order, so an inactive version's hidden lexeme never appears in
+     * the current Song's reader.
+     */
     @Query(
         "SELECT DISTINCT o.lexemeId AS lexemeId FROM occurrences o " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
+            "JOIN track_lyric_state s " +
+            "ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid " +
             "JOIN user_lexeme_content c ON c.lexemeId = o.lexemeId " +
             "WHERE ll.trackId = :trackId AND c.hidden = 1 ORDER BY o.lexemeId ASC",
     )
@@ -101,7 +108,10 @@ interface UserContentDao {
             "(SELECT v.value FROM user_overrides v " +
             "WHERE v.lexemeId = t.lexemeId AND v.field = :field LIMIT 1) AS meaningOverride " +
             "FROM (SELECT DISTINCT o.lexemeId AS lexemeId FROM occurrences o " +
-            "JOIN lyric_lines ll ON ll.id = o.lyricLineId WHERE ll.trackId = :trackId) t " +
+            "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
+            "JOIN track_lyric_state s " +
+            "ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid " +
+            "WHERE ll.trackId = :trackId) t " +
             "LEFT JOIN user_lexeme_content c ON c.lexemeId = t.lexemeId " +
             "ORDER BY t.lexemeId ASC",
     )
@@ -115,6 +125,8 @@ interface UserContentDao {
             "JOIN tags t ON t.tagId = lt.tagId " +
             "JOIN occurrences o ON o.lexemeId = lt.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
+            "JOIN track_lyric_state s " +
+            "ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid " +
             "WHERE ll.trackId = :trackId ORDER BY t.name ASC",
     )
     fun observeTrackTagRows(trackId: Long): Flow<List<TrackLexemeTagRow>>
@@ -278,7 +290,18 @@ interface UserContentDao {
     )
     suspend fun exportHiddenGrammarPoints(): List<HiddenGrammarPointEntity>
 
-    /** Lexemes owned by this song alone. Shared lexemes have globally shared user content. */
+    /**
+     * Lexemes owned by this Song alone. Shared lexemes have globally shared user
+     * content.
+     *
+     * Ticket 12: this and every destructive per-Song transfer query below read
+     * **all versions of every Song** (no `track_lyric_state` join). A Lexeme
+     * shared only through an inactive version is still shared and must never be
+     * treated as private, exported by a per-Song transfer, or overwritten by a
+     * per-Song restore; conversely a Lexeme that occurs only in this Song's own
+     * inactive version still belongs to this Song. Full backup DAOs likewise
+     * keep every version; only display/search/review/interop reads are active-only.
+     */
     @Query(
         "SELECT DISTINCT o.lexemeId FROM occurrences o " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +

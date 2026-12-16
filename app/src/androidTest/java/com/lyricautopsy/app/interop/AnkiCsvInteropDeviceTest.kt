@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -222,6 +223,96 @@ class AnkiCsvInteropDeviceTest {
         assertTrue(rows.all { it["contextualMeaning"] != "只属于另一首歌的语境" })
         assertTrue(rows.none { it["lemma"] == "depart" })
         assertTrue(rows.all { it["stableId"] == STABLE_UUID })
+    }
+
+    @Test
+    fun contextExportFollowsActiveVersionWhileFullBackupKeepsEveryVersion() = runBlocking {
+        val lexemeId = seedLexeme()
+        val activeLineId = seedTrackAndLine()
+        val trackId = requireNotNull(
+            database.trackDao().findByExternalUuid("track-stable-uuid-Song A"),
+        ).trackId
+        seedOccurrences(lexemeId, activeLineId)
+        val activeVersion = requireNotNull(
+            database.trackLyricStateDao().activeVersionUuid(trackId),
+        )
+        val inactiveVersion = database.lyricVersionDao().createVersion(
+            trackId = trackId,
+            displayName = "旧版本",
+            fileName = "old.lrc",
+            primaryLanguage = "en",
+            isMixedLanguage = false,
+            createdAt = NOW + 1L,
+        ).versionUuid
+        database.trackDao().insertLyricLinesForVersion(
+            trackId,
+            inactiveVersion,
+            listOf(
+                LyricLineEntity(
+                    trackId = trackId,
+                    lineOrder = 1,
+                    rawStartTimeMs = 1_000L,
+                    rawEndTimeMs = null,
+                    rawLineNumber = 1,
+                    rawText = "Inactive version lyric",
+                    startTimeMs = 1_000L,
+                    endTimeMs = 2_000L,
+                    timingSource = LyricTimingSource.DERIVED.storageKey,
+                    normalizedText = "Inactive version lyric",
+                    language = "en",
+                    inlineTimingMs = null,
+                    validityState = LyricLineValidityState.VALID.storageKey,
+                    lineKey = "b-key-1",
+                ),
+            ),
+        )
+        val inactiveLineId = database.lexemeDao()
+            .lyricLinesForVersion(trackId, inactiveVersion).single().lyricLineId
+        database.lexemeDao().insertOccurrences(
+            listOf(
+                OccurrenceEntity(
+                    lexemeId = lexemeId,
+                    lyricLineId = inactiveLineId,
+                    language = "en",
+                    surface = "oldlinger",
+                    utf16Start = 0,
+                    utf16End = 9,
+                    contextualMeaning = "旧版本语境",
+                    provenance = LexemeProvenance.GENERATED.storageKey,
+                    createdAt = NOW,
+                ),
+            ),
+        )
+
+        // Active version A is the only context the interop export sees.
+        val contexts = database.interopExportDao().contexts()
+        assertEquals(2, contexts.size)
+        assertTrue(contexts.all { it.lineText == "她说 \"stay\", 然后离开\r\n又回来" })
+        assertTrue(contexts.all { it.lyricLineId == activeLineId })
+        assertTrue(contexts.all { it.versionUuid == activeVersion })
+        assertTrue(contexts.none { it.surface == "oldlinger" })
+        val csv = exportAnkiCsv(RoomAnkiCsvExportSource(database.interopExportDao()))
+        assertTrue(csv.contains("她说 \"stay\", 然后离开"))
+        assertFalse(csv.contains("Inactive version lyric"))
+        assertFalse(csv.contains("旧版本语境"))
+
+        // Full backup DAOs deliberately keep every version.
+        val backup = database.migrationLexemeExportDao().snapshot()
+        assertEquals(3, backup.occurrences.size)
+        assertTrue(backup.occurrences.any { it.surface == "oldlinger" })
+
+        // Switching the active version moves the export with it, in full.
+        assertEquals(1, database.trackLyricStateDao().activate(trackId, activeVersion, inactiveVersion))
+        val switched = database.interopExportDao().contexts()
+        assertEquals(1, switched.size)
+        assertEquals("Inactive version lyric", switched.single().lineText)
+        assertEquals("oldlinger", switched.single().surface)
+        assertEquals(inactiveVersion, switched.single().versionUuid)
+        val switchedCsv = exportAnkiCsv(RoomAnkiCsvExportSource(database.interopExportDao()))
+        assertFalse(switchedCsv.contains("她说"))
+        assertTrue(switchedCsv.contains("Inactive version lyric"))
+        assertTrue(switchedCsv.contains("旧版本语境"))
+        assertEquals(3, database.migrationLexemeExportDao().snapshot().occurrences.size)
     }
 
     private suspend fun seedLexeme(): Long {
