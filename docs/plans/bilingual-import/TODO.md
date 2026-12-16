@@ -238,15 +238,16 @@
 
 ## Ticket 14a — Keep rejected annotations out of repeated-word matching
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 14
 - **What to build:** Let learners verify which repeated word will receive a timing before confirming the import. Fix this before the V1.2 release.
 - **Reference:** Ticket 14 · V1.1 review at `ac4c1b5`, `docs/listening-practice/SPEC.md` lines 208–209
+- **Evidence:** Automatic occurrence choices are computed only from eligible rows (`isEligibleForAutoBinding`: applicable row with nonblank text, valid start/end and resolvable line); rejected rows never take an ordinal or shift a valid row's binding, and parser repeat detection registers only issue-free rows so a rejected duplicate cannot mark a valid row as repeated. Two or more valid ambiguous rows sharing `(line, text)` bind distinct occurrences in audio order (`startMs`, then file index) identically in either file order; a lone valid ambiguous row stays unresolved (`utf16Start/End=null`, line-level clip) unless the learner explicitly chooses; explicit `Occurrence`/`LineLevel` always wins (including single-match rows; an out-of-range explicit occurrence is `UNRESOLVED`, never falls back to automatic/first match). `ExternalAnnotationDialog` derives chip selection and `external_row_effective_{index}` text from the same `ExternalRowDecision` helpers (`boundMatchIndex`/`effectiveOccurrenceLabel`) used by the plan, distinguishing ADD automatic/explicit/single/line-level/unresolved from ALTERNATIVE (“显式加入前不写入”), DUPLICATE, OMITTED and REJECTED; preview and confirmed writes both consume `planExternalAnnotationApply`. Verified: `.\gradlew.bat :app:assembleDebug` BUILD SUCCESSFUL; `.\gradlew.bat :app:testDebugUnitTest --rerun-tasks` BUILD SUCCESSFUL 1103 tests / 0 failures (baseline 1095, +8 JVM: lone valid `go go home` unresolved, valid+invalid-duration `go` both orders and invalid positions, two valid timings audio-order offsets both orders, explicit override priority/invalid index, outcome-aware labels, parser rejected-row repeat isolation); `.\gradlew.bat :app:lintDebug` BUILD SUCCESSFUL 0 errors / 37 existing warnings; `.\gradlew.bat :app:assembleDebugAndroidTest` BUILD SUCCESSFUL. Device (emulator-5554): `ExternalAnnotationApplyDeviceTest, ExternalAnnotationPreviewDeviceTest, PracticeClipVersionIsolationDeviceTest, ExternalAnnotationDeviceTest, ExternalAnnotationVersionSwitchDeviceTest` 30/30 passed, including preview effective-occurrence labels/overrides, lone unresolved + explicit write, rejected row no shift, and file-backed Room reopen verifying `go` UTF-16 offsets 0–2 / 3–5 and word timings 12000–12350 / 12350–12800. Schema unchanged (Room v14).
 
 ### Acceptance criteria
-- [ ] Determine automatic occurrence choices from valid rows only. Adding a rejected row cannot change the binding of a valid row. Leave a lone ambiguous row unresolved unless the learner explicitly chooses a match.
-- [ ] Show the effective occurrence in preview, including automatic choices. Respect explicit overrides and use the same mapping for preview and confirmed writes.
-- [ ] Test “go go home” with one valid “go” alone and alongside an invalid-duration “go” in either file order. Verify no silent first match. With two valid timings, verify distinct occurrences in audio order and check the saved text offsets after reopening.
+- [x] Determine automatic occurrence choices from valid rows only. Adding a rejected row cannot change the binding of a valid row. Leave a lone ambiguous row unresolved unless the learner explicitly chooses a match.
+- [x] Show the effective occurrence in preview, including automatic choices. Respect explicit overrides and use the same mapping for preview and confirmed writes.
+- [x] Test “go go home” with one valid “go” alone and alongside an invalid-duration “go” in either file order. Verify no silent first match. With two valid timings, verify distinct occurrences in audio order and check the saved text offsets after reopening.
 
 ---
 

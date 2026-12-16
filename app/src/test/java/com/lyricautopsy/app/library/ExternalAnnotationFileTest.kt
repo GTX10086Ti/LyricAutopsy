@@ -206,6 +206,54 @@ class ExternalAnnotationFileTest {
         assertTrue(rows[1].issues.any { it.contains("重复") })
     }
 
+    /**
+     * Ticket 14a review / W3: only otherwise-valid rows take part in in-file
+     * repeat detection. An invalid-duration row with the same line/excerpt
+     * neither registers as a repeat partner nor becomes one, in either order;
+     * the valid row keeps its clean issues so the preview never shows a
+     * "repeat with row N" hint pointing at a rejected row.
+     */
+    @Test
+    fun rejectedRowNeverMakesAValidRowLookLikeARepeatInEitherOrder() {
+        val valid = """{"line":2,"text":"go","startMs":2000,"endMs":2300}"""
+        val invalid = """{"line":2,"text":"go","startMs":2400,"endMs":2410}"""
+        listOf(listOf(valid, invalid), listOf(invalid, valid)).forEach { segments ->
+            val rows = preview("""{"version":1,"segments":[${segments.joinToString(",")}]}""")
+            val validRow = rows.single { it.endMs == 2_300L }
+            val invalidRow = rows.single { it.endMs == 2_410L }
+
+            assertTrue("valid order ${segments.first()}: ${validRow.issues}", validRow.usable)
+            assertTrue(validRow.issues.isEmpty())
+            assertNull("a rejected row is not a repeat partner", validRow.repeatedInFileWith)
+
+            assertFalse(invalidRow.usable)
+            assertTrue(invalidRow.issues.any { it.contains("50") })
+            assertNull("a rejected row is never flagged as a repeat", invalidRow.repeatedInFileWith)
+            assertTrue(
+                "rejected row must not carry a repeat issue: ${invalidRow.issues}",
+                invalidRow.issues.none { it.contains("重复") },
+            )
+        }
+
+        // Two valid rows are still flagged; a trailing invalid row does not
+        // become their partner even when it shares line and excerpt.
+        val rows = preview(
+            """{"version":1,"segments":[
+                {"line":2,"text":"go","startMs":2000,"endMs":2300},
+                {"line":2,"text":"go","startMs":2400,"endMs":2410},
+                {"line":2,"text":"go","startMs":2500,"endMs":2700}
+            ]}""",
+        )
+        assertNull(rows[0].repeatedInFileWith)
+        assertTrue(rows[0].usable)
+        assertNull(rows[1].repeatedInFileWith)
+        assertFalse(rows[1].usable)
+        assertEquals("the later valid row pairs with the first valid row", 1,
+            rows[2].repeatedInFileWith)
+        assertTrue(rows[2].issues.single().contains("重复"))
+        assertTrue(rows[2].canBeApplied)
+    }
+
     @Test
     fun unknownRecordingDurationDoesNotInventATrackBound() {
         val rows = preview(
