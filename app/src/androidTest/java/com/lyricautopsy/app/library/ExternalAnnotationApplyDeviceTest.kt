@@ -94,6 +94,20 @@ class ExternalAnnotationApplyDeviceTest {
         assertTrue(clips.all.all { it.source == PRACTICE_CLIP_SOURCE_EXTERNAL })
         assertEquals(setOf("home", "name", "go"), clips.all.map { it.name }.toSet())
         assertTrue(clips.all.single { it.name == "name" }.estimated)
+        // Ticket 14: the saved rows carry the full snapshot provenance.
+        assertTrue(clips.all.all { it.sourceVersionUuid == "v-A" })
+        assertTrue(clips.all.all { it.externalUuid.isNotBlank() })
+        assertTrue(clips.all.all { it.trackId == 7L })
+        val home = clips.all.single { it.name == "home" }
+        assertEquals(1L, home.lyricLineId)
+        assertEquals("en|go go home|1", home.lineKey)
+        assertEquals(1, home.lineOrder)
+        assertEquals("go go home", home.contextText)
+        assertEquals(6, home.utf16Start)
+        assertEquals(10, home.utf16End)
+        assertEquals("home", home.selectedText)
+        assertEquals(2_600L, home.startMs)
+        assertEquals(3_000L, home.endMs)
     }
 
     @Test
@@ -450,7 +464,7 @@ class ExternalAnnotationApplyDeviceTest {
     ]}"""
 
     private fun applyLine(order: Int, text: String, start: Long, end: Long) = LyricLineEntity(
-        lyricLineId = order.toLong(), trackId = 7L, lineOrder = order,
+        lyricLineId = order.toLong(), trackId = 7L, versionUuid = "v-A", lineOrder = order,
         rawStartTimeMs = start, rawEndTimeMs = end, rawLineNumber = order + 40,
         rawText = "[raw]$text", startTimeMs = start, endTimeMs = end,
         timingSource = LyricTimingSource.DERIVED.storageKey, normalizedText = text,

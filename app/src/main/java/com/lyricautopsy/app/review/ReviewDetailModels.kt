@@ -66,6 +66,8 @@ data class ReviewLexemeContext(
      * consumers reject a mixed transition. Blank for legacy fake rows.
      */
     @ColumnInfo(name = "versionUuid") val versionUuid: String = "",
+    /** Ticket 14: stable key of the live line, used by version-safe clip checks. */
+    @ColumnInfo(name = "lineKey") val lineKey: String = "",
 )
 
 /**

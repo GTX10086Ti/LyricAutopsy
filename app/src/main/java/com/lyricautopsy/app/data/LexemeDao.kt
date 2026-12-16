@@ -69,6 +69,8 @@ data class LineLexeme(
      * so two versions can never mix in one snapshot.
      */
     @ColumnInfo(name = "versionUuid") val versionUuid: String = "",
+    /** Ticket 14: stable key of the live line, used by version-safe clip checks. */
+    @ColumnInfo(name = "lineKey") val lineKey: String = "",
 )
 
 /** A lexeme to persist together with every occurrence found for it in one run. */
@@ -113,7 +115,7 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             "ll.endTimeMs AS lineEndMs, ll.rawText AS lineRawText, " +
             "ll.rawStartTimeMs AS lineRawStartMs, ll.rawEndTimeMs AS lineRawEndMs, " +
             "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource, " +
-            "ll.versionUuid AS versionUuid " +
+            "ll.versionUuid AS versionUuid, ll.lineKey AS lineKey " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
@@ -138,7 +140,7 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             "ll.endTimeMs AS lineEndMs, ll.rawText AS lineRawText, " +
             "ll.rawStartTimeMs AS lineRawStartMs, ll.rawEndTimeMs AS lineRawEndMs, " +
             "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource, " +
-            "ll.versionUuid AS versionUuid " +
+            "ll.versionUuid AS versionUuid, ll.lineKey AS lineKey " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
@@ -177,7 +179,8 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             "ll.endTimeMs AS lineEndMs, ll.rawText AS lineRawText, " +
             "ll.rawStartTimeMs AS lineRawStartMs, ll.rawEndTimeMs AS lineRawEndMs, " +
             "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource, " +
-            "t.id AS trackId, t.title AS trackTitle, ll.versionUuid AS versionUuid " +
+            "t.id AS trackId, t.title AS trackTitle, ll.versionUuid AS versionUuid, " +
+            "ll.lineKey AS lineKey " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +

@@ -384,6 +384,10 @@ private fun ReviewDetailContextCard(
                     inlineTimingMs = context.lineInlineTimingMs,
                     timingSource = context.lineTimingSource
                         ?: com.lyricautopsy.app.data.LyricTimingSource.DERIVED.storageKey,
+                    // Ticket 14: keep the live line's version/key so saved clips
+                    // and word timing stay bound to this exact version line.
+                    versionUuid = context.versionUuid,
+                    lineKey = context.lineKey,
                 ),
                 contextKey = "review_${context.occurrenceId}",
                 tagPrefix = "review${context.occurrenceId}",

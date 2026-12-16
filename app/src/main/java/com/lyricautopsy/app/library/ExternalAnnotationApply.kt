@@ -56,7 +56,153 @@ internal val ExternalAnnotationRow.canBeApplied: Boolean
     get() = usable || (repeatedInFileWith != null && issues.all { it.contains("重复") })
 
 /**
- * Ticket 38: identity of a resolved passage. The UTF-16 span wins whenever it
+ * Ticket 14: the previewed target captured when the external annotation
+ * preview opens. [versionUuid] is the Song's active lyric version at that
+ * moment and [recordingRevision] is the primary media source's revision; both
+ * are revalidated before a confirmed batch writes anything. [durationMs] is
+ * the recording duration used for interval bounds at capture time.
+ */
+data class ExternalAnnotationTarget(
+    val trackId: Long,
+    val versionUuid: String,
+    val recordingRevision: Int?,
+    val durationMs: Long? = null,
+)
+
+/** Outcome of one confirmed annotation batch write. */
+sealed interface ExternalAnnotationApplyResult {
+    data object Applied : ExternalAnnotationApplyResult
+    data class Rejected(val reason: String) : ExternalAnnotationApplyResult
+}
+
+/**
+ * Ticket 14: apply-time guard for confirmed external annotation clips.
+ * Production validates and writes in one Room transaction; tests without a
+ * database double rely on [validateExternalAnnotationClipsAgainstSnapshot]
+ * and the dialog's captured target.
+ */
+fun interface ExternalAnnotationApplyGuard {
+    suspend fun apply(
+        clips: List<PracticeClipEntity>,
+        target: ExternalAnnotationTarget,
+        snapshotLines: List<LyricLineEntity>,
+    ): ExternalAnnotationApplyResult
+}
+
+/**
+ * Ticket 14: a clip snapshot is ready to apply only while it still agrees with
+ * the captured target version and the previewed original lines: stable
+ * identity, Song owner, source version, live line snapshot, selection text and
+ * UTF-16 range, and absolute interval. A live line without a dictionary
+ * occurrence (occurrenceId == null) stays valid; an external clip carrying a
+ * dictionary occurrence is rejected because external annotations never bind
+ * one.
+ */
+internal fun validateExternalAnnotationClipsAgainstSnapshot(
+    clips: List<PracticeClipEntity>,
+    target: ExternalAnnotationTarget,
+    snapshotLines: List<LyricLineEntity>,
+): String? {
+    if (clips.isEmpty()) return null
+    if (target.trackId <= 0L) return "歌曲归属无效，预览已失效。"
+    if (target.versionUuid.isBlank()) return "目标歌词版本缺失，预览已失效。"
+    val snapshotById = snapshotLines.associateBy { it.lyricLineId }
+    val seenIds = HashSet<String>()
+    clips.forEach { clip ->
+        if (clip.externalUuid.isBlank() || !seenIds.add(clip.externalUuid)) {
+            return "片段身份缺失或重复，预览已失效。"
+        }
+        if (clip.trackId != target.trackId) return "片段歌曲归属不符，预览已失效。"
+        if (clip.source != PRACTICE_CLIP_SOURCE_EXTERNAL) {
+            return "片段来源不是外部标注，预览已失效。"
+        }
+        if (clip.occurrenceId != null) {
+            return "外部标注片段不应绑定字典词条，预览已失效。"
+        }
+        if (clip.sourceVersionUuid != target.versionUuid) {
+            return "片段的来源版本与预览目标不一致，预览已失效。"
+        }
+        val lineId = clip.lyricLineId ?: return "片段未附着到目标版本的原句，预览已失效。"
+        val line = snapshotById[lineId] ?: return "片段引用的原句不存在于目标版本，预览已失效。"
+        if (line.trackId != target.trackId || line.versionUuid != target.versionUuid) {
+            return "片段引用的原句不属于目标版本，预览已失效。"
+        }
+        if (clip.lineKey != line.lineKey || clip.lineOrder != line.lineOrder ||
+            clip.contextText != line.normalizedText
+        ) {
+            return "片段原句快照与目标版本不一致，预览已失效。"
+        }
+        val text = clip.selectedText
+        if (text.isNullOrBlank()) return "片段节选文本缺失，预览已失效。"
+        val start = clip.utf16Start
+        val end = clip.utf16End
+        if ((start == null) != (end == null)) return "片段文本范围不完整，预览已失效。"
+        if (start != null && end != null) {
+            if (start < 0 || end > line.normalizedText.length || start >= end) {
+                return "片段文本范围超出原句，预览已失效。"
+            }
+            if (line.normalizedText.substring(start, end) != text) {
+                return "片段文本范围与原句不匹配，预览已失效。"
+            }
+        }
+        if (clip.startMs < 0L || clip.endMs <= clip.startMs) {
+            return "片段绝对时间范围无效，预览已失效。"
+        }
+        if (clip.endMs - clip.startMs < EXTERNAL_ANNOTATION_MIN_RANGE_MS) {
+            return "片段绝对时间范围过短，预览已失效。"
+        }
+        target.durationMs?.takeIf { it > 0L }?.let { duration ->
+            if (clip.endMs > duration) return "片段结束时间超出当前录音时长，预览已失效。"
+        }
+    }
+    return null
+}
+
+/**
+ * Ticket 14: revalidates the captured target against live storage state.
+ * [activeVersionUuid] is null unless the target version is still the Song's
+ * active version; [liveRecordingRevision] is read from the Song's primary
+ * media source (null when no source exists). Any difference means the preview
+ * is stale and nothing may be written.
+ */
+internal fun verifyExternalAnnotationTarget(
+    target: ExternalAnnotationTarget,
+    snapshotLines: List<LyricLineEntity>,
+    liveLines: List<LyricLineEntity>,
+    activeVersionUuid: String?,
+    liveRecordingRevision: Int?,
+): String? {
+    if (target.trackId <= 0L) return "歌曲归属无效，预览已失效。"
+    if (target.versionUuid.isBlank()) return "目标歌词版本缺失，预览已失效。"
+    if (activeVersionUuid != target.versionUuid) return "歌词版本已切换，预览已失效。"
+    if (liveRecordingRevision != target.recordingRevision) return "录音已更换，预览已失效。"
+    if (snapshotLines.isEmpty()) return "预览原句快照为空，预览已失效。"
+    if (snapshotLines.any {
+            it.trackId != target.trackId || it.versionUuid != target.versionUuid ||
+                it.lyricLineId <= 0L
+        }
+    ) {
+        return "预览原句不属于目标版本，预览已失效。"
+    }
+    if (snapshotLines.map { it.lyricLineId }.distinct().size != snapshotLines.size) {
+        return "预览原句快照重复，预览已失效。"
+    }
+    if (liveLines.size != snapshotLines.size) return "原句已被替换或删除，预览已失效。"
+    val liveById = liveLines.associateBy { it.lyricLineId }
+    snapshotLines.forEach { snapshot ->
+        val live = liveById[snapshot.lyricLineId] ?: return "原句已被替换或删除，预览已失效。"
+        if (live.trackId != target.trackId || live.versionUuid != target.versionUuid ||
+            live.lineKey != snapshot.lineKey || live.lineOrder != snapshot.lineOrder ||
+            live.normalizedText != snapshot.normalizedText
+        ) {
+            return "原句已变更，预览已失效。"
+        }
+    }
+    return null
+}
+
+/**
+ * Ticket 14 / P13: identity of a resolved passage. The UTF-16 span wins whenever it
  * is available; the exact excerpt is the fallback for line-level rows and for
  * older/manual clips that carry no span. Two occurrences of "go" in one line
  * therefore stay distinct, while a text-only clip still compares by its text.
@@ -229,24 +375,58 @@ internal fun planExternalAnnotationApply(
 }
 
 /**
- * Ticket 16: imported clips with a resolved occurrence feed the Words layout
- * without rewriting the lyric line. Unresolved line-level clips and manually
- * saved passages are deliberately excluded, so no word gets a false timing.
- * Different timings for the same text survive as selectable candidates.
+ * Ticket 14 / spec §6: only an attached external annotation clip that matches
+ * the active version, the live line (same live line id, Song owner, line key,
+ * order and original text) and its exact selected UTF-16 range may augment
+ * word timing. Clips from an older, inactive or deleted version and detached
+ * clips never supply timing to another version by line key or ordinal — they
+ * still play by their saved absolute range. A live line without a dictionary
+ * occurrence (occurrenceId == null) remains valid as long as its text and
+ * range match exactly.
+ *
+ * [activeVersionUuid] is required and must be non-blank: an absent or blank
+ * active version never supplies timing. A line without a non-blank [lineKey]
+ * also never supplies timing (the key is compared, never skipped).
+ */
+internal fun annotationClipSuppliesWordTiming(
+    clip: PracticeClipEntity,
+    line: LyricLineEntity,
+    activeVersionUuid: String?,
+): Boolean {
+    if (activeVersionUuid.isNullOrBlank()) return false
+    if (clip.source != PRACTICE_CLIP_SOURCE_EXTERNAL) return false
+    if (line.trackId <= 0L || clip.trackId != line.trackId) return false
+    val lineId = clip.lyricLineId ?: return false
+    if (lineId != line.lyricLineId) return false
+    val version = line.versionUuid
+    if (version.isBlank()) return false
+    if (version != activeVersionUuid) return false
+    if (clip.sourceVersionUuid != version) return false
+    if (line.lineKey.isBlank() || clip.lineKey != line.lineKey) return false
+    if (clip.lineOrder != line.lineOrder) return false
+    val start = clip.utf16Start ?: return false
+    val end = clip.utf16End ?: return false
+    val text = clip.selectedText ?: return false
+    if (text.isBlank()) return false
+    if (start < 0 || end > line.normalizedText.length || start >= end) return false
+    return line.normalizedText.substring(start, end) == text
+}
+
+/**
+ * Ticket 16 / Ticket 14: imported clips with a resolved occurrence feed the
+ * Words layout without rewriting the lyric line. Only clips attached to the
+ * line's own active version and exact range are included; unresolved
+ * line-level clips, older/detached clips and manually saved passages are
+ * deliberately excluded, so no word gets a false timing. Different timings
+ * for the same text survive as selectable candidates.
  */
 internal fun annotationClipWordTimingSource(
     clips: List<PracticeClipEntity>,
     base: PracticeWordTimingSource,
+    activeVersionUuid: String?,
 ): PracticeWordTimingSource = PracticeWordTimingSource { line ->
     base.timingsFor(line) + clips.filter { clip ->
-        clip.source == PRACTICE_CLIP_SOURCE_EXTERNAL &&
-            clip.lyricLineId == line.lyricLineId &&
-            clip.utf16Start != null && clip.utf16End != null &&
-            !clip.selectedText.isNullOrBlank() &&
-            clip.utf16Start >= 0 &&
-            clip.utf16End <= line.normalizedText.length &&
-            clip.utf16Start < clip.utf16End &&
-            line.normalizedText.substring(clip.utf16Start, clip.utf16End) == clip.selectedText
+        annotationClipSuppliesWordTiming(clip, line, activeVersionUuid)
     }.map { clip ->
         PracticeWordTiming(
             utf16Start = clip.utf16Start!!,

@@ -74,9 +74,18 @@ internal fun practiceLineOf(
     rawEndTimeMs: Long? = null,
     inlineTimingMs: String? = null,
     timingSource: String = com.lyricautopsy.app.data.LyricTimingSource.DERIVED.storageKey,
+    /**
+     * Ticket 14: owning lyric version of the live line projection. Clip saves
+     * snapshot it as sourceVersionUuid and word timing only trusts clips
+     * attached to this exact version and live line.
+     */
+    versionUuid: String = "",
+    /** Ticket 14: exact live line key when known; blank falls back to derivation. */
+    lineKey: String? = null,
 ): LyricLineEntity = LyricLineEntity(
     lyricLineId = lyricLineId,
     trackId = trackId,
+    versionUuid = versionUuid,
     lineOrder = lineOrder,
     rawStartTimeMs = rawStartTimeMs,
     rawEndTimeMs = rawEndTimeMs,
@@ -89,7 +98,8 @@ internal fun practiceLineOf(
     language = language,
     inlineTimingMs = inlineTimingMs,
     validityState = com.lyricautopsy.app.data.LyricLineValidityState.VALID.storageKey,
-    lineKey = LineKey.of(language.orEmpty(), lineText, 1),
+    lineKey = lineKey?.takeIf { it.isNotBlank() }
+        ?: LineKey.of(language.orEmpty(), lineText, 1),
 )
 
 /**
@@ -318,8 +328,12 @@ internal fun PracticeContextCard(
     // observed by line.trackId above, so a revealed answer with two songs uses
     // each recording's own confirmed timings. Unresolved line-level clips carry
     // no occurrence span and are excluded by annotationClipWordTimingSource.
-    val effectiveWordTimingSource = remember(clips, wordTimingSource) {
-        annotationClipWordTimingSource(clips, wordTimingSource)
+    // Ticket 14: the card's live line already belongs to the active displayed
+    // version, so its own versionUuid is the explicit active version; a blank
+    // projection fails closed instead of trusting any clip.
+    val activeVersionUuid = line.versionUuid
+    val effectiveWordTimingSource = remember(clips, wordTimingSource, activeVersionUuid) {
+        annotationClipWordTimingSource(clips, wordTimingSource, activeVersionUuid)
     }
     val tokenization = remember(line.normalizedText, wordOccurrences, effectiveWordTimingSource) {
         tokenizePracticeWords(

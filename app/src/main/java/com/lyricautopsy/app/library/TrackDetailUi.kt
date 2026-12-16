@@ -366,6 +366,13 @@ fun TrackDetailScreen(
     externalPromptClipboard: ExternalPromptClipboard? = null,
     /** Ticket 15 seam: tests supply a local JSON fixture; null opens the SAF picker. */
     externalDocumentSource: ExternalAnnotationDocumentSource? = null,
+    /**
+     * Ticket 14 seam: production injects the Room-backed apply guard that
+     * revalidates the captured target version, live lines and recording
+     * revision in one transaction; null keeps fake-DAO previews writable with
+     * the captured-snapshot check only.
+     */
+    externalAnnotationApplyGuard: ExternalAnnotationApplyGuard? = null,
     /** Ticket 17 seam: tests supply a settings file hand-off; null opens SAF. */
     practicePreferencesTransfer: PracticePreferencesTransfer? = null,
     /**
@@ -495,8 +502,8 @@ fun TrackDetailScreen(
         practiceClipDao?.observeTrackClips(track.trackId) ?: flowOf(emptyList())
     }
     val clips by clipFlow.collectAsState(initial = emptyList())
-    val effectiveWordTimingSource = remember(clips, practiceWordTimingSource) {
-        annotationClipWordTimingSource(clips, practiceWordTimingSource)
+    val effectiveWordTimingSource = remember(clips, practiceWordTimingSource, displayedVersion) {
+        annotationClipWordTimingSource(clips, practiceWordTimingSource, displayedVersion)
     }
     val songWordTokenization = remember(
         wordLineId, wordLexemes, effectiveWordTimingSource,
@@ -565,6 +572,15 @@ fun TrackDetailScreen(
         )
     }
     var showExternalAnnotation by remember(track.trackId) { mutableStateOf(false) }
+    // Ticket 14: target and original-line snapshot captured when the external
+    // annotation preview opens. A version switch or recording revision change
+    // closes the preview; apply revalidates this exact capture.
+    var externalTarget by remember(track.trackId) {
+        mutableStateOf<ExternalAnnotationTarget?>(null)
+    }
+    var externalTargetLines by remember(track.trackId) {
+        mutableStateOf<List<LyricLineEntity>>(emptyList())
+    }
     // Ticket 14: occurrences are read only while the external screen is open;
     // lyrics mode keeps its original one-line query untouched.
     var rawExternalLexemes by remember(track.trackId) {
@@ -659,12 +675,6 @@ fun TrackDetailScreen(
         showPracticeSettings = true
     }
 
-    fun openExternalAnnotation() {
-        // A modal prompt must not leave a queued boundary audition sounding.
-        cancelBoundaryAudition()
-        showExternalAnnotation = true
-    }
-
     fun prepareClipSave() {
         val line = contexts?.getOrNull(selectedIndex)?.current ?: return
         val sequence = clips.count { it.lyricLineId == line.lyricLineId } + 1
@@ -757,13 +767,83 @@ fun TrackDetailScreen(
         health == MediaHealthState.ERROR
     val canPlayAudio = playback != null && audioUri != null && !audioBlocked
 
+    val annotationRecordingRevision = mediaSource?.recordingRevision
+    var pendingExternalAnnotationOpen by remember(track.trackId) { mutableStateOf(false) }
+    /** Version shown by the preview; the first line's version is the fallback for untagged fakes. */
+    fun annotationTargetVersion(ofLines: List<LyricLineEntity>): String =
+        displayedVersion ?: ofLines.firstOrNull()?.versionUuid?.takeIf { it.isNotBlank() } ?: ""
+
+    fun closeExternalAnnotation() {
+        pendingExternalAnnotationOpen = false
+        showExternalAnnotation = false
+        externalTarget = null
+        externalTargetLines = emptyList()
+    }
+
+    fun beginExternalAnnotation(snapshotLines: List<LyricLineEntity>) {
+        pendingExternalAnnotationOpen = false
+        externalTargetLines = snapshotLines
+        externalTarget = ExternalAnnotationTarget(
+            trackId = track.trackId,
+            versionUuid = annotationTargetVersion(snapshotLines),
+            recordingRevision = annotationRecordingRevision,
+            durationMs = recordingDurationMs?.takeIf { it > 0L },
+        )
+        showExternalAnnotation = true
+    }
+
+    fun openExternalAnnotation() {
+        // A modal prompt must not leave a queued boundary audition sounding.
+        cancelBoundaryAudition()
+        // Ticket 14: never freeze an empty line snapshot. While the snapshot
+        // has not emitted yet, arm the open and start it on the first real
+        // emission; an actually empty Song never opens the preview.
+        val snapshotLines = contexts.orEmpty().map { it.current }
+        if (snapshotLines.isEmpty()) {
+            pendingExternalAnnotationOpen = activeSnapshot == null
+            return
+        }
+        beginExternalAnnotation(snapshotLines)
+    }
+    LaunchedEffect(activeSnapshot) {
+        if (!pendingExternalAnnotationOpen) return@LaunchedEffect
+        val snapshotLines = contexts.orEmpty().map { it.current }
+        if (snapshotLines.isEmpty()) {
+            if (activeSnapshot != null) pendingExternalAnnotationOpen = false
+            return@LaunchedEffect
+        }
+        beginExternalAnnotation(snapshotLines)
+    }
+    // Ticket 14: a version switch or a changed recording revision discards the
+    // pending preview. The media flow starts as null, so the first non-null
+    // revision after opening binds to the captured target instead of being
+    // mistaken for a replaced recording.
+    LaunchedEffect(displayedVersion, annotationRecordingRevision) {
+        val target = externalTarget ?: return@LaunchedEffect
+        if (target.versionUuid != annotationTargetVersion(externalTargetLines)) {
+            closeExternalAnnotation()
+            return@LaunchedEffect
+        }
+        when {
+            target.recordingRevision == null && annotationRecordingRevision != null -> {
+                externalTarget = target.copy(
+                    recordingRevision = annotationRecordingRevision,
+                    durationMs = recordingDurationMs?.takeIf { it > 0L } ?: target.durationMs,
+                )
+            }
+            target.recordingRevision != annotationRecordingRevision -> closeExternalAnnotation()
+        }
+    }
+
     fun auditionClip(clip: PracticeClipEntity) {
         cancelBoundaryAudition()
         stopPracticeAudio()
         // A preserved interval on a shorter recording is listed with an
         // explanation but never sent to the player as a silent request.
         if (clipIssue(clip) != null) return
-        val lineId = clip.lyricLineId ?: return
+        // Ticket 14: a detached clip (deleted/inactive version line, null
+        // lyricLineId) still plays by its saved absolute range.
+        val lineId = clip.lyricLineId ?: 0L
         val uri = audioUri ?: return
         if (!canPlayAudio) return
         claimPracticePlayback()
@@ -1151,6 +1231,11 @@ fun TrackDetailScreen(
         if (previous != null && previous != version) {
             stopPracticeAudio()
             pendingAudition = null
+            // Ticket 14: a pending external annotation preview targets the old
+            // version; switching discards it so stale work cannot attach here.
+            showExternalAnnotation = false
+            externalTarget = null
+            externalTargetLines = emptyList()
             activeContextPracticeKey = null
             selectedIndex = 0
             initialLineApplied = true
@@ -1319,9 +1404,11 @@ fun TrackDetailScreen(
             },
         )
         if (showExternalAnnotation) {
+            val target = externalTarget
+            val liveLines = contexts.orEmpty().map { it.current }
             ExternalAnnotationDialog(
                 track = track,
-                lines = contexts.orEmpty().map { it.current },
+                lines = externalTargetLines.ifEmpty { liveLines },
                 lexemes = externalLexemes,
                 clipboard = externalPromptClipboard,
                 documentSource = externalDocumentSource,
@@ -1329,7 +1416,11 @@ fun TrackDetailScreen(
                 audioUri = audioUri,
                 clipDao = practiceClipDao,
                 existingClips = clips,
-                onDismiss = { showExternalAnnotation = false },
+                targetVersionUuid = target?.versionUuid.orEmpty(),
+                recordingRevision = target?.recordingRevision,
+                targetDurationMs = target?.durationMs,
+                applyGuard = externalAnnotationApplyGuard,
+                onDismiss = { closeExternalAnnotation() },
             )
         }
         statusContent()
@@ -2838,6 +2929,10 @@ private fun LexemeContextExpansion(
                     inlineTimingMs = occurrence.lineInlineTimingMs,
                     timingSource = occurrence.lineTimingSource
                         ?: com.lyricautopsy.app.data.LyricTimingSource.DERIVED.storageKey,
+                    // Ticket 14: keep the live line's version/key so clip saves
+                    // and word timing stay on this exact active version line.
+                    versionUuid = occurrence.versionUuid,
+                    lineKey = occurrence.lineKey,
                 ),
                 contextKey = "lexeme_${lexeme.lexemeId}_${occurrence.occurrenceId}",
                 tagPrefix = "lexeme${lexeme.lexemeId}",
