@@ -24,6 +24,11 @@ interface InteropExportDao {
      * Every occurrence's cross-song context, with the same projection and stable
      * order rule as T12's `observeLexemeContexts`, but without its lexeme filter.
      *
+     * Unlike `observeLexemeContexts` (active version only per Song since Ticket
+     * 11), the export still covers occurrences of all versions: it is a whole
+     * library backup, not a reading surface. Narrowing or annotating the export
+     * for versions is left to T12/T18.
+     *
      * Ticket 29 raw LRC evidence (`lineRawText`, `lineRawStartMs`,
      * `lineRawEndMs`, `lineInlineTimingMs`, `lineTimingSource`) travels with the
      * projection: an interop/backup consumer must be able to recover the same
@@ -43,7 +48,7 @@ interface InteropExportDao {
             "ll.endTimeMs AS lineEndMs, ll.rawText AS lineRawText, " +
             "ll.rawStartTimeMs AS lineRawStartMs, ll.rawEndTimeMs AS lineRawEndMs, " +
             "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource, " +
-            "t.id AS trackId, t.title AS trackTitle " +
+            "t.id AS trackId, t.title AS trackTitle, ll.versionUuid AS versionUuid " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +

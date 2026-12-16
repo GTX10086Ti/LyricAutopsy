@@ -32,6 +32,15 @@ data class LibraryTrack(
     /** Transient URI for resolving a legacy file name; never persisted on tracks. */
     @ColumnInfo(name = "audioLocator")
     val audioLocator: String? = null,
+    /**
+     * Ticket 11: the Song's active lyric version, joined from
+     * `track_lyric_state` in the same query as the summary projection. Library
+     * summaries are tagged with the same active identity detail and playback
+     * read; there is no newest-version fallback (null only when the state row
+     * is missing, which is an integrity error).
+     */
+    @ColumnInfo(name = "activeVersionUuid")
+    val activeVersionUuid: String? = null,
 )
 
 enum class TrackPersistDuplicateReason {
@@ -89,10 +98,37 @@ interface TrackLibraryDataSource : TrackMediaSourceDataSource {
     override fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?>
 }
 
+/**
+ * Ticket 11: one consistent, version-tagged view of a Song's active lyrics.
+ * Every context in [contexts] belongs to [versionUuid]; neighbors are computed
+ * inside this single emission after the active-state join, never across
+ * versions. An empty [versionUuid] only appears for legacy in-memory fakes
+ * that carry untagged lines.
+ */
+data class ActiveLyricSnapshot(
+    val trackId: Long,
+    val versionUuid: String,
+    val contexts: List<LyricLineContext>,
+)
+
 /** Read seam for track detail; projections are flat and ordered by lineOrder. */
 interface LyricLineDataSource {
     fun observeLyricLines(trackId: Long): Flow<List<LyricLineEntity>>
     fun observeLyricLineContexts(trackId: Long): Flow<List<LyricLineContext>>
+
+    /**
+     * Active-only, version-tagged snapshot for detail and playback. The default
+     * derives it from the (already active-joined) context flow so older test
+     * fakes stay source-compatible; Room's query is one active-state join.
+     */
+    fun observeActiveLyricSnapshot(trackId: Long): Flow<ActiveLyricSnapshot> =
+        observeLyricLineContexts(trackId).map { contexts ->
+            ActiveLyricSnapshot(
+                trackId = trackId,
+                versionUuid = contexts.firstOrNull()?.current?.versionUuid.orEmpty(),
+                contexts = contexts,
+            )
+        }
 }
 
 @Dao
@@ -112,7 +148,9 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
             ",(SELECT media_sources.locator FROM media_sources " +
             "WHERE media_sources.trackId = tracks.id " +
             "ORDER BY media_sources.id ASC LIMIT 1) AS audioLocator " +
-            "FROM tracks ORDER BY tracks.createdAt DESC, tracks.id DESC",
+            ",s.activeVersionUuid AS activeVersionUuid " +
+            "FROM tracks LEFT JOIN track_lyric_state s ON s.trackId = tracks.id " +
+            "ORDER BY tracks.createdAt DESC, tracks.id DESC",
     )
     override fun observeLibrary(): Flow<List<LibraryTrack>>
 

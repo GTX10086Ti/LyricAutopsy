@@ -66,7 +66,7 @@ class LexemeExtractionServiceTest {
             ),
         )
 
-        val first = service.extractTrack(lines[0].trackId, now = 1_700_000_000_000L)
+        val first = service.extractTrack(lines[0].trackId, lines[0].versionUuid, now = 1_700_000_000_000L)
         assertTrue(first is LexemeExtractionResult.Extracted)
         first as LexemeExtractionResult.Extracted
         assertEquals(2, first.lineCount)
@@ -111,7 +111,7 @@ class LexemeExtractionServiceTest {
         )
 
         // Re-running the same track adds nothing: no duplicate review units.
-        val second = service.extractTrack(lines[0].trackId, now = 1_700_000_100_000L)
+        val second = service.extractTrack(lines[0].trackId, lines[0].versionUuid, now = 1_700_000_100_000L)
         second as LexemeExtractionResult.Extracted
         assertEquals(2, second.lineCount)
         assertEquals(0, second.occurrenceCount)
@@ -128,8 +128,8 @@ class LexemeExtractionServiceTest {
             listOf("Let the last note linger after you are gone." to "en"),
         )[0].trackId
 
-        service.extractTrack(firstTrack)
-        service.extractTrack(secondTrack)
+        service.extractTrack(firstTrack, requireNotNull(trackDao.activeVersionUuidFor(firstTrack)))
+        service.extractTrack(secondTrack, requireNotNull(trackDao.activeVersionUuidFor(secondTrack)))
 
         val linger = lexemeDao.findLexeme("en", "linger")!!
         assertEquals(
@@ -153,7 +153,7 @@ class LexemeExtractionServiceTest {
         )
         val lines = seedTrack(listOf("Every memory seems to linger in the dark." to "en"))
 
-        val result = service.extractTrack(lines[0].trackId)
+        val result = service.extractTrack(lines[0].trackId, lines[0].versionUuid)
 
         assertEquals(
             LexemeExtractionResult.LanguagePackNotInstalled(SupportedLanguage.ENGLISH),
@@ -173,7 +173,7 @@ class LexemeExtractionServiceTest {
             ),
         )
 
-        val first = service.extractTrack(lines[0].trackId, now = 1_700_000_000_000L)
+        val first = service.extractTrack(lines[0].trackId, lines[0].versionUuid, now = 1_700_000_000_000L)
         first as LexemeExtractionResult.Extracted
         // No whitespace anywhere: the Japanese pack still segmented every line.
         assertEquals(3, first.lineCount)
@@ -222,7 +222,7 @@ class LexemeExtractionServiceTest {
         assertNull(lexemeDao.findLexeme("ja", "まだ"))
 
         // Re-extraction is idempotent: no duplicate lexemes or occurrences.
-        val again = service.extractTrack(lines[0].trackId, now = 1_700_000_100_000L)
+        val again = service.extractTrack(lines[0].trackId, lines[0].versionUuid, now = 1_700_000_100_000L)
         again as LexemeExtractionResult.Extracted
         assertEquals(0, again.occurrenceCount)
         assertEquals(first.lexemeCount, again.lexemeCount)
@@ -241,7 +241,7 @@ class LexemeExtractionServiceTest {
             ),
         )
 
-        val result = service.extractTrack(lines[0].trackId)
+        val result = service.extractTrack(lines[0].trackId, lines[0].versionUuid)
         result as LexemeExtractionResult.Extracted
 
         assertEquals(2, result.lineCount)
@@ -262,6 +262,242 @@ class LexemeExtractionServiceTest {
         for (occurrence in lexemeDao.occurrences()) {
             val line = lines.single { it.lyricLineId == occurrence.lyricLineId }
             assertEquals(line.language, occurrence.language)
+        }
+    }
+
+    @Test
+    fun extractionTargetsOneVersionAndFollowsSwitchesIdempotently() = runBlocking {
+        val fixture = seedTwoVersionTrack()
+        val versionA = fixture.versionA
+        val versionB = fixture.versionB
+        val linesA = lexemeDao.lyricLinesForVersion(fixture.trackId, versionA)
+        val linesB = lexemeDao.lyricLinesForVersion(fixture.trackId, versionB)
+
+        val firstA = service.extractTrack(fixture.trackId, versionA, now = 1_000L)
+        firstA as LexemeExtractionResult.Extracted
+        assertTrue(firstA.occurrenceCount > 0)
+        assertEquals(
+            setOf(linesA[0].lyricLineId),
+            lexemeDao.occurrences().map { it.lyricLineId }.toSet(),
+        )
+
+        // Switch through the guarded activation, then extract the new version.
+        assertEquals(
+            1,
+            database.trackLyricStateDao().activate(fixture.trackId, versionA, versionB),
+        )
+        val firstB = service.extractTrack(fixture.trackId, versionB, now = 2_000L)
+        firstB as LexemeExtractionResult.Extracted
+        assertTrue(firstB.occurrenceCount > 0)
+        // A's extracted Occurrences are kept, B's were added on B's own lines.
+        assertTrue(lexemeDao.occurrences().any { it.lyricLineId == linesA[0].lyricLineId })
+        assertTrue(lexemeDao.occurrences().any { it.lyricLineId == linesB[0].lyricLineId })
+        // Active-only track read shows only B rows, tagged with B.
+        val projectedB = lexemeDao.observeTrackLexemes(fixture.trackId).first()
+        assertTrue(projectedB.isNotEmpty())
+        assertTrue(projectedB.all { it.versionUuid == versionB })
+        assertTrue(projectedB.all { it.lyricLineId == linesB[0].lyricLineId })
+        // Shared head form "linger" stays one review unit across versions.
+        assertEquals(1, lexemeDao.lexemes().count { it.normalizedForm == "linger" })
+
+        val totalAfterB = lexemeDao.occurrences().size
+        // A -> B -> A -> B switches never duplicate Occurrences.
+        assertEquals(
+            1,
+            database.trackLyricStateDao().activate(fixture.trackId, versionB, versionA),
+        )
+        val againA = service.extractTrack(fixture.trackId, versionA, now = 3_000L)
+        againA as LexemeExtractionResult.Extracted
+        assertEquals(0, againA.occurrenceCount)
+        assertEquals(
+            1,
+            database.trackLyricStateDao().activate(fixture.trackId, versionA, versionB),
+        )
+        val againB = service.extractTrack(fixture.trackId, versionB, now = 4_000L)
+        againB as LexemeExtractionResult.Extracted
+        assertEquals(0, againB.occurrenceCount)
+        assertEquals(totalAfterB, lexemeDao.occurrences().size)
+        // No cross-version contamination: every Occurrence points at a line of
+        // one of the two owned versions, and B's rows target only B lines.
+        val allLineIds = (linesA + linesB).map { it.lyricLineId }.toSet()
+        assertTrue(lexemeDao.occurrences().all { it.lyricLineId in allLineIds })
+        assertTrue(projectedB.all { it.lyricLineId in linesB.map { line -> line.lyricLineId } })
+    }
+
+    @Test
+    fun lateWriteAfterSupersededVersionIsRejectedWithoutWrites() = runBlocking {
+        val fixture = seedTwoVersionTrack()
+        val hooked = HookedLexemeDao(lexemeDao) {
+            database.trackLyricStateDao().activate(
+                fixture.trackId,
+                fixture.versionA,
+                fixture.versionB,
+            )
+        }
+        val raced = LexemeExtractionService(
+            lexemeDao = hooked,
+            languagePackRepository = LanguagePackRepositoryImpl(packDao),
+            registry = LanguagePackRegistry(),
+        )
+
+        val result = raced.extractTrack(fixture.trackId, fixture.versionA, now = 1_000L)
+
+        assertEquals(
+            LexemeExtractionResult.VersionNotActive(fixture.trackId, fixture.versionA),
+            result,
+        )
+        assertTrue(lexemeDao.lexemes().isEmpty())
+        assertTrue(lexemeDao.occurrences().isEmpty())
+    }
+
+    @Test
+    fun lateWriteAfterDeletedVersionIsRejectedWithoutWrites() = runBlocking {
+        val fixture = seedTwoVersionTrack()
+        val hooked = HookedLexemeDao(lexemeDao) {
+            database.trackLyricStateDao().activate(
+                fixture.trackId,
+                fixture.versionA,
+                fixture.versionB,
+            )
+            database.lyricVersionDao().deleteInactive(fixture.trackId, fixture.versionA)
+        }
+        val raced = LexemeExtractionService(
+            lexemeDao = hooked,
+            languagePackRepository = LanguagePackRepositoryImpl(packDao),
+            registry = LanguagePackRegistry(),
+        )
+
+        val result = raced.extractTrack(fixture.trackId, fixture.versionA, now = 1_000L)
+
+        assertEquals(
+            LexemeExtractionResult.VersionNotActive(fixture.trackId, fixture.versionA),
+            result,
+        )
+        assertTrue(lexemeDao.lexemes().isEmpty())
+        assertTrue(lexemeDao.occurrences().isEmpty())
+    }
+
+    @Test
+    fun missingEnglishPackRetrySucceedsAfterInstallation() = runBlocking {
+        packDao.insertIfAbsent(
+            LanguagePackCatalog.descriptors(1L).map { pack ->
+                if (pack.language == "en") {
+                    pack.copy(installationState = LanguagePackInstallationState.MISSING.storageKey)
+                } else {
+                    pack
+                }
+            },
+        )
+        val lines = seedTrack(listOf("Every memory seems to linger in the dark." to "en"))
+        val version = lines[0].versionUuid
+
+        val blocked = service.extractTrack(lines[0].trackId, version, now = 1_000L)
+        assertEquals(
+            LexemeExtractionResult.LanguagePackNotInstalled(SupportedLanguage.ENGLISH),
+            blocked,
+        )
+        assertTrue(lexemeDao.occurrences().isEmpty())
+
+        database.openHelper.writableDatabase.execSQL(
+            "UPDATE language_packs SET installationState = 'INSTALLED' WHERE language = 'en'",
+        )
+        val retried = service.extractTrack(lines[0].trackId, version, now = 2_000L)
+        retried as LexemeExtractionResult.Extracted
+        assertTrue(retried.occurrenceCount > 0)
+        assertTrue(lexemeDao.occurrences().isNotEmpty())
+    }
+
+    private data class TwoVersionFixture(
+        val trackId: Long,
+        val versionA: String,
+        val versionB: String,
+    )
+
+    /** Same line key in both versions; different language, timing and text. */
+    private suspend fun seedTwoVersionTrack(): TwoVersionFixture {
+        val stamp = System.nanoTime()
+        val trackId = trackDao.insertTrack(
+            TrackEntity(
+                externalUuid = "uuid-$stamp",
+                title = "Two Versions",
+                artist = "Paper Satellites",
+                durationMs = 20_000L,
+                primaryLanguage = "en",
+                isMixedLanguage = false,
+                sourceFingerprint = "fingerprint-$stamp",
+                createdAt = 1_700_000_000_000L,
+            ),
+        )
+        val versionA = requireNotNull(trackDao.activeVersionUuidFor(trackId))
+        val versionB = database.lyricVersionDao().createVersion(
+            trackId = trackId,
+            displayName = "Version B",
+            fileName = "b.lrc",
+            primaryLanguage = "en",
+            isMixedLanguage = false,
+            createdAt = 2_000L,
+        ).versionUuid
+        trackDao.insertLyricLinesForVersion(
+            trackId,
+            versionA,
+            listOf(
+                LyricLineEntity(
+                    trackId = trackId,
+                    versionUuid = versionA,
+                    lineKey = "shared-key",
+                    lineOrder = 1,
+                    rawStartTimeMs = 1_000L,
+                    rawEndTimeMs = null,
+                    rawLineNumber = 1,
+                    rawText = "Every memory seems to linger in the dark.",
+                    startTimeMs = 1_000L,
+                    endTimeMs = 4_000L,
+                    timingSource = LyricTimingSource.DERIVED.storageKey,
+                    normalizedText = "Every memory seems to linger in the dark.",
+                    language = "en",
+                    inlineTimingMs = null,
+                    validityState = LyricLineValidityState.VALID.storageKey,
+                ),
+            ),
+        )
+        trackDao.insertLyricLinesForVersion(
+            trackId,
+            versionB,
+            listOf(
+                LyricLineEntity(
+                    trackId = trackId,
+                    versionUuid = versionB,
+                    lineKey = "shared-key",
+                    lineOrder = 1,
+                    rawStartTimeMs = 2_000L,
+                    rawEndTimeMs = null,
+                    rawLineNumber = 1,
+                    rawText = "I still linger in the silence.",
+                    startTimeMs = 2_000L,
+                    endTimeMs = 3_000L,
+                    timingSource = LyricTimingSource.DERIVED.storageKey,
+                    normalizedText = "I still linger in the silence.",
+                    language = "en",
+                    inlineTimingMs = null,
+                    validityState = LyricLineValidityState.VALID.storageKey,
+                ),
+            ),
+        )
+        return TwoVersionFixture(trackId = trackId, versionA = versionA, versionB = versionB)
+    }
+
+    /** Real Room DAO with a hook that fires after the target lines were read. */
+    private class HookedLexemeDao(
+        private val delegate: LexemeDao,
+        private val afterRead: suspend () -> Unit,
+    ) : LexemeDao by delegate {
+        override suspend fun lyricLinesForVersion(
+            trackId: Long,
+            versionUuid: String,
+        ): List<LyricLineEntity> {
+            val lines = delegate.lyricLinesForVersion(trackId, versionUuid)
+            afterRead()
+            return lines
         }
     }
 

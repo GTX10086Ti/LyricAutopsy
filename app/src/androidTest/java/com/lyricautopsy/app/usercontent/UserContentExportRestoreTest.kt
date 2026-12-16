@@ -337,7 +337,9 @@ class UserContentExportRestoreTest {
         line: LyricLineEntity,
         start: Int = 0,
     ): Long {
-        lexemeDao.upsertLexemesForTrack(
+        lexemeDao.upsertLexemesForVersion(
+            line.trackId,
+            line.versionUuid,
             listOf(
                 LexemeWrite(
                     lexeme = LexemeEntity(

@@ -60,6 +60,12 @@ data class ReviewLexemeContext(
     @ColumnInfo(name = "lineTimingSource") val lineTimingSource: String? = null,
     @ColumnInfo(name = "trackId") val trackId: Long,
     @ColumnInfo(name = "trackTitle") val trackTitle: String?,
+    /**
+     * Ticket 11: the version this active context came from. Active-only reads
+     * filter by the Song's state before ordering/counting; the tag lets
+     * consumers reject a mixed transition. Blank for legacy fake rows.
+     */
+    @ColumnInfo(name = "versionUuid") val versionUuid: String = "",
 )
 
 /**

@@ -25,6 +25,7 @@ class LibraryLexemeBackfillTest {
         val result = DefaultLibraryLexemeBackfill(tracks, extraction).backfillAll()
 
         assertEquals(listOf(11L, 12L, 13L), extraction.calls)
+        assertEquals(listOf(11L to "version-11", 12L to "version-12", 13L to "version-13"), extraction.versionCalls)
         assertEquals(3, result.totalTracks)
         assertEquals(3, result.extractedTracks)
         assertEquals(0, result.skippedTracks)
@@ -93,8 +94,51 @@ class LibraryLexemeBackfillTest {
         assertEquals(setOf("en", "ja"), result.skippedLanguages)
     }
 
+    @Test
+    fun `extraction is keyed by the active version tagged by the library summary`() = runBlocking {
+        val tracks = FakeTrackLibrary(
+            ids = listOf(11L, 12L),
+            versions = mapOf(11L to "version-a", 12L to "version-b"),
+        )
+        val extraction = FakeExtraction()
+
+        val result = DefaultLibraryLexemeBackfill(tracks, extraction).backfillAll()
+
+        assertEquals(listOf(11L to "version-a", 12L to "version-b"), extraction.versionCalls)
+        assertEquals(2, result.extractedTracks)
+    }
+
+    @Test
+    fun `a song without an active version fails isolated without newest fallback`() = runBlocking {
+        val tracks = FakeTrackLibrary(
+            ids = listOf(11L, 12L),
+            versions = mapOf(11L to "version-a"),
+        )
+        val extraction = FakeExtraction()
+
+        val result = DefaultLibraryLexemeBackfill(tracks, extraction).backfillAll()
+
+        assertEquals(listOf(11L to "version-a"), extraction.versionCalls)
+        assertEquals(1, result.extractedTracks)
+        assertEquals(1, result.failedTrackCount)
+        assertEquals(12L, result.failedTracks.single().trackId)
+    }
+
+    @Test
+    fun `a version superseded during backfill is skipped not failed`() = runBlocking {
+        val tracks = FakeTrackLibrary(ids = listOf(11L))
+        val extraction = FakeExtraction(superseded = setOf(11L))
+
+        val result = DefaultLibraryLexemeBackfill(tracks, extraction).backfillAll()
+
+        assertEquals(0, result.extractedTracks)
+        assertEquals(1, result.skippedTracks)
+        assertEquals(0, result.failedTrackCount)
+    }
+
     private class FakeTrackLibrary(
         ids: List<Long>,
+        versions: Map<Long, String> = ids.associateWith { "version-$it" },
     ) : TrackLibraryDataSource {
         private val library = MutableStateFlow(ids.map { id ->
             LibraryTrack(
@@ -105,6 +149,7 @@ class LibraryLexemeBackfillTest {
                 durationMs = null,
                 primaryLanguage = "en",
                 sourceFingerprint = "fingerprint-$id",
+                activeVersionUuid = versions[id],
             )
         })
 
@@ -137,15 +182,24 @@ class LibraryLexemeBackfillTest {
     private class FakeExtraction(
         private val failing: Set<Long> = emptySet(),
         private val skipped: Set<Long> = emptySet(),
+        private val superseded: Set<Long> = emptySet(),
         private val partialSkipped: Map<Long, Set<SupportedLanguage>> = emptyMap(),
     ) : LexemeExtraction {
         val calls = mutableListOf<Long>()
+        val versionCalls = mutableListOf<Pair<Long, String>>()
 
-        override suspend fun extractTrack(trackId: Long): LexemeExtractionResult {
+        override suspend fun extractTrack(
+            trackId: Long,
+            versionUuid: String,
+        ): LexemeExtractionResult {
             calls += trackId
+            versionCalls += trackId to versionUuid
             if (trackId in failing) throw IllegalStateException("bad track $trackId")
             if (trackId in skipped) {
                 return LexemeExtractionResult.LanguagePackNotInstalled(SupportedLanguage.ENGLISH)
+            }
+            if (trackId in superseded) {
+                return LexemeExtractionResult.VersionNotActive(trackId, versionUuid)
             }
             return LexemeExtractionResult.Extracted(
                 lineCount = 1,

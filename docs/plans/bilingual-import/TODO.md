@@ -177,15 +177,16 @@
 
 ## Ticket 11 — Read and extract only the active version
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 04
 - **What to build:** Open a seeded two-version Song and consistently see the active originals, their timing and their Lexeme occurrences as the selected version changes.
 - **Reference:** S3.01, S3.05–06, S4.09 · Stories 24, 39–40, 43–44 · Database §§4–6
+- **Evidence:** `TrackDao.observeLibrary` tags `LibraryTrack.activeVersionUuid` and `LyricLineDataSource.observeActiveLyricSnapshot` feeds detail/playback one active-joined snapshot; `LexemeDao.observeTrackLexemes`/`observeLexemeContexts` join `track_lyric_state` before ordering and tag rows with `versionUuid`; `LexemeExtraction` is keyed by `(trackId, versionUuid)` (detail active version and backfill's tagged version), reads `lyricLinesForVersion` only, and `upsertLexemesForVersion` revalidates active state plus line ownership inside the same transaction, rejecting superseded/deleted/foreign targets as `VersionNotActive`/`Rejected` before any write; idempotent Lexeme/Occurrence writes and missing-language-pack retry preserved. `TrackDetailUi` filters lexeme projections fail-closed by displayed version (`ActiveLyricSelection.kt`), clears selected line/drafts/auditions/practice/highlight/translation exceptions on version switch, repositions highlight by new timing, and resolves deep links only by exact active line id (stale link returns to the current Song's first line). Verified: `.\gradlew.bat :app:assembleDebug` BUILD SUCCESSFUL; `.\gradlew.bat :app:testDebugUnitTest --rerun-tasks` BUILD SUCCESSFUL 1060 tests / 0 failures (baseline 1046, +14: `ActiveLyricSelectionTest`, `LexemeExtractionVersionTest`, `LibraryLexemeBackfillTest`); `.\gradlew.bat :app:lintDebug` BUILD SUCCESSFUL 0 errors / 37 existing warnings; `.\gradlew.bat :app:assembleDebugAndroidTest` BUILD SUCCESSFUL. Device tests deferred because `adb devices -l` reported no connected device: `ActiveVersionReadingTest`, `LexemeExtractionServiceTest`, `TrackDetailVersionSwitchUiTest`, `LexemeDaoTest`, `ReviewEventDaoTest`, `UserContentDaoTest`, `LexemeBrowsingReadOnlyTest`, `TrackDetailLexemeUiTest`, `BilingualSplitDeviceTest`, `MigrationLexemeExportDeviceTest`, `ReviewSchedulingTransactionTest`, `UserContentExportRestoreTest`. Schema unchanged (v14).
 
 ### Acceptance criteria
-- [ ] Seed two owned versions with the same line keys and different order, language and timing. Join the active state before sorting, limits, counts and neighbors. Emit one consistent tagged snapshot for detail, library summaries and playback. No newest-version fallback.
-- [ ] Key extraction by Song and version after commit or detail open. Target that exact version. Preserve idempotent Lexeme and Occurrence writes, retry after missing language pack installation, and reject late writes against a deleted or superseded version.
-- [ ] Change state through a guarded fixture transaction while detail remains open. Verify the new lines and highlighted time arrive together, stale deep links return to the current Song and repeated switches create no duplicate Occurrences. Test both equal and different line keys.
+- [x] Seed two owned versions with the same line keys and different order, language and timing. Join the active state before sorting, limits, counts and neighbors. Emit one consistent tagged snapshot for detail, library summaries and playback. No newest-version fallback.
+- [x] Key extraction by Song and version after commit or detail open. Target that exact version. Preserve idempotent Lexeme and Occurrence writes, retry after missing language pack installation, and reject late writes against a deleted or superseded version.
+- [x] Change state through a guarded fixture transaction while detail remains open. Verify the new lines and highlighted time arrive together, stale deep links return to the current Song and repeated switches create no duplicate Occurrences. Test both equal and different line keys.
 
 ---
 

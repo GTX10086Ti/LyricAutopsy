@@ -395,7 +395,11 @@ class BilingualSplitDeviceTest {
             lexemeDao = database.lexemeDao(),
             languagePackRepository = LanguagePackRepositoryImpl(database.languagePackDao()),
             registry = LanguagePackRegistry(),
-        ).extractTrack(trackId, now = 1_700_000_000_000L)
+        ).extractTrack(
+            trackId,
+            database.trackLyricStateDao().requireActiveVersionUuid(trackId),
+            now = 1_700_000_000_000L,
+        )
         assertTrue(extraction is LexemeExtractionResult.Extracted)
         val lexemes = database.lexemeDao().lexemes()
         val occurrences = database.lexemeDao().occurrences()

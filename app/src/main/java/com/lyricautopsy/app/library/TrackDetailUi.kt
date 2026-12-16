@@ -393,11 +393,19 @@ fun TrackDetailScreen(
     modifier: Modifier = Modifier,
     statusContent: @Composable ColumnScope.() -> Unit = {},
 ) {
+    // Ticket 11: one active-only, version-tagged snapshot feeds the line list,
+    // neighbors and playback highlighting. null = not emitted yet, so an empty
+    // library is never reported before load.
     val contextFlow = remember(track.trackId, lyricLineDataSource) {
-        lyricLineDataSource.observeLyricLineContexts(track.trackId)
+        lyricLineDataSource.observeActiveLyricSnapshot(track.trackId)
     }
-    // null = not emitted yet, so an empty library is never reported before load.
-    val contexts by contextFlow.collectAsState(initial = null)
+    val activeSnapshot by contextFlow.collectAsState(initial = null)
+    val contexts = activeSnapshot?.contexts
+    val snapshotVersion = activeSnapshot?.versionUuid?.takeIf { it.isNotBlank() }
+    /** Version actually rendered by this snapshot; provider state is the fallback for untagged fakes. */
+    val displayedVersion = snapshotVersion ?: activeVersionUuid?.takeIf { it.isNotBlank() }
+    /** Active version work (extraction) targets: provider state wins as soon as it commits. */
+    val workVersion = activeVersionUuid?.takeIf { it.isNotBlank() } ?: snapshotVersion
 
     // Ticket 10: the durable song-wide flag plus in-memory exceptions. `remember`
     // (not rememberSaveable) is deliberate: a single-line hide/reveal is never
@@ -472,7 +480,11 @@ fun TrackDetailScreen(
         if (wordLineId == null) flowOf(emptyList())
         else lexemeDataSource?.observeLineLexemes(wordLineId) ?: flowOf(emptyList())
     }
-    val wordLexemes by wordLexemeFlow.collectAsState(initial = emptyList())
+    val rawWordLexemes by wordLexemeFlow.collectAsState(initial = emptyList())
+    // Ticket 11: never combine a projection tagged with another version.
+    val wordLexemes = remember(rawWordLexemes, displayedVersion) {
+        rawWordLexemes.filter { it.belongsToVersion(displayedVersion) }
+    }
     // Ticket 09: the song's clips are collected once at the screen boundary.
     // Both the naming sheet's sequence hint and 练习片段 read this same list,
     // so a refine-and-save always creates a distinct newest-first row.
@@ -507,15 +519,14 @@ fun TrackDetailScreen(
     // A search result pointing at a line wins only on the first emission, so a
     // later lyric re-import can never yank the learner's current line away.
     var initialLineApplied by rememberSaveable(deepLinkKey) { mutableStateOf(false) }
-    LaunchedEffect(contexts, track.initialLineId) {
-        if (!initialLineApplied && track.initialLineId != null) {
-            val target = contexts?.indexOfFirst {
-                it.current.lyricLineId == track.initialLineId
-            } ?: -1
-            if (target >= 0) {
-                selectedIndex = target
-                initialLineApplied = true
-            }
+    LaunchedEffect(contexts, track.initialLineId, displayedVersion) {
+        if (!initialLineApplied && track.initialLineId != null && contexts != null) {
+            // Ticket 11: resolve a deep link by exact line identity inside the
+            // active snapshot only. A stale link (inactive/deleted version,
+            // other Song) lands on the current Song's safe first line instead
+            // of picking a line by ordinal in the new version.
+            selectedIndex = activeLineIndexForId(contexts, track.initialLineId) ?: 0
+            initialLineApplied = true
         }
     }
     // Mode, shuffle seed and the expanded card are session state: the seed is
@@ -555,12 +566,15 @@ fun TrackDetailScreen(
     var showExternalAnnotation by remember(track.trackId) { mutableStateOf(false) }
     // Ticket 14: occurrences are read only while the external screen is open;
     // lyrics mode keeps its original one-line query untouched.
-    var externalLexemes by remember(track.trackId) {
+    var rawExternalLexemes by remember(track.trackId) {
         mutableStateOf<List<LineLexeme>>(emptyList())
     }
-    LaunchedEffect(track.trackId, lexemeDataSource, showExternalAnnotation) {
+    LaunchedEffect(track.trackId, workVersion, lexemeDataSource, showExternalAnnotation) {
         if (!showExternalAnnotation) return@LaunchedEffect
-        lexemeDataSource?.observeTrackLexemes(track.trackId)?.collect { externalLexemes = it }
+        lexemeDataSource?.observeTrackLexemes(track.trackId)?.collect { rawExternalLexemes = it }
+    }
+    val externalLexemes = remember(rawExternalLexemes, displayedVersion) {
+        rawExternalLexemes.filter { it.belongsToVersion(displayedVersion) }
     }
 
     var showClipList by remember(track.trackId) { mutableStateOf(false) }
@@ -1071,9 +1085,7 @@ fun TrackDetailScreen(
         // Follow-playback must not jump the reading card while 精听 is open on
         // another line; that would collapse the expanded editor into neighbor rows.
         if (practiceLineId != 0L) return
-        selectedIndex = availableLines.indexOfLast {
-            it.current.startTimeMs <= positionMs
-        }.coerceAtLeast(0)
+        selectedIndex = activeLineIndexAt(availableLines, positionMs)
     }
     fun refreshTransportPosition(positionMs: Long) {
         playbackPositionMs = positionMs.coerceAtLeast(0L)
@@ -1120,13 +1132,52 @@ fun TrackDetailScreen(
         }
     }
 
-    // Extraction is idempotent, so opening the song is a sufficient trigger and
-    // songs imported before this feature get lexemes on their next visit.
+    // Extraction is idempotent, so opening the song or switching its active
+    // version is a sufficient trigger. Ticket 11: the target is the exact
+    // (Song, version) pair; a late write for a superseded/deleted version is
+    // rejected without touching Occurrences.
     var extractionResult by remember(track.trackId) {
         mutableStateOf<LexemeExtractionResult?>(null)
     }
-    LaunchedEffect(track.trackId, lexemeExtraction) {
-        extractionResult = lexemeExtraction?.extractTrack(track.trackId)
+    // Ticket 11: when the rendered active snapshot changes to another version,
+    // drop every screen-local pointer to the old lines together with their
+    // highlights, drafts and pending auditions. Playback position itself is
+    // preserved; follow-playback repositions highlighting in the new timing.
+    var appliedVersion by remember(track.trackId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(displayedVersion) {
+        val version = displayedVersion ?: return@LaunchedEffect
+        val previous = appliedVersion
+        if (previous != null && previous != version) {
+            stopPracticeAudio()
+            pendingAudition = null
+            activeContextPracticeKey = null
+            selectedIndex = 0
+            initialLineApplied = true
+            revealSelectedContextOnLyricsOpen = false
+            practiceLineId = 0L
+            practiceStartMs = 0L
+            practiceEndMs = 0L
+            practiceFocusEnd = false
+            practiceFullRange = false
+            practiceMarkError = ""
+            practiceDraftSyncEndpoint = null
+            practiceDraftSyncVersion += 1L
+            songWordGesture = PracticeWordGesture()
+            songWordHint = PRACTICE_WORD_HINT_START
+            expandedLexemeId = NO_EXPANDED_LEXEME
+            hiddenTranslationLineIds = emptySet()
+            temporaryRevealLineId = null
+            val newContexts = contexts
+            if (followPlayback && newContexts != null && newContexts.isNotEmpty()) {
+                selectedIndex = activeLineIndexAt(newContexts, playbackPositionMs)
+            }
+        }
+        appliedVersion = version
+    }
+    LaunchedEffect(track.trackId, workVersion, lexemeExtraction) {
+        extractionResult = null
+        val version = workVersion ?: return@LaunchedEffect
+        extractionResult = lexemeExtraction?.extractTrack(track.trackId, version)
     }
 
     // One flat, already ordered projection for the whole song. It is collected
@@ -1136,15 +1187,20 @@ fun TrackDetailScreen(
     var trackLexemes by remember(track.trackId) {
         mutableStateOf<List<LineLexeme>?>(null)
     }
-    LaunchedEffect(track.trackId, lexemeDataSource, lexemeMode) {
+    LaunchedEffect(track.trackId, workVersion, lexemeDataSource, lexemeMode) {
         val source = lexemeDataSource
         if (!lexemeMode || source == null) return@LaunchedEffect
         source.observeTrackLexemes(track.trackId).collect { trackLexemes = it }
     }
+    // Ticket 11: only rows tagged with the currently displayed active version
+    // may be rendered; an old-version emission never mixes into the new lines.
+    val versionTrackLexemes = remember(trackLexemes, displayedVersion) {
+        trackLexemes?.filter { it.belongsToVersion(displayedVersion) }
+    }
     // Group + shuffle once per emitted projection (and per seed), not on every
     // recomposition or mode toggle.
-    val orderedLexemes = remember(trackLexemes, sessionSeed) {
-        trackLexemes?.let { stableShuffle(groupTrackLexemes(it), sessionSeed) }
+    val orderedLexemes = remember(versionTrackLexemes, sessionSeed) {
+        versionTrackLexemes?.let { stableShuffle(groupTrackLexemes(it), sessionSeed) }
     }
 
     // Learner-owned content, collected only in lexeme mode (the lyric browser
@@ -1372,7 +1428,7 @@ fun TrackDetailScreen(
                         }
                     },
                 )
-                val rows = trackLexemes
+                val rows = versionTrackLexemes
                 LexemeBrowserSection(
                         modifier = Modifier.weight(1f),
                         lexemes = visibleLexemes,
@@ -1437,14 +1493,18 @@ fun TrackDetailScreen(
                         practiceHost = lexemePracticeHost,
                         practiceTrackId = track.trackId,
                         onBackToLyrics = { occurrence ->
-                            val located = contexts?.indexOfFirst {
-                                it.current.lyricLineId == occurrence.lyricLineId
-                            } ?: -1
-                            val fallback = (occurrence.lineOrder - 1).coerceAtLeast(0)
-                            val lastIndex = (contexts?.lastIndex ?: 0).coerceAtLeast(0)
-                            selectedIndex =
-                                (if (located >= 0) located else fallback).coerceIn(0, lastIndex)
-                            revealSelectedContextOnLyricsOpen = true
+                            val activeContexts = contexts.orEmpty()
+                            // Ticket 11: resolve by exact line identity in the
+                            // active snapshot. A stale occurrence from an
+                            // inactive/deleted version returns to the current
+                            // Song's first active line instead of picking a
+                            // line by ordinal.
+                            val located = activeLineIndexForId(
+                                activeContexts,
+                                occurrence.lyricLineId,
+                            )
+                            selectedIndex = located ?: 0
+                            revealSelectedContextOnLyricsOpen = located != null
                             expandedLexemeId = NO_EXPANDED_LEXEME
                             lexemeMode = MODE_LYRICS
                         },
@@ -3416,7 +3476,11 @@ private fun LyricLineBrowser(
         if (selectedLineId == null) flowOf(emptyList())
         else lexemeDataSource?.observeLineLexemes(selectedLineId) ?: flowOf(emptyList())
     }
-    val lineLexemes by lexemeFlow.collectAsState(initial = emptyList())
+    val rawLineLexemes by lexemeFlow.collectAsState(initial = emptyList())
+    val selectedVersion = selected?.current?.versionUuid
+    val lineLexemes = remember(rawLineLexemes, selectedVersion) {
+        rawLineLexemes.filter { it.belongsToVersion(selectedVersion) }
+    }
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
