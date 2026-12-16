@@ -192,6 +192,25 @@ private data class PendingAudition(
     val lineId: Long,
 )
 
+/**
+ * Ticket 10: screen-only translation visibility. Only [showGlobally] is durable
+ * (it mirrors `track_lyric_state.showTranslations`); the two per-line sets live
+ * in Compose memory and are cleared on a global toggle, a version-identity
+ * change or leaving the Song. They are never saved to Room or preferences.
+ *
+ * In visible mode a line in [hiddenLineIds] is collapsed to 查看译文. In hidden
+ * mode only [temporaryRevealLineId] is shown; every other translated row keeps
+ * its compact 译 affordance and no translation height.
+ */
+private data class TranslationUiState(
+    val showGlobally: Boolean = true,
+    val hiddenLineIds: Set<Long> = emptySet(),
+    val temporaryRevealLineId: Long? = null,
+) {
+    fun shows(lineId: Long): Boolean =
+        if (showGlobally) lineId !in hiddenLineIds else lineId == temporaryRevealLineId
+}
+
 // Compose 2024.10.00 has no SemanticsProperties.Expanded yet; this matching
 // key lets the 精听 control expose its expanded state through semantics.
 private val ExpandedStateKey = SemanticsPropertyKey<Boolean>("Expanded") { _, newer -> newer }
@@ -358,6 +377,19 @@ fun TrackDetailScreen(
     onRelinkAudio: (() -> Unit)? = null,
     /** Ticket 10 seam: learner-facing relink outcome, shown in the clip list. */
     relinkFeedback: Flow<String?>? = null,
+    /**
+     * Ticket 10 seam: the Song-wide preference read from `track_lyric_state`.
+     * It is the only visibility value that survives reopening. The default
+     * keeps previews and existing tests on "translations visible".
+     */
+    showTranslationsFlow: Flow<Boolean> = flowOf(true),
+    /** Ticket 10 seam: song-scoped writer of the global 译文 toggle. */
+    onSetShowTranslations: (Boolean) -> Unit = {},
+    /**
+     * Ticket 10 seam: active version identity. A change clears screen-only
+     * single-line exceptions without any version UI in the reader (Ticket 19).
+     */
+    activeVersionUuid: String? = null,
     modifier: Modifier = Modifier,
     statusContent: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -366,6 +398,45 @@ fun TrackDetailScreen(
     }
     // null = not emitted yet, so an empty library is never reported before load.
     val contexts by contextFlow.collectAsState(initial = null)
+
+    // Ticket 10: the durable song-wide flag plus in-memory exceptions. `remember`
+    // (not rememberSaveable) is deliberate: a single-line hide/reveal is never
+    // written to disk and dies with this Song/version's screen state.
+    val showTranslations by showTranslationsFlow.collectAsState(initial = true)
+    var hiddenTranslationLineIds by remember(track.trackId) { mutableStateOf(emptySet<Long>()) }
+    var temporaryRevealLineId by remember(track.trackId) { mutableStateOf<Long?>(null) }
+    DisposableEffect(track.trackId) {
+        onDispose {
+            hiddenTranslationLineIds = emptySet()
+            temporaryRevealLineId = null
+        }
+    }
+    LaunchedEffect(activeVersionUuid) {
+        hiddenTranslationLineIds = emptySet()
+        temporaryRevealLineId = null
+    }
+    val translationUi = remember(showTranslations, hiddenTranslationLineIds, temporaryRevealLineId) {
+        TranslationUiState(showTranslations, hiddenTranslationLineIds, temporaryRevealLineId)
+    }
+    val onToggleTranslation: (Long) -> Unit = { lineId ->
+        if (showTranslations) {
+            hiddenTranslationLineIds = if (lineId in hiddenTranslationLineIds) {
+                hiddenTranslationLineIds - lineId
+            } else {
+                hiddenTranslationLineIds + lineId
+            }
+            temporaryRevealLineId = null
+        } else {
+            // Tapping the revealed line or any other row clears only this reveal.
+            temporaryRevealLineId = if (temporaryRevealLineId == lineId) null else lineId
+        }
+    }
+    val onToggleShowTranslations: () -> Unit = {
+        hiddenTranslationLineIds = emptySet()
+        temporaryRevealLineId = null
+        onSetShowTranslations(!showTranslations)
+    }
+
     // Source-layer pack provenance for the detail card. It is collected at the
     // screen boundary so the card itself stays a pure, tagged text renderer.
     val grammarPack by grammarPackFlow.collectAsState(initial = null)
@@ -1429,6 +1500,9 @@ fun TrackDetailScreen(
                 ),
                 revealSelectedContextOnOpen = revealSelectedContextOnLyricsOpen,
                 onSelectedContextRevealed = { revealSelectedContextOnLyricsOpen = false },
+                translationUi = translationUi,
+                onToggleTranslation = onToggleTranslation,
+                onToggleShowTranslations = onToggleShowTranslations,
                 headerContent = {
                     TrackPlaybackBar(
                         track = track,
@@ -3276,6 +3350,10 @@ private fun LyricLineBrowser(
     selectedIndex: Int,
     revealSelectedContextOnOpen: Boolean,
     onSelectedContextRevealed: () -> Unit,
+    /** Ticket 10: screen-only visibility passed down to every lyric row. */
+    translationUi: TranslationUiState = TranslationUiState(),
+    onToggleTranslation: (Long) -> Unit = {},
+    onToggleShowTranslations: () -> Unit = {},
     headerContent: @Composable () -> Unit,
     onSelectIndex: (Int) -> Unit,
     onPreviewLine: (Int) -> Unit,
@@ -3421,14 +3499,44 @@ private fun LyricLineBrowser(
                             onPrevious = { selectAndShowContext(selectedIndex - 1) },
                             onNext = { selectAndShowContext(selectedIndex + 1) },
                             lineLexemes = lineLexemes,
+                            translationUi = translationUi,
+                            onToggleTranslation = onToggleTranslation,
                         )
                     }
                     item(key = "lyric_line_list_title") {
-                        Text(
-                            text = "全部歌词（点击任意一句设为当前句）",
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.testTag("lyric_line_list_title"),
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "全部歌词（点击任意一句设为当前句）",
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("lyric_line_list_title"),
+                            )
+                            // Storyboard S3: the compact 译文 toggle sits beside
+                            // the sentence count. A file with no translations
+                            // has nothing to toggle, so no control is shown.
+                            if (contexts.any { !it.current.translationText.isNullOrBlank() }) {
+                                TextButton(
+                                    onClick = onToggleShowTranslations,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("translation_global_toggle")
+                                        .semantics {
+                                            contentDescription = "译文开关"
+                                            stateDescription = if (translationUi.showGlobally) {
+                                                "全曲显示"
+                                            } else {
+                                                "全曲隐藏"
+                                            }
+                                        },
+                                ) { Text("译文", style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
                     }
                     itemsIndexed(
                         items = contexts,
@@ -3447,6 +3555,8 @@ private fun LyricLineBrowser(
                             // A row tap selects in place; only the card's
                             // arrows move the reading position up to the card.
                             onClick = { onSelectIndex(index) },
+                            translationUi = translationUi,
+                            onToggleTranslation = onToggleTranslation,
                             previewEnabled = canPlayAudio && isPreviewable(line),
                             previewing = previewing,
                             practicePlaying = preview?.lineId == line.lyricLineId &&
@@ -3558,6 +3668,8 @@ private fun LyricContextCard(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     lineLexemes: List<LineLexeme> = emptyList(),
+    translationUi: TranslationUiState = TranslationUiState(),
+    onToggleTranslation: (Long) -> Unit = {},
 ) {
     Card(
         modifier = Modifier
@@ -3576,6 +3688,8 @@ private fun LyricContextCard(
             CurrentLineBlock(
                 line = context.current,
                 lexemes = lineLexemes,
+                translationUi = translationUi,
+                onToggleTranslation = onToggleTranslation,
                 modifier = Modifier.testTag("current_lyric_line"),
             )
             Row(
@@ -3608,6 +3722,93 @@ private fun LyricContextCard(
     }
 }
 
+/** Ticket 10: a blank translation is treated as no translation at all. */
+private fun hasTranslation(line: LyricLineEntity): Boolean =
+    line.translationText?.isNotBlank() == true
+
+/**
+ * Ticket 10: the compact 译 target in hidden mode (S3.03/04). It is a sibling
+ * of the original at the row end, so hiding never leaves an empty translation
+ * line. Only translated rows expose it and it is a full 48 dp target.
+ */
+@Composable
+private fun TranslationRevealAffordance(
+    lineNumber: Int,
+    visible: Boolean,
+    onToggle: () -> Unit,
+    tag: String,
+) {
+    if (!visible) return
+    TextButton(
+        onClick = onToggle,
+        contentPadding = PaddingValues(0.dp),
+        modifier = Modifier
+            .size(48.dp)
+            .testTag(tag)
+            .semantics { contentDescription = "查看第 $lineNumber 句译文" },
+    ) {
+        Text("译", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/**
+ * Ticket 10: the translation row itself. A visible translation is tappable and
+ * hides only its own line; in visible mode the collapsed line becomes 查看译文.
+ * In hidden mode a non-revealed row renders nothing here — the compact 译
+ * affordance lives in the original row instead.
+ */
+@Composable
+private fun TranslationBelowOriginal(
+    translation: String?,
+    lineId: Long,
+    translationUi: TranslationUiState,
+    onToggle: () -> Unit,
+    tag: String,
+    viewTag: String,
+    tapTag: String,
+) {
+    if (translation == null) return
+    if (translationUi.shows(lineId)) {
+        // The hit target is a sibling overlay rather than a modifier on the
+        // Text: the surrounding lyric row is itself selectable, and a merged
+        // semantics node would route a translation tap to the row instead.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+        ) {
+            Text(
+                text = translation,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(tag),
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clickable(
+                        onClickLabel = "隐藏译文，$translation",
+                        onClick = onToggle,
+                    )
+                    .testTag(tapTag),
+            )
+        }
+    } else if (translationUi.showGlobally) {
+        TextButton(
+            onClick = onToggle,
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag(viewTag)
+                .semantics { contentDescription = "查看译文" },
+        ) {
+            Text("查看译文", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
 /**
  * Current line: larger type, bold weight and a text marker, never color alone.
  *
@@ -3621,6 +3822,8 @@ private fun CurrentLineBlock(
     line: LyricLineEntity,
     modifier: Modifier = Modifier,
     lexemes: List<LineLexeme> = emptyList(),
+    translationUi: TranslationUiState = TranslationUiState(),
+    onToggleTranslation: (Long) -> Unit = {},
 ) {
     val text = line.normalizedText.ifBlank { "（空行）" }
     val highlightStyle = SpanStyle(
@@ -3647,20 +3850,36 @@ private fun CurrentLineBlock(
             fontWeight = FontWeight.Bold,
             modifier = Modifier.testTag("current_line_marker"),
         )
-        Text(
-            text = highlighted,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.testTag("current_lyric_text"),
-        )
-        line.translationText?.takeIf { it.isNotBlank() }?.let { translation ->
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                text = translation,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("current_lyric_translation"),
+                text = highlighted,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("current_lyric_text"),
+            )
+            TranslationRevealAffordance(
+                lineNumber = line.lineOrder,
+                visible = hasTranslation(line) &&
+                    !translationUi.showGlobally &&
+                    !translationUi.shows(line.lyricLineId),
+                onToggle = { onToggleTranslation(line.lyricLineId) },
+                tag = "translation_reveal_current_${line.lineOrder}",
             )
         }
+        TranslationBelowOriginal(
+            translation = line.translationText?.takeIf { it.isNotBlank() },
+            lineId = line.lyricLineId,
+            translationUi = translationUi,
+            onToggle = { onToggleTranslation(line.lyricLineId) },
+            tag = "current_lyric_translation",
+            viewTag = "translation_view_current_${line.lineOrder}",
+            tapTag = "translation_tap_current_${line.lineOrder}",
+        )
         when {
             distinctLexemes.isNotEmpty() -> Text(
                 text = "本行词条（${distinctLexemes.size} 个）",
@@ -3757,6 +3976,8 @@ private fun LyricLineRow(
     lineCount: Int,
     selected: Boolean,
     onClick: () -> Unit,
+    translationUi: TranslationUiState = TranslationUiState(),
+    onToggleTranslation: (Long) -> Unit = {},
     previewEnabled: Boolean,
     previewing: Boolean,
     practicePlaying: Boolean,
@@ -3853,6 +4074,14 @@ private fun LyricLineRow(
                         fontFamily = FontFamily.Monospace,
                         modifier = Modifier.testTag("lyric_line_time_${line.lineOrder}"),
                     )
+                    TranslationRevealAffordance(
+                        lineNumber = line.lineOrder,
+                        visible = hasTranslation(line) &&
+                            !translationUi.showGlobally &&
+                            !translationUi.shows(line.lyricLineId),
+                        onToggle = { onToggleTranslation(line.lyricLineId) },
+                        tag = "translation_reveal_line_${line.lineOrder}",
+                    )
                 }
                 // The selectable hit area is a sibling, not an ancestor, so
                 // merging its semantics does not hide the lyric and time tags.
@@ -3866,20 +4095,19 @@ private fun LyricLineRow(
                         .testTag("lyric_line_${line.lineOrder}"),
                 )
             }
-            // Translation is secondary display text under the original and
-            // owns no playback interval or selection target.
-            line.translationText?.takeIf { it.isNotBlank() }?.let { translation ->
-                Text(
-                    text = translation,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 9.dp)
-                        .padding(bottom = 5.dp)
-                        .testTag("lyric_line_translation_${line.lineOrder}"),
-                )
-            }
+            // Ticket 10: secondary display text under the original. It owns no
+            // playback interval or selection target; a tap only hides this line.
+            TranslationBelowOriginal(
+                translation = line.translationText?.takeIf { it.isNotBlank() },
+                lineId = line.lyricLineId,
+                translationUi = translationUi,
+                onToggle = {
+                    onToggleTranslation(line.lyricLineId)
+                },
+                tag = "lyric_line_translation_${line.lineOrder}",
+                viewTag = "translation_view_line_${line.lineOrder}",
+                tapTag = "translation_tap_line_${line.lineOrder}",
+            )
             if (invalidTiming) {
                 Text(
                     text = "时间轴无效",
@@ -3976,26 +4204,38 @@ private fun LyricLineRow(
                         }
                     }
                 }
-                Text(
-                    text = line.normalizedText.ifBlank { "（空行）" },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("lyric_line_text_${line.lineOrder}"),
-                )
-                line.translationText?.takeIf { it.isNotBlank() }?.let { translation ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        text = translation,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = line.normalizedText.ifBlank { "（空行）" },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("lyric_line_translation_${line.lineOrder}"),
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("lyric_line_text_${line.lineOrder}"),
+                    )
+                    TranslationRevealAffordance(
+                        lineNumber = line.lineOrder,
+                        visible = hasTranslation(line) &&
+                            !translationUi.showGlobally &&
+                            !translationUi.shows(line.lyricLineId),
+                        onToggle = { onToggleTranslation(line.lyricLineId) },
+                        tag = "translation_reveal_line_${line.lineOrder}",
                     )
                 }
+                TranslationBelowOriginal(
+                    translation = line.translationText?.takeIf { it.isNotBlank() },
+                    lineId = line.lyricLineId,
+                    translationUi = translationUi,
+                    onToggle = { onToggleTranslation(line.lyricLineId) },
+                    tag = "lyric_line_translation_${line.lineOrder}",
+                    viewTag = "translation_view_line_${line.lineOrder}",
+                    tapTag = "translation_tap_line_${line.lineOrder}",
+                )
                 if (invalidTiming) Text(
                     text = "时间轴无效",
                     style = MaterialTheme.typography.bodySmall,

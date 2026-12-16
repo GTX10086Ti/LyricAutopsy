@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +66,7 @@ import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.PracticeClipDao
 import com.lyricautopsy.app.data.TrackLibraryDataSource
+import com.lyricautopsy.app.data.TrackLyricStateDao
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserContentDao
 import com.lyricautopsy.app.lexicon.BackfillResult
@@ -105,6 +107,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -161,6 +164,8 @@ fun LyricAutopsyApp(
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
     /** Ticket 06: last successfully saved lyric split rule and literal separator. */
     lyricImportPreferencesStore: LyricImportPreferencesStore? = null,
+    /** Ticket 10: song-scoped translation visibility; null keeps previews visible. */
+    trackLyricStateDao: TrackLyricStateDao? = null,
 ) {
     // Ticket 22 / P17, P19: one preparation seam for the whole app. Song detail,
     // a lexeme context and a revealed review answer all prepare the same
@@ -289,6 +294,29 @@ fun LyricAutopsyApp(
                     )
                 }
             }
+        }
+    }
+    // Ticket 10: one song-scoped read of track_lyric_state. The screen observes
+    // only the boolean and the active-version identity; every per-line
+    // exception stays in Compose memory inside the detail screen.
+    val lyricStateFlow = remember(openTrack.trackId, trackLyricStateDao) {
+        val dao = trackLyricStateDao
+        if (dao != null && openTrack.trackId != 0L) {
+            dao.observeState(openTrack.trackId)
+        } else {
+            flowOf<com.lyricautopsy.app.data.TrackLyricStateEntity?>(null)
+        }
+    }
+    val showTranslationsFlow: Flow<Boolean> = remember(lyricStateFlow) {
+        lyricStateFlow.map { it?.showTranslations ?: true }
+    }
+    val lyricState by lyricStateFlow.collectAsState(initial = null)
+    val translationWriteScope = rememberCoroutineScope()
+    val onSetShowTranslations: (Boolean) -> Unit = { show ->
+        val dao = trackLyricStateDao
+        val trackId = openTrack.trackId
+        if (dao != null && trackId != 0L) {
+            translationWriteScope.launch { dao.setShowTranslations(trackId, show) }
         }
     }
     // One controller for the song on screen; it writes only the override layer
@@ -556,6 +584,10 @@ fun LyricAutopsyApp(
                     mediaSourceDataSource = trackMediaSourceDataSource,
                     playback = playbackController,
                     practiceClipDao = practiceClipDao,
+                    // Ticket 10: only this Song's state row is read and written.
+                    showTranslationsFlow = showTranslationsFlow,
+                    onSetShowTranslations = onSetShowTranslations,
+                    activeVersionUuid = lyricState?.activeVersionUuid,
                     // Ticket 10: the library row owns the validated SAF relink
                     // flow. Returning there keeps every saved clip untouched.
                     practiceWaveformRepository = practiceWaveformRepository,

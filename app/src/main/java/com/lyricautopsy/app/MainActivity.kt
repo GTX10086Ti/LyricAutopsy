@@ -15,6 +15,7 @@ import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.PracticeClipDao
+import com.lyricautopsy.app.data.TrackLyricStateDao
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.TrackLibraryDataSource
 import com.lyricautopsy.app.data.UserContentDao
@@ -102,6 +103,10 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var practiceClipDao: PracticeClipDao
 
+    /** Ticket 10: the single per-Song visibility row; no new persistence layer. */
+    @Inject
+    lateinit var trackLyricStateDao: TrackLyricStateDao
+
     /** T18: read-only interop export source over the same Room database. */
     @Inject
     lateinit var interopExportSource: AnkiCsvExportSource
@@ -173,6 +178,7 @@ class MainActivity : ComponentActivity() {
                         migrationImportController,
                         trackLibraryDataSource,
                         practiceClipDao = practiceClipDao,
+                        trackLyricStateDao = trackLyricStateDao,
                         importRoutePreferencesStore = importRoutePreferencesStore,
                         lyricImportPreferencesStore = lyricImportPreferencesStore,
                     )
