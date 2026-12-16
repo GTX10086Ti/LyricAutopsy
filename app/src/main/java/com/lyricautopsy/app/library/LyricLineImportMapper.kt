@@ -101,7 +101,12 @@ object LyricLineImportMapper {
             } else {
                 LyricTimingSource.DERIVED
             }
-            val nextStartMs = lines.getOrNull(index + 1)?.startTimeMs
+            // Equal starts outside SAME_TIME are distinct originals, not an
+            // invalid duplicate. Every row in an equal-start group ends at the
+            // next strictly greater start; the last-line fallback is unchanged.
+            val nextStartMs = (index + 1 until lines.size)
+                .firstOrNull { candidate -> lines[candidate].startTimeMs > line.startTimeMs }
+                ?.let { candidate -> lines[candidate].startTimeMs }
             val normalizedEnd: Long = when {
                 rawEnd != null -> rawEnd
                 nextStartMs != null -> nextStartMs
@@ -119,7 +124,9 @@ object LyricLineImportMapper {
             if (trackDuration != null && line.startTimeMs > trackDuration) {
                 invalid = true
             }
-            if (index > 0 && line.startTimeMs <= lines[index - 1].startTimeMs) {
+            // A strictly decreasing start is genuinely bad timing data. Equal
+            // starts remain separate valid originals with a shared derived end.
+            if (index > 0 && line.startTimeMs < lines[index - 1].startTimeMs) {
                 invalid = true
             }
             if (inlineTiming.any { it < 0L } || inlineTiming.zipWithNext().any { (first, second) -> second < first }) {

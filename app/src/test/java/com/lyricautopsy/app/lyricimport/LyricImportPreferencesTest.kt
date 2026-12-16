@@ -27,7 +27,15 @@ class LyricImportPreferencesTest {
         assertEquals("SPACE_BOUNDARY", spaceBoundary.splitRule)
         assertNull(spaceBoundary.separator)
 
-        val unknown = LyricImportPreferences.sanitized("SAME_TIME", "/")
+        val sameTime = LyricImportPreferences.sanitized("SAME_TIME", "/")
+        assertEquals("SAME_TIME", sameTime.splitRule)
+        assertNull(sameTime.separator)
+
+        val untimedNext = LyricImportPreferences.sanitized("UNTIMED_NEXT", "/")
+        assertEquals("UNTIMED_NEXT", untimedNext.splitRule)
+        assertNull(untimedNext.separator)
+
+        val unknown = LyricImportPreferences.sanitized("FUTURE_RULE", "/")
         assertEquals("NONE", unknown.splitRule)
         assertNull(unknown.separator)
     }

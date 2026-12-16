@@ -42,7 +42,12 @@ internal object LrcRuleSplitter {
             inlineTextRanges = line.inlineTextRanges,
             splitApplied = false,
         )
-        if (rule == LyricSplitRule.NONE) return whole
+        if (rule == LyricSplitRule.NONE ||
+            rule == LyricSplitRule.SAME_TIME ||
+            rule == LyricSplitRule.UNTIMED_NEXT
+        ) {
+            return whole
+        }
 
         val markersInBody = line.sourceMarkers
             .filter { marker ->
@@ -131,6 +136,7 @@ internal object LrcRuleSplitter {
         LyricSplitRule.SPACES -> findSpaceRunBoundary(view)
         LyricSplitRule.CUSTOM -> findLiteralBoundary(view, separator.orEmpty())
         LyricSplitRule.SPACE_BOUNDARY -> findUniqueLatinHanSpaceBoundary(view)
+        LyricSplitRule.SAME_TIME, LyricSplitRule.UNTIMED_NEXT -> null
     }
 
     private enum class LetterScript {

@@ -2,12 +2,14 @@ package com.lyricautopsy.app.lyricimport
 
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_CUSTOM
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_NONE
+import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_SAME_TIME
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_SPACE_BOUNDARY
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_SPACES
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_TAB
+import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_UNTIMED_NEXT
 
 /**
- * File-wide split rules through Ticket 07.
+ * File-wide split rules through Ticket 08.
  *
  * [storageKey] is exactly what `lyric_versions.splitRule` stores. Later tickets
  * add their own rules without changing these values.
@@ -18,6 +20,8 @@ enum class LyricSplitRule(val storageKey: String) {
     SPACES(LYRIC_SPLIT_RULE_SPACES),
     CUSTOM(LYRIC_SPLIT_RULE_CUSTOM),
     SPACE_BOUNDARY(LYRIC_SPLIT_RULE_SPACE_BOUNDARY),
+    SAME_TIME(LYRIC_SPLIT_RULE_SAME_TIME),
+    UNTIMED_NEXT(LYRIC_SPLIT_RULE_UNTIMED_NEXT),
     ;
 
     companion object {

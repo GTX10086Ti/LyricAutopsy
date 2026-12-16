@@ -18,7 +18,7 @@ object LrcParser {
     private val INLINE_TAG = Regex("<([^<>]*)>")
     private val SIGNED_MILLIS = Regex("^[+-]?\\d+$")
 
-    fun parse(rawText: String): LrcParseOutcome {
+    fun parse(rawText: String, retainUntimedTextRows: Boolean = false): LrcParseOutcome {
         // Rows are located in the exact decoded source so every lyric line keeps
         // its one-based raw row, untouched row text, character offsets and
         // marker positions before any cleanup or timestamp expansion.
@@ -201,16 +201,38 @@ object LrcParser {
                 return@forEach
             }
             if (timestamps.isEmpty()) {
-                return LrcParseOutcome.Failure(
-                    LrcParseFailure(lineNumber, "歌词行缺少 [mm:ss.xx] 时间戳"),
-                )
+                if (retainUntimedTextRows) {
+                    parsedLines += ParsedLyricLine(
+                        startTimeMs = 0L,
+                        text = text,
+                        rawLine = line,
+                        lineNumber = lineNumber,
+                        inlineTimingMs = adjustedInlineMs,
+                        inlineTextRanges = inlineTextRanges,
+                        rawSourceLine = originalLine,
+                        sourceRowStartOffset = row.start,
+                        sourceRowEndOffset = row.end,
+                        sourceBodyStartOffset = sourceBodyStart,
+                        sourceBodyEndOffset = sourceBodyEnd,
+                        sourceMarkers = (timestampMarkers + inlineSourceMarkers)
+                            .sortedBy { it.sourceStartOffset },
+                        unclampedStartTimeMs = 0L,
+                        isUntimedText = true,
+                    )
+                } else {
+                    return LrcParseOutcome.Failure(
+                        LrcParseFailure(lineNumber, "歌词行缺少 [mm:ss.xx] 时间戳"),
+                    )
+                }
+                return@forEach
             }
 
             val sourceMarkers = (timestampMarkers + inlineSourceMarkers)
                 .sortedBy { it.sourceStartOffset }
             timestamps.forEach { timestampMs ->
+                val unclamped = timestampMs + globalOffsetMs + (lineOffsetMs ?: 0L)
                 parsedLines += ParsedLyricLine(
-                    startTimeMs = (timestampMs + globalOffsetMs + (lineOffsetMs ?: 0L)).coerceAtLeast(0L),
+                    startTimeMs = unclamped.coerceAtLeast(0L),
                     text = text,
                     rawLine = line,
                     lineNumber = lineNumber,
@@ -222,6 +244,7 @@ object LrcParser {
                     sourceBodyStartOffset = sourceBodyStart,
                     sourceBodyEndOffset = sourceBodyEnd,
                     sourceMarkers = sourceMarkers,
+                    unclampedStartTimeMs = unclamped,
                 )
             }
         }

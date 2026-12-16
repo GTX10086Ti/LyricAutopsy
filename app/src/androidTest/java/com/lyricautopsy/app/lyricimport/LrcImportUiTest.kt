@@ -154,6 +154,153 @@ class LrcImportUiTest {
     }
 
     @Test
+    fun adjacentUntimedOnNoneRuleShowsRecoverableErrorAndReselectLyrics() {
+        val source = "[00:12.00]Hold me close\n抱紧我\n"
+        val audio = AudioImportDraft(
+            uriString = "content://fixture/audio/1",
+            fileName = "fixture.flac",
+            permissionState = AudioUriPermissionState.Persisted,
+            durationMs = 60_000L,
+        )
+        var draft = SingleSongImportDraft()
+        draft = draft.requestAudioPick()
+        draft = draft.beginAudioValidation()
+        draft = draft.completeAudioValidation(draft.audioRequestId, audio)
+        draft = draft.requestLrcPick()
+        draft = draft.beginLrcLoad()
+        draft = draft.completeLrcLoad(
+            requestId = draft.lrcRequestId,
+            uriString = "content://fixture/lrc/1",
+            fileName = "相邻译文.lrc",
+            rawText = source,
+            suggestedLanguageTag = "en",
+            suggestedMixed = false,
+        )
+        draft = draft.selectSplitRule("NONE")
+        val buildError = (
+            ReviewedLyricsBuilder.buildOutcome(
+                sourceText = source,
+                audioFileName = "fixture.flac",
+                lyricsFileName = "相邻译文.lrc",
+            ) as ReviewedLyricsBuilder.BuildOutcome.RecoverableError
+        ).message
+
+        composeRule.setContent {
+            LyricAutopsyTheme {
+                SingleSongImportFlow(
+                    draft = draft,
+                    reviewed = null,
+                    reviewedBuildError = buildError,
+                    detection = null,
+                    savedTrack = null,
+                    onToolbarBack = {},
+                    onToolbarClose = {},
+                    onPickAudio = {},
+                    onPickLyrics = {},
+                    onContinue = {},
+                    onConfirmLanguage = {},
+                    onOpenLanguageSheet = {},
+                    onCloseLanguageSheet = {},
+                    onChooseSheetLanguage = {},
+                    onToggleSheetMixed = {},
+                    onApplyLanguageSheet = {},
+                    onConfirmImport = {},
+                    onRetryImport = {},
+                    onDismissDiscard = {},
+                    onConfirmDiscard = {},
+                    onOpenSavedTrack = {},
+                    onContinueImport = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("import_error_message").assertTextContains("第 2 行", substring = true)
+        composeRule.onAllNodesWithTag("reselect_lrc_file").assertCountEquals(2)
+    }
+
+    @Test
+    fun sameTimeThirdTextShowsNumberedErrorAndReselectLyrics() {
+        showPairingError(
+            source = "[00:12.00]Hold me close\n[00:12.00]抱紧我\n[00:12.00]Third\n",
+            fileName = "三行.lrc",
+            rule = "SAME_TIME",
+        )
+        composeRule.onNodeWithTag("import_error_message").assertTextContains("第 3 行", substring = true)
+        composeRule.onAllNodesWithTag("reselect_lrc_file").assertCountEquals(2)
+    }
+
+    @Test
+    fun untimedNextUnpairedShowsNumberedErrorAndReselectLyrics() {
+        showPairingError(
+            source = "[00:01.00]Hello\n第一句译文\n孤立的译文\n",
+            fileName = "孤立译文.lrc",
+            rule = "UNTIMED_NEXT",
+        )
+        composeRule.onNodeWithTag("import_error_message").assertTextContains("第 3 行", substring = true)
+        composeRule.onAllNodesWithTag("reselect_lrc_file").assertCountEquals(2)
+    }
+
+    private fun showPairingError(source: String, fileName: String, rule: String) {
+        val audio = AudioImportDraft(
+            uriString = "content://fixture/audio/1",
+            fileName = "fixture.flac",
+            permissionState = AudioUriPermissionState.Persisted,
+            durationMs = 60_000L,
+        )
+        var draft = SingleSongImportDraft()
+        draft = draft.requestAudioPick()
+        draft = draft.beginAudioValidation()
+        draft = draft.completeAudioValidation(draft.audioRequestId, audio)
+        draft = draft.requestLrcPick()
+        draft = draft.beginLrcLoad()
+        draft = draft.completeLrcLoad(
+            requestId = draft.lrcRequestId,
+            uriString = "content://fixture/lrc/1",
+            fileName = fileName,
+            rawText = source,
+            suggestedLanguageTag = "en",
+            suggestedMixed = false,
+        )
+        draft = draft.selectSplitRule(rule)
+        val buildError = (
+            ReviewedLyricsBuilder.buildOutcome(
+                sourceText = source,
+                audioFileName = "fixture.flac",
+                lyricsFileName = fileName,
+                splitRule = rule,
+            ) as ReviewedLyricsBuilder.BuildOutcome.RecoverableError
+        ).message
+        composeRule.setContent {
+            LyricAutopsyTheme {
+                SingleSongImportFlow(
+                    draft = draft,
+                    reviewed = null,
+                    reviewedBuildError = buildError,
+                    detection = null,
+                    savedTrack = null,
+                    onToolbarBack = {},
+                    onToolbarClose = {},
+                    onPickAudio = {},
+                    onPickLyrics = {},
+                    onContinue = {},
+                    onConfirmLanguage = {},
+                    onOpenLanguageSheet = {},
+                    onCloseLanguageSheet = {},
+                    onChooseSheetLanguage = {},
+                    onToggleSheetMixed = {},
+                    onApplyLanguageSheet = {},
+                    onConfirmImport = {},
+                    onRetryImport = {},
+                    onDismissDiscard = {},
+                    onConfirmDiscard = {},
+                    onOpenSavedTrack = {},
+                    onContinueImport = {},
+                )
+            }
+        }
+    }
+
+    @Test
     fun previewShowsPartialTranslationAndLiteralRegexPunctuationSeparator() {
         val source = "[00:01.00]Hold me close | 抱紧我\n[00:03.00]Untranslated line\n"
         val audio = AudioImportDraft(

@@ -27,6 +27,12 @@ const val LYRIC_SPLIT_RULE_CUSTOM = "CUSTOM"
 /** Split at a single ASCII space only when Latin and Han meet uniquely. */
 const val LYRIC_SPLIT_RULE_SPACE_BOUNDARY = "SPACE_BOUNDARY"
 
+/** Pair the first two text rows at the same effective start in source order. */
+const val LYRIC_SPLIT_RULE_SAME_TIME = "SAME_TIME"
+
+/** Pair one untimed text row immediately after a timed original source row. */
+const val LYRIC_SPLIT_RULE_UNTIMED_NEXT = "UNTIMED_NEXT"
+
 /** Localized fallback when an import has no usable filename. */
 const val DEFAULT_LYRIC_VERSION_DISPLAY_NAME = "未命名歌词"
 
