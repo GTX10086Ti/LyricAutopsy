@@ -474,6 +474,45 @@ class BilingualSplitDeviceTest {
         assertReopened(database)
     }
 
+    @Test
+    fun splitRepeatedWordMarkerPersistsOnlySecondOccurrenceAfterReopen() = runBlocking {
+        val dbName = newFileDatabaseName()
+        var database = openDatabase(dbName)
+        val source = "[00:01.00]go <00:02.00>go\t<00:03.00>走\n" +
+            "[00:04.00]next line\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "Fixture.flac",
+            lyricsFileName = "repeated-word.lrc",
+            splitRule = "CUSTOM",
+            separator = "\t",
+        ).withLanguageConfirmation("en", false)
+        val result = repository(database).persistReviewed(bundleFor(reviewed), reviewed)
+        assertTrue(result is TrackImportResult.Saved)
+        val trackId = (result as TrackImportResult.Saved).trackId
+
+        suspend fun assertReopened(db: LyricAutopsyDatabase) {
+            val lines = db.trackDao().observeLyricLines(trackId).first()
+            assertEquals("go go", lines.first().normalizedText)
+            assertEquals("走", lines.first().translationText)
+            assertEquals(
+                "[{\"utf16Start\":3,\"utf16End\":5,\"timeMs\":2000}]",
+                lines.first().inlineRangesJson,
+            )
+            val request = com.lyricautopsy.app.library.EnhancedLrcWordTimingSource.timingsFor(lines.first())
+            assertEquals(1, request.size)
+            assertEquals(3, request.single().utf16Start)
+            assertEquals(5, request.single().utf16End)
+            assertEquals(2_000L, request.single().startMs)
+            assertEquals(4_000L, request.single().endMs)
+        }
+
+        assertReopened(database)
+        database.close()
+        database = openDatabase(dbName)
+        assertReopened(database)
+    }
+
     /** Ticket 09 with Ticket 08's SAME_TIME pairing: only original markers survive. */
     @Test
     fun pairedRowFixtureKeepsOriginalSpansAndDropsTranslationTiming() = runBlocking {

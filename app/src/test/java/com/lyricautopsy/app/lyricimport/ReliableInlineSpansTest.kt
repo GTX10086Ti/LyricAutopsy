@@ -118,6 +118,42 @@ class ReliableInlineSpansTest {
     }
 
     @Test
+    fun `split markers retain source positions after whitespace cleanup and untimed prefix`() {
+        val parsed = ReviewedLyricsBuilder.build(
+            sourceText = "[00:01.00]go <00:02.00>go\t<00:03.00>走\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "CUSTOM",
+            separator = "\t",
+        ).rows.single()
+        assertEquals("go go", parsed.normalizedOriginal)
+        assertEquals("走", parsed.translationText)
+        assertEquals(listOf(LrcReliableSpan(3, 5, 2_000L)), parsed.reliableSpans)
+
+        val spans = ReliableInlineSpans.fromSplitView(
+            view = "go go\t走",
+            markers = listOf(
+                ReliableInlineSpans.ViewTimeMarker(3, 2_000L),
+                ReliableInlineSpans.ViewTimeMarker(6, 3_000L),
+            ),
+            boundaryStart = 5,
+            finalOriginal = "go go",
+        )
+        assertEquals(listOf(LrcReliableSpan(3, 5, 2_000L)), spans)
+
+        val afterEmojiAndCollapsedSpaces = ReliableInlineSpans.fromSplitView(
+            view = "😀 go  go\t走",
+            markers = listOf(
+                ReliableInlineSpans.ViewTimeMarker(7, 2_000L),
+                ReliableInlineSpans.ViewTimeMarker(10, 3_000L),
+            ),
+            boundaryStart = 9,
+            finalOriginal = "😀 go go",
+        )
+        assertEquals(listOf(LrcReliableSpan(6, 8, 2_000L)), afterEmojiAndCollapsedSpaces)
+    }
+
+    @Test
     fun `file and line offsets are applied once to stored span times`() {
         val source = "[offset:+500][00:12.00]<+250><00:12.00>go <00:12.35>go <00:12.80>home\n"
         val reviewed = ReviewedLyricsBuilder.build(

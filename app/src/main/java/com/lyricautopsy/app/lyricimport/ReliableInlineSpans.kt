@@ -52,8 +52,8 @@ internal object ReliableInlineSpans {
      *
      * Each marker owns the view text up to the next original-side marker or the
      * split boundary. Cleanup mirrors the original side (collapse runs of
-     * spaces/tabs, trim). The cleaned segment is then located in [finalOriginal]
-     * from a forward cursor, so repeated words keep their own occurrence. A
+     * spaces/tabs, trim), and the marker's source position is mapped through
+     * that cleanup so repeated words keep their own occurrence. A
      * segment that is empty, absent, out of bounds or surrogate-splitting is
      * rejected without inventing a boundary.
      */
@@ -69,7 +69,22 @@ internal object ReliableInlineSpans {
         if (originalSide.isEmpty()) return emptyList()
 
         val spans = mutableListOf<LrcReliableSpan>()
-        var cursor = 0
+        val cleanedPositions = IntArray(view.length + 1)
+        var cleanedLength = 0
+        var hasContent = false
+        var previousWasWhitespace = false
+        view.forEachIndexed { sourceIndex, char ->
+            cleanedPositions[sourceIndex] = cleanedLength
+            if (char == ' ' || char == '\t') {
+                if (hasContent && !previousWasWhitespace) cleanedLength++
+                previousWasWhitespace = true
+            } else {
+                cleanedLength++
+                hasContent = true
+                previousWasWhitespace = false
+            }
+        }
+        cleanedPositions[view.length] = cleanedLength
         originalSide.forEachIndexed { index, marker ->
             val segmentEnd = originalSide.getOrNull(index + 1)?.viewIndex?.coerceAtMost(boundaryStart)
                 ?: boundaryStart
@@ -80,16 +95,19 @@ internal object ReliableInlineSpans {
                 .replace(Regex("[ \t]{2,}"), " ")
                 .trim()
             if (cleaned.isEmpty()) return@forEachIndexed
-            val found = finalOriginal.indexOf(cleaned, cursor)
-            if (found < 0) return@forEachIndexed
+            // Preserve the source position through whitespace cleanup. A
+            // text search can bind a repeated word to an earlier untimed one.
+            val segmentText = view.substring(marker.viewIndex, segmentEnd)
+            val firstTextOffset = segmentText.indexOfFirst { it != ' ' && it != '\t' }
+            if (firstTextOffset < 0) return@forEachIndexed
+            val found = cleanedPositions[marker.viewIndex + firstTextOffset]
             val end = found + cleaned.length
-            if (end > finalOriginal.length) return@forEachIndexed
+            if (found < 0 || end > finalOriginal.length) return@forEachIndexed
             if (splitsSurrogate(finalOriginal, found) || splitsSurrogate(finalOriginal, end)) {
                 return@forEachIndexed
             }
             if (finalOriginal.substring(found, end) != cleaned) return@forEachIndexed
             spans += LrcReliableSpan(found, end, marker.timeMs)
-            cursor = end
         }
         return spans
     }

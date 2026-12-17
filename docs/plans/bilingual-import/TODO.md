@@ -366,14 +366,16 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 20a — Bind repeated words to their original marker positions
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 09
 - **What to build:** Map each marker through original-side whitespace cleanup in `ReliableInlineSpans.fromSplitView`. Account for untimed prefixes instead of searching for the first matching substring.
 - **Reference:** S2.07, S3.05–06 · Story 25 · Database §§2, 4, 6
 
+- **Evidence:** For the references above, MuMu V2241A API 35 (ANDROID_SERIAL=127.0.0.1:16384), runbook .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest --tests com.lyricautopsy.app.lyricimport.ReliableInlineSpansTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.lyricimport.BilingualSplitDeviceTest" passed. Position map covers collapsed spaces and emoji. Only the second go at [3,5) yielded 2000–4000 ms before and after Room reopen (9 device tests). Requests checked, audio not auditioned.
+
 ### Acceptance criteria
-- [ ] In `ReliableInlineSpansTest`, split `[00:01.00]go <00:02.00>go\t<00:03.00>走`. Only the second word has a span, UTF-16 [3,5) at 2000 ms. Repeat with collapsed spaces and an emoji prefix.
-- [ ] In `BilingualSplitDeviceTest`, reopen the Song and verify that only the second word requests that interval. Reject ambiguous or invalid ranges and exclude translation markers.
+- [x] In `ReliableInlineSpansTest`, split `[00:01.00]go <00:02.00>go\t<00:03.00>走`. Only the second word has a span, UTF-16 [3,5) at 2000 ms. Repeat with collapsed spaces and an emoji prefix.
+- [x] In `BilingualSplitDeviceTest`, reopen the Song and verify that only the second word requests that interval. Reject ambiguous or invalid ranges and exclude translation markers.
 
 ---
 
