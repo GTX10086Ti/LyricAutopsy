@@ -57,7 +57,7 @@ class MigrationPackageContractTest {
 
     @Test
     fun `missing wrong or unknown schema version is rejected`() {
-        listOf(Missing, 2, "1", "1.0").forEach { value ->
+        listOf(Missing, 3, 99, "2", "1.0").forEach { value ->
             val reason = rejection(rawDocument(schemaVersion = value!!))
             assertTrue("real reason for $value: $reason", reason.contains("schemaVersion"))
         }
@@ -110,7 +110,7 @@ class MigrationPackageContractTest {
 
         val cases = listOf(
             "format" to packageWith(format = "lyricautopsy-something-else"),
-            "schemaVersion" to packageWith(schemaVersion = 2),
+            "schemaVersion" to packageWith(schemaVersion = 3),
             "exportedAt" to packageWith(exportedAtValue = 0),
             "exportedAt" to packageWith(exportedAtValue = -1),
             "appVersionName" to packageWith(appName = "   "),

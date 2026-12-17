@@ -1,5 +1,6 @@
 package com.lyricautopsy.app.migration
 
+import com.lyricautopsy.app.usercontent.MAX_JSON_CHARS
 import javax.inject.Inject
 
 /**
@@ -69,6 +70,8 @@ class MigrationPackageAssembler @Inject constructor(
     private val audio: MigrationAudioPackager,
     private val appIdentity: MigrationAppIdentity,
     @MigrationExportClock private val now: () -> Long,
+    private val practiceClips: MigrationPracticeClipExportSource =
+        EmptyPracticeClipExportSource,
 ) {
     /**
      * Reads every source once and returns the complete package.
@@ -98,21 +101,50 @@ class MigrationPackageAssembler @Inject constructor(
             isCancelled = isCancelled,
         )
         checkpoint("正在读取歌曲与歌词", 1, 7)
-        val trackSections = MigrationTrackExport.sectionsOf(tracks.snapshot())
+        val trackSnapshot = tracks.snapshot()
+        val trackSections = MigrationTrackExport.sectionsOf(trackSnapshot)
         checkpoint("正在读取词条与出现位置", 2, 7)
-        val lexemeSections = MigrationLexemeExport.sectionsOf(lexemes.snapshot())
+        val lexemeSnapshot = lexemes.snapshot()
+        val lexemeSections = MigrationLexemeExport.sectionsOf(lexemeSnapshot)
         checkpoint("正在读取复习状态与事件", 3, 7)
-        val reviewSections = MigrationReviewExport.sectionsOf(review.snapshot())
+        val reviewSnapshot = review.snapshot()
+        val reviewSections = MigrationReviewExport.sectionsOf(reviewSnapshot)
         checkpoint("正在读取 Grammar Pack", 4, 7)
-        val grammarSections = MigrationGrammarExport.sectionsOf(grammar.snapshot())
+        val grammarSnapshot = grammar.snapshot()
+        val grammarSections = MigrationGrammarExport.sectionsOf(grammarSnapshot)
         checkpoint("正在读取笔记与覆盖层", 5, 7)
-        val userSections = MigrationUserContentExport.sectionsOf(userContent.snapshot())
+        val userSnapshot = userContent.snapshot()
+        val userSections = MigrationUserContentExport.sectionsOf(userSnapshot)
+        val practiceSnapshot = practiceClips.snapshot()
+        val practiceSections = MigrationPracticeClipExport.sectionsOf(practiceSnapshot)
         checkpoint("正在整理数据段", 6, 7)
+
+        // Cross-section parent chains are proven before a package is even
+        // encoded, so export and import enforce the same identity contract.
+        MigrationPackageValidation.rejection(
+            MigrationPackageValidation.Content(
+                tracks = trackSnapshot.tracks,
+                lyricVersions = trackSnapshot.lyricVersions,
+                lyricLines = trackSnapshot.lyricLines,
+                lexemes = lexemeSnapshot.lexemes,
+                occurrences = lexemeSnapshot.occurrences,
+                languagePacks = lexemeSnapshot.languagePacks,
+                reviewStates = reviewSnapshot.states,
+                reviewEvents = reviewSnapshot.events,
+                grammarPacks = grammarSnapshot.packs,
+                unboundGrammarMarkers = grammarSnapshot.unboundMarkers,
+                practiceClips = practiceSnapshot.clips,
+                userContent = userSnapshot.entries,
+                audioFiles = audioCollection.entries,
+            ),
+        )?.let { return MigrationPackageAssemblyResult.Rejected(it) }
+
         val parts = listOf(
             trackSections,
             lexemeSections,
             reviewSections,
             grammarSections,
+            practiceSections,
             userSections,
             MigrationAudioExport.sectionsOf(audioCollection.entries),
         )
@@ -142,6 +174,14 @@ class MigrationPackageAssembler @Inject constructor(
             MigrationSections.ALL.forEach { put(it, merged.getValue(it)) }
         }
 
+        for ((section, text) in sections) {
+            if (text.length > MAX_JSON_CHARS) {
+                return MigrationPackageAssemblyResult.Rejected(
+                    "数据段 '$section' 超过大小上限（$MAX_JSON_CHARS 字符），" +
+                        "为避免写出无法读取的备份，本次导出被拒绝，不会截断或裁剪原始内容",
+                )
+            }
+        }
         checkpoint("正在生成摘要与校验和", 7, 7)
         val summary = MigrationDataSummary.fromSections(sections)
             ?: return MigrationPackageAssemblyResult.Rejected(
@@ -156,6 +196,7 @@ class MigrationPackageAssembler @Inject constructor(
                 checksums = MigrationChecksums.compute(sections),
                 dataSummary = summary,
                 mediaPolicy = policy,
+                schemaVersion = MIGRATION_PACKAGE_SCHEMA_VERSION,
             ),
             sections = sections,
         )

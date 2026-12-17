@@ -11,12 +11,19 @@ package com.lyricautopsy.app.migration
 const val MIGRATION_PACKAGE_FORMAT = "lyricautopsy-migration-package"
 
 /**
- * Shape version of the migration package document.
+ * Shape version of the migration package document written by this build.
+ *
+ * v2 (Ticket 16) adds version-scoped lyrics, sources, occurrence identities,
+ * grammar packs, unbound hidden markers and practice clips. v1 stays readable
+ * through its own unchanged section/field contract.
  *
  * Unknown versions are rejected rather than guessed: a misread backup could
  * silently drop review history or attach audio to the wrong track.
  */
-const val MIGRATION_PACKAGE_SCHEMA_VERSION = 1
+const val MIGRATION_PACKAGE_SCHEMA_VERSION = 2
+
+/** The original package shape, still read and restored by Ticket 15's path. */
+const val MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION = 1
 
 /**
  * Canonical section names. Each section is an independent JSON *array* stored
@@ -25,18 +32,22 @@ const val MIGRATION_PACKAGE_SCHEMA_VERSION = 1
  */
 object MigrationSections {
     const val TRACKS = "tracks"
+    const val LYRIC_VERSIONS = "lyricVersions"
     const val LYRIC_LINES = "lyricLines"
     const val LEXEMES = "lexemes"
     const val OCCURRENCES = "occurrences"
     const val REVIEW_STATES = "reviewStates"
     const val REVIEW_EVENTS = "reviewEvents"
     const val GRAMMAR_PACKS = "grammarPacks"
+    const val UNBOUND_GRAMMAR_MARKERS = "unboundGrammarMarkers"
+    const val PRACTICE_CLIPS = "practiceClips"
     const val AUDIO_FILES = "audioFiles"
     /** Reserved for T16.4/T17; counted now so old backups can be absorbed later. */
     const val USER_CONTENT = "userContent"
     const val LANGUAGE_PACKS = "languagePacks"
 
-    val ALL: List<String> = listOf(
+    /** Original v1 section list and order; required verbatim when reading v1. */
+    val ALL_V1: List<String> = listOf(
         TRACKS,
         LYRIC_LINES,
         LEXEMES,
@@ -48,6 +59,40 @@ object MigrationSections {
         USER_CONTENT,
         LANGUAGE_PACKS,
     )
+
+    /** Current v2 section list and order. */
+    val ALL_V2: List<String> = listOf(
+        TRACKS,
+        LYRIC_VERSIONS,
+        LYRIC_LINES,
+        LEXEMES,
+        OCCURRENCES,
+        REVIEW_STATES,
+        REVIEW_EVENTS,
+        GRAMMAR_PACKS,
+        UNBOUND_GRAMMAR_MARKERS,
+        PRACTICE_CLIPS,
+        AUDIO_FILES,
+        USER_CONTENT,
+        LANGUAGE_PACKS,
+    )
+
+    /** Current canonical sections; v1 packages are checked against [ALL_V1]. */
+    val ALL: List<String> = ALL_V2
+
+    /** Sections belonging to [schemaVersion], or null for an unsupported one. */
+    fun forSchemaVersion(schemaVersion: Int): List<String>? = when (schemaVersion) {
+        MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION -> ALL_V1
+        MIGRATION_PACKAGE_SCHEMA_VERSION -> ALL_V2
+        else -> null
+    }
+
+    /** Canonical section order for the given supported [schemaVersion]. */
+    fun orderFor(schemaVersion: Int): List<String> = when (schemaVersion) {
+        MIGRATION_PACKAGE_SCHEMA_VERSION -> ALL_V2
+        MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION -> ALL_V1
+        else -> ALL_V2
+    }
 }
 
 /**

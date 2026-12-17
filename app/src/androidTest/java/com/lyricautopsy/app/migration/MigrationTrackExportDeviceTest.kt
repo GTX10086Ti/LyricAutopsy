@@ -121,6 +121,9 @@ class MigrationTrackExportDeviceTest {
             MigrationTrackExportSnapshot(
                 tracks = MigrationTrackExport.decodeTracks(it.getValue(MigrationSections.TRACKS)),
                 lyricLines = MigrationTrackExport.decodeLyricLines(it.getValue(MigrationSections.LYRIC_LINES)),
+                lyricVersions = MigrationTrackExport.decodeLyricVersions(
+                    it.getValue(MigrationSections.LYRIC_VERSIONS),
+                ),
             )
         })
 

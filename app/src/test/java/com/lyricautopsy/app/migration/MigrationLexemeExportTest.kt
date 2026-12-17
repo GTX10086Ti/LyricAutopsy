@@ -126,6 +126,7 @@ class MigrationLexemeExportTest {
             listOf(
                 "lexemeUuid", "trackUuid", "lineKey", "language", "surface",
                 "utf16Start", "utf16End", "contextualMeaning", "provenance", "createdAt",
+                "versionUuid",
             ),
             firstObjectKeys(text),
         )
@@ -349,6 +350,7 @@ class MigrationLexemeExportTest {
         assertEquals(
             listOf(
                 MigrationSections.TRACKS,
+                MigrationSections.LYRIC_VERSIONS,
                 MigrationSections.LYRIC_LINES,
                 MigrationSections.LEXEMES,
                 MigrationSections.OCCURRENCES,
@@ -690,6 +692,7 @@ class MigrationLexemeExportTest {
                     occurrenceId = 31L,
                     lexemeUuid = EN_UUID,
                     trackUuid = TRACK_UUID,
+                    versionUuid = TRACK_UUID,
                     lineKey = "en|I took a sip of sake|1",
                     language = "en",
                     surface = "sake",
@@ -703,6 +706,7 @@ class MigrationLexemeExportTest {
                     occurrenceId = 32L,
                     lexemeUuid = JA_UUID,
                     trackUuid = TRACK_UUID,
+                    versionUuid = TRACK_UUID,
                     lineKey = JA_LINE_KEY,
                     language = "ja",
                     surface = "酒",

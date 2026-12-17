@@ -238,6 +238,8 @@ private fun MigrationImportConflictKind.learnerSummary(blocking: Boolean): Strin
         "本机已有部分歌曲的语法提示资料。"
     MigrationImportConflictKind.USER_CONTENT_EXISTS ->
         "本机已有部分词条的笔记或释义修正。"
+    MigrationImportConflictKind.PRACTICE_CLIP_EXISTS ->
+        "本机已有相同标识的练习片段；按所选方式处理。"
 }.let { summary ->
     if (blocking) "$summary 请先处理冲突。" else summary
 }

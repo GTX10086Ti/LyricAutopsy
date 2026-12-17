@@ -45,6 +45,8 @@ enum class MigrationImportConflictKind {
     GRAMMAR_PACK_EXISTS,
     /** Learner content for this lexeme already exists locally. */
     USER_CONTENT_EXISTS,
+    /** A practice clip with this stable UUID already exists locally. */
+    PRACTICE_CLIP_EXISTS,
 }
 
 /**
@@ -91,6 +93,9 @@ data class MigrationImportSnapshot(
     val grammarPacks: List<ExportedGrammarPack>,
     val userContent: List<ExportedUserContent>,
     val audioFiles: List<ExportedAudioFile>,
+    val lyricVersions: List<ExportedLyricVersion> = emptyList(),
+    val unboundGrammarMarkers: List<ExportedUnboundGrammarMarker> = emptyList(),
+    val practiceClips: List<ExportedPracticeClip> = emptyList(),
 )
 
 /** A flat, read-only view of local identities, assembled by the data layer. */
@@ -103,6 +108,7 @@ data class MigrationImportLibrarySnapshot(
     val reviewEventUuids: Set<String> = emptySet(),
     val grammarPackTrackUuids: Set<String> = emptySet(),
     val userContentLexemeUuids: Set<String> = emptySet(),
+    val practiceClipUuids: Set<String> = emptySet(),
 )
 
 /**

@@ -22,6 +22,7 @@ data class MigrationOccurrenceRow(
     @ColumnInfo(name = "occurrenceId") val occurrenceId: Long,
     @ColumnInfo(name = "lexemeUuid") val lexemeUuid: String,
     @ColumnInfo(name = "trackUuid") val trackUuid: String,
+    @ColumnInfo(name = "versionUuid") val versionUuid: String,
     @ColumnInfo(name = "lineKey") val lineKey: String,
     @ColumnInfo(name = "language") val language: String,
     @ColumnInfo(name = "surface") val surface: String,
@@ -67,7 +68,8 @@ interface MigrationLexemeExportDao {
 
     @Query(
         "SELECT o.id AS occurrenceId, l.externalUuid AS lexemeUuid, " +
-            "t.externalUuid AS trackUuid, ll.lineKey AS lineKey, " +
+            "t.externalUuid AS trackUuid, ll.versionUuid AS versionUuid, " +
+            "ll.lineKey AS lineKey, " +
             "o.language AS language, o.surface AS surface, " +
             "o.utf16Start AS utf16Start, o.utf16End AS utf16End, " +
             "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance, " +
@@ -77,7 +79,7 @@ interface MigrationLexemeExportDao {
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
             "JOIN tracks t ON t.id = ll.trackId " +
             "ORDER BY o.language ASC, l.externalUuid ASC, t.externalUuid ASC, " +
-            "ll.lineKey ASC, o.utf16Start ASC, o.id ASC",
+            "ll.versionUuid ASC, ll.lineKey ASC, o.utf16Start ASC, o.id ASC",
     )
     suspend fun occurrences(): List<MigrationOccurrenceRow>
 

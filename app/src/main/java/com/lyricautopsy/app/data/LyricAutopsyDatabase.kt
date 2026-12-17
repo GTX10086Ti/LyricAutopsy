@@ -108,6 +108,9 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
     /** T16.6 read-only snapshot of Grammar Packs, their hints and hidden markers. */
     abstract fun migrationGrammarExportDao(): MigrationGrammarExportDao
 
+    /** Ticket 16 read-only snapshot of saved practice clips resolved to stable identities. */
+    abstract fun migrationPracticeClipExportDao(): MigrationPracticeClipExportDao
+
     /** T16.7 read-only list of media sources and their locators for audio packing. */
     abstract fun migrationAudioExportDao(): MigrationAudioExportDao
 

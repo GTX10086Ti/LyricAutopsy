@@ -11,6 +11,7 @@ import com.lyricautopsy.app.migration.ExportedGrammarPoint
 import com.lyricautopsy.app.migration.ExportedHiddenGrammarPoint
 import com.lyricautopsy.app.migration.ExportedLanguagePack
 import com.lyricautopsy.app.migration.ExportedLexeme
+import com.lyricautopsy.app.migration.ExportedLyricVersion
 import com.lyricautopsy.app.migration.ExportedLyricLine
 import com.lyricautopsy.app.migration.ExportedMediaSource
 import com.lyricautopsy.app.migration.ExportedOccurrence
@@ -467,11 +468,27 @@ class MigrationImportDaoTest {
         val trackB = trackA.copy(
             externalUuid = TRACK_B, title = "Incoming B",
             sourceFingerprint = "fp-$TRACK_B", mediaSources = emptyList(),
+            activeVersionUuid = TRACK_B,
         )
         val lines = listOf(
             audioLine(TRACK_A, LINE_A, "Every memory seems to linger"),
             audioLine(TRACK_B, LINE_B, "Linger again"),
         )
+        val versions = listOf(TRACK_A, TRACK_B).map { uuid ->
+            ExportedLyricVersion(
+                trackUuid = uuid,
+                versionUuid = uuid,
+                displayName = "原有歌词",
+                fileName = null,
+                primaryLanguage = "en",
+                isMixedLanguage = false,
+                splitRule = "LEGACY",
+                separator = null,
+                contentFingerprint = null,
+                createdAt = 1L,
+                sourceText = null,
+            )
+        }
         val lexeme = ExportedLexeme(
             externalUuid = LEXEME, language = "en", normalizedForm = "linger",
             displayForm = "linger", partOfSpeech = "verb", ipa = "/ˈlɪŋɡər/",
@@ -510,6 +527,7 @@ class MigrationImportDaoTest {
             ),
             tracks = listOf(trackA, trackB),
             lyricLines = lines,
+            lyricVersions = versions,
             lexemes = listOf(lexeme),
             occurrences = listOf(occurrence),
             languagePacks = listOf(ExportedLanguagePack("en", "v1", 1L, "license", "INSTALLED", 1L)),

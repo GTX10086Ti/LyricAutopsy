@@ -3,6 +3,7 @@ package com.lyricautopsy.app.migration
 import com.lyricautopsy.app.usercontent.Json
 import com.lyricautopsy.app.usercontent.JsonException
 import com.lyricautopsy.app.usercontent.JsonValue
+import com.lyricautopsy.app.usercontent.MAX_JSON_CHARS
 import com.lyricautopsy.app.usercontent.describeForError
 import com.lyricautopsy.app.usercontent.longOrNull
 import com.lyricautopsy.app.usercontent.stringOrNull
@@ -10,10 +11,15 @@ import com.lyricautopsy.app.usercontent.stringOrNull
 /**
  * Pure-Kotlin reader/writer for the versioned migration package.
  *
- * The writer refuses to produce an empty or self-inconsistent package; the
- * reader refuses anything it cannot fully understand. Unknown fields in the
- * JSON objects are ignored, but an unknown *section* is not: a section is data,
- * and silently dropping it would lose a learner's backup.
+ * The writer refuses to produce an empty, oversized or self-inconsistent
+ * package; the reader refuses anything it cannot fully understand. Unknown
+ * fields in the JSON objects are ignored, but an unknown *section* is not: a
+ * section is data, and silently dropping it would lose a learner's backup.
+ *
+ * v2 is the shape written by this build. v1 packages keep their original ten
+ * sections and manifest count keys and are decoded only through schema-specific
+ * validation (the reader normalizes them; the codec never guesses a missing v2
+ * field on a v2 document).
  */
 object MigrationManifestCodec {
     /** Serialises a complete package with a fixed key order, or rejects it. */
@@ -25,10 +31,12 @@ object MigrationManifestCodec {
                     "期望 \"$MIGRATION_PACKAGE_FORMAT\"",
             )
         }
-        if (manifest.schemaVersion != MIGRATION_PACKAGE_SCHEMA_VERSION) {
+        val schemaVersion = manifest.schemaVersion
+        if (MigrationSections.forSchemaVersion(schemaVersion) == null) {
             return MigrationPackageEncode.Rejected(
-                "不支持的迁移包 schemaVersion：${manifest.schemaVersion}，" +
-                    "仅支持 $MIGRATION_PACKAGE_SCHEMA_VERSION",
+                "不支持的迁移包 schemaVersion：$schemaVersion，" +
+                    "仅支持 $MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION 或 " +
+                    MIGRATION_PACKAGE_SCHEMA_VERSION,
             )
         }
         if (manifest.exportedAt <= 0L) {
@@ -52,7 +60,20 @@ object MigrationManifestCodec {
             packageToEncode.sections.keys,
         )?.let { return MigrationPackageEncode.Rejected(it) }
 
-        packageToEncode.manifest.dataSummary.validateAgainst(packageToEncode.sections)
+        // The reader's JSON parser bounds every document and every section to
+        // the same character limit. Check before serialising so an oversized
+        // library is rejected cleanly instead of being truncated to fit.
+        for ((section, text) in packageToEncode.sections.toSortedMap()) {
+            if (text.length > MAX_JSON_CHARS) {
+                return MigrationPackageEncode.Rejected(
+                    "数据段 '$section' 超过大小上限（$MAX_JSON_CHARS 字符），" +
+                        "为避免写出无法读取的备份，本次导出被拒绝，不会截断或裁剪原始内容",
+                )
+            }
+        }
+
+        packageToEncode.manifest.dataSummary
+            .validateAgainst(packageToEncode.sections, schemaVersion)
             ?.let { return MigrationPackageEncode.Rejected(it) }
 
         if (packageToEncode.isEmpty()) {
@@ -82,6 +103,12 @@ object MigrationManifestCodec {
                 ),
             ),
         )
+        if (text.length > MAX_JSON_CHARS) {
+            return MigrationPackageEncode.Rejected(
+                "迁移包整体超过大小上限（$MAX_JSON_CHARS 字符），" +
+                    "为避免写出无法读取的备份，本次导出被拒绝，不会截断或裁剪原始内容",
+            )
+        }
         return MigrationPackageEncode.Valid(text)
     }
 
@@ -96,6 +123,11 @@ object MigrationManifestCodec {
 
     private fun decodeUnsafe(text: String): MigrationPackageDecode {
         if (text.isBlank()) return MigrationPackageDecode.Rejected("迁移包内容为空，无法导入")
+        if (text.length > MAX_JSON_CHARS) {
+            return MigrationPackageDecode.Rejected(
+                "迁移包超过大小上限（$MAX_JSON_CHARS 字符），无法读取",
+            )
+        }
 
         val root = try {
             Json.parse(text)
@@ -127,13 +159,17 @@ object MigrationManifestCodec {
         }
 
         val schemaVersion = manifestNode.longOrNull("schemaVersion")
-        if (schemaVersion != MIGRATION_PACKAGE_SCHEMA_VERSION.toLong()) {
+        if (schemaVersion != MIGRATION_PACKAGE_SCHEMA_VERSION.toLong() &&
+            schemaVersion != MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION.toLong()
+        ) {
             return MigrationPackageDecode.Rejected(
                 "不支持的迁移包 schemaVersion：" +
                     "${manifestNode.entries["schemaVersion"].describeForError()}，" +
-                    "仅支持 $MIGRATION_PACKAGE_SCHEMA_VERSION",
+                    "仅支持 $MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION 或 " +
+                    MIGRATION_PACKAGE_SCHEMA_VERSION,
             )
         }
+        val schema = schemaVersion.toInt()
 
         val exportedAt = manifestNode.longOrNull("exportedAt")
             ?: return MigrationPackageDecode.Rejected(
@@ -163,7 +199,7 @@ object MigrationManifestCodec {
         }
 
         val checksums = parseChecksums(manifestNode.entries["checksums"])
-        val dataSummary = parseSummary(manifestNode.entries["dataSummary"])
+        val dataSummary = parseSummary(manifestNode.entries["dataSummary"], schema)
         val mediaPolicyKey = manifestNode.stringOrNull("mediaPolicy")
         val mediaPolicy = mediaPolicyKey?.let { MigrationMediaPolicy.fromStorageKey(it) }
             ?: return MigrationPackageDecode.Rejected(
@@ -192,7 +228,7 @@ object MigrationManifestCodec {
         keySetDifference(checksums.keys, sections.keys)
             ?.let { return MigrationPackageDecode.Rejected(it) }
 
-        dataSummary.validateAgainst(sections)
+        dataSummary.validateAgainst(sections, schema)
             ?.let { return MigrationPackageDecode.Rejected(it) }
 
         val mismatches = MigrationChecksums.verify(sections, checksums)
@@ -210,7 +246,7 @@ object MigrationManifestCodec {
             dataSummary = dataSummary,
             mediaPolicy = mediaPolicy,
             format = format,
-            schemaVersion = schemaVersion.toInt(),
+            schemaVersion = schema,
         )
         val packageValue = MigrationPackage(manifest, sections)
         if (packageValue.isEmpty()) {
@@ -226,6 +262,7 @@ object MigrationManifestCodec {
         checksums: Map<String, String>,
     ): JsonValue.Obj {
         val summary = manifest.dataSummary
+        val counts = summary.countsFor(manifest.schemaVersion)
         return JsonValue.Obj(
             linkedMapOf(
                 "format" to JsonValue.Str(manifest.format),
@@ -241,18 +278,12 @@ object MigrationManifestCodec {
                     },
                 ),
                 "dataSummary" to JsonValue.Obj(
-                    linkedMapOf(
-                        MigrationSections.TRACKS to JsonValue.Num(summary.tracks.toLong()),
-                        MigrationSections.LYRIC_LINES to JsonValue.Num(summary.lyricLines.toLong()),
-                        MigrationSections.LEXEMES to JsonValue.Num(summary.lexemes.toLong()),
-                        MigrationSections.OCCURRENCES to JsonValue.Num(summary.occurrences.toLong()),
-                        MigrationSections.REVIEW_STATES to JsonValue.Num(summary.reviewStates.toLong()),
-                        MigrationSections.REVIEW_EVENTS to JsonValue.Num(summary.reviewEvents.toLong()),
-                        MigrationSections.GRAMMAR_PACKS to JsonValue.Num(summary.grammarPacks.toLong()),
-                        MigrationSections.AUDIO_FILES to JsonValue.Num(summary.audioFiles.toLong()),
-                        MigrationSections.USER_CONTENT to JsonValue.Num(summary.userContent.toLong()),
-                        MigrationSections.LANGUAGE_PACKS to JsonValue.Num(summary.languagePacks.toLong()),
-                    ),
+                    linkedMapOf<String, JsonValue>().apply {
+                        MigrationSections.orderFor(manifest.schemaVersion)
+                            .forEachIndexed { index, section ->
+                                put(section, JsonValue.Num(counts[index].toLong()))
+                            }
+                    },
                 ),
                 "mediaPolicy" to JsonValue.Str(manifest.mediaPolicy.storageKey),
             ),
@@ -291,7 +322,7 @@ object MigrationManifestCodec {
         return checksums
     }
 
-    private fun parseSummary(node: JsonValue?): MigrationDataSummary {
+    private fun parseSummary(node: JsonValue?, schemaVersion: Int): MigrationDataSummary {
         if (node !is JsonValue.Obj) {
             throw ManifestRejection(
                 "迁移包的 dataSummary 必须是对象，收到 ${node.describeForError()}",
@@ -309,6 +340,7 @@ object MigrationManifestCodec {
             }
             return value.toInt()
         }
+        val schema = schemaVersion
         return MigrationDataSummary(
             tracks = count(MigrationSections.TRACKS),
             lyricLines = count(MigrationSections.LYRIC_LINES),
@@ -320,6 +352,21 @@ object MigrationManifestCodec {
             audioFiles = count(MigrationSections.AUDIO_FILES),
             userContent = count(MigrationSections.USER_CONTENT),
             languagePacks = count(MigrationSections.LANGUAGE_PACKS),
+            lyricVersions = if (schema == MIGRATION_PACKAGE_SCHEMA_VERSION) {
+                count(MigrationSections.LYRIC_VERSIONS)
+            } else {
+                0
+            },
+            unboundGrammarMarkers = if (schema == MIGRATION_PACKAGE_SCHEMA_VERSION) {
+                count(MigrationSections.UNBOUND_GRAMMAR_MARKERS)
+            } else {
+                0
+            },
+            practiceClips = if (schema == MIGRATION_PACKAGE_SCHEMA_VERSION) {
+                count(MigrationSections.PRACTICE_CLIPS)
+            } else {
+                0
+            },
         )
     }
 

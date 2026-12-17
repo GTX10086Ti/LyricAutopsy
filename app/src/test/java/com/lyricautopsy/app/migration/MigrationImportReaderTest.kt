@@ -157,7 +157,7 @@ class MigrationImportReaderTest {
         )
         val wrongSchema = verified.copy(
             packageValue = verified.packageValue.copy(
-                manifest = verified.packageValue.manifest.copy(schemaVersion = 2),
+                manifest = verified.packageValue.manifest.copy(schemaVersion = 3),
             ),
         )
 

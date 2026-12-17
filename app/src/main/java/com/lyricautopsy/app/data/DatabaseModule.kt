@@ -15,12 +15,14 @@ import com.lyricautopsy.app.library.TrackImportRepositoryImpl
 import com.lyricautopsy.app.migration.MigrationAudioExportSource
 import com.lyricautopsy.app.migration.MigrationGrammarExportSource
 import com.lyricautopsy.app.migration.MigrationLexemeExportSource
+import com.lyricautopsy.app.migration.MigrationPracticeClipExportSource
 import com.lyricautopsy.app.migration.MigrationReviewExportSource
 import com.lyricautopsy.app.migration.MigrationTrackExportSource
 import com.lyricautopsy.app.migration.MigrationUserContentExportSource
 import com.lyricautopsy.app.migration.RoomMigrationAudioExportSource
 import com.lyricautopsy.app.migration.RoomMigrationGrammarExportSource
 import com.lyricautopsy.app.migration.RoomMigrationLexemeExportSource
+import com.lyricautopsy.app.migration.RoomMigrationPracticeClipExportSource
 import com.lyricautopsy.app.migration.RoomMigrationReviewExportSource
 import com.lyricautopsy.app.migration.RoomMigrationTrackExportSource
 import com.lyricautopsy.app.migration.RoomMigrationUserContentExportSource
@@ -155,6 +157,13 @@ abstract class DatabaseModule {
     abstract fun bindMigrationGrammarExportSource(
         implementation: RoomMigrationGrammarExportSource,
     ): MigrationGrammarExportSource
+
+    /** Ticket 16: read-only practice-clip snapshot for the v2 backup section. */
+    @Binds
+    @Singleton
+    abstract fun bindMigrationPracticeClipExportSource(
+        implementation: RoomMigrationPracticeClipExportSource,
+    ): MigrationPracticeClipExportSource
 
     /** T16.7: read-only media-source list; the packager only sees this interface. */
     @Binds
@@ -312,6 +321,12 @@ abstract class DatabaseModule {
         fun provideMigrationGrammarExportDao(
             database: LyricAutopsyDatabase,
         ): MigrationGrammarExportDao = database.migrationGrammarExportDao()
+
+        @Provides
+        @Singleton
+        fun provideMigrationPracticeClipExportDao(
+            database: LyricAutopsyDatabase,
+        ): MigrationPracticeClipExportDao = database.migrationPracticeClipExportDao()
 
         @Provides
         @Singleton

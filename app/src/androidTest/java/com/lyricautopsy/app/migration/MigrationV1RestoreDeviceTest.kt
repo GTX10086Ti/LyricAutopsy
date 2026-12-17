@@ -15,6 +15,8 @@ import com.lyricautopsy.app.data.MediaSourceKind
 import com.lyricautopsy.app.data.TrackEntity
 import com.lyricautopsy.app.data.UserOverrideField
 import com.lyricautopsy.app.data.grammarPointKey
+import com.lyricautopsy.app.usercontent.Json
+import com.lyricautopsy.app.usercontent.JsonValue
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -181,8 +183,8 @@ class MigrationV1RestoreDeviceTest {
         val read = service.preview { ByteArrayInputStream(packageBytes) }
         val ready = read as? MigrationImportRead.Ready
             ?: throw AssertionError("legacy fixture rejected: ${(read as MigrationImportRead.Rejected).reason}")
-        assertEquals(MIGRATION_PACKAGE_SCHEMA_VERSION, ready.preview.schemaVersion)
-        assertEquals(MigrationSections.ALL, ready.preview.verifiedSections.map { it.name })
+        assertEquals(MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION, ready.preview.schemaVersion)
+        assertEquals(MigrationSections.ALL_V1, ready.preview.verifiedSections.map { it.name })
         assertFalse(ready.preview.isBlocked)
 
         val result = service.confirm(
@@ -294,36 +296,42 @@ class MigrationV1RestoreDeviceTest {
     }
 
     private suspend fun buildV1Package(db: LyricAutopsyDatabase): ByteArray {
-        val sections = LinkedHashMap<String, String>()
-        sections.putAll(
-            MigrationTrackExport.sectionsOf(
-                RoomMigrationTrackExportSource(db.migrationTrackExportDao()).snapshot(),
+        val trackSnapshot = RoomMigrationTrackExportSource(db.migrationTrackExportDao()).snapshot()
+        val lexemeSnapshot = RoomMigrationLexemeExportSource(db.migrationLexemeExportDao()).snapshot()
+        val reviewSnapshot = RoomMigrationReviewExportSource(db.migrationReviewExportDao()).snapshot()
+        val grammarSnapshot = RoomMigrationGrammarExportSource(db.migrationGrammarExportDao()).snapshot()
+        val userSnapshot = RoomMigrationUserContentExportSource(
+            db.migrationUserContentExportDao(),
+        ).snapshot()
+        val sections = linkedMapOf(
+            MigrationSections.TRACKS to encodeLegacyTracks(trackSnapshot.tracks),
+            MigrationSections.LYRIC_LINES to encodeLegacyLines(trackSnapshot.lyricLines),
+            MigrationSections.LEXEMES to MigrationLexemeExport.encodeLexemes(
+                lexemeSnapshot.lexemes,
+            ),
+            MigrationSections.OCCURRENCES to encodeLegacyOccurrences(
+                lexemeSnapshot.occurrences,
+            ),
+            MigrationSections.REVIEW_STATES to MigrationReviewExport.encodeReviewStates(
+                reviewSnapshot.states,
+            ),
+            MigrationSections.REVIEW_EVENTS to MigrationReviewExport.encodeReviewEvents(
+                reviewSnapshot.events,
+            ),
+            MigrationSections.GRAMMAR_PACKS to encodeLegacyGrammarPacks(grammarSnapshot.packs),
+            MigrationSections.AUDIO_FILES to MigrationAudioExport.encodeAudioFiles(emptyList()),
+            MigrationSections.USER_CONTENT to MigrationUserContentExport.encodeUserContent(
+                userSnapshot.entries,
+            ),
+            MigrationSections.LANGUAGE_PACKS to MigrationLexemeExport.encodeLanguagePacks(
+                lexemeSnapshot.languagePacks,
             ),
         )
-        sections.putAll(
-            MigrationLexemeExport.sectionsOf(
-                RoomMigrationLexemeExportSource(db.migrationLexemeExportDao()).snapshot(),
-            ),
-        )
-        sections.putAll(
-            MigrationReviewExport.sectionsOf(
-                RoomMigrationReviewExportSource(db.migrationReviewExportDao()).snapshot(),
-            ),
-        )
-        sections.putAll(
-            MigrationGrammarExport.sectionsOf(
-                RoomMigrationGrammarExportSource(db.migrationGrammarExportDao()).snapshot(),
-            ),
-        )
-        sections.putAll(
-            MigrationUserContentExport.sectionsOf(
-                RoomMigrationUserContentExportSource(db.migrationUserContentExportDao()).snapshot(),
-            ),
-        )
-        sections.putAll(MigrationAudioExport.sectionsOf(emptyList()))
-        assertEquals(MigrationSections.ALL.toSet(), sections.keys)
-        val summary = MigrationDataSummary.fromSections(sections)
-            ?: throw AssertionError("legacy export sections are not arrays")
+        assertEquals(MigrationSections.ALL_V1, sections.keys.toList())
+        val summary = MigrationDataSummary.fromSections(
+            sections,
+            MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION,
+        ) ?: throw AssertionError("legacy export sections are not arrays")
         val packageValue = MigrationPackage(
             manifest = MigrationManifest(
                 exportedAt = 1_700_009_000_000L,
@@ -332,6 +340,7 @@ class MigrationV1RestoreDeviceTest {
                 checksums = MigrationChecksums.compute(sections),
                 dataSummary = summary,
                 mediaPolicy = MigrationMediaPolicy.METADATA_ONLY,
+                schemaVersion = MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION,
             ),
             sections = sections,
         )
@@ -339,6 +348,141 @@ class MigrationV1RestoreDeviceTest {
             (MigrationManifestCodec.encode(packageValue) as? MigrationPackageEncode.Valid)?.text,
         ).toByteArray(Charsets.UTF_8)
     }
+
+    private fun encodeLegacyTracks(tracks: List<ExportedTrack>): String = Json.write(
+        JsonValue.Arr(tracks.map { track ->
+            JsonValue.Obj(
+                linkedMapOf(
+                    "externalUuid" to JsonValue.Str(track.externalUuid),
+                    "title" to track.title.asJson(),
+                    "artist" to track.artist.asJson(),
+                    "durationMs" to track.durationMs.asJson(),
+                    "primaryLanguage" to track.primaryLanguage.asJson(),
+                    "isMixedLanguage" to JsonValue.Bool(track.isMixedLanguage),
+                    "sourceFingerprint" to JsonValue.Str(track.sourceFingerprint),
+                    "createdAt" to JsonValue.Num(track.createdAt),
+                    "mediaSources" to JsonValue.Arr(track.mediaSources.map { source ->
+                        JsonValue.Obj(
+                            linkedMapOf(
+                                "sourceKind" to JsonValue.Str(source.sourceKind),
+                                "locator" to JsonValue.Obj(
+                                    linkedMapOf(
+                                        "value" to JsonValue.Str(source.locator.value),
+                                        "locatorKind" to JsonValue.Str(source.locator.locatorKind),
+                                        "portable" to JsonValue.Bool(source.locator.portable),
+                                        "relinkRequired" to JsonValue.Bool(source.locator.relinkRequired),
+                                        "note" to JsonValue.Str(source.locator.note),
+                                    ),
+                                ),
+                                "healthState" to JsonValue.Str(source.healthState),
+                                "permissionState" to JsonValue.Str(source.permissionState),
+                                "permissionDetail" to source.permissionDetail.asJson(),
+                                "createdAt" to JsonValue.Num(source.createdAt),
+                            ),
+                        )
+                    }),
+                ),
+            )
+        }),
+    )
+
+    private fun encodeLegacyLines(lines: List<ExportedLyricLine>): String = Json.write(
+        JsonValue.Arr(lines.map { line ->
+            JsonValue.Obj(
+                linkedMapOf(
+                    "trackUuid" to JsonValue.Str(line.trackUuid),
+                    "lineKey" to JsonValue.Str(line.lineKey),
+                    "language" to line.language.asJson(),
+                    "lineOrder" to JsonValue.Num(line.lineOrder.toLong()),
+                    "rawText" to JsonValue.Str(line.rawText),
+                    "rawStartTimeMs" to JsonValue.Num(line.rawStartTimeMs),
+                    "rawEndTimeMs" to line.rawEndTimeMs.asJson(),
+                    "rawLineNumber" to JsonValue.Num(line.rawLineNumber.toLong()),
+                    "normalizedText" to JsonValue.Str(line.normalizedText),
+                    "startTimeMs" to JsonValue.Num(line.startTimeMs),
+                    "endTimeMs" to JsonValue.Num(line.endTimeMs),
+                    "timingSource" to JsonValue.Str(line.timingSource),
+                    "validityState" to JsonValue.Str(line.validityState),
+                    "inlineTimingMs" to line.inlineTimingMs.asJson(),
+                ),
+            )
+        }),
+    )
+
+    private fun encodeLegacyOccurrences(
+        occurrences: List<ExportedOccurrence>,
+    ): String = Json.write(
+        JsonValue.Arr(occurrences.map { occurrence ->
+            JsonValue.Obj(
+                linkedMapOf(
+                    "lexemeUuid" to JsonValue.Str(occurrence.lexemeUuid),
+                    "trackUuid" to JsonValue.Str(occurrence.trackUuid),
+                    "lineKey" to JsonValue.Str(occurrence.lineKey),
+                    "language" to JsonValue.Str(occurrence.language),
+                    "surface" to JsonValue.Str(occurrence.surface),
+                    "utf16Start" to JsonValue.Num(occurrence.utf16Start.toLong()),
+                    "utf16End" to JsonValue.Num(occurrence.utf16End.toLong()),
+                    "contextualMeaning" to occurrence.contextualMeaning.asJson(),
+                    "provenance" to occurrence.provenance.asJson(),
+                    "createdAt" to JsonValue.Num(occurrence.createdAt),
+                ),
+            )
+        }),
+    )
+
+    private fun encodeLegacyGrammarPacks(packs: List<ExportedGrammarPack>): String = Json.write(
+        JsonValue.Arr(packs.map { pack ->
+            val metadata = pack.metadata
+            JsonValue.Obj(
+                linkedMapOf(
+                    "trackExternalUuid" to JsonValue.Str(metadata.trackExternalUuid),
+                    "schemaVersion" to JsonValue.Num(metadata.schemaVersion.toLong()),
+                    "source" to JsonValue.Str(metadata.source),
+                    "model" to metadata.model.asJson(),
+                    "promptVersion" to metadata.promptVersion.asJson(),
+                    "explanationLanguage" to metadata.explanationLanguage.asJson(),
+                    "lyricsFingerprint" to JsonValue.Str(metadata.lyricsFingerprint),
+                    "trackFingerprint" to JsonValue.Str(metadata.trackFingerprint),
+                    "primaryLanguage" to metadata.primaryLanguage.asJson(),
+                    "batchIndex" to metadata.batchIndex?.toLong().asJson(),
+                    "batchTotal" to metadata.batchTotal?.toLong().asJson(),
+                    "packGeneratedAt" to metadata.packGeneratedAt.asJson(),
+                    "importedAt" to JsonValue.Num(metadata.importedAt),
+                    "stateAtExport" to JsonValue.Str(pack.stateAtExport),
+                    "lines" to JsonValue.Arr(pack.lines.map { line ->
+                        JsonValue.Obj(
+                            linkedMapOf(
+                                "lineKey" to JsonValue.Str(line.lineKey),
+                                "lineOrder" to JsonValue.Num(line.lineOrder.toLong()),
+                                "text" to line.text.asJson(),
+                                "textHash" to line.textHash.asJson(),
+                                "language" to line.language.asJson(),
+                                "points" to JsonValue.Arr(line.points.map { point ->
+                                    JsonValue.Obj(
+                                        linkedMapOf(
+                                            "type" to JsonValue.Str(point.type),
+                                            "quote" to JsonValue.Str(point.quote),
+                                            "explanation" to JsonValue.Str(point.explanation),
+                                            "order" to JsonValue.Num(point.order.toLong()),
+                                            "pointKey" to JsonValue.Str(point.pointKey),
+                                        ),
+                                    )
+                                }),
+                            ),
+                        )
+                    }),
+                    "hiddenPointKeys" to JsonValue.Arr(pack.hiddenPointKeys.map { hidden ->
+                        JsonValue.Obj(
+                            linkedMapOf(
+                                "lineKey" to JsonValue.Str(hidden.lineKey),
+                                "pointKey" to JsonValue.Str(hidden.pointKey),
+                            ),
+                        )
+                    }),
+                ),
+            )
+        }),
+    )
 
     private fun seedPopulatedV13(name: String) {
         val path = context.getDatabasePath(name)
@@ -776,8 +920,10 @@ class MigrationV1RestoreDeviceTest {
             )
             put(MigrationSections.LANGUAGE_PACKS, MigrationLexemeExport.encodeLanguagePacks(emptyList()))
         }
-        val summary = MigrationDataSummary.fromSections(sections)
-            ?: throw AssertionError("fixture sections are not arrays")
+        val summary = MigrationDataSummary.fromSections(
+            sections,
+            MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION,
+        ) ?: throw AssertionError("fixture sections are not arrays")
         val text = requireNotNull(
             (MigrationManifestCodec.encode(
                 MigrationPackage(
@@ -788,6 +934,7 @@ class MigrationV1RestoreDeviceTest {
                         checksums = MigrationChecksums.compute(sections),
                         dataSummary = summary,
                         mediaPolicy = MigrationMediaPolicy.WITH_AUDIO,
+                        schemaVersion = MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION,
                     ),
                     sections = sections,
                 ),

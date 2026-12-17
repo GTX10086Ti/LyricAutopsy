@@ -65,6 +65,7 @@ class RoomMigrationLexemeExportSource @Inject constructor(
                     lexemeUuid = occurrence.lexemeUuid,
                     trackUuid = occurrence.trackUuid,
                     lineKey = occurrence.lineKey,
+                    versionUuid = occurrence.versionUuid,
                     language = occurrence.language,
                     surface = occurrence.surface,
                     utf16Start = occurrence.utf16Start,
