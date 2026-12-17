@@ -11,6 +11,7 @@ import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.LyricVersionEntity
+import com.lyricautopsy.app.data.LyricVersionDao
 import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.MediaSourceKind
@@ -84,8 +85,11 @@ class LyricVersionAddSourceDeviceTest {
     private fun newFileDatabaseName(): String =
         "ticket20-add-${UUID.randomUUID()}.db".also { files += it }
 
-    private fun roomSource(db: LyricAutopsyDatabase) = RoomLyricVersionManagementSource(
-        db.lyricVersionDao(),
+    private fun roomSource(
+        db: LyricAutopsyDatabase,
+        versionDao: LyricVersionDao = db.lyricVersionDao(),
+    ) = RoomLyricVersionManagementSource(
+        versionDao,
         db.trackLyricStateDao(),
         db,
     )
@@ -368,6 +372,66 @@ class LyricVersionAddSourceDeviceTest {
     }
 
     @Test
+    fun versionInsertedAfterPreflightIsReusedByTransactionalLateMatch() = runBlocking {
+        val dbName = newFileDatabaseName()
+        val db = openDatabase(dbName)
+        val external = "song-late-match"
+        val song = seedSong(db, external = external)
+        val reviewed = reviewed(fileName = "late-match.lrc")
+        val delegate = db.lyricVersionDao()
+        var fingerprintLookupCount = 0
+        val racingDao = object : LyricVersionDao by delegate {
+            override suspend fun versionUuidsWithFingerprint(
+                trackId: Long,
+                fingerprint: String,
+            ): List<String> {
+                val matches = delegate.versionUuidsWithFingerprint(trackId, fingerprint)
+                fingerprintLookupCount += 1
+                if (fingerprintLookupCount == 1) {
+                    assertTrue("preflight starts without a matching version", matches.isEmpty())
+                    // Insert immediately after the preflight lookup returned
+                    // empty and before addVersion starts its write transaction.
+                    insertVerifiedCandidate(
+                        db,
+                        song,
+                        "late-match-version",
+                        reviewed,
+                        displayName = "late-match.lrc",
+                    )
+                }
+                return matches
+            }
+        }
+        val outcome = roomSource(db, racingDao).addVersion(song, external, reviewed)
+        assertEquals("preflight and late check both scan candidates", 2, fingerprintLookupCount)
+        assertEquals(
+            LyricVersionAddOutcome.ReuseOffered("late-match-version", "late-match.lrc"),
+            outcome,
+        )
+        assertEquals(2, db.lyricVersionDao().countForTrack(song))
+        assertEquals(external, db.trackLyricStateDao().activeVersionUuid(song))
+        assertEquals(reviewed.sourceText, db.lyricVersionSourceDao().sourceFor("late-match-version"))
+        val lineIds = db.lexemeDao()
+            .lyricLinesForVersion(song, "late-match-version")
+            .map { it.lyricLineId }
+        assertEquals(
+            reviewed.rows.size,
+            lineIds.size,
+        )
+        db.close()
+        val reopened = openDatabase(dbName)
+        assertEquals(2, reopened.lyricVersionDao().countForTrack(song))
+        assertEquals(external, reopened.trackLyricStateDao().activeVersionUuid(song))
+        assertEquals(reviewed.sourceText, reopened.lyricVersionSourceDao().sourceFor("late-match-version"))
+        assertEquals(
+            lineIds,
+            reopened.lexemeDao()
+                .lyricLinesForVersion(song, "late-match-version")
+                .map { it.lyricLineId },
+        )
+    }
+
+    @Test
     fun sameOutputWithAnotherRuleReusesButTranslationOrLanguageChangeCreatesVersions() = runBlocking {
         val db = openDatabase(newFileDatabaseName())
         val source = roomSource(db)
@@ -599,13 +663,14 @@ class LyricVersionAddSourceDeviceTest {
         reviewed: ReviewedLyrics,
         storedSource: String = reviewed.sourceText,
         storeSource: Boolean = true,
+        displayName: String = "候选.lrc",
         mutateLines: (List<LyricLineEntity>) -> List<LyricLineEntity> = { it },
     ) {
         db.trackDao().insertLyricVersion(
             LyricVersionEntity(
                 versionUuid = versionUuid,
                 trackId = song,
-                displayName = "候选.lrc",
+                displayName = displayName,
                 fileName = "候选.lrc",
                 primaryLanguage = reviewed.primaryLanguage,
                 isMixedLanguage = reviewed.isMixedLanguage,

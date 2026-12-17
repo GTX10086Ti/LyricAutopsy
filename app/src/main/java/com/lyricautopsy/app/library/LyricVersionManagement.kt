@@ -11,7 +11,6 @@ import com.lyricautopsy.app.data.LyricVersionSourceDao
 import com.lyricautopsy.app.data.LyricVersionSummaryRow
 import com.lyricautopsy.app.data.LexemeDao
 import com.lyricautopsy.app.data.TrackLyricStateDao
-import com.lyricautopsy.app.lyricimport.LyricsContentFingerprint
 import com.lyricautopsy.app.lyricimport.LyricsDigestRow
 import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.model.SupportedLanguage
@@ -517,11 +516,10 @@ class RoomLyricVersionManagementSource @Inject constructor(
         reviewed.rows.forEachIndexed { index, row ->
             if (storedRows[index] != row.toDigestRow()) return false
         }
-        // Recompute the §4 digest from stored data and require it to agree
-        // with the reviewed digest and the stored fingerprint.
-        val recomputed = LyricsContentFingerprint.calculate(storedSource, storedRows)
-        return recomputed == reviewed.contentFingerprint &&
-            recomputed == version.contentFingerprint
+        // The reviewed digest was calculated when the preview was built.
+        // It narrows candidates; exact source, ordered output and language
+        // checks above decide whether content can be reused.
+        return true
     }
 }
 

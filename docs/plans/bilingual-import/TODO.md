@@ -457,14 +457,16 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 20g — Keep lyric fingerprint calculation outside the write transaction
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 20
 - **What to build:** Separate preflight hashing from the transactional duplicate check in `RoomLyricVersionManagementSource.addVersion`. Reuse the reviewed digest and compare exact source, ordered output and language directly inside the transaction.
 - **Reference:** S4.07–10 · Stories 35, 52 · Database §§4–5 · Evidence rule 3
 
+- **Evidence:** For the references above, MuMu V2241A API 35 (ANDROID_SERIAL=127.0.0.1:16384), runbook .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest --tests com.lyricautopsy.app.library.LyricVersionManagementTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.library.LyricVersionAddSourceDeviceTest" passed. Seven device tests including a candidate inserted after the first empty lookup. Second lookup offered reuse with unchanged active version, source and line IDs after reopen. Covered collisions, stale state and rollback/retry. Inspected eager ReviewedLyrics fingerprint and transaction call path for absence of digest calculation. No runtime hash tracing.
+
 ### Acceptance criteria
-- [ ] In `LyricVersionAddSourceDeviceTest`, introduce a matching version after preflight. Offer reuse without inserting or activating a duplicate. Reject stale ownership or selection and distinguish equal digests with different content or language.
-- [ ] Verify no fingerprint calculation runs under the write lock, including for a late match. Exercise rollback and retry, then reopen and check version, source and line identities.
+- [x] In `LyricVersionAddSourceDeviceTest`, introduce a matching version after preflight. Offer reuse without inserting or activating a duplicate. Reject stale ownership or selection and distinguish equal digests with different content or language.
+- [x] Verify no fingerprint calculation runs under the write lock, including for a late match. Exercise rollback and retry, then reopen and check version, source and line identities.
 
 ---
 
