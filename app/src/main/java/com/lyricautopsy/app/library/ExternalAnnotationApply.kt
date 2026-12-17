@@ -312,12 +312,12 @@ private fun automaticMatchChoices(
                 compareBy<ExternalAnnotationRow> { it.startMs ?: Long.MAX_VALUE }
                     .thenBy { it.index },
             )
-            ordered.forEachIndexed { ordinal, row ->
-                if (row.index in explicit) return@forEachIndexed
-                result[row.index] = ExternalMatchChoice.Occurrence(
-                    ordinal.coerceAtMost(row.matches.lastIndex),
-                )
-            }
+            ordered.filterNot { it.index in explicit }
+                .forEachIndexed { ordinal, row ->
+                    result[row.index] = ExternalMatchChoice.Occurrence(
+                        ordinal.coerceAtMost(row.matches.lastIndex),
+                    )
+                }
         }
     return result
 }

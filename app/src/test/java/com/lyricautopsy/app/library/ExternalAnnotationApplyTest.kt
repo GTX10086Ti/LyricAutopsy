@@ -387,6 +387,103 @@ class ExternalAnnotationApplyTest {
     }
 
     /**
+     * Ticket 14a review: an explicit occurrence on the earlier repeated "go"
+     * row must not consume an automatic ordinal, so the later row still binds
+     * the first occurrence (index 0) instead of shifting to the second.
+     */
+    @Test
+    fun explicitOccurrenceOnEarlierRepeatedGoDoesNotShiftLaterAutomaticBinding() {
+        val early = row(1, 1, "go", 12_000, 12_350, matches = goMatches())
+        val late = row(2, 1, "go", 12_350, 12_800, matches = goMatches())
+        val result = plan(
+            listOf(early, late),
+            choices = mapOf(1 to ExternalMatchChoice.Occurrence(1)),
+        )
+        val earlyDecision = result.decisions.single { it.row.index == 1 }
+        val lateDecision = result.decisions.single { it.row.index == 2 }
+
+        assertEquals(ExternalRowOutcome.ADD, earlyDecision.outcome)
+        assertEquals(1, earlyDecision.effectiveMatchIndex)
+        assertEquals(ExternalMatchBinding.EXPLICIT, earlyDecision.matchBinding)
+        assertEquals(3, earlyDecision.clip!!.utf16Start)
+        assertEquals(5, earlyDecision.clip!!.utf16End)
+
+        assertEquals(ExternalRowOutcome.ADD, lateDecision.outcome)
+        assertEquals(0, lateDecision.effectiveMatchIndex)
+        assertEquals(ExternalMatchBinding.AUTOMATIC, lateDecision.matchBinding)
+        assertEquals(0, lateDecision.clip!!.utf16Start)
+        assertEquals(2, lateDecision.clip!!.utf16End)
+        assertEquals(2, result.counts.added)
+        assertEquals(0, result.counts.omitted)
+        assertEquals(setOf(0 to 2, 3 to 5),
+            result.clips.map { it.utf16Start to it.utf16End }.toSet())
+    }
+
+    /**
+     * Ticket 14a review: an explicit line-level choice on the earlier repeated
+     * "go" row likewise leaves the later row's automatic binding at index 0.
+     */
+    @Test
+    fun explicitLineLevelOnEarlierRepeatedGoDoesNotShiftLaterAutomaticBinding() {
+        val early = row(1, 1, "go", 12_000, 12_350, matches = goMatches())
+        val late = row(2, 1, "go", 12_350, 12_800, matches = goMatches())
+        val result = plan(
+            listOf(early, late),
+            choices = mapOf(1 to ExternalMatchChoice.LineLevel),
+        )
+        val earlyDecision = result.decisions.single { it.row.index == 1 }
+        val lateDecision = result.decisions.single { it.row.index == 2 }
+
+        assertEquals(ExternalRowOutcome.ADD, earlyDecision.outcome)
+        assertNull(earlyDecision.effectiveMatchIndex)
+        assertEquals(ExternalMatchBinding.EXPLICIT_LINE_LEVEL, earlyDecision.matchBinding)
+        assertEquals("go", earlyDecision.clip!!.selectedText)
+
+        assertEquals(0, lateDecision.effectiveMatchIndex)
+        assertEquals(ExternalMatchBinding.AUTOMATIC, lateDecision.matchBinding)
+    }
+
+    /**
+     * Ticket 14a review: with three repeated "go" rows, an explicit choice on
+     * the middle row (by audio time) must not shift the later automatic row:
+     * the non-explicit rows receive consecutive ordinals 0 and 1, never 0 and 2.
+     */
+    @Test
+    fun explicitMiddleRepeatedGoLeavesAutomaticRowsAtConsecutiveOrdinals() {
+        val matches = listOf(
+            ExternalTextMatch(0, 2, 1, 3),
+            ExternalTextMatch(3, 5, 2, 3),
+            ExternalTextMatch(6, 8, 3, 3),
+        )
+        val goLine = line(1, "go go go home", 2_000L, 3_000L)
+        val early = row(1, 1, "go", 12_000, 12_350, matches = matches)
+        val middle = row(2, 1, "go", 12_350, 12_800, matches = matches)
+        val late = row(3, 1, "go", 12_800, 13_200, matches = matches)
+        val result = planExternalAnnotationApply(
+            rows = listOf(early, middle, late),
+            lines = listOf(goLine),
+            trackId = 7L,
+            existingClips = emptyList(),
+            matchChoices = mapOf(2 to ExternalMatchChoice.Occurrence(2)),
+            createdAt = 1_000L,
+        )
+        val earlyDecision = result.decisions.single { it.row.index == 1 }
+        val middleDecision = result.decisions.single { it.row.index == 2 }
+        val lateDecision = result.decisions.single { it.row.index == 3 }
+
+        assertEquals(0, earlyDecision.effectiveMatchIndex)
+        assertEquals(ExternalMatchBinding.AUTOMATIC, earlyDecision.matchBinding)
+        assertEquals(2, middleDecision.effectiveMatchIndex)
+        assertEquals(ExternalMatchBinding.EXPLICIT, middleDecision.matchBinding)
+        assertEquals(1, lateDecision.effectiveMatchIndex)
+        assertEquals(ExternalMatchBinding.AUTOMATIC, lateDecision.matchBinding)
+        assertEquals(listOf(ExternalRowOutcome.ADD, ExternalRowOutcome.ADD,
+            ExternalRowOutcome.ADD), result.decisions.map { it.outcome })
+        assertEquals(setOf(0 to 2, 3 to 5, 6 to 8),
+            result.clips.map { it.utf16Start to it.utf16End }.toSet())
+    }
+
+    /**
      * Ticket 14a review / S1: an explicit choice always wins, even when the
      * excerpt has a single occurrence. Line-level stays line-level, and an
      * out-of-range occurrence resolves to UNRESOLVED instead of falling back
