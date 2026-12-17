@@ -513,6 +513,37 @@ class BilingualSplitDeviceTest {
         assertReopened(database)
     }
 
+    @Test
+    fun originalSideTimingSurvivesUnmarkedTranslationAfterRoomReopen() = runBlocking {
+        val dbName = newFileDatabaseName()
+        var database = openDatabase(dbName)
+        val source = "[00:01.00]<00:01.00>Go\t走\n[00:03.00]Next line\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "Fixture.flac",
+            lyricsFileName = "unmarked-translation.lrc",
+            splitRule = "CUSTOM",
+            separator = "\t",
+        ).withLanguageConfirmation("en", false)
+        val result = repository(database).persistReviewed(bundleFor(reviewed), reviewed)
+        assertTrue(result is TrackImportResult.Saved)
+        val trackId = (result as TrackImportResult.Saved).trackId
+
+        suspend fun assertTiming(db: LyricAutopsyDatabase) {
+            val line = db.trackDao().observeLyricLines(trackId).first().first()
+            assertEquals("Go", line.normalizedText)
+            assertEquals("走", line.translationText)
+            val timing = com.lyricautopsy.app.library.EnhancedLrcWordTimingSource
+                .timingsFor(line).single()
+            assertEquals(1_000L, timing.startMs)
+            assertEquals(3_000L, timing.endMs)
+        }
+        assertTiming(database)
+        database.close()
+        database = openDatabase(dbName)
+        assertTiming(database)
+    }
+
     /** Ticket 09 with Ticket 08's SAME_TIME pairing: only original markers survive. */
     @Test
     fun pairedRowFixtureKeepsOriginalSpansAndDropsTranslationTiming() = runBlocking {

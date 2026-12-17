@@ -381,14 +381,16 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 20b — Keep original-side timing when reopening split lyrics
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 20a
 - **What to build:** Validate stored ranges in `EnhancedLrcWordTimingSource` against the original side of the saved split. Verify marker position, text and adjusted time even when the translation has no marker.
 - **Reference:** S3.05–06 · Story 25 · Database §§2, 4, 6
 
+- **Evidence:** For the references above, MuMu V2241A API 35 (ANDROID_SERIAL=127.0.0.1:16384), runbook .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest --tests com.lyricautopsy.app.library.EnhancedLrcWordTimingTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.lyricimport.BilingualSplitDeviceTest" passed. Go retained 1000–3000 ms across Room reopen (10 device tests). Two markers with custom separator and +500 ms offset, legacy recovery and changed text, range and time checked. Requests only, no audio check.
+
 ### Acceptance criteria
-- [ ] In `EnhancedLrcWordTimingTest` and a populated Room reopen test, use `[00:01.00]<00:01.00>Go\t走` followed by a line at 3 s. Verify a 1000–3000 ms request for Go before and after reopening.
-- [ ] Cover a multi-word original with an unmarked translation, a custom separator and a file offset. Preserve legacy exact-match behavior. Tampered text, offsets or times must fall back safely to line practice.
+- [x] In `EnhancedLrcWordTimingTest` and a populated Room reopen test, use `[00:01.00]<00:01.00>Go\t走` followed by a line at 3 s. Verify a 1000–3000 ms request for Go before and after reopening.
+- [x] Cover a multi-word original with an unmarked translation, a custom separator and a file offset. Preserve legacy exact-match behavior. Tampered text, offsets or times must fall back safely to line practice.
 
 ---
 

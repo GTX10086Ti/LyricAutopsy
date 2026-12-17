@@ -4,6 +4,7 @@ import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.lyricimport.LrcParseOutcome
 import com.lyricautopsy.app.lyricimport.LrcParser
+import com.lyricautopsy.app.lyricimport.ReliableInlineSpans
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -392,6 +393,55 @@ class EnhancedLrcWordTimingTest {
         assertEquals(12_200L, timings.single().startMs)
         // No later reliable original marker, so the last segment uses the line end.
         assertEquals(17_000L, timings.single().endMs)
+    }
+
+    @Test
+    fun splitOriginalTimingSurvivesUnmarkedTranslationAndRejectsTamperedRepeatedPosition() {
+        val line = importedLine(
+            "[00:01.00]<00:01.00>Go\t走\n[00:03.00]Next line\n",
+            rule = "CUSTOM",
+            separator = "\t",
+        ).copy(endTimeMs = 3_000L)
+        val timing = EnhancedLrcWordTimingSource.timingsFor(line).single()
+        assertEquals("Go", line.normalizedText.substring(timing.utf16Start, timing.utf16End))
+        assertEquals(1_000L, timing.startMs)
+        assertEquals(3_000L, timing.endMs)
+
+        val repeated = importedLine(
+            "[00:01.00]go <00:02.00>go\t走\n[00:03.00]Next line\n",
+            rule = "CUSTOM",
+            separator = "\t",
+        ).copy(endTimeMs = 3_000L)
+        val wrongPosition = repeated.copy(
+            inlineRangesJson = "[{\"utf16Start\":0,\"utf16End\":2,\"timeMs\":2000}]",
+        )
+        assertTrue(EnhancedLrcWordTimingSource.timingsFor(wrongPosition).isEmpty())
+        assertEquals(2_000L, EnhancedLrcWordTimingSource.timingsFor(repeated).single().startMs)
+    }
+
+    @Test
+    fun splitMultiwordOriginalWithCustomSeparatorAndFileOffsetValidatesFullStoredRange() {
+        val line = importedLine(
+            "[offset:+500][00:01.00]<00:01.00>Go <00:02.00>home | 走回家\n[00:03.00]Next line\n",
+            rule = "CUSTOM",
+            separator = " | ",
+        ).copy(endTimeMs = 3_500L)
+        val timings = EnhancedLrcWordTimingSource.timingsFor(line)
+        assertEquals(listOf(1_500L, 2_500L), timings.map { it.startMs })
+        assertEquals(2_500L, timings.first().endMs)
+        assertEquals(3_500L, timings.last().endMs)
+
+        val original = line.normalizedText
+        val span = requireNotNull(ReliableInlineSpans.deserialize(line.inlineRangesJson)).last()
+        val shortened = line.copy(
+            inlineRangesJson = "[{\"utf16Start\":${span.utf16Start},\"utf16End\":${span.utf16Start + 1},\"timeMs\":${span.timeMs}}]",
+        )
+        assertTrue(EnhancedLrcWordTimingSource.timingsFor(shortened).isEmpty())
+        assertTrue(EnhancedLrcWordTimingSource.timingsFor(line.copy(normalizedText = "Go homes")).isEmpty())
+        assertTrue(EnhancedLrcWordTimingSource.timingsFor(line.copy(
+            inlineRangesJson = "[{\"utf16Start\":${span.utf16Start},\"utf16End\":${span.utf16End},\"timeMs\":${span.timeMs + 1}}]",
+        )).isEmpty())
+        assertEquals("Go home", original)
     }
 
     @Test
