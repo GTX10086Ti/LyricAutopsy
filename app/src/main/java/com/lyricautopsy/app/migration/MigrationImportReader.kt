@@ -57,6 +57,9 @@ object MigrationImportReader {
         return MigrationImportRead.Ready(
             preview = previewOf(verified, conflicts, audio),
             snapshot = snapshot,
+            expectedActiveVersions = snapshot.tracks.associate { track ->
+                track.externalUuid to local.activeVersionUuids[track.externalUuid]
+            },
         )
     }
 

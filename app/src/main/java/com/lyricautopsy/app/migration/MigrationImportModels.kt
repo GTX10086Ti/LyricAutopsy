@@ -113,6 +113,7 @@ data class MigrationImportSnapshot(
 /** A flat, read-only view of local identities, assembled by the data layer. */
 data class MigrationImportLibrarySnapshot(
     val trackUuids: Set<String> = emptySet(),
+    val activeVersionUuids: Map<String, String?> = emptyMap(),
     val trackFingerprints: Map<String, String> = emptyMap(),
     val lexemeUuids: Set<String> = emptySet(),
     val lexemeHeadForms: Set<Pair<String, String>> = emptySet(),
@@ -166,6 +167,8 @@ sealed interface MigrationImportRead {
     data class Ready(
         val preview: MigrationImportPreview,
         val snapshot: MigrationImportSnapshot,
+        /** Active choices observed when this preview was built; null means no local state row. */
+        val expectedActiveVersions: Map<String, String?> = emptyMap(),
     ) : MigrationImportRead
 
     data class Rejected(val reason: String) : MigrationImportRead

@@ -65,7 +65,13 @@ class DefaultMigrationImportService @Inject constructor(
         val relinkReasons = LinkedHashMap<String, String>()
         try {
             restoreAudio(ready.snapshot, prepared.openStream, locators, relinkReasons)
-            return dao.applyImport(ready.snapshot, mode, locators, relinkReasons)
+            return dao.applyImport(
+                ready.snapshot,
+                mode,
+                locators,
+                relinkReasons,
+                ready.expectedActiveVersions,
+            )
         } catch (failure: Throwable) {
             // The Room transaction has rolled back. Discard only the audio
             // files this attempt staged, never files from earlier restores or

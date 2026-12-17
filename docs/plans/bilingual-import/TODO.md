@@ -441,15 +441,17 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 20f — Enforce state integrity and guarded activation during restore
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 17, Ticket 19
 - **What to build:** In `MigrationImportDao`, distinguish new Songs from existing Songs missing state. Share the guarded activation and language projection operation with `TrackLyricStateDao`. Apply replacement visibility in the same transaction.
 - **Reference:** S6.07–08 · Story 54 · Database §§2, 5, 7–8
 
+- **Evidence:** For the references above, MuMu V2241A API 35 (ANDROID_SERIAL=127.0.0.1:16384), runbook .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest  :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.migration.MigrationImportMergeDeviceTest,com.lyricautopsy.app.migration.MigrationV1RestoreDeviceTest" passed. Full JVM suite and 13 device tests. Verified new v1/v2 restores, both modes with missing state, fresh repeats, stale REPLACE, unchanged-selection visibility and language. Zero-row activation and projection failure rolled back across reopen, including staged audio cleanup on failed activation and unrelated Song isolation. No UI change.
+
 ### Acceptance criteria
-- [ ] Extend `MigrationImportMergeDeviceTest` and `MigrationV1RestoreDeviceTest`. For v1 and v2, insert state for a new Song only. Reject an existing Song missing state in both modes, including when state disappears after preview. Keep v1 legacy normalization for new Songs.
-- [ ] MERGE preserves selection and visibility. REPLACE uses an owned target and expected current selection, updates both language fields and restores visibility even when selection is unchanged.
-- [ ] Inject a failed guard and a projection failure. After reopening, verify no partial writes, no orphaned staged audio and no changes to unrelated Songs. Repeat successful restores in both modes.
+- [x] Extend `MigrationImportMergeDeviceTest` and `MigrationV1RestoreDeviceTest`. For v1 and v2, insert state for a new Song only. Reject an existing Song missing state in both modes, including when state disappears after preview. Keep v1 legacy normalization for new Songs.
+- [x] MERGE preserves selection and visibility. REPLACE uses an owned target and expected current selection, updates both language fields and restores visibility even when selection is unchanged.
+- [x] Inject a failed guard and a projection failure. After reopening, verify no partial writes, no orphaned staged audio and no changes to unrelated Songs. Repeat successful restores in both modes.
 
 ---
 

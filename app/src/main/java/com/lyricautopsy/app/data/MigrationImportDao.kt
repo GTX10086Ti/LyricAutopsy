@@ -24,6 +24,7 @@ import com.lyricautopsy.app.migration.MigrationPracticeClipExport
 data class LocalTrackIdentity(
     @ColumnInfo(name = "externalUuid") val externalUuid: String,
     @ColumnInfo(name = "sourceFingerprint") val sourceFingerprint: String,
+    @ColumnInfo(name = "activeVersionUuid") val activeVersionUuid: String?,
 )
 
 /** Flat lexeme identity projection: UUID plus the (language, head form) pair. */
@@ -147,8 +148,8 @@ data class LocalPracticeClipRow(
  * same lexeme and a conflicting fingerprint can never be silently reassigned.
  */
 @Dao
-interface MigrationImportDao {
-    @Query("SELECT externalUuid, sourceFingerprint FROM tracks")
+interface MigrationImportDao : TrackLyricStateDao {
+    @Query("SELECT t.externalUuid, t.sourceFingerprint, s.activeVersionUuid FROM tracks t LEFT JOIN track_lyric_state s ON s.trackId = t.id")
     suspend fun trackIdentities(): List<LocalTrackIdentity>
 
     @Query("SELECT externalUuid, language, normalizedForm FROM lexemes")
@@ -263,6 +264,7 @@ interface MigrationImportDao {
         val clipContents = practiceClipRows().associate { it.externalUuid to it.toExported() }
         return MigrationImportLibrarySnapshot(
             trackUuids = tracks.map { it.externalUuid }.toSet(),
+            activeVersionUuids = tracks.associate { it.externalUuid to it.activeVersionUuid },
             trackFingerprints = tracks.associate { it.sourceFingerprint to it.externalUuid },
             lexemeUuids = lexemes.map { it.externalUuid }.toSet(),
             lexemeHeadForms = lexemes.map { it.language to it.normalizedForm }.toSet(),
@@ -309,26 +311,6 @@ interface MigrationImportDao {
     suspend fun insertVersionSourceBytes(versionUuid: String, sourceBytes: ByteArray)
 
     @Query(
-        "UPDATE track_lyric_state SET activeVersionUuid = :activeVersionUuid, " +
-            "showTranslations = :showTranslations WHERE trackId = :trackId",
-    )
-    suspend fun updateTrackLyricState(
-        trackId: Long,
-        activeVersionUuid: String,
-        showTranslations: Boolean,
-    ): Int
-
-    @Query(
-        "UPDATE tracks SET primaryLanguage = :primaryLanguage, isMixedLanguage = :isMixedLanguage " +
-            "WHERE id = :trackId",
-    )
-    suspend fun updateTrackLanguageProjection(
-        trackId: Long,
-        primaryLanguage: String?,
-        isMixedLanguage: Boolean,
-    ): Int
-
-    @Query(
         "SELECT id FROM occurrences " +
             "WHERE lexemeId = :lexemeId AND lyricLineId = :lineId AND utf16Start = :start LIMIT 1",
     )
@@ -343,18 +325,8 @@ interface MigrationImportDao {
     @Query("SELECT * FROM lyric_versions WHERE trackId = :trackId AND versionUuid = :versionUuid LIMIT 1")
     suspend fun lyricVersionFor(trackId: Long, versionUuid: String): LyricVersionEntity?
 
-    @Query("SELECT * FROM track_lyric_state WHERE trackId = :trackId LIMIT 1")
-    suspend fun lyricStateFor(trackId: Long): TrackLyricStateEntity?
-
     @Query("SELECT * FROM language_packs WHERE language = :language LIMIT 1")
     suspend fun languagePackFor(language: String): LanguagePackEntity?
-
-    @Query(
-        "SELECT s.activeVersionUuid FROM track_lyric_state s " +
-            "JOIN tracks t ON t.id = s.trackId " +
-            "WHERE t.externalUuid = :trackExternalUuid LIMIT 1",
-    )
-    suspend fun activeVersionUuidForTrackExternal(trackExternalUuid: String): String?
 
     @Query("SELECT tagId FROM tags WHERE name = :name LIMIT 1")
     suspend fun tagIdFor(name: String): Long?
@@ -625,6 +597,7 @@ interface MigrationImportDao {
         mode: MigrationImportMode,
         audioLocators: Map<String, String>,
         relinkReasons: Map<String, String>,
+        expectedActiveVersions: Map<String, String?> = emptyMap(),
     ): MigrationImportResult {
         MigrationImportMerge.blockingRejection(snapshot, librarySnapshot())?.let { reason ->
             error("迁移包与本机内容冲突，导入已取消：$reason")
@@ -813,16 +786,28 @@ interface MigrationImportDao {
             // The Song always has exactly one state row pointing at one of its
             // owned versions. MERGE keeps an existing active choice; a new Song
             // and REPLACE adopt the package's choice and visibility.
-            val existingState = lyricStateFor(trackId)
+            val existingState = stateFor(trackId)
+            if (existingTrack != null && existingState == null) {
+                error("歌曲 ${track.externalUuid} 缺少歌词状态，导入已取消")
+            }
+            if (mode == MigrationImportMode.REPLACE &&
+                expectedActiveVersions.containsKey(track.externalUuid) &&
+                expectedActiveVersions[track.externalUuid] != existingState?.activeVersionUuid
+            ) {
+                error("歌曲 ${track.externalUuid} 的当前歌词选择已变化，导入已取消")
+            }
             val activeTarget = when {
                 existingState == null -> track.activeVersionUuid
                 mode == MigrationImportMode.REPLACE -> {
-                    val updated = updateTrackLyricState(
+                    val activation = restoreSelection(
                         trackId = trackId,
-                        activeVersionUuid = track.activeVersionUuid,
+                        expectedActiveVersionUuid = existingState.activeVersionUuid,
+                        nextVersionUuid = track.activeVersionUuid,
                         showTranslations = track.showTranslations,
                     )
-                    check(updated == 1) { "歌曲 ${track.externalUuid} 的当前歌词状态更新失败，导入已取消" }
+                    check(activation == LyricVersionActivationResult.SWITCHED ||
+                        activation == LyricVersionActivationResult.UNCHANGED
+                    ) { "歌曲 ${track.externalUuid} 的当前歌词选择已变化或目标无效，导入已取消" }
                     track.activeVersionUuid
                 }
                 else -> existingState.activeVersionUuid
@@ -836,16 +821,18 @@ interface MigrationImportDao {
                     ),
                 )
             }
-            val activeVersion = lyricVersionFor(trackId, activeTarget)
-                ?: error(
-                    "歌曲 ${track.externalUuid} 的 activeVersionUuid $activeTarget 无法解析，导入已取消",
+            if (existingState == null) {
+                val activeVersion = lyricVersionFor(trackId, activeTarget)
+                    ?: error(
+                        "歌曲 ${track.externalUuid} 的 activeVersionUuid $activeTarget 无法解析，导入已取消",
+                    )
+                val projected = updateLanguageProjection(
+                    trackId = trackId,
+                    primaryLanguage = activeVersion.primaryLanguage,
+                    isMixedLanguage = activeVersion.isMixedLanguage,
                 )
-            val projected = updateTrackLanguageProjection(
-                trackId = trackId,
-                primaryLanguage = activeVersion.primaryLanguage,
-                isMixedLanguage = activeVersion.isMixedLanguage,
-            )
-            check(projected == 1) { "歌曲 ${track.externalUuid} 的语言投影更新失败，导入已取消" }
+                check(projected == 1) { "歌曲 ${track.externalUuid} 的语言投影更新失败，导入已取消" }
+            }
         }
 
         var insertedLexemes = 0

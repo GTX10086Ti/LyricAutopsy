@@ -23,6 +23,7 @@ import com.lyricautopsy.app.data.ReviewStateEntity
 import com.lyricautopsy.app.data.TagEntity
 import com.lyricautopsy.app.data.TrackEntity
 import com.lyricautopsy.app.data.TrackLyricStateEntity
+import com.lyricautopsy.app.data.LyricVersionActivationResult
 import com.lyricautopsy.app.data.UserLexemeContentEntity
 import com.lyricautopsy.app.data.UserOverrideEntity
 import com.lyricautopsy.app.data.grammarPointKey
@@ -78,6 +79,7 @@ class MigrationImportMergeDeviceTest {
         val read = service.preview { ByteArrayInputStream(packageBytes) }
         val ready = read as? MigrationImportRead.Ready
             ?: throw AssertionError("package rejected: ${(read as MigrationImportRead.Rejected).reason}")
+        assertEquals(V1, ready.expectedActiveVersions[SOURCE_SONG])
         assertEquals(2, ready.preview.schemaVersion)
         assertEquals(2, ready.preview.summary.tracks)
         assertEquals(3, ready.preview.summary.lyricVersions)
@@ -361,6 +363,7 @@ class MigrationImportMergeDeviceTest {
         val read = service.preview { ByteArrayInputStream(packageBytes) }
         val ready = read as? MigrationImportRead.Ready
             ?: throw AssertionError("package rejected: ${(read as MigrationImportRead.Rejected).reason}")
+        assertEquals(V1, ready.expectedActiveVersions[SOURCE_SONG])
         assertFalse(ready.preview.isBlocked)
 
         service.confirm(
@@ -532,11 +535,18 @@ class MigrationImportMergeDeviceTest {
 
         // Repeating the same REPLACE import is idempotent.
         val snapshotAfterFirst = semanticLibrarySnapshot(reopened)
-        val repeated = DefaultMigrationImportService(
+        // The learner previews again before repeating, so REPLACE captures the
+        // current V2 selection rather than reusing stale V1 preview state.
+        val repeatedService = DefaultMigrationImportService(
             reopened.migrationImportDao(),
             InMemoryMigrationImportAudioStore(),
-        ).confirm(
-            MigrationImportPrepared(ready) { ByteArrayInputStream(packageBytes) },
+        )
+        val repeatedPreview = repeatedService.preview { ByteArrayInputStream(packageBytes) }
+            as MigrationImportRead.Ready
+        val restoredTrackId = reopened.migrationImportDao().trackIdFor(SOURCE_SONG)!!
+        assertEquals(1, reopened.trackLyricStateDao().setShowTranslations(restoredTrackId, false))
+        val repeated = repeatedService.confirm(
+            MigrationImportPrepared(repeatedPreview) { ByteArrayInputStream(packageBytes) },
             MigrationImportMode.REPLACE,
         )
         assertEquals(0, repeated.insertedTracks)
@@ -545,6 +555,170 @@ class MigrationImportMergeDeviceTest {
         reopened.close()
         val reopenedAgain = openDatabase(targetName)
         assertEquals(snapshotAfterFirst, semanticLibrarySnapshot(reopenedAgain))
+    }
+
+    @Test
+    fun replaceV2ProjectionFailureRollsBackSelectionVisibilityAndLanguageAfterReopen() = runBlocking {
+        val suffix = System.nanoTime()
+        val sourceName = "replace-projection-source-$suffix.db"
+        val targetName = "replace-projection-target-$suffix.db"
+        trackDatabases(sourceName, targetName)
+        val source = openDatabase(sourceName)
+        seedSource(source)
+        val packageBytes = assemble(source).packageText.toByteArray(Charsets.UTF_8)
+        val target = openDatabase(targetName)
+        seedTarget(target)
+        val service = DefaultMigrationImportService(
+            target.migrationImportDao(),
+            InMemoryMigrationImportAudioStore(),
+        )
+        val ready = service.preview { ByteArrayInputStream(packageBytes) } as? MigrationImportRead.Ready
+            ?: throw AssertionError("package rejected")
+        target.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_restore_projection BEFORE UPDATE OF primaryLanguage ON tracks " +
+                "BEGIN SELECT RAISE(ABORT, 'injected projection failure'); END",
+        )
+        var failure: Throwable? = null
+        try {
+            service.confirm(
+                MigrationImportPrepared(ready) { ByteArrayInputStream(packageBytes) },
+                MigrationImportMode.REPLACE,
+            )
+        } catch (caught: Throwable) {
+            failure = caught
+        }
+        assertTrue("expected injected projection failure, got $failure", failure != null)
+        target.close()
+        source.close()
+        val reopened = openDatabase(targetName)
+        assertEquals(listOf(listOf(V1, "0")), rows(
+            reopened,
+            "SELECT s.activeVersionUuid, s.showTranslations FROM track_lyric_state s " +
+                "JOIN tracks t ON t.id = s.trackId WHERE t.externalUuid = ?",
+            SOURCE_SONG,
+        ))
+        assertEquals(listOf(listOf("en", "0")), rows(
+            reopened,
+            "SELECT primaryLanguage, isMixedLanguage FROM tracks WHERE externalUuid = ?",
+            SOURCE_SONG,
+        ))
+        assertEquals(1L, rows(
+            reopened,
+            "SELECT COUNT(*) FROM tracks WHERE externalUuid = ?",
+            "unrelated-track",
+        ).single().single()?.toLong())
+    }
+
+    @Test
+    fun v2RestoreRejectsMissingExistingStateInBothModesAfterPreview() = runBlocking {
+        for (mode in MigrationImportMode.entries) {
+            val suffix = "${mode.name.lowercase()}-${System.nanoTime()}"
+            val sourceName = "missing-state-source-$suffix.db"
+            val targetName = "missing-state-target-$suffix.db"
+            trackDatabases(sourceName, targetName)
+            val source = openDatabase(sourceName)
+            seedSource(source)
+            val packageBytes = assemble(source).packageText.toByteArray(Charsets.UTF_8)
+            val target = openDatabase(targetName)
+            seedTarget(target)
+            val service = DefaultMigrationImportService(
+                target.migrationImportDao(), InMemoryMigrationImportAudioStore(),
+            )
+            val ready = service.preview { ByteArrayInputStream(packageBytes) } as? MigrationImportRead.Ready
+                ?: throw AssertionError("package rejected")
+            val originalCounts = rowCounts(target)
+            val trackId = target.migrationImportDao().trackIdFor(SOURCE_SONG)!!
+            target.openHelper.writableDatabase.execSQL(
+                "DELETE FROM track_lyric_state WHERE trackId = ?", arrayOf(trackId),
+            )
+            val countsWithoutState = rowCounts(target)
+            var failure: Throwable? = null
+            try {
+                service.confirm(
+                    MigrationImportPrepared(ready) { ByteArrayInputStream(packageBytes) }, mode,
+                )
+            } catch (caught: Throwable) {
+                failure = caught
+            }
+            assertTrue("$mode should reject missing state", failure is IllegalStateException)
+            target.close()
+            source.close()
+            val reopened = openDatabase(targetName)
+            assertEquals(countsWithoutState, rowCounts(reopened))
+            assertEquals(0, rows(
+                reopened,
+                "SELECT COUNT(*) FROM track_lyric_state WHERE trackId = ?",
+                trackId.toString(),
+            ).single().single()?.toInt())
+            assertEquals(originalCounts.getValue("tracks"), rowCounts(reopened).getValue("tracks"))
+            assertEquals(1L, rows(
+                reopened,
+                "SELECT COUNT(*) FROM tracks WHERE externalUuid = ?", "unrelated-track",
+            ).single().single()?.toLong())
+        }
+    }
+
+    @Test
+    fun v2ReplaceRejectsSelectionChangedAfterPreviewWithoutTouchingLibrary() = runBlocking {
+        val suffix = System.nanoTime()
+        val sourceName = "stale-selection-source-$suffix.db"
+        val targetName = "stale-selection-target-$suffix.db"
+        trackDatabases(sourceName, targetName)
+        val source = openDatabase(sourceName)
+        seedSource(source)
+        val assembly = assemble(source, MigrationMediaPolicy.WITH_AUDIO)
+        val packageBytes = ByteArrayOutputStream().use { output ->
+            MigrationPackageContainer.write(
+                output = output,
+                manifestText = assembly.packageText,
+                audio = assembly.audio.included.map { it.entryName to AUDIO_BYTES },
+            )
+            output.toByteArray()
+        }
+        val audioDir = File(context.cacheDir, "stale-selection-audio-$suffix").apply { assertTrue(mkdirs()) }
+        cleanups += { audioDir.deleteRecursively() }
+        val keepFile = File(audioDir, "unrelated.keep").apply { writeText("keep") }
+        val target = openDatabase(targetName)
+        seedTarget(target)
+        val service = DefaultMigrationImportService(
+            target.migrationImportDao(), FileMigrationImportAudioStore(audioDir),
+        )
+        val ready = service.preview { ByteArrayInputStream(packageBytes) } as? MigrationImportRead.Ready
+            ?: throw AssertionError("package rejected")
+        val trackId = target.migrationImportDao().trackIdFor(SOURCE_SONG)!!
+        assertEquals(
+            LyricVersionActivationResult.SWITCHED,
+            target.trackLyricStateDao().activateFromSelection(trackId, V1, LOCAL_EXTRA),
+        )
+        val before = rowCounts(target)
+        val semanticBefore = semanticLibrarySnapshot(target)
+        var failure: Throwable? = null
+        try {
+            service.confirm(
+                MigrationImportPrepared(ready) { ByteArrayInputStream(packageBytes) },
+                MigrationImportMode.REPLACE,
+            )
+        } catch (caught: Throwable) {
+            failure = caught
+        }
+        assertTrue("stale selection must reject", failure is IllegalStateException)
+        assertTrue(failure?.message.orEmpty().contains("选择已变化"))
+        assertEquals(listOf(keepFile.name), audioDir.walkTopDown().filter { it.isFile }
+            .map { it.relativeTo(audioDir).path }.toList())
+        target.close()
+        source.close()
+        val reopened = openDatabase(targetName)
+        assertEquals(before, rowCounts(reopened))
+        assertEquals(semanticBefore, semanticLibrarySnapshot(reopened))
+        assertEquals(listOf(listOf(LOCAL_EXTRA, "0")), rows(
+            reopened,
+            "SELECT s.activeVersionUuid, s.showTranslations FROM track_lyric_state s " +
+                "JOIN tracks t ON t.id = s.trackId WHERE t.externalUuid = ?", SOURCE_SONG,
+        ))
+        assertTrue(keepFile.exists())
+        assertEquals("keep", keepFile.readText())
+        assertEquals(listOf(keepFile.name), audioDir.walkTopDown().filter { it.isFile }
+            .map { it.relativeTo(audioDir).path }.toList())
     }
 
     @Test

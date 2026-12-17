@@ -148,4 +148,29 @@ interface TrackLyricStateDao {
     /** Updates only translation visibility on the one owned state row. */
     @Query("UPDATE track_lyric_state SET showTranslations = :show WHERE trackId = :trackId")
     suspend fun setShowTranslations(trackId: Long, show: Boolean): Int
+
+    /** Restore a package selection only when the previewed local choice is still current. */
+    @Transaction
+    suspend fun restoreSelection(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        nextVersionUuid: String,
+        showTranslations: Boolean,
+    ): LyricVersionActivationResult {
+        val activation = activateFromSelection(trackId, expectedActiveVersionUuid, nextVersionUuid)
+        if (activation != LyricVersionActivationResult.SWITCHED &&
+            activation != LyricVersionActivationResult.UNCHANGED
+        ) return activation
+        if (activation == LyricVersionActivationResult.UNCHANGED) {
+            val target = versionFor(trackId, nextVersionUuid)
+                ?: return LyricVersionActivationResult.TARGET_NOT_OWNED
+            check(updateLanguageProjection(trackId, target.primaryLanguage, target.isMixedLanguage) == 1) {
+                "Song $trackId is missing while restoring its language projection"
+            }
+        }
+        check(setShowTranslations(trackId, showTranslations) == 1) {
+            "Song $trackId is missing while restoring translation visibility"
+        }
+        return activation
+    }
 }

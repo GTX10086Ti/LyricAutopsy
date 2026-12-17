@@ -10,6 +10,7 @@ import com.lyricautopsy.app.data.LegacySchemaFixtures
 import com.lyricautopsy.app.data.LexemeEntity
 import com.lyricautopsy.app.data.LyricAutopsyDatabase
 import com.lyricautopsy.app.data.LyricAutopsyMigrations
+import com.lyricautopsy.app.data.LyricVersionEntity
 import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.MediaSourceKind
 import com.lyricautopsy.app.data.TrackEntity
@@ -259,6 +260,20 @@ class MigrationV1RestoreDeviceTest {
                 TRACK_B,
             ),
         )
+
+        val beforeRepeat = logicalSnapshot(reopenedTarget, TRACK_A, TRACK_B, LEXEME)
+        val repeatService = DefaultMigrationImportService(
+            reopenedTarget.migrationImportDao(), InMemoryMigrationImportAudioStore(),
+        )
+        val repeatPreview = repeatService.preview { ByteArrayInputStream(packageBytes) }
+            as MigrationImportRead.Ready
+        val repeat = repeatService.confirm(
+            MigrationImportPrepared(repeatPreview) { ByteArrayInputStream(packageBytes) },
+            MigrationImportMode.MERGE,
+        )
+        assertEquals(0, repeat.insertedTracks)
+        assertEquals(2, repeat.keptTracks)
+        assertEquals(beforeRepeat, logicalSnapshot(reopenedTarget, TRACK_A, TRACK_B, LEXEME))
         assertEquals(
             listOf(listOf("0")),
             queryRows(
@@ -280,6 +295,109 @@ class MigrationV1RestoreDeviceTest {
                 TRACK_B,
             ),
         )
+    }
+
+    @Test
+    fun v1RestoreRejectsExistingSongMissingStateInBothModesAfterPreview() = runBlocking {
+        val bytes = validPackedPackage()
+        for (mode in MigrationImportMode.entries) {
+            val dbName = "v1-missing-state-${mode.name.lowercase()}-${System.nanoTime()}.db"
+            val database = openDatabase(dbName)
+            cleanups += { deleteDatabase(dbName) }
+            val service = DefaultMigrationImportService(
+                database.migrationImportDao(), InMemoryMigrationImportAudioStore(),
+            )
+            val ready = service.preview { ByteArrayInputStream(bytes) }
+                as? MigrationImportRead.Ready ?: throw AssertionError("v1 package rejected")
+            val trackId = database.trackDao().insertTrack(
+                TrackEntity(
+                    externalUuid = TRACK_A, title = "Raced in", artist = "Artist",
+                    durationMs = 120_000L, primaryLanguage = "en", isMixedLanguage = false,
+                    sourceFingerprint = "race-$mode", createdAt = 10L,
+                ),
+            )
+            database.openHelper.writableDatabase.execSQL(
+                "DELETE FROM track_lyric_state WHERE trackId = ?", arrayOf(trackId),
+            )
+            val before = rowCounts(database)
+            var failure: Throwable? = null
+            try {
+                service.confirm(
+                    MigrationImportPrepared(ready) { ByteArrayInputStream(bytes) }, mode,
+                )
+            } catch (caught: Throwable) {
+                failure = caught
+            }
+            assertTrue("$mode must reject missing state", failure is IllegalStateException)
+            database.close()
+            val reopened = openDatabase(dbName)
+            assertEquals(before, rowCounts(reopened))
+            assertEquals(0, queryRows(
+                reopened, "SELECT COUNT(*) FROM track_lyric_state WHERE trackId = ?", trackId.toString(),
+            ).single().single()?.toInt())
+            assertEquals(1, queryRows(
+                reopened, "SELECT COUNT(*) FROM tracks WHERE externalUuid = ?", TRACK_A,
+            ).single().single()?.toInt() ?: 0)
+        }
+    }
+
+    @Test
+    fun v1ReplaceZeroRowGuardDiscardsStagedAudioAndReopensUnchanged() = runBlocking {
+        val suffix = System.nanoTime()
+        val dbName = "v1-zero-guard-$suffix.db"
+        val audioDir = File(context.cacheDir, "v1-zero-guard-audio-$suffix").apply { assertTrue(mkdirs()) }
+        cleanups += { deleteDatabase(dbName); audioDir.deleteRecursively() }
+        val database = openDatabase(dbName)
+        val trackId = database.trackDao().insertTrack(
+            TrackEntity(
+                externalUuid = TRACK_A, title = "Local", artist = "Local Artist",
+                durationMs = 60_000L, primaryLanguage = "en", isMixedLanguage = false,
+                sourceFingerprint = "local-$suffix", createdAt = 1L,
+            ),
+        )
+        database.trackDao().insertLyricVersion(
+            LyricVersionEntity(
+                versionUuid = "local-active-$suffix", trackId = trackId,
+                displayName = "Local active", fileName = null, primaryLanguage = "ja",
+                isMixedLanguage = false, splitRule = "NONE", separator = null,
+                contentFingerprint = null, createdAt = 2L,
+            ),
+        )
+        assertEquals(
+            com.lyricautopsy.app.data.LyricVersionActivationResult.SWITCHED,
+            database.trackLyricStateDao().activateFromSelection(trackId, TRACK_A, "local-active-$suffix"),
+        )
+        val packageBytes = validPackedPackage()
+        val service = DefaultMigrationImportService(
+            database.migrationImportDao(), FileMigrationImportAudioStore(audioDir),
+        )
+        val ready = service.preview { ByteArrayInputStream(packageBytes) }
+            as? MigrationImportRead.Ready ?: throw AssertionError("v1 package rejected")
+        val before = rowCounts(database)
+        database.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER ignore_restore_activation BEFORE UPDATE OF activeVersionUuid " +
+                "ON track_lyric_state BEGIN SELECT RAISE(IGNORE); END",
+        )
+        var failure: Throwable? = null
+        try {
+            service.confirm(
+                MigrationImportPrepared(ready) { ByteArrayInputStream(packageBytes) },
+                MigrationImportMode.REPLACE,
+            )
+        } catch (caught: Throwable) {
+            failure = caught
+        }
+        assertTrue("expected zero-row guarded activation, got $failure", failure is IllegalStateException)
+        assertEquals(before, rowCounts(database))
+        assertTrue(audioDir.walkTopDown().none { it.isFile })
+        database.close()
+        val reopened = openDatabase(dbName)
+        assertEquals(before, rowCounts(reopened))
+        assertEquals(
+            "local-active-$suffix",
+            reopened.trackLyricStateDao().activeVersionUuid(trackId),
+        )
+        assertTrue(audioDir.walkTopDown().none { it.isFile })
     }
 
     private fun openMigratedV14(name: String): LyricAutopsyDatabase {
