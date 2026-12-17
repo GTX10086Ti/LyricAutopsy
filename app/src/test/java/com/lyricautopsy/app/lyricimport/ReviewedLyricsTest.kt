@@ -453,6 +453,31 @@ class ReviewedLyricsTest {
         assertEquals("歌う うた", hanKana.rows.single().normalizedOriginal)
         assertNull(hanKana.rows.single().translationText)
 
+        listOf(
+            "かなGo 走",
+            "走 Goかな",
+            "A歌 B 走",
+            "走 A歌 B",
+        ).forEach { lyric ->
+            val ambiguous = ReviewedLyricsBuilder.build(
+                sourceText = "[00:01.00]$lyric\n",
+                audioFileName = "song.wav",
+                lyricsFileName = "song.lrc",
+                splitRule = "SPACE_BOUNDARY",
+            )
+            assertEquals(lyric, ambiguous.rows.single().normalizedOriginal)
+            assertNull(ambiguous.rows.single().translationText)
+        }
+
+        val ordinaryEnglish = ReviewedLyricsBuilder.build(
+            sourceText = "[00:01.00]we go home tonight\n",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "SPACE_BOUNDARY",
+        )
+        assertEquals("we go home tonight", ordinaryEnglish.rows.single().normalizedOriginal)
+        assertNull(ordinaryEnglish.rows.single().translationText)
+
         val englishOnly = ReviewedLyricsBuilder.build(
             sourceText = "[00:01.00]Hold me close\n",
             audioFileName = "song.wav",

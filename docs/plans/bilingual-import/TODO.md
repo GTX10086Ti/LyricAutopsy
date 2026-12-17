@@ -411,14 +411,16 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 20d — Preserve ambiguous single-space lyrics
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 07
 - **What to build:** Make `LrcRuleSplitter.sideLetterScript` reject mixed Latin and kana on either side of a candidate boundary. Keep the existing unique Latin/Han rule.
 - **Reference:** S2.07, S3.06 · Spec single-space rule · Database §4
 
+- **Evidence:** For the references above, MuMu V2241A API 35 (ANDROID_SERIAL=127.0.0.1:16384), runbook .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest --tests com.lyricautopsy.app.lyricimport.ReviewedLyricsTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.lyricimport.BilingualSplitDeviceTest" passed. Story 25. Six preview and reopened originals retained one clear translation. Mixed Latin/kana, Han/kana and English stayed intact. Extraction excluded the translation (11 device tests). No UI changes.
+
 ### Acceptance criteria
-- [ ] In `ReviewedLyricsTest`, keep `かなGo 走`, `走 Goかな`, Han/kana mixtures and ordinary English intact. Preserve the existing clear split in `Hold me close 抱紧我`.
-- [ ] Check preview and reopened originals, translation counts and extraction in `BilingualSplitDeviceTest`. Other rules retain their existing behavior.
+- [x] In `ReviewedLyricsTest`, keep `かなGo 走`, `走 Goかな`, Han/kana mixtures and ordinary English intact. Preserve the existing clear split in `Hold me close 抱紧我`.
+- [x] Check preview and reopened originals, translation counts and extraction in `BilingualSplitDeviceTest`. Other rules retain their existing behavior.
 
 ---
 

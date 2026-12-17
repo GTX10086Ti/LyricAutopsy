@@ -121,13 +121,22 @@ class BilingualSplitDeviceTest {
         var database = openDatabase(dbName)
         val source = "[ti:晚风]\n" +
             "[00:12.00]Hold me close 抱紧我\n" +
-            "[00:17.00]Hello 世界 Goodbye\n"
+            "[00:17.00]Hello 世界 Goodbye\n" +
+            "[00:22.00]かなGo 走\n" +
+            "[00:27.00]走 Goかな\n" +
+            "[00:32.00]歌う うた\n" +
+            "[00:37.00]we go home tonight\n"
         val reviewed = ReviewedLyricsBuilder.build(
             sourceText = source,
             audioFileName = "Fixture.flac",
             lyricsFileName = "bilingual.lrc",
             splitRule = "SPACE_BOUNDARY",
         ).withLanguageConfirmation("en", false)
+        assertEquals(6, reviewed.rows.size)
+        assertEquals(1, reviewed.rows.count { it.translationText != null })
+        assertEquals("Hold me close", reviewed.rows[0].normalizedOriginal)
+        assertEquals("抱紧我", reviewed.rows[0].translationText)
+        assertTrue(reviewed.rows.drop(1).all { it.translationText == null })
         val bundle = bundleFor(reviewed)
 
         val result = repository(database).persistReviewed(bundle, reviewed)
@@ -143,7 +152,7 @@ class BilingualSplitDeviceTest {
             assertEquals(source, db.lyricVersionSourceDao().readSource(version.versionUuid))
 
             val lines = db.trackDao().observeLyricLines(trackId).first()
-            assertEquals(2, lines.size)
+            assertEquals(6, lines.size)
             assertEquals("Hold me close", lines[0].normalizedText)
             assertEquals("抱紧我", lines[0].translationText)
             assertEquals(2, lines[0].translationRow)
@@ -151,12 +160,28 @@ class BilingualSplitDeviceTest {
             assertEquals("Hello 世界 Goodbye", lines[1].normalizedText)
             assertNull(lines[1].translationText)
             assertNull(lines[1].translationRow)
+            assertEquals(listOf("かなGo 走", "走 Goかな", "歌う うた", "we go home tonight"),
+                lines.drop(2).map { it.normalizedText })
+            assertTrue(lines.drop(1).all { it.translationText == null && it.translationRow == null })
         }
 
         assertPersisted(database)
         database.close()
         database = openDatabase(dbName)
         assertPersisted(database)
+
+        val extraction = LexemeExtractionService(
+            lexemeDao = database.lexemeDao(),
+            languagePackRepository = LanguagePackRepositoryImpl(database.languagePackDao()),
+            registry = LanguagePackRegistry(),
+        ).extractTrack(
+            trackId,
+            database.trackLyricStateDao().requireActiveVersionUuid(trackId),
+            now = 1_700_000_000_000L,
+        )
+        assertTrue(extraction is LexemeExtractionResult.Extracted)
+        assertNull(database.lexemeDao().findLexeme("en", "抱紧我"))
+        assertTrue(database.lexemeDao().occurrences().none { it.surface.contains("抱紧我") })
     }
 
     @Test

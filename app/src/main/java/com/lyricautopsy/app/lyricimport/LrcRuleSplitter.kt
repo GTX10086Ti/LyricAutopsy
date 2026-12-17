@@ -259,6 +259,7 @@ internal object LrcRuleSplitter {
         }
         if (!latin && !han && !kana) return null
         if (latin && han) return null
+        if (latin && kana) return null
         if (han && kana) return null
         return when {
             latin -> LetterScript.LATIN
