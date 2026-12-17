@@ -253,14 +253,15 @@
 
 ## Ticket 14b — Accept equivalent numeric speeds in practice settings
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 14
 - **What to build:** Import supported playback speeds regardless of how a JSON number is written. Reuse the V1.1 practice settings importer and its tests when integrating practice support.
 - **Reference:** V1.1 review at `ac4c1b5`, `docs/listening-practice/SPEC.md` line 184 · Practice settings file, separate from library backup
+- **Evidence:** `PracticePreferencesFile.kt` now decodes `speed` by exact `BigDecimal.compareTo` against 0.5, 0.75 and 1 (`JsonValue.Num`/`JsonValue.Dec` literals), so `0.500`, `0.50`, `5e-1`, `0.750`, `1.0`, `1.00` and `1e0` import to the supported multipliers while `"0.5"` (string), `0.51`, `0.5000001`, `1.5`, `true` are rejected without rounding and without changing current preferences; export remains canonical (`0.5`/`0.75`/`1`). `PracticePreferencesFileTest` replaces the old `0.500` rejection test with equivalent-form acceptance, rejection, and import→export→re-import round-trip tests; `PracticePreferencesTransferDeviceTest` adds rejected-import cases with unchanged preferences. Format/behavior contract: V1.1 `docs/listening-practice/SPEC.md` line 184 and Database §7 (preferences carry no lyrics/timing/recordings/clips/notes/review; separate from library backup); no A frame or UI change (storage/format-only, practice settings file). Verified on MuMu V2241A (Android 15/API 35, serial 127.0.0.1:16384): red `./gradlew.bat --no-daemon :app:testDebugUnitTest --tests com.lyricautopsy.app.library.PracticePreferencesFileTest` failed on the new `0.500`/`0.50` cases; green focused run passed 8 tests; `./gradlew.bat --no-daemon :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest` → BUILD SUCCESSFUL (1107 JVM tests, 0 failed/skipped); `ANDROID_SERIAL=127.0.0.1:16384 ./gradlew.bat --no-daemon :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.library.PracticePreferencesTransferDeviceTest"` → BUILD SUCCESSFUL (3 tests, 0 failed). Deviation: scientific-notation forms with the same exact numeric value (`5e-1`, `1e0`) are accepted rather than rejected, since the criterion is exact numeric comparison. Unverified: none in ticket scope.
 
 ### Acceptance criteria
-- [ ] Compare exact numeric values against 0.5, 0.75 and 1. Accept equivalent forms such as `0.500`, `0.750` and `1.0` without rounding unsupported values into the allowed set.
-- [ ] Replace the test that rejects `0.500` with successful import and round-trip coverage. Reject strings such as `"0.5"` and unsupported numbers such as `0.51` without changing existing preferences.
+- [x] Compare exact numeric values against 0.5, 0.75 and 1. Accept equivalent forms such as `0.500`, `0.750` and `1.0` without rounding unsupported values into the allowed set.
+- [x] Replace the test that rejects `0.500` with successful import and round-trip coverage. Reject strings such as `"0.5"` and unsupported numbers such as `0.51` without changing existing preferences.
 
 ---
 

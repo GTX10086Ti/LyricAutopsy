@@ -9,13 +9,30 @@ import com.lyricautopsy.app.usercontent.describeForError
 import com.lyricautopsy.app.usercontent.longOrNull
 import com.lyricautopsy.app.usercontent.stringOrNull
 import java.io.InputStream
+import java.math.BigDecimal
 
 /** SAF `CreateDocument`/`OpenDocument` MIME for the local preferences file. */
 internal const val PRACTICE_PREFERENCES_MIME_TYPE = "application/json"
 private const val PRACTICE_PREFERENCES_VERSION = 1L
 private val SETTINGS_FIELDS = setOf("layout", "drag", "fine", "speed", "count", "gap", "auto")
 private val ENVELOPE_FIELDS = setOf("version", "settings")
-private val SPEED_LITERALS = setOf("0.5", "0.75", "1", "1.0")
+
+/** Exact numeric values, so equivalent spellings such as `0.500` or `1.0` match. */
+private val SPEED_VALUES: List<Pair<BigDecimal, Float>> = listOf(
+    BigDecimal("0.5") to 0.5f,
+    BigDecimal("0.75") to 0.75f,
+    BigDecimal.ONE to 1f,
+)
+
+private fun decodeSpeed(node: JsonValue?): Float? {
+    val literal = when (node) {
+        is JsonValue.Num -> node.value.toString()
+        is JsonValue.Dec -> node.literal
+        else -> return null
+    }
+    val value = literal.toBigDecimalOrNull() ?: return null
+    return SPEED_VALUES.firstOrNull { (choice, _) -> value.compareTo(choice) == 0 }?.second
+}
 
 /** A fully validated document, or a learner-facing reason to change nothing. */
 internal sealed interface PracticePreferencesDecode {
@@ -159,12 +176,8 @@ internal fun decodePracticePreferences(
     val gap = choiceLong("gap", PracticePreferences.GAP_CHOICES)
 
     val speedNode = settings.entries["speed"]
-    val speedLiteral = when (speedNode) {
-        is JsonValue.Num -> speedNode.value.toString()
-        is JsonValue.Dec -> speedNode.literal
-        else -> null
-    }
-    if (speedLiteral !in SPEED_LITERALS) {
+    val speed = decodeSpeed(speedNode)
+    if (speed == null) {
         issues += "speed 必须是 0.5/0.75/1 的数字，收到 ${speedNode.describeForError()}。"
     }
     val auto = settings.boolOrNull("auto")
@@ -180,11 +193,7 @@ internal fun decodePracticePreferences(
             layout = layout,
             dragStepMs = drag!!,
             nudgeStepMs = fine!!,
-            speed = when (speedLiteral) {
-                "0.5" -> 0.5f
-                "0.75" -> 0.75f
-                else -> 1f
-            },
+            speed = speed!!,
             repeatCount = count!!.toInt(),
             gapMs = gap!!,
             autoAudition = auto!!,

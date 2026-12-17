@@ -147,6 +147,15 @@ class PracticePreferencesTransferDeviceTest {
                 """{"version":1,"settings":{"drag":1000,"fine":200,"speed":1.5,"count":0,"gap":0,"auto":true}}""",
             ),
             PracticePreferencesFileRead.Text(
+                """{"version":1,"settings":{"drag":1000,"fine":200,"speed":"0.5","count":0,"gap":0,"auto":true}}""",
+            ),
+            PracticePreferencesFileRead.Text(
+                """{"version":1,"settings":{"drag":1000,"fine":200,"speed":0.51,"count":0,"gap":0,"auto":true}}""",
+            ),
+            PracticePreferencesFileRead.Text(
+                """{"version":1,"settings":{"drag":1000,"fine":200,"speed":0.5000001,"count":0,"gap":0,"auto":true}}""",
+            ),
+            PracticePreferencesFileRead.Text(
                 """{"version":1,"settings":{"drag":1000,"fine":200,"speed":1,"count":0,"gap":0,"auto":"yes"}}""",
             ),
             PracticePreferencesFileRead.Text(
