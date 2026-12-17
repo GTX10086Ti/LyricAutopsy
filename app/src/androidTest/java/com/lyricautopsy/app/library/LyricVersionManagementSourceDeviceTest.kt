@@ -198,8 +198,8 @@ class LyricVersionManagementSourceDeviceTest {
         assertEquals(3_000L, b.createdAt)
         assertEquals(3, b.lineCount)
         assertEquals(1, b.translatedLineCount)
-        assertEquals(2, b.wordTimedLineCount)
-        assertEquals("英语 · 3 句 · 1 句有译文 · 逐词时间", lyricVersionMetaLabel(b))
+        assertEquals(0, b.wordTimedLineCount)
+        assertEquals("英语 · 3 句 · 1 句有译文", lyricVersionMetaLabel(b))
 
         val c = versions.single { it.versionUuid == "v-c" }
         assertEquals(1, c.lineCount)
@@ -223,6 +223,66 @@ class LyricVersionManagementSourceDeviceTest {
         assertEquals(0, legacy.wordTimedLineCount)
         assertEquals("英语 · 2 句 · 2 句有译文", lyricVersionMetaLabel(legacy))
         assertNotEquals(songA, songB)
+    }
+
+    @Test
+    fun wordTimingSummaryMatchesReaderForActiveAndInactiveVersionsAfterReopen() = runBlocking {
+        val dbName = newFileDatabaseName()
+        var database = openDatabase(dbName)
+        val song = insertSong(database, "timing-parity", "Timing", createdAt = 1_000L)
+        insertVersion(database, song, "active", "Active", "a.lrc", createdAt = 3_000L)
+        insertVersion(database, song, "inactive", "Inactive", "i.lrc", createdAt = 2_000L)
+        val recovered = line(
+            1, "Hi!", translation = "你好", inlineTimingMs = "1100,1500",
+            inlineRangesJson = """[{"utf16Start":0,"utf16End":2,"timeMs":1100},{"utf16Start":2,"utf16End":3,"timeMs":1500}]""",
+        ).copy(
+            rawStartTimeMs = 1_000L,
+            rawEndTimeMs = 2_000L,
+            startTimeMs = 1_000L,
+            endTimeMs = 2_000L,
+            rawText = "[00:01.00]<00:01.10>Hi<00:01.50>!\t你好",
+        )
+        val unusableRows = listOf(
+            line(2, "Tail", inlineTimingMs = "1000").copy(rawText = "[00:02.00]Tail<00:02.10>"),
+            line(3, "Bad", inlineRangesJson = "not-json", inlineTimingMs = null),
+            line(4, "Zero", inlineTimingMs = "2000,2000").copy(
+                rawStartTimeMs = 2_000L, startTimeMs = 2_000L, endTimeMs = 2_000L,
+                rawText = "[00:02.00]<00:02.00>Zero",
+            ),
+        )
+        database.trackDao().insertLyricLinesForVersion(song, "active", listOf(recovered) + unusableRows)
+        database.trackDao().insertLyricLinesForVersion(song, "inactive", listOf(recovered.copy(
+            inlineRangesJson = null, inlineTimingMs = null, rawText = "[00:01.00]<00:01.10>Hi<00:01.50>!",
+        )))
+        database.trackLyricStateDao().activate(song, "timing-parity", "active")
+
+        suspend fun summaries(db: LyricAutopsyDatabase) = RoomLyricVersionManagementSource(
+            db.lyricVersionDao(), db.trackLyricStateDao(),
+        ).observeVersions(song).first()
+
+        var versions = summaries(database)
+        val allLines = database.lexemeDao().lyricLinesForVersion(song, "active")
+        assertEquals(1, allLines.count { EnhancedLrcWordTimingSource.timingsFor(it).isNotEmpty() })
+        assertEquals(1, versions.single { it.versionUuid == "active" }.wordTimedLineCount)
+        assertEquals(1, versions.single { it.versionUuid == "inactive" }.wordTimedLineCount)
+        assertEquals(1, versions.single { it.versionUuid == "active" }.translatedLineCount)
+        assertTrue(versions.single { it.versionUuid == "active" }.hasWordTiming)
+
+        database.close()
+        database = openDatabase(dbName)
+        versions = summaries(database)
+        versions.forEach { version ->
+            val lines = database.lexemeDao().lyricLinesForVersion(song, version.versionUuid)
+            val playable = lines.count { EnhancedLrcWordTimingSource.timingsFor(it).isNotEmpty() }
+            assertEquals(playable, version.wordTimedLineCount)
+            assertEquals(playable > 0, lyricVersionMetaLabel(version).contains("逐词时间"))
+            assertEquals(lines.count { !it.translationText.isNullOrBlank() }, version.translatedLineCount)
+        }
+        assertEquals(1, versions.single { it.versionUuid == "active" }.wordTimedLineCount)
+        assertEquals(1, versions.single { it.versionUuid == "inactive" }.wordTimedLineCount)
+        assertTrue(versions.single { it.versionUuid == "active" }.isActive)
+        assertFalse(versions.single { it.versionUuid == "inactive" }.isActive)
+        assertEquals(1, versions.single { it.versionUuid == "active" }.translatedLineCount)
     }
 
     @Test

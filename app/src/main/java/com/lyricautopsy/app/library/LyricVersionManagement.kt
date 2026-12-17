@@ -22,7 +22,10 @@ import java.util.TimeZone
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Dispatchers
 
 /**
  * Ticket 18 · S4.02–04 · Stories 33–34, 46 · Database §§2, 5–6.
@@ -269,7 +272,17 @@ class RoomLyricVersionManagementSource @Inject constructor(
     private val database: LyricAutopsyDatabase? = null,
 ) : LyricVersionManagementSource {
     override fun observeVersions(trackId: Long): Flow<List<LyricVersionSummary>> =
-        versionDao.observeVersionSummaries(trackId).map { rows -> rows.map { it.toSummary() } }
+        combine(
+            versionDao.observeVersionSummaries(trackId),
+            versionDao.observeTimingLines(trackId).map { lines ->
+                lines.asSequence()
+                    .filter { EnhancedLrcWordTimingSource.timingsFor(it).isNotEmpty() }
+                    .groupingBy { it.versionUuid }
+                    .eachCount()
+            }.flowOn(Dispatchers.Default),
+        ) { rows, lines ->
+            rows.map { it.toSummary(lines[it.versionUuid] ?: 0) }
+        }.flowOn(Dispatchers.Default)
 
     override suspend fun renameVersion(
         trackId: Long,
@@ -515,7 +528,7 @@ class RoomLyricVersionManagementSource @Inject constructor(
 private fun normalizedLyricLanguage(tag: String?): String? =
     tag?.trim()?.takeIf { it.isNotEmpty() }
 
-private fun LyricVersionSummaryRow.toSummary(): LyricVersionSummary = LyricVersionSummary(
+private fun LyricVersionSummaryRow.toSummary(usableWordTimedLineCount: Int): LyricVersionSummary = LyricVersionSummary(
     versionUuid = versionUuid,
     displayName = lyricVersionDisplayName(displayName, fileName),
     fileName = fileName,
@@ -524,6 +537,6 @@ private fun LyricVersionSummaryRow.toSummary(): LyricVersionSummary = LyricVersi
     createdAt = createdAt,
     lineCount = lineCount,
     translatedLineCount = translatedLineCount,
-    wordTimedLineCount = wordTimedLineCount,
+    wordTimedLineCount = usableWordTimedLineCount,
     isActive = activeVersionUuid != null && activeVersionUuid == versionUuid,
 )

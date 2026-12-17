@@ -24,7 +24,6 @@ data class LyricVersionSummaryRow(
     @ColumnInfo(name = "createdAt") val createdAt: Long,
     @ColumnInfo(name = "lineCount") val lineCount: Int,
     @ColumnInfo(name = "translatedLineCount") val translatedLineCount: Int,
-    @ColumnInfo(name = "wordTimedLineCount") val wordTimedLineCount: Int,
     @ColumnInfo(name = "activeVersionUuid") val activeVersionUuid: String?,
 )
 
@@ -69,11 +68,6 @@ interface LyricVersionDao {
             "  WHERE l.trackId = v.trackId AND l.versionUuid = v.versionUuid " +
             "  AND l.translationText IS NOT NULL AND TRIM(l.translationText) <> '') " +
             "  AS translatedLineCount, " +
-            "(SELECT COUNT(*) FROM lyric_lines l " +
-            "  WHERE l.trackId = v.trackId AND l.versionUuid = v.versionUuid " +
-            "  AND ((l.inlineRangesJson IS NOT NULL AND TRIM(l.inlineRangesJson) NOT IN ('', '[]')) " +
-            "    OR (l.inlineTimingMs IS NOT NULL AND TRIM(l.inlineTimingMs) <> ''))) " +
-            "  AS wordTimedLineCount, " +
             "(SELECT s.activeVersionUuid FROM track_lyric_state s " +
             "  WHERE s.trackId = v.trackId) AS activeVersionUuid " +
             "FROM lyric_versions v " +
@@ -81,6 +75,10 @@ interface LyricVersionDao {
             "ORDER BY v.createdAt DESC, v.versionUuid ASC",
     )
     fun observeVersionSummaries(trackId: Long): Flow<List<LyricVersionSummaryRow>>
+
+    /** Line rows needed to apply the same verified timing recovery as the reader. */
+    @Query("SELECT * FROM lyric_lines WHERE trackId = :trackId AND rawText LIKE '%<%' ORDER BY versionUuid, lineOrder, id")
+    fun observeTimingLines(trackId: Long): Flow<List<LyricLineEntity>>
 
     @Query("SELECT versionUuid FROM lyric_versions WHERE trackId = :trackId AND contentFingerprint = :fingerprint ORDER BY createdAt DESC, versionUuid ASC")
     suspend fun versionUuidsWithFingerprint(trackId: Long, fingerprint: String): List<String>

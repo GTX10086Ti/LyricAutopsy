@@ -426,14 +426,16 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 20e — Report only usable word timing in lyric management
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 18, Ticket 20b, Ticket 20c
 - **What to build:** Align `LyricVersionDao` and management summaries with the reader’s usable word intervals, including recoverable legacy timings. Keep full source documents out of the list query.
 - **Reference:** S4.02–03 · Stories 33–34 · Database §§2, 6
 
+- **Evidence:** For the references above, MuMu V2241A API 35 (ANDROID_SERIAL=127.0.0.1:16384), runbook .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest --tests com.lyricautopsy.app.library.LyricVersionManagementTest --tests com.lyricautopsy.app.library.EnhancedLrcWordTimingTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.library.LyricVersionManagementSourceDeviceTest,com.lyricautopsy.app.library.LyricVersionManagementUiDeviceTest" passed. 15 device tests. Reopened active split, inactive legacy recovery and empty version labels matched playable lines and translations. Trailing markers, malformed data without fallback and zero duration excluded. No layout change or manual accessibility audit.
+
 ### Acceptance criteria
-- [ ] In `LyricVersionManagementSourceDeviceTest`, verify that a trailing marker without text, invalid ranges with no fallback and zero-length intervals do not count. Valid split spans and recoverable legacy rows count once per line.
-- [ ] Reopen active and inactive versions. Check the 逐词时间 badge against actual available word actions for each version and verify translation coverage is unchanged.
+- [x] In `LyricVersionManagementSourceDeviceTest`, verify that a trailing marker without text, invalid ranges with no fallback and zero-length intervals do not count. Valid split spans and recoverable legacy rows count once per line.
+- [x] Reopen active and inactive versions. Check the 逐词时间 badge against actual available word actions for each version and verify translation coverage is unchanged.
 
 ---
 
