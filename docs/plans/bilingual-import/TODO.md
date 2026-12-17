@@ -360,6 +360,116 @@
 
 ---
 
+## Review fixes against main (4504bbf)
+
+Tickets 20a–20h cover the nine review findings and the failing permission test. Run the regression cases before each fix and record the results afterward. In the LRC examples, `\t` represents an actual tab.
+
+## Ticket 20a — Bind repeated words to their original marker positions
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 09
+- **What to build:** Map each marker through original-side whitespace cleanup in `ReliableInlineSpans.fromSplitView`. Account for untimed prefixes instead of searching for the first matching substring.
+- **Reference:** S2.07, S3.05–06 · Story 25 · Database §§2, 4, 6
+
+### Acceptance criteria
+- [ ] In `ReliableInlineSpansTest`, split `[00:01.00]go <00:02.00>go\t<00:03.00>走`. Only the second word has a span, UTF-16 [3,5) at 2000 ms. Repeat with collapsed spaces and an emoji prefix.
+- [ ] In `BilingualSplitDeviceTest`, reopen the Song and verify that only the second word requests that interval. Reject ambiguous or invalid ranges and exclude translation markers.
+
+---
+
+## Ticket 20b — Keep original-side timing when reopening split lyrics
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 20a
+- **What to build:** Validate stored ranges in `EnhancedLrcWordTimingSource` against the original side of the saved split. Verify marker position, text and adjusted time even when the translation has no marker.
+- **Reference:** S3.05–06 · Story 25 · Database §§2, 4, 6
+
+### Acceptance criteria
+- [ ] In `EnhancedLrcWordTimingTest` and a populated Room reopen test, use `[00:01.00]<00:01.00>Go\t走` followed by a line at 3 s. Verify a 1000–3000 ms request for Go before and after reopening.
+- [ ] Cover a multi-word original with an unmarked translation, a custom separator and a file offset. Preserve legacy exact-match behavior. Tampered text, offsets or times must fall back safely to line practice.
+
+---
+
+## Ticket 20c — Remove translation offsets before clamping playback
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 08
+- **What to build:** In `LrcRuleSplitter`, recover the original start from the unclamped value, remove the translation-side offset, apply the original-side offset once and clamp the final start.
+- **Reference:** S2.07, S3.06 · Stories 19–25 · Database §4
+
+### Acceptance criteria
+- [ ] In `ReviewedLyricsTest` and `LyricLineImportMapperTest`, verify `[00:01.00]Go\t<-2000>走` starts at 1000 ms in review and storage. Compare against the same original without a translation.
+- [ ] Exercise file and original offsets together, genuinely negative starts, repeated tags and inline word times. Verify ordering, derived ends and reopened playback requests.
+
+---
+
+## Ticket 20d — Preserve ambiguous single-space lyrics
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 07
+- **What to build:** Make `LrcRuleSplitter.sideLetterScript` reject mixed Latin and kana on either side of a candidate boundary. Keep the existing unique Latin/Han rule.
+- **Reference:** S2.07, S3.06 · Spec single-space rule · Database §4
+
+### Acceptance criteria
+- [ ] In `ReviewedLyricsTest`, keep `かなGo 走`, `走 Goかな`, Han/kana mixtures and ordinary English intact. Preserve the existing clear split in `Hold me close 抱紧我`.
+- [ ] Check preview and reopened originals, translation counts and extraction in `BilingualSplitDeviceTest`. Other rules retain their existing behavior.
+
+---
+
+## Ticket 20e — Report only usable word timing in lyric management
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 18, Ticket 20b, Ticket 20c
+- **What to build:** Align `LyricVersionDao` and management summaries with the reader’s usable word intervals, including recoverable legacy timings. Keep full source documents out of the list query.
+- **Reference:** S4.02–03 · Stories 33–34 · Database §§2, 6
+
+### Acceptance criteria
+- [ ] In `LyricVersionManagementSourceDeviceTest`, verify that a trailing marker without text, invalid ranges with no fallback and zero-length intervals do not count. Valid split spans and recoverable legacy rows count once per line.
+- [ ] Reopen active and inactive versions. Check the 逐词时间 badge against actual available word actions for each version and verify translation coverage is unchanged.
+
+---
+
+## Ticket 20f — Enforce state integrity and guarded activation during restore
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 17, Ticket 19
+- **What to build:** In `MigrationImportDao`, distinguish new Songs from existing Songs missing state. Share the guarded activation and language projection operation with `TrackLyricStateDao`. Apply replacement visibility in the same transaction.
+- **Reference:** S6.07–08 · Story 54 · Database §§2, 5, 7–8
+
+### Acceptance criteria
+- [ ] Extend `MigrationImportMergeDeviceTest` and `MigrationV1RestoreDeviceTest`. For v1 and v2, insert state for a new Song only. Reject an existing Song missing state in both modes, including when state disappears after preview. Keep v1 legacy normalization for new Songs.
+- [ ] MERGE preserves selection and visibility. REPLACE uses an owned target and expected current selection, updates both language fields and restores visibility even when selection is unchanged.
+- [ ] Inject a failed guard and a projection failure. After reopening, verify no partial writes, no orphaned staged audio and no changes to unrelated Songs. Repeat successful restores in both modes.
+
+---
+
+## Ticket 20g — Keep lyric fingerprint calculation outside the write transaction
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 20
+- **What to build:** Separate preflight hashing from the transactional duplicate check in `RoomLyricVersionManagementSource.addVersion`. Reuse the reviewed digest and compare exact source, ordered output and language directly inside the transaction.
+- **Reference:** S4.07–10 · Stories 35, 52 · Database §§4–5 · Evidence rule 3
+
+### Acceptance criteria
+- [ ] In `LyricVersionAddSourceDeviceTest`, introduce a matching version after preflight. Offer reuse without inserting or activating a duplicate. Reject stale ownership or selection and distinguish equal digests with different content or language.
+- [ ] Verify no fingerprint calculation runs under the write lock, including for a late match. Exercise rollback and retry, then reopen and check version, source and line identities.
+
+---
+
+## Ticket 20h — Keep picker failures recoverable and test temporary audio access
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 20, Ticket 24
+- **What to build:** Share LRC picker launch and cleanup across `AudioImportScreen` and `AddLyricsFlowUi`. Resolve the registry before entering busy state. Correct the stale permission expectation in `ImportStateFlowTest`.
+- **Reference:** S1.03–05, S2.07, S4.07 · Stories 4–6 · Spec file access and testing decision 1
+
+### Acceptance criteria
+- [ ] Exercise both entry points with an unavailable registry, launch failure, provider fallback, cancellation and late results. Preserve the accepted preview and route preferences, clear busy state and allow a successful retry. Keep audio and LRC routing independent.
+- [ ] Update `validationFailureShowsActionableRetryAndSuccessfulRetryAdvances` to fail on genuinely unreadable audio before a successful retry. Retain the assertions that private exception details stay hidden.
+- [ ] Separately simulate a failed persist grant with playable audio. Verify 仅临时可读，失效后可重新关联 and progression to lyrics. Run `ImportStateFlowTest`, `LyricVersionAddFlowUiDeviceTest` and `Ticket24MediaAccessDeviceTest` together.
+
+---
+
 ## Ticket 21 — Reparse preserved lyrics without overwriting a version
 
 - **Status:** ready-for-agent
@@ -439,7 +549,7 @@
 ## Ticket 26 — Verify the entire approved import-to-review experience
 
 - **Status:** ready-for-agent
-- **Blocked by:** Ticket 07, Ticket 08, Ticket 14a, Ticket 14b, Ticket 21, Ticket 22, Ticket 23, Ticket 25
+- **Blocked by:** Ticket 07, Ticket 08, Ticket 14a, Ticket 14b, Ticket 20d, Ticket 20e, Ticket 20f, Ticket 20g, Ticket 20h, Ticket 21, Ticket 22, Ticket 23, Ticket 25
 - **What to build:** Demonstrate the shipped single-Song flow, version isolation, audio recovery, migration and portable restore together on Android. Produce evidence another agent can reproduce.
 - **Reference:** S1.01–10, S2.01–13, S3.01–06, S4.01–10, S5.01–07, S6.01–08 · Stories 1–54 · Database §8 and all seven spec testing decisions
 
