@@ -115,7 +115,7 @@ private val StepOrder = listOf(
     SingleSongImportStep.REVIEW,
 )
 
-private fun ImportBusy.progressLabel(): String = when (this) {
+internal fun ImportBusy.progressLabel(): String = when (this) {
     ImportBusy.CHOOSING_AUDIO -> "正在打开系统选择器..."
     ImportBusy.VALIDATING_AUDIO -> "正在检查所选音频..."
     ImportBusy.CHOOSING_LYRICS -> "正在打开系统选择器..."
@@ -350,8 +350,9 @@ internal fun SingleSongImportFlow(
         )
     }
     if (draft.languageSheetOpen) {
-        LanguageSheet(
-            draft = draft,
+        LyricLanguageSheet(
+            choice = draft.languageSheetChoice,
+            mixed = draft.languageSheetMixed,
             detection = detection,
             onChooseLanguage = onChooseSheetLanguage,
             onToggleMixed = onToggleSheetMixed,
@@ -724,6 +725,39 @@ private fun ReviewStepContent(
             Text("换歌词")
         }
     }
+    LyricReviewContent(
+        splitRule = draft.splitRule,
+        customSeparator = draft.customSeparator,
+        splitRuleError = draft.splitRuleError,
+        reviewed = reviewed,
+        enabled = enabled,
+        onSelectSplitRule = onSelectSplitRule,
+        onChangeCustomSeparator = onChangeCustomSeparator,
+        separatorFocusRequester = separatorFocusRequester,
+        separatorBringIntoView = separatorBringIntoView,
+        onRequestSeparatorFocus = onRequestSeparatorFocus,
+    )
+}
+
+/**
+ * Shared file-wide rule, counts and continuous preview used by both the guided
+ * first import and Ticket 20's lyrics-only add-version review (same tags,
+ * language invalidation and custom separator behavior).
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
+internal fun LyricReviewContent(
+    splitRule: String,
+    customSeparator: String,
+    splitRuleError: String?,
+    reviewed: ReviewedLyrics?,
+    enabled: Boolean,
+    onSelectSplitRule: (String) -> Unit,
+    onChangeCustomSeparator: (String) -> Unit,
+    separatorFocusRequester: FocusRequester,
+    separatorBringIntoView: BringIntoViewRequester,
+    onRequestSeparatorFocus: () -> Unit,
+) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val reviewFocusManager = LocalFocusManager.current
     var separatorFocused by remember { mutableStateOf(false) }
@@ -755,7 +789,7 @@ private fun ReviewStepContent(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = splitRuleDisplayLabel(draft.splitRule),
+                    text = splitRuleDisplayLabel(splitRule),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.testTag("split_rule_value"),
@@ -769,22 +803,22 @@ private fun ReviewStepContent(
                 LyricSplitRule.entries.forEach { rule ->
                     StudyChoiceChip(
                         label = splitRuleDisplayLabel(rule.storageKey),
-                        selected = draft.splitRule == rule.storageKey,
+                        selected = splitRule == rule.storageKey,
                         onClick = { onSelectSplitRule(rule.storageKey) },
                         enabled = enabled,
                         modifier = Modifier.testTag("split_rule_${rule.storageKey}"),
                     )
                 }
             }
-            if (draft.splitRule == LYRIC_SPLIT_RULE_CUSTOM) {
+            if (splitRule == LYRIC_SPLIT_RULE_CUSTOM) {
                 OutlinedTextField(
-                    value = draft.customSeparator,
+                    value = customSeparator,
                     onValueChange = onChangeCustomSeparator,
                     label = { Text("自定义分隔符") },
                     placeholder = { Text("输入分隔符") },
                     singleLine = true,
                     enabled = enabled,
-                    isError = draft.splitRuleError != null,
+                    isError = splitRuleError != null,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
                         onDone = { keyboardController?.hide() },
@@ -799,7 +833,7 @@ private fun ReviewStepContent(
             }
         }
     }
-    val ruleError = draft.splitRuleError
+    val ruleError = splitRuleError
     if (ruleError != null) {
         ImportErrorNotice(
             message = ruleError,
@@ -997,7 +1031,7 @@ private fun SelectedLrcCard(
 }
 
 @Composable
-private fun ImportErrorNotice(
+internal fun ImportErrorNotice(
     message: String,
     actionLabel: String,
     actionTag: String,
@@ -1240,7 +1274,7 @@ private fun FlowFooter(
 }
 
 @Composable
-private fun PickerSourceHint(text: String) {
+internal fun PickerSourceHint(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
@@ -1250,7 +1284,7 @@ private fun PickerSourceHint(text: String) {
 }
 
 @Composable
-private fun PickerRouteNotice(message: String) {
+internal fun PickerRouteNotice(message: String) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1270,7 +1304,7 @@ private fun PickerRouteNotice(message: String) {
 
 /** A's split dock: primary file action plus an arrow that picks the source route. */
 @Composable
-private fun SplitPickerAction(
+internal fun SplitPickerAction(
     label: String,
     tag: String,
     routeTag: String,
@@ -1324,7 +1358,7 @@ private fun SplitPickerAction(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RouteSourceSheet(
+internal fun RouteSourceSheet(
     state: RouteSheetUiState,
     onSelectRoute: (ImportFileKind, PickerRoute) -> Unit,
     onDismiss: () -> Unit,
@@ -1526,8 +1560,9 @@ private fun SuccessContent(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LanguageSheet(
-    draft: SingleSongImportDraft,
+internal fun LyricLanguageSheet(
+    choice: String?,
+    mixed: Boolean,
     detection: TrackLanguageDetection?,
     onChooseLanguage: (String) -> Unit,
     onToggleMixed: () -> Unit,
@@ -1586,7 +1621,7 @@ private fun LanguageSheet(
                 SupportedLanguage.entries.forEach { language ->
                     StudyChoiceChip(
                         label = language.displayName,
-                        selected = draft.languageSheetChoice == language.tag,
+                        selected = choice == language.tag,
                         onClick = { onChooseLanguage(language.tag) },
                         modifier = Modifier.testTag("sheet_language_${language.tag}"),
                     )
@@ -1597,14 +1632,14 @@ private fun LanguageSheet(
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .toggleable(
-                        value = draft.languageSheetMixed,
+                        value = mixed,
                         onValueChange = { onToggleMixed() },
                     )
                     .testTag("sheet_mixed_toggle"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Checkbox(checked = draft.languageSheetMixed, onCheckedChange = null)
+                Checkbox(checked = mixed, onCheckedChange = null)
                 Text(
                     text = "混合语言",
                     style = MaterialTheme.typography.bodyMedium,
@@ -1612,7 +1647,7 @@ private fun LanguageSheet(
             }
             PrimaryStudyButton(
                 onClick = onDone,
-                enabled = draft.languageSheetChoice != null,
+                enabled = choice != null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)

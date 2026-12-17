@@ -1,15 +1,25 @@
 package com.lyricautopsy.app.library
 
+import androidx.room.withTransaction
 import com.lyricautopsy.app.data.DEFAULT_LYRIC_VERSION_DISPLAY_NAME
+import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_CUSTOM
+import com.lyricautopsy.app.data.LyricAutopsyDatabase
 import com.lyricautopsy.app.data.LyricVersionActivationResult
 import com.lyricautopsy.app.data.LyricVersionDao
+import com.lyricautopsy.app.data.LyricVersionEntity
+import com.lyricautopsy.app.data.LyricVersionSourceDao
 import com.lyricautopsy.app.data.LyricVersionSummaryRow
+import com.lyricautopsy.app.data.LexemeDao
 import com.lyricautopsy.app.data.TrackLyricStateDao
+import com.lyricautopsy.app.lyricimport.LyricsContentFingerprint
+import com.lyricautopsy.app.lyricimport.LyricsDigestRow
+import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.model.SupportedLanguage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -146,11 +156,51 @@ fun normalizeLyricVersionName(raw: String): String? =
     raw.trim().takeIf { it.isNotEmpty() }
 
 /**
- * Ticket 18/19 read, rename and switch seam for 歌词管理. The screen observes
- * one Song's list and issues an owner-checked rename or a guarded switch for
- * the exact `(trackId, expectedActiveVersionUuid, versionUuid)` selection.
- * Adding, reparsing and guarded deletion belong to later tickets and are
- * intentionally absent.
+ * Ticket 20 · S2.07, S2.12–13, S4.07, S4.09–10 · Stories 31–32, 35, 38, 52
+ * · Database §§4–5. Result of saving a reviewed lyrics-only addition.
+ *
+ * [Added] is a fresh version inserted together with its exact source, owned
+ * lines and guarded activation in one transaction. [ReuseOffered] means a
+ * verified exact match already exists and nothing was written or activated:
+ * the learner decides. [Rejected] carries a learner-facing explanation.
+ */
+sealed interface LyricVersionAddOutcome {
+    data class Added(
+        val versionUuid: String,
+        val displayName: String,
+    ) : LyricVersionAddOutcome
+
+    data class ReuseOffered(
+        val versionUuid: String,
+        val displayName: String,
+    ) : LyricVersionAddOutcome
+
+    data class Rejected(val message: String) : LyricVersionAddOutcome
+}
+
+const val LYRIC_VERSION_ADD_STALE_ERROR = "未能保存：当前歌词版本已变化，请返回歌词管理重试"
+const val LYRIC_VERSION_ADD_MISSING_ERROR = "未能保存：所选歌曲或歌词数据不存在"
+const val LYRIC_VERSION_ADD_UNAVAILABLE_ERROR = "未能保存：歌词数据层不可用"
+const val LYRIC_VERSION_ADD_FAILED_PREFIX = "保存失败："
+
+/** Exact-match dialog wording shared by the UI and its tests (S4.08 duplicate). */
+const val LYRIC_VERSION_REUSE_TITLE = "已有相同歌词"
+const val LYRIC_VERSION_REUSE_CONFIRM = "使用已有版本"
+fun lyricVersionReuseMessage(displayName: String): String =
+    "原文、译文和拆分结果与「$displayName」一致。"
+
+/** S4.07/S4.10 entry and picker framing for adding lyrics to an existing Song. */
+const val ADD_LYRICS_TITLE = "导入歌词"
+fun addLyricsHeading(songTitle: String): String = "为 $songTitle 添加歌词"
+const val ADD_LYRICS_KEEP_CURRENT_HINT = "保留当前版本，保存后启用新版本。"
+const val SAVE_AND_ACTIVATE_LABEL = "保存并启用"
+
+/**
+ * Ticket 18/19/20 read, rename, switch and add seam for 歌词管理. The screen
+ * observes one Song's list and issues an owner-checked rename, a guarded
+ * switch for the exact `(trackId, expectedActiveVersionUuid, versionUuid)`
+ * selection, or a lyrics-only addition for the same existing Song. Reparse
+ * and guarded deletion belong to later tickets and are intentionally absent.
  */
 interface LyricVersionManagementSource {
     fun observeVersions(trackId: Long): Flow<List<LyricVersionSummary>>
@@ -180,16 +230,43 @@ interface LyricVersionManagementSource {
     ): LyricVersionSwitchOutcome = LyricVersionSwitchOutcome.Rejected(
         LYRIC_VERSION_SWITCH_UNAVAILABLE_ERROR,
     )
+
+    /**
+     * Ticket 20 · Database §4–5 Add: compare [reviewed]'s `lyrics-v1` digest
+     * against every version of this Song (including inactive ones), verify
+     * the stored exact source, owned output and confirmed language before
+     * treating a version as an exact match, and only otherwise insert a fresh
+     * version + source + owned lines and activate it through the guarded
+     * Ticket 19 operation inside one Room transaction. The pre-check outside
+     * the transaction may return [LyricVersionAddOutcome.ReuseOffered]; the
+     * transaction rechecks ownership, the expected selection and the match.
+     * Never creates a Song or media row. Default rejects without a Room source.
+     */
+    suspend fun addVersion(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        reviewed: ReviewedLyrics,
+    ): LyricVersionAddOutcome = LyricVersionAddOutcome.Rejected(
+        LYRIC_VERSION_ADD_UNAVAILABLE_ERROR,
+    )
 }
 
 /**
- * Room-backed implementation over the same database for list, rename and
- * guarded switch. Rename touches only `lyric_versions.displayName`; switch runs
- * [TrackLyricStateDao.activateFromSelection] in one transaction.
+ * Room-backed implementation over the same database for list, rename, guarded
+ * switch and Ticket 20 add-version. Rename touches only
+ * `lyric_versions.displayName`; switch runs
+ * [TrackLyricStateDao.activateFromSelection] in one transaction; add-version
+ * uses one `withTransaction` across the version/source/line/state DAOs.
  */
 class RoomLyricVersionManagementSource @Inject constructor(
     private val versionDao: LyricVersionDao,
     private val stateDao: TrackLyricStateDao,
+    /**
+     * Ticket 20: the same Room database for the single add-version
+     * transaction. Optional only so existing two-DAO test doubles still
+     * construct; Hilt supplies the singleton database in production.
+     */
+    private val database: LyricAutopsyDatabase? = null,
 ) : LyricVersionManagementSource {
     override fun observeVersions(trackId: Long): Flow<List<LyricVersionSummary>> =
         versionDao.observeVersionSummaries(trackId).map { rows -> rows.map { it.toSummary() } }
@@ -253,7 +330,190 @@ class RoomLyricVersionManagementSource @Inject constructor(
             -> LyricVersionSwitchOutcome.Rejected(LYRIC_VERSION_SWITCH_MISSING_ERROR)
         }
     }
+
+    override suspend fun addVersion(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        reviewed: ReviewedLyrics,
+    ): LyricVersionAddOutcome {
+        val db = database
+            ?: return LyricVersionAddOutcome.Rejected(LYRIC_VERSION_ADD_UNAVAILABLE_ERROR)
+        if (trackId <= 0L || expectedActiveVersionUuid.isBlank()) {
+            return LyricVersionAddOutcome.Rejected(LYRIC_VERSION_ADD_MISSING_ERROR)
+        }
+        // Compare outside any write first: probes and comparison never hold a
+        // transaction. Ownership, expected selection and the §4 digest scan
+        // all happen before a single row can be written.
+        if (versionDao.trackExternalUuid(trackId) == null) {
+            return LyricVersionAddOutcome.Rejected(LYRIC_VERSION_ADD_MISSING_ERROR)
+        }
+        val state = stateDao.stateFor(trackId)
+            ?: return LyricVersionAddOutcome.Rejected(LYRIC_VERSION_ADD_MISSING_ERROR)
+        if (state.activeVersionUuid != expectedActiveVersionUuid) {
+            return LyricVersionAddOutcome.Rejected(LYRIC_VERSION_ADD_STALE_ERROR)
+        }
+        findVerifiedMatch(db, trackId, reviewed)?.let { match ->
+            return LyricVersionAddOutcome.ReuseOffered(
+                versionUuid = match.versionUuid,
+                displayName = lyricVersionDisplayName(match.displayName, match.fileName),
+            )
+        }
+        return db.withTransaction {
+            // One transaction: recheck owner, expected active selection and the
+            // all-versions comparison, then insert version, exact source and
+            // owned lines and activate through Ticket 19's guarded operation.
+            val songUuid = versionDao.trackExternalUuid(trackId)
+                ?: return@withTransaction LyricVersionAddOutcome.Rejected(
+                    LYRIC_VERSION_ADD_MISSING_ERROR,
+                )
+            val current = stateDao.stateFor(trackId)
+                ?: return@withTransaction LyricVersionAddOutcome.Rejected(
+                    LYRIC_VERSION_ADD_MISSING_ERROR,
+                )
+            if (current.activeVersionUuid != expectedActiveVersionUuid) {
+                return@withTransaction LyricVersionAddOutcome.Rejected(
+                    LYRIC_VERSION_ADD_STALE_ERROR,
+                )
+            }
+            findVerifiedMatch(db, trackId, reviewed)?.let { match ->
+                return@withTransaction LyricVersionAddOutcome.ReuseOffered(
+                    versionUuid = match.versionUuid,
+                    displayName = lyricVersionDisplayName(match.displayName, match.fileName),
+                )
+            }
+            var versionUuid = UUID.randomUUID().toString()
+            while (versionUuid == songUuid) {
+                versionUuid = UUID.randomUUID().toString()
+            }
+            val now = System.currentTimeMillis()
+            val rawFileName = reviewed.lyricsFileName?.takeIf { it.isNotBlank() }
+            val version = LyricVersionEntity(
+                versionUuid = versionUuid,
+                trackId = trackId,
+                displayName = rawFileName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: DEFAULT_LYRIC_VERSION_DISPLAY_NAME,
+                fileName = rawFileName,
+                primaryLanguage = normalizedLyricLanguage(reviewed.primaryLanguage),
+                isMixedLanguage = reviewed.isMixedLanguage,
+                splitRule = reviewed.splitRule,
+                separator = if (reviewed.splitRule == LYRIC_SPLIT_RULE_CUSTOM) {
+                    reviewed.separator?.takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                },
+                contentFingerprint = reviewed.contentFingerprint,
+                createdAt = now,
+            )
+            val trackDao = db.trackDao()
+            trackDao.insertLyricVersion(version)
+            // Exact decoded source through the byte bind used by first import
+            // (preserves a leading BOM and original newlines verbatim).
+            db.lyricVersionSourceDao().insertBytes(
+                versionUuid = versionUuid,
+                sourceBytes = reviewed.sourceText.toByteArray(Charsets.UTF_8),
+            )
+            val lines = LyricLineImportMapper.from(
+                reviewed = reviewed,
+                durationMs = trackDao.trackDurationMsFor(trackId),
+                versionUuid = versionUuid,
+            )
+            trackDao.insertLyricLinesForVersion(trackId, versionUuid, lines)
+            // Ticket 19's guarded activation: checks the expected selection,
+            // owned target and updates state + both language projection fields.
+            val activation = stateDao.activateFromSelection(
+                trackId = trackId,
+                expectedActiveVersionUuid = expectedActiveVersionUuid,
+                nextVersionUuid = versionUuid,
+            )
+            check(activation == LyricVersionActivationResult.SWITCHED) {
+                "Song $trackId could not activate new version $versionUuid: $activation"
+            }
+            check(stateDao.activeVersionUuid(trackId) == versionUuid) {
+                "Song $trackId did not switch to new version $versionUuid"
+            }
+            LyricVersionAddOutcome.Added(
+                versionUuid = versionUuid,
+                displayName = lyricVersionDisplayName(version.displayName, version.fileName),
+            )
+        }
+    }
+
+    /**
+     * Database §4: scan all versions of this Song (including inactive ones)
+     * whose stored `lyrics-v1` digest equals the reviewed digest. A null
+     * digest is unknown legacy identity and is never a verified match. Each
+     * candidate is confirmed by its stored exact source, stored output and
+     * confirmed language before being offered for reuse.
+     */
+    private suspend fun findVerifiedMatch(
+        db: LyricAutopsyDatabase,
+        trackId: Long,
+        reviewed: ReviewedLyrics,
+    ): LyricVersionEntity? {
+        val candidateUuids = versionDao.versionUuidsWithFingerprint(
+            trackId,
+            reviewed.contentFingerprint,
+        )
+        if (candidateUuids.isEmpty()) return null
+        val sourceDao = db.lyricVersionSourceDao()
+        val lineDao = db.lexemeDao()
+        for (uuid in candidateUuids) {
+            val version = versionDao.versionFor(trackId, uuid) ?: continue
+            if (version.contentFingerprint != reviewed.contentFingerprint) continue
+            if (!verifiedContentMatch(sourceDao, lineDao, trackId, version, reviewed)) continue
+            return version
+        }
+        return null
+    }
+
+    private suspend fun verifiedContentMatch(
+        sourceDao: LyricVersionSourceDao,
+        lineDao: LexemeDao,
+        trackId: Long,
+        version: LyricVersionEntity,
+        reviewed: ReviewedLyrics,
+    ): Boolean {
+        // Confirmed language choices are part of what is reused: the same
+        // digest with a corrected language creates a distinct version.
+        if (normalizedLyricLanguage(version.primaryLanguage) !=
+            normalizedLyricLanguage(reviewed.primaryLanguage)
+        ) {
+            return false
+        }
+        if (version.isMixedLanguage != reviewed.isMixedLanguage) return false
+        // The complete stored source must equal the reviewed source exactly;
+        // the digest alone normalizes BOM/newlines, so verify bytes as well.
+        val storedSource = sourceDao.sourceFor(version.versionUuid) ?: return false
+        if (storedSource != reviewed.sourceText) return false
+        // The version's own ordered lines must equal the reviewed rows.
+        val storedLines = lineDao.lyricLinesForVersion(trackId, version.versionUuid)
+        if (storedLines.size != reviewed.rows.size) return false
+        val storedRows = storedLines.map { line ->
+            LyricsDigestRow(
+                startTimeMs = line.startTimeMs,
+                explicitEndTimeMs = line.rawEndTimeMs,
+                normalizedOriginal = line.normalizedText,
+                translationText = line.translationText,
+                originalInlineTimingMs = LyricLineImportMapper
+                    .deserializeInlineTimingMs(line.inlineTimingMs),
+                reliableSpans = LyricLineImportMapper
+                    .deserializeInlineRangesJson(line.inlineRangesJson)
+                    .orEmpty(),
+            )
+        }
+        reviewed.rows.forEachIndexed { index, row ->
+            if (storedRows[index] != row.toDigestRow()) return false
+        }
+        // Recompute the §4 digest from stored data and require it to agree
+        // with the reviewed digest and the stored fingerprint.
+        val recomputed = LyricsContentFingerprint.calculate(storedSource, storedRows)
+        return recomputed == reviewed.contentFingerprint &&
+            recomputed == version.contentFingerprint
+    }
 }
+
+private fun normalizedLyricLanguage(tag: String?): String? =
+    tag?.trim()?.takeIf { it.isNotEmpty() }
 
 private fun LyricVersionSummaryRow.toSummary(): LyricVersionSummary = LyricVersionSummary(
     versionUuid = versionUuid,

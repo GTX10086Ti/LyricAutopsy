@@ -842,6 +842,20 @@ fun LyricAutopsyApp(
                             trackId = managedTrack.trackId,
                             trackTitle = managedTrack.title,
                             onBack = { managedTrack = TrackDetailIdentity(trackId = 0L) },
+                            lrcImportInteractor = lrcImportInteractor,
+                            importRoutePreferencesStore = importRoutePreferencesStore,
+                            lyricImportPreferencesStore = lyricImportPreferencesStore,
+                            onVersionActivated = { activatedTrackId, versionUuid ->
+                                // Ticket 20: version-specific extraction starts
+                                // only after the add/switch transaction commits.
+                                lexemeExtractionService?.let { extraction ->
+                                    appScope.launch {
+                                        runCatching {
+                                            extraction.extractTrack(activatedTrackId, versionUuid)
+                                        }
+                                    }
+                                }
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(MaterialTheme.colorScheme.background)
@@ -860,14 +874,27 @@ fun LyricAutopsyApp(
                     }
                 }
             } else if (managementVisible) {
-                // Ticket 18/19 · S4.02–04, S4.09: version list, rename and switch
-                // opened from the library row overflow. Reader, title bar and
-                // library rows show no version labels.
+                // Ticket 18/19/20 · S4.02–04, S4.07, S4.09–10: version list,
+                // rename, switch and add-version, opened from the library row
+                // overflow. Reader, title bar and library rows show no version
+                // labels.
                 LyricVersionManagementScreen(
                     source = managementSource,
                     trackId = managedTrack.trackId,
                     trackTitle = managedTrack.title,
                     onBack = { managedTrack = TrackDetailIdentity(trackId = 0L) },
+                    lrcImportInteractor = lrcImportInteractor,
+                    importRoutePreferencesStore = importRoutePreferencesStore,
+                    lyricImportPreferencesStore = lyricImportPreferencesStore,
+                    onVersionActivated = { activatedTrackId, versionUuid ->
+                        lexemeExtractionService?.let { extraction ->
+                            appScope.launch {
+                                runCatching {
+                                    extraction.extractTrack(activatedTrackId, versionUuid)
+                                }
+                            }
+                        }
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize(),

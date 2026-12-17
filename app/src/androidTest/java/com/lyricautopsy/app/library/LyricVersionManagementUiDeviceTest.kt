@@ -282,9 +282,11 @@ class LyricVersionManagementUiDeviceTest {
         composeRule.onNodeWithTag("lyric_version_current_v1").assertDoesNotExist()
         assertTrue(source.renameCalls.isEmpty())
 
-        // No placeholder controls for later tickets (add, reparse, delete).
+        // Ticket 20 add-version entry is present in the footer; this harness
+        // supplies no LRC reader so it stays disabled. Later-ticket placeholders
+        // (reparse, delete) remain absent.
+        composeRule.onNodeWithTag("add_lyrics_version").assertIsDisplayed()
         composeRule.onAllNodesWithText("重新解析", substring = true).assertCountEquals(0)
-        composeRule.onAllNodesWithText("导入歌词", substring = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("删除版本", substring = true).assertCountEquals(0)
     }
 

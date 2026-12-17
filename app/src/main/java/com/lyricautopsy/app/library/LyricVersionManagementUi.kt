@@ -25,6 +25,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -66,6 +67,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.lyricautopsy.app.fileimport.ImportRoutePreferencesStore
+import com.lyricautopsy.app.fileimport.PickerRouteResolver
+import com.lyricautopsy.app.lyricimport.LrcImportInteractor
+import com.lyricautopsy.app.lyricimport.LyricImportPreferencesStore
+import com.lyricautopsy.app.ui.PrimaryStudyButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -73,15 +79,19 @@ import kotlinx.coroutines.launch
 private const val LYRIC_VERSION_SAVE_FAILED_PREFIX = "保存失败："
 
 /**
- * Ticket 18/19 · S4.02–04, S4.09 · Stories 27–30, 33–34, 43–44, 46 · Database §§2, 5–6.
+ * Ticket 18/19/20 · S4.02–04, S4.07, S4.09–10 · Stories 27–30, 31–35, 43–44, 46, 52
+ * · Database §§2, 4–6.
  *
  * 歌词管理: only this Song's versions, newest first with the UUID tie-breaker,
  * each identified by A's check/outline/当前 marker and a separate row overflow
  * target. Tapping an inactive row switches the active version through the
  * guarded transaction while the reader keeps the same whole-song playback
  * position [LyricVersionSwitchOutcome]; the notice matches S4.09 and the hint
- * under the list states that practice stops. Reparse, add-version and guarded
- * deletion belong to Tickets 20–22 and are not shown as placeholders. The
+ * under the list states that practice stops. Ticket 20 adds the A footer
+ * 导入歌词 entry, which opens the lyrics-only flow with the displayed active
+ * version captured as the expected selection; exact matches are offered for
+ * reuse and new versions are saved with 保存并启用. Reparse and guarded
+ * deletion belong to Tickets 21–22 and are not shown as placeholders. The
  * current and sole version expose delete protection in their row menu
  * (disabled 删除版本 with the reason).
  */
@@ -92,6 +102,13 @@ fun LyricVersionManagementScreen(
     trackTitle: String?,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Ticket 20: same LRC reader used by the guided import; null disables add. */
+    lrcImportInteractor: LrcImportInteractor? = null,
+    importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
+    lyricImportPreferencesStore: LyricImportPreferencesStore? = null,
+    pickerRouteResolver: PickerRouteResolver? = null,
+    /** Ticket 20: called only after a committed add or reuse activation. */
+    onVersionActivated: (Long, String) -> Unit = { _, _ -> },
 ) {
     val versionsFlow = remember(source, trackId) {
         if (trackId > 0L) source.observeVersions(trackId) else flowOf(emptyList())
@@ -100,6 +117,11 @@ fun LyricVersionManagementScreen(
     val versions = versionsState
     val scope = rememberCoroutineScope()
     val view = LocalView.current
+    // Ticket 20: non-null while the lyrics-only add flow is open; holds the
+    // expected active selection captured when the learner tapped 导入歌词.
+    var addExpectedActiveVersionUuid by rememberSaveable(trackId) {
+        mutableStateOf<String?>(null)
+    }
 
     // Dialog state survives rotation: target UUID and the edited draft name.
     var renameTargetUuid by rememberSaveable(trackId) { mutableStateOf<String?>(null) }
@@ -118,9 +140,9 @@ fun LyricVersionManagementScreen(
     val overflowFocusStates = remember(trackId) { mutableStateMapOf<String, Boolean>() }
     val pendingRestoreFocus = rememberUpdatedState(restoreFocusUuid)
 
-    // The management screen owns system Back while no dialog is open; the
-    // dialog window consumes Back itself and only restores this list.
-    BackHandler(onBack = onBack)
+    // The management screen owns system Back while no dialog and no add flow
+    // is open; the dialog window and the lyrics-only flow handle their own.
+    BackHandler(enabled = addExpectedActiveVersionUuid == null, onBack = onBack)
 
     LaunchedEffect(versions, renameTargetUuid) {
         val list = versions
@@ -250,6 +272,30 @@ fun LyricVersionManagementScreen(
         }
     }
 
+    val addExpectedActive = addExpectedActiveVersionUuid
+    if (addExpectedActive != null && lrcImportInteractor != null) {
+        AddLyricsFlowView(
+            source = source,
+            trackId = trackId,
+            trackTitle = trackTitle,
+            expectedActiveVersionUuid = addExpectedActive,
+            lrcImportInteractor = lrcImportInteractor,
+            lyricImportPreferencesStore = lyricImportPreferencesStore,
+            importRoutePreferencesStore = importRoutePreferencesStore,
+            pickerRouteResolver = pickerRouteResolver,
+            onVersionActivated = onVersionActivated,
+            onClose = { notice ->
+                addExpectedActiveVersionUuid = null
+                if (notice != null) {
+                    switchError = null
+                    switchNotice = notice
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        return
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -371,6 +417,35 @@ fun LyricVersionManagementScreen(
                             .testTag("lyric_version_switch_hint"),
                     )
                 }
+            }
+        }
+        // Ticket 20 · S4.07/S4.10: fixed footer entry for adding lyrics to
+        // this existing Song without selecting audio again. Disabled until the
+        // list and displayed active selection are available.
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            val canAdd = versions != null && versions.isNotEmpty() &&
+                lrcImportInteractor != null && switchingVersionUuid == null
+            PrimaryStudyButton(
+                onClick = {
+                    val expected = versions?.firstOrNull { it.isActive }?.versionUuid
+                    if (expected != null) {
+                        switchError = null
+                        addExpectedActiveVersionUuid = expected
+                    }
+                },
+                enabled = canAdd,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("add_lyrics_version"),
+            ) {
+                Text("导入歌词")
             }
         }
     }

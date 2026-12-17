@@ -39,11 +39,26 @@ data class ImportedSongSuccess(
 const val SAVE_INTERRUPTED_MESSAGE: String = "上次保存已中断，草稿已保留，请重试导入。"
 
 /**
- * One explicit single-Song import draft owned above the picker callbacks.
+ * Ticket 20 · S4.07, S4.10 · Database §5 Add: the existing Song and the active
+ * version displayed when 歌词管理 opened the lyrics-only flow. The expected
+ * selection travels with the draft so the commit can reject a stale target.
+ */
+data class LyricsOnlyTarget(
+    val trackId: Long,
+    val songTitle: String? = null,
+    val expectedActiveVersionUuid: String,
+)
+
+/**
+ * One explicit single-Song draft owned above the picker callbacks.
  *
  * Picker callbacks and file reads only submit candidates to this draft through
  * the token-guarded transitions below. The draft never touches stored Songs;
  * persistence stays in [com.lyricautopsy.app.library.TrackImportRepository].
+ *
+ * Ticket 20 reuses this same single-Song draft for the narrower lyrics-only
+ * add-version flow: [lyricsOnlyTarget] skips audio selection while the rule,
+ * preview, language confirmation, cancellation and token guards stay shared.
  */
 data class SingleSongImportDraft(
     val step: SingleSongImportStep = SingleSongImportStep.AUDIO,
@@ -78,7 +93,12 @@ data class SingleSongImportDraft(
     val splitRule: String = LYRIC_SPLIT_RULE_NONE,
     /** Exact literal CUSTOM separator text, preserved including intentional spaces. */
     val customSeparator: String = "",
+    /** Ticket 20: non-null while adding a lyric version to this existing Song. */
+    val lyricsOnlyTarget: LyricsOnlyTarget? = null,
 ) {
+    /** True for the narrower lyrics-only (add version) action; no audio selection. */
+    val isLyricsOnly: Boolean get() = lyricsOnlyTarget != null
+
     /** The separator active for the current rule: CUSTOM only, otherwise null. */
     val activeSeparator: String?
         get() = if (splitRule == LYRIC_SPLIT_RULE_CUSTOM) customSeparator else null
@@ -166,7 +186,7 @@ data class SingleSongImportDraft(
         notice: String? = null,
     ): SingleSongImportDraft =
         if (busy != null || success != null || discardConfirmOpen || languageSheetOpen ||
-            routeSheetKind != null || audio?.canProceedToLyrics != true
+            routeSheetKind != null || (audio?.canProceedToLyrics != true && !isLyricsOnly)
         ) {
             this
         } else {
@@ -231,6 +251,9 @@ data class SingleSongImportDraft(
     /** Back button / system back while no sheet or dialog is open. */
     fun goPreviousStep(): SingleSongImportDraft {
         if (busy != null || success != null || routeSheetKind != null) return this
+        // The lyrics-only flow has no earlier audio step; leaving it is an
+        // explicit exit back to 歌词管理 handled by the host.
+        if (isLyricsOnly) return this
         return when (step) {
             SingleSongImportStep.REVIEW -> copy(step = SingleSongImportStep.LYRICS)
             SingleSongImportStep.LYRICS -> copy(step = SingleSongImportStep.AUDIO)
@@ -246,6 +269,8 @@ data class SingleSongImportDraft(
             return this
         }
         return when {
+            isLyricsOnly && step == SingleSongImportStep.LYRICS && hasAcceptedLyrics ->
+                copy(step = SingleSongImportStep.REVIEW, lrcError = null)
             step == SingleSongImportStep.AUDIO && hasAcceptedAudio ->
                 copy(step = SingleSongImportStep.LYRICS, audioError = null)
             step == SingleSongImportStep.LYRICS && hasAcceptedAudio && hasAcceptedLyrics ->
@@ -314,14 +339,21 @@ data class SingleSongImportDraft(
 
     fun beginSaving(): SingleSongImportDraft =
         if (step == SingleSongImportStep.REVIEW && busy == null && success == null &&
-            hasAcceptedAudio && hasAcceptedLyrics && languageTag != null && languageConfirmed &&
-            splitRuleError == null &&
+            (hasAcceptedAudio || isLyricsOnly) && hasAcceptedLyrics && languageTag != null &&
+            languageConfirmed && splitRuleError == null &&
             !languageSheetOpen && !discardConfirmOpen && routeSheetKind == null
         ) {
             copy(busy = ImportBusy.SAVING, saveError = null)
         } else {
             this
         }
+
+    /**
+     * Ticket 20: an exact-match offer is decided by the learner. The save
+     * attempt ends without an error so the review stays editable if declined.
+     */
+    fun returnToReviewAfterReuseOffer(): SingleSongImportDraft =
+        if (busy == ImportBusy.SAVING) copy(busy = null) else this
 
     fun failSaving(message: String): SingleSongImportDraft =
         if (busy == ImportBusy.SAVING) copy(busy = null, saveError = message) else this
