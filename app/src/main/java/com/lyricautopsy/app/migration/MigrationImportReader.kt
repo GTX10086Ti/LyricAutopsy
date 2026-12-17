@@ -53,7 +53,7 @@ object MigrationImportReader {
         if (structural != null) return MigrationImportRead.Rejected(structural)
 
         val audio = audioPreview(snapshot, verified, packageValue.manifest.mediaPolicy)
-        val conflicts = duplicateConflicts + libraryConflicts(snapshot, local)
+        val conflicts = duplicateConflicts + MigrationImportMerge.conflicts(snapshot, local)
         return MigrationImportRead.Ready(
             preview = previewOf(verified, conflicts, audio),
             snapshot = snapshot,
@@ -266,95 +266,6 @@ object MigrationImportReader {
                 val version = metadata.text("versionUuid")
                     ?: return@scan "$track|缺少versionUuid"
                 "$track|$version"
-            }
-        }
-        return conflicts
-    }
-
-    /** Conflicts between the package and the library; MERGE/REPLACE resolve these. */
-    private fun libraryConflicts(
-        snapshot: MigrationImportSnapshot,
-        local: MigrationImportLibrarySnapshot,
-    ): List<MigrationImportConflict> {
-        val conflicts = mutableListOf<MigrationImportConflict>()
-        snapshot.tracks.forEach { track ->
-            if (track.externalUuid in local.trackUuids) {
-                conflicts += MigrationImportConflict(
-                    kind = MigrationImportConflictKind.TRACK_UUID_EXISTS,
-                    identity = track.externalUuid,
-                    detail = "歌曲 ${track.title ?: track.externalUuid} 的 UUID ${track.externalUuid} 已在本机存在",
-                )
-            } else {
-                local.trackFingerprints[track.sourceFingerprint]?.let { owner ->
-                    conflicts += MigrationImportConflict(
-                        kind = MigrationImportConflictKind.TRACK_FINGERPRINT_COLLISION,
-                        identity = track.externalUuid,
-                        detail = "歌曲 ${track.title ?: track.externalUuid} 的指纹与本机歌曲 $owner 相同但 UUID 不同，不能自动合并",
-                        blocking = true,
-                    )
-                }
-            }
-        }
-        snapshot.lexemes.forEach { lexeme ->
-            if (lexeme.externalUuid in local.lexemeUuids) {
-                conflicts += MigrationImportConflict(
-                    kind = MigrationImportConflictKind.LEXEME_UUID_EXISTS,
-                    identity = lexeme.externalUuid,
-                    detail = "词条 ${lexeme.displayForm} 的 UUID ${lexeme.externalUuid} 已在本机存在",
-                )
-            } else if (lexeme.language to lexeme.normalizedForm in local.lexemeHeadForms) {
-                conflicts += MigrationImportConflict(
-                    kind = MigrationImportConflictKind.LEXEME_HEAD_FORM_COLLISION,
-                    identity = lexeme.externalUuid,
-                    detail = "词条 ${lexeme.normalizedForm} 在本机已有相同语言与词形但 UUID 不同，不能自动合并",
-                    blocking = true,
-                )
-            }
-        }
-        snapshot.reviewStates.forEach { state ->
-            if (state.lexemeUuid in local.reviewStateLexemeUuids) {
-                conflicts += MigrationImportConflict(
-                    kind = MigrationImportConflictKind.REVIEW_STATE_EXISTS,
-                    identity = state.lexemeUuid,
-                    detail = "词条 ${state.lexemeUuid} 的复习状态已在本机存在",
-                )
-            }
-        }
-        snapshot.reviewEvents.forEach { event ->
-            if (event.externalUuid in local.reviewEventUuids) {
-                conflicts += MigrationImportConflict(
-                    kind = MigrationImportConflictKind.REVIEW_EVENT_EXISTS,
-                    identity = event.externalUuid,
-                    detail = "复习事件 ${event.externalUuid} 已在本机记录",
-                )
-            }
-        }
-        snapshot.grammarPacks.forEach { pack ->
-            val uuid = pack.metadata.trackExternalUuid
-            if (uuid in local.grammarPackTrackUuids) {
-                conflicts += MigrationImportConflict(
-                    kind = MigrationImportConflictKind.GRAMMAR_PACK_EXISTS,
-                    identity = uuid,
-                    detail = "歌曲 $uuid 的 Grammar Pack 已在本机存在",
-                )
-            }
-        }
-        snapshot.userContent.forEach { entry ->
-            if (entry.externalUuid in local.userContentLexemeUuids) {
-                conflicts += MigrationImportConflict(
-                    kind = MigrationImportConflictKind.USER_CONTENT_EXISTS,
-                    identity = entry.externalUuid,
-                    detail = "词条 ${entry.externalUuid} 的笔记或覆盖层已在本机存在",
-                )
-            }
-        }
-        snapshot.practiceClips.forEach { clip ->
-            if (clip.externalUuid in local.practiceClipUuids) {
-                conflicts += MigrationImportConflict(
-                    kind = MigrationImportConflictKind.PRACTICE_CLIP_EXISTS,
-                    identity = clip.externalUuid,
-                    detail = "练习片段 ${clip.externalUuid} 已在本机存在",
-                )
             }
         }
         return conflicts

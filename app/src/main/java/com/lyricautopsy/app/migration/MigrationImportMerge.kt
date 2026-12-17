@@ -1,0 +1,372 @@
+package com.lyricautopsy.app.migration
+
+import com.lyricautopsy.app.data.LEGACY_LYRIC_SPLIT_RULE
+
+/**
+ * Ticket 17 — pure merge rules for restoring a verified package into an
+ * existing library.
+ *
+ * The preview reader only receives a flat [MigrationImportLibrarySnapshot]
+ * (no database handle), and the write transaction re-runs the very same
+ * comparisons against a fresh snapshot before touching any row. That keeps
+ * "conflicting packages leave the library untouched" true both for the
+ * preview the learner sees and for a stale preview confirmed after the local
+ * library changed.
+ *
+ * Immutable lyric content is compared directly from its field values: a
+ * missing `contentFingerprint` is normal (legacy versions have none), and even
+ * an equal fingerprint never hides different stored source/lines (a
+ * collision). Labels (`displayName`) are deliberately excluded: MERGE keeps
+ * the local label, REPLACE adopts the imported one.
+ */
+
+/** One immutable lyric line, compared field by field without a digest. */
+data class LocalImmutableLyricLine(
+    val lineKey: String,
+    val lineOrder: Int,
+    val language: String?,
+    val rawText: String,
+    val rawStartTimeMs: Long,
+    val rawEndTimeMs: Long?,
+    val rawLineNumber: Int,
+    val normalizedText: String,
+    val startTimeMs: Long,
+    val endTimeMs: Long,
+    val timingSource: String,
+    val validityState: String,
+    val inlineTimingMs: String?,
+    val translationText: String?,
+    val translationRow: Int?,
+    val inlineRangesJson: String?,
+)
+
+/** Immutable content of one lyric version owned by [trackUuid]. */
+data class LocalLyricVersionContent(
+    val trackUuid: String,
+    val fileName: String? = null,
+    val primaryLanguage: String? = null,
+    val isMixedLanguage: Boolean = false,
+    val splitRule: String = "",
+    val separator: String? = null,
+    val contentFingerprint: String? = null,
+    val createdAt: Long = 0L,
+    val sourceText: String? = null,
+    val lines: List<LocalImmutableLyricLine> = emptyList(),
+) {
+    /**
+     * An upgraded Song may have its deterministic LEGACY placeholder row before
+     * any lyric line was ever materialised (including zero-line old Songs). It
+     * carries no content of its own, so importing material into it cannot
+     * overwrite anything; every materialised version is compared strictly.
+     */
+    val isUnmaterializedLegacyPlaceholder: Boolean
+        get() = splitRule == LEGACY_LYRIC_SPLIT_RULE &&
+            contentFingerprint == null &&
+            sourceText == null &&
+            lines.isEmpty()
+}
+
+/** Local `(language, normalizedForm)` identity of one lexeme UUID. */
+data class MigrationLexemeIdentity(
+    val language: String,
+    val normalizedForm: String,
+)
+
+/**
+ * Library conflict detection shared by preview ([MigrationImportReader]) and
+ * the write transaction ([com.lyricautopsy.app.data.MigrationImportDao]).
+ */
+object MigrationImportMerge {
+    fun immutableLine(line: ExportedLyricLine): LocalImmutableLyricLine =
+        LocalImmutableLyricLine(
+            lineKey = line.lineKey,
+            lineOrder = line.lineOrder,
+            language = line.language,
+            rawText = line.rawText,
+            rawStartTimeMs = line.rawStartTimeMs,
+            rawEndTimeMs = line.rawEndTimeMs,
+            rawLineNumber = line.rawLineNumber,
+            normalizedText = line.normalizedText,
+            startTimeMs = line.startTimeMs,
+            endTimeMs = line.endTimeMs,
+            timingSource = line.timingSource,
+            validityState = line.validityState,
+            inlineTimingMs = line.inlineTimingMs,
+            translationText = line.translationText,
+            translationRow = line.translationRow,
+            inlineRangesJson = line.inlineRangesJson,
+        )
+
+    private val lineOrder = compareBy<LocalImmutableLyricLine>({ it.lineOrder }, { it.lineKey })
+
+    fun immutableLines(lines: List<ExportedLyricLine>): List<LocalImmutableLyricLine> =
+        lines.map(::immutableLine).sortedWith(lineOrder)
+
+    /** Builds the exact immutable content a package row describes. */
+    fun localContentOf(
+        version: ExportedLyricVersion,
+        lines: List<ExportedLyricLine>,
+    ): LocalLyricVersionContent = LocalLyricVersionContent(
+        trackUuid = version.trackUuid,
+        fileName = version.fileName,
+        primaryLanguage = version.primaryLanguage,
+        isMixedLanguage = version.isMixedLanguage,
+        splitRule = version.splitRule,
+        separator = version.separator,
+        contentFingerprint = version.contentFingerprint,
+        createdAt = version.createdAt,
+        sourceText = version.sourceText,
+        lines = immutableLines(
+            lines.filter {
+                it.trackUuid == version.trackUuid && it.versionUuid == version.versionUuid
+            },
+        ),
+    )
+
+    /**
+     * All conflicts the package has against the local library. Blocking ones
+     * prevent both MERGE and REPLACE; non-blocking ones are resolved by the
+     * chosen mode (kept for local, added if missing).
+     */
+    fun conflicts(
+        snapshot: MigrationImportSnapshot,
+        local: MigrationImportLibrarySnapshot,
+    ): List<MigrationImportConflict> {
+        val conflicts = mutableListOf<MigrationImportConflict>()
+        trackConflicts(snapshot, local, conflicts)
+        lexemeConflicts(snapshot, local, conflicts)
+        versionConflicts(snapshot, local, conflicts)
+        reviewConflicts(snapshot, local, conflicts)
+        grammarAndUserContentConflicts(snapshot, local, conflicts)
+        clipConflicts(snapshot, local, conflicts)
+        return conflicts
+    }
+
+    /** First blocking conflict description, or null when every mode may proceed. */
+    fun blockingRejection(
+        snapshot: MigrationImportSnapshot,
+        local: MigrationImportLibrarySnapshot,
+    ): String? {
+        val blocking = conflicts(snapshot, local).filter { it.blocking }
+        if (blocking.isEmpty()) return null
+        return blocking.joinToString("；") { conflict -> conflict.detail }
+    }
+
+    private fun trackConflicts(
+        snapshot: MigrationImportSnapshot,
+        local: MigrationImportLibrarySnapshot,
+        conflicts: MutableList<MigrationImportConflict>,
+    ) {
+        snapshot.tracks.forEach { track ->
+            if (track.externalUuid in local.trackUuids) {
+                conflicts += MigrationImportConflict(
+                    kind = MigrationImportConflictKind.TRACK_UUID_EXISTS,
+                    identity = track.externalUuid,
+                    detail = "歌曲 ${track.title ?: track.externalUuid} 的 UUID ${track.externalUuid} 已在本机存在",
+                )
+            } else {
+                local.trackFingerprints[track.sourceFingerprint]?.let { owner ->
+                    conflicts += MigrationImportConflict(
+                        kind = MigrationImportConflictKind.TRACK_FINGERPRINT_COLLISION,
+                        identity = track.externalUuid,
+                        detail = "歌曲 ${track.title ?: track.externalUuid} 的指纹与本机歌曲 $owner 相同但 UUID 不同，不能自动合并",
+                        blocking = true,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun lexemeConflicts(
+        snapshot: MigrationImportSnapshot,
+        local: MigrationImportLibrarySnapshot,
+        conflicts: MutableList<MigrationImportConflict>,
+    ) {
+        snapshot.lexemes.forEach { lexeme ->
+            val localIdentity = local.lexemeIdentities[lexeme.externalUuid]
+            val localUuidExists = lexeme.externalUuid in local.lexemeUuids || localIdentity != null
+            if (localUuidExists) {
+                if (localIdentity != null && localIdentity != MigrationLexemeIdentity(
+                        language = lexeme.language,
+                        normalizedForm = lexeme.normalizedForm,
+                    )
+                ) {
+                    conflicts += MigrationImportConflict(
+                        kind = MigrationImportConflictKind.LEXEME_IDENTITY_CONFLICT,
+                        identity = lexeme.externalUuid,
+                        detail = "词条 ${lexeme.externalUuid} 在本机对应语言 " +
+                            "${localIdentity.language} / 词形 ${localIdentity.normalizedForm}，" +
+                            "与备份的 ${lexeme.language} / ${lexeme.normalizedForm} 不一致，不能合并",
+                        blocking = true,
+                    )
+                } else {
+                    conflicts += MigrationImportConflict(
+                        kind = MigrationImportConflictKind.LEXEME_UUID_EXISTS,
+                        identity = lexeme.externalUuid,
+                        detail = "词条 ${lexeme.displayForm} 的 UUID ${lexeme.externalUuid} 已在本机存在",
+                    )
+                }
+            } else if ((lexeme.language to lexeme.normalizedForm) in local.lexemeHeadForms) {
+                conflicts += MigrationImportConflict(
+                    kind = MigrationImportConflictKind.LEXEME_HEAD_FORM_COLLISION,
+                    identity = lexeme.externalUuid,
+                    detail = "词条 ${lexeme.normalizedForm} 在本机已有相同语言与词形但 UUID 不同，不能自动合并",
+                    blocking = true,
+                )
+            }
+        }
+    }
+
+    private fun versionConflicts(
+        snapshot: MigrationImportSnapshot,
+        local: MigrationImportLibrarySnapshot,
+        conflicts: MutableList<MigrationImportConflict>,
+    ) {
+        val linesByVersion = snapshot.lyricLines.groupBy { it.versionUuid }
+        snapshot.lyricVersions.forEach { version ->
+            val existing = local.lyricVersions[version.versionUuid] ?: return@forEach
+            val blocking = versionBlockingConflict(
+                version = version,
+                packageLines = linesByVersion[version.versionUuid].orEmpty(),
+                local = existing,
+            )
+            if (blocking != null) {
+                conflicts += blocking
+            } else {
+                conflicts += MigrationImportConflict(
+                    kind = MigrationImportConflictKind.LYRIC_VERSION_EXISTS,
+                    identity = version.versionUuid,
+                    detail = "歌曲 ${version.trackUuid} 的歌词版本 ${version.versionUuid} 已在本机存在",
+                )
+            }
+        }
+    }
+
+    private fun versionBlockingConflict(
+        version: ExportedLyricVersion,
+        packageLines: List<ExportedLyricLine>,
+        local: LocalLyricVersionContent,
+    ): MigrationImportConflict? {
+        if (local.trackUuid != version.trackUuid) {
+            return MigrationImportConflict(
+                kind = MigrationImportConflictKind.LYRIC_VERSION_FOREIGN_OWNER,
+                identity = version.versionUuid,
+                detail = "歌词版本 ${version.versionUuid} 在本机属于歌曲 ${local.trackUuid}，" +
+                    "不能导入到歌曲 ${version.trackUuid}",
+                blocking = true,
+            )
+        }
+        val packageContent = localContentOf(version, packageLines)
+        val directEqual = normalized(local) == normalized(packageContent)
+        if (directEqual) return null
+        if (local.isUnmaterializedLegacyPlaceholder) return null
+        val bothFingerprints = local.contentFingerprint != null && version.contentFingerprint != null
+        if (bothFingerprints && local.contentFingerprint == version.contentFingerprint) {
+            return MigrationImportConflict(
+                kind = MigrationImportConflictKind.LYRIC_VERSION_FINGERPRINT_COLLISION,
+                identity = version.versionUuid,
+                detail = "歌词版本 ${version.versionUuid} 的 contentFingerprint 与本机相同，" +
+                    "但保存的原文或歌词行不同，不能视为同一版本",
+                blocking = true,
+            )
+        }
+        val fingerprintNote = if (bothFingerprints) "（contentFingerprint 不一致）" else ""
+        return MigrationImportConflict(
+            kind = MigrationImportConflictKind.LYRIC_VERSION_CONTENT_CONFLICT,
+            identity = version.versionUuid,
+            detail = "歌词版本 ${version.versionUuid} 与本机同标识版本的原文或歌词行不一致$fingerprintNote，" +
+                "不能覆盖本机已有版本",
+            blocking = true,
+        )
+    }
+
+    private fun normalized(content: LocalLyricVersionContent): LocalLyricVersionContent =
+        content.copy(lines = content.lines.sortedWith(lineOrder))
+
+    private fun reviewConflicts(
+        snapshot: MigrationImportSnapshot,
+        local: MigrationImportLibrarySnapshot,
+        conflicts: MutableList<MigrationImportConflict>,
+    ) {
+        snapshot.reviewStates.forEach { state ->
+            if (state.lexemeUuid in local.reviewStateLexemeUuids) {
+                conflicts += MigrationImportConflict(
+                    kind = MigrationImportConflictKind.REVIEW_STATE_EXISTS,
+                    identity = state.lexemeUuid,
+                    detail = "词条 ${state.lexemeUuid} 的复习状态已在本机存在",
+                )
+            }
+        }
+        snapshot.reviewEvents.forEach { event ->
+            if (event.externalUuid in local.reviewEventUuids) {
+                conflicts += MigrationImportConflict(
+                    kind = MigrationImportConflictKind.REVIEW_EVENT_EXISTS,
+                    identity = event.externalUuid,
+                    detail = "复习事件 ${event.externalUuid} 已在本机记录",
+                )
+            }
+        }
+    }
+
+    private fun grammarAndUserContentConflicts(
+        snapshot: MigrationImportSnapshot,
+        local: MigrationImportLibrarySnapshot,
+        conflicts: MutableList<MigrationImportConflict>,
+    ) {
+        snapshot.grammarPacks.forEach { pack ->
+            val uuid = pack.metadata.trackExternalUuid
+            val versionUuid = pack.metadata.versionUuid
+            if (uuid in local.grammarPackTrackUuids ||
+                "$uuid|$versionUuid" in local.grammarPackScopes
+            ) {
+                conflicts += MigrationImportConflict(
+                    kind = MigrationImportConflictKind.GRAMMAR_PACK_EXISTS,
+                    identity = if (versionUuid.isBlank()) uuid else "$uuid/$versionUuid",
+                    detail = "歌曲 $uuid 的歌词版本 $versionUuid 的 Grammar Pack 已在本机存在",
+                )
+            }
+        }
+        snapshot.userContent.forEach { entry ->
+            if (entry.externalUuid in local.userContentLexemeUuids) {
+                conflicts += MigrationImportConflict(
+                    kind = MigrationImportConflictKind.USER_CONTENT_EXISTS,
+                    identity = entry.externalUuid,
+                    detail = "词条 ${entry.externalUuid} 的笔记或覆盖层已在本机存在",
+                )
+            }
+        }
+    }
+
+    private fun clipConflicts(
+        snapshot: MigrationImportSnapshot,
+        local: MigrationImportLibrarySnapshot,
+        conflicts: MutableList<MigrationImportConflict>,
+    ) {
+        snapshot.practiceClips.forEach { clip ->
+            val existingContent = local.practiceClipContents[clip.externalUuid]
+            if (existingContent != null) {
+                if (existingContent != clip) {
+                    conflicts += MigrationImportConflict(
+                        kind = MigrationImportConflictKind.PRACTICE_CLIP_CONTENT_CONFLICT,
+                        identity = clip.externalUuid,
+                        detail = "练习片段 ${clip.externalUuid} 在本机已存在但内容不同" +
+                            "（区间、文本或 live 引用不一致），不能覆盖本机片段",
+                        blocking = true,
+                    )
+                } else {
+                    conflicts += MigrationImportConflict(
+                        kind = MigrationImportConflictKind.PRACTICE_CLIP_EXISTS,
+                        identity = clip.externalUuid,
+                        detail = "练习片段 ${clip.externalUuid} 已在本机存在",
+                    )
+                }
+            } else if (clip.externalUuid in local.practiceClipUuids) {
+                conflicts += MigrationImportConflict(
+                    kind = MigrationImportConflictKind.PRACTICE_CLIP_EXISTS,
+                    identity = clip.externalUuid,
+                    detail = "练习片段 ${clip.externalUuid} 已在本机存在",
+                )
+            }
+        }
+    }
+}

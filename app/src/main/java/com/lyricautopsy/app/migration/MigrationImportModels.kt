@@ -47,6 +47,18 @@ enum class MigrationImportConflictKind {
     USER_CONTENT_EXISTS,
     /** A practice clip with this stable UUID already exists locally. */
     PRACTICE_CLIP_EXISTS,
+    /** A lyric version with this UUID already exists locally (identical content). */
+    LYRIC_VERSION_EXISTS,
+    /** This version UUID is already owned by a different local Song. */
+    LYRIC_VERSION_FOREIGN_OWNER,
+    /** Same version UUID locally, but the immutable source/lines differ. */
+    LYRIC_VERSION_CONTENT_CONFLICT,
+    /** Same content fingerprint but different stored immutable content. */
+    LYRIC_VERSION_FINGERPRINT_COLLISION,
+    /** Same lexeme UUID locally, but a different (language, form) identity. */
+    LEXEME_IDENTITY_CONFLICT,
+    /** Same practice clip UUID locally, but different snapshot/live content. */
+    PRACTICE_CLIP_CONTENT_CONFLICT,
 }
 
 /**
@@ -107,8 +119,16 @@ data class MigrationImportLibrarySnapshot(
     val reviewStateLexemeUuids: Set<String> = emptySet(),
     val reviewEventUuids: Set<String> = emptySet(),
     val grammarPackTrackUuids: Set<String> = emptySet(),
+    /** Version-scoped pack identities encoded as `trackUuid|versionUuid`. */
+    val grammarPackScopes: Set<String> = emptySet(),
     val userContentLexemeUuids: Set<String> = emptySet(),
     val practiceClipUuids: Set<String> = emptySet(),
+    /** Local clip content by stable UUID; compared directly with incoming clips. */
+    val practiceClipContents: Map<String, ExportedPracticeClip> = emptyMap(),
+    /** Identity `(language, normalizedForm)` for each locally known lexeme UUID. */
+    val lexemeIdentities: Map<String, MigrationLexemeIdentity> = emptyMap(),
+    /** Immutable content for each locally known lyric version UUID. */
+    val lyricVersions: Map<String, LocalLyricVersionContent> = emptyMap(),
 )
 
 /**

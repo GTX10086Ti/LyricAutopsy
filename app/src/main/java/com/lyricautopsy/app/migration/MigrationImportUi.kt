@@ -111,6 +111,14 @@ fun MigrationImportControls(
             Text("复习记录 ${preview.summary.reviewEvents} 条", modifier = Modifier.testTag("migration_import_event_count"))
             Text("音频 ${preview.summary.audioFiles} 个", modifier = Modifier.testTag("migration_import_audio_count"))
             Text(
+                "歌词版本 ${preview.summary.lyricVersions} 个",
+                modifier = Modifier.testTag("migration_import_version_count"),
+            )
+            Text(
+                "练习片段 ${preview.summary.practiceClips} 条",
+                modifier = Modifier.testTag("migration_import_clip_count"),
+            )
+            Text(
                 text = "已核对备份内容；音频文件也已检查。",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("migration_import_verified"),
@@ -240,6 +248,18 @@ private fun MigrationImportConflictKind.learnerSummary(blocking: Boolean): Strin
         "本机已有部分词条的笔记或释义修正。"
     MigrationImportConflictKind.PRACTICE_CLIP_EXISTS ->
         "本机已有相同标识的练习片段；按所选方式处理。"
+    MigrationImportConflictKind.LYRIC_VERSION_EXISTS ->
+        "本机已有相同内容的歌词版本，不会重复添加。"
+    MigrationImportConflictKind.LYRIC_VERSION_FOREIGN_OWNER ->
+        "歌词版本的标识已属于另一首歌曲，无法合并。"
+    MigrationImportConflictKind.LYRIC_VERSION_CONTENT_CONFLICT ->
+        "相同歌词版本标识下的原文或歌词与本机不一致，无法合并。"
+    MigrationImportConflictKind.LYRIC_VERSION_FINGERPRINT_COLLISION ->
+        "歌词版本的指纹相同但内容不同，无法合并。"
+    MigrationImportConflictKind.LEXEME_IDENTITY_CONFLICT ->
+        "词条标识在本机对应不同的语言或词形，无法合并。"
+    MigrationImportConflictKind.PRACTICE_CLIP_CONTENT_CONFLICT ->
+        "练习片段标识与本机已有内容冲突，无法合并。"
 }.let { summary ->
     if (blocking) "$summary 请先处理冲突。" else summary
 }
