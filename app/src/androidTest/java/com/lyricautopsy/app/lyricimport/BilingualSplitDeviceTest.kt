@@ -66,6 +66,40 @@ class BilingualSplitDeviceTest {
     private fun newFileDatabaseName(): String =
         "ticket06-bilingual-${UUID.randomUUID()}.db".also { files += it }
 
+    @Test
+    fun translationSideNegativeOffsetKeepsOriginalPlaybackAfterRoomReopen() = runBlocking {
+        val dbName = newFileDatabaseName()
+        var database = openDatabase(dbName)
+        val source = "[offset:-500]\n" +
+            "[00:01.00]<+250><00:01.00>Go\t<-2000>走\n" +
+            "[00:03.00]Next line\n"
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = source,
+            audioFileName = "Fixture.flac",
+            lyricsFileName = "negative-translation-offset.lrc",
+            splitRule = "TAB",
+        ).withLanguageConfirmation("en", false)
+        val result = repository(database).persistReviewed(bundleFor(reviewed), reviewed)
+        assertTrue(result is TrackImportResult.Saved)
+        val trackId = (result as TrackImportResult.Saved).trackId
+
+        suspend fun assertPlaybackInterval(db: LyricAutopsyDatabase) {
+            val lines = db.trackDao().observeLyricLines(trackId).first()
+            assertEquals(listOf(750L, 2_500L), lines.map { it.startTimeMs })
+            assertEquals(2_500L, lines.first().endTimeMs)
+            assertEquals("走", lines.first().translationText)
+            val timing = com.lyricautopsy.app.library.EnhancedLrcWordTimingSource
+                .timingsFor(lines.first()).single()
+            assertEquals(750L, timing.startMs)
+            assertEquals(2_500L, timing.endMs)
+        }
+
+        assertPlaybackInterval(database)
+        database.close()
+        database = openDatabase(dbName)
+        assertPlaybackInterval(database)
+    }
+
     private fun repository(db: LyricAutopsyDatabase): TrackImportRepositoryImpl =
         TrackImportRepositoryImpl(db.trackDao(), FakeEnvironment)
 

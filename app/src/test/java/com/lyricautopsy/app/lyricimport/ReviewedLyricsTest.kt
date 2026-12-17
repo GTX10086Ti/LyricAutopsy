@@ -9,6 +9,54 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class ReviewedLyricsTest {
+    @Test
+    fun `translation offset is removed before start time is clamped`() {
+        val withTranslationOffset = ReviewedLyricsBuilder.build(
+            sourceText = "[00:01.00]Go\t<-2000>走\n[00:03.00]Next",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "TAB",
+        )
+        val withoutTranslationOffset = ReviewedLyricsBuilder.build(
+            sourceText = "[00:01.00]Go\n[00:03.00]Next",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "TAB",
+        )
+
+        assertEquals(1_000L, withTranslationOffset.rows.first().startTimeMs)
+        assertEquals(withoutTranslationOffset.rows.first().startTimeMs, withTranslationOffset.rows.first().startTimeMs)
+    }
+
+    @Test
+    fun `translation offset recovery preserves file and original offsets repeated tags and inline times`() {
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = "[offset:-500]\n" +
+                "[00:01.00][00:02.00]<+250><00:02.00>Go\t<-2000>走\n" +
+                "[00:03.00]Next",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "TAB",
+        )
+
+        assertEquals(listOf(750L, 1_750L, 2_500L), reviewed.rows.map { it.startTimeMs })
+        assertEquals(listOf(1, 2, 3), reviewed.rows.map { it.lineOrder })
+        assertEquals(listOf(listOf(1_750L), listOf(1_750L), emptyList<Long>()),
+            reviewed.rows.map { it.originalInlineTimingMs })
+    }
+
+    @Test
+    fun `genuinely negative recovered original start clamps to zero`() {
+        val reviewed = ReviewedLyricsBuilder.build(
+            sourceText = "[offset:-5000]\n[00:01.00]Go\t<-2000>走\n[00:03.00]Next",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "TAB",
+        )
+
+        assertEquals(listOf(0L, 0L), reviewed.rows.map { it.startTimeMs })
+        assertEquals(listOf(1, 2), reviewed.rows.map { it.lineOrder })
+    }
     private val source = "\uFEFF[ti:日本語のタイトル]\r\n" +
         "  [00:01.00]Hello  \r\n" +
         "\r\n" +

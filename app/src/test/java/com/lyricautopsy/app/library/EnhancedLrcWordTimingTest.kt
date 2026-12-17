@@ -445,6 +445,24 @@ class EnhancedLrcWordTimingTest {
     }
 
     @Test
+    fun splitStoredSpansRejectSwappedInlineMarkerTimes() {
+        val line = importedLine(
+            "[00:01.00]<00:01.00>Go <00:02.00>home | 走\n[00:03.00]Next line\n",
+            rule = "CUSTOM",
+            separator = " | ",
+        ).copy(endTimeMs = 3_000L)
+        val spans = requireNotNull(ReliableInlineSpans.deserialize(line.inlineRangesJson))
+        assertEquals(listOf(1_000L, 2_000L), spans.map { it.timeMs })
+
+        val swapped = line.copy(
+            inlineRangesJson = "[{\"utf16Start\":0,\"utf16End\":2,\"timeMs\":2000}," +
+                "{\"utf16Start\":3,\"utf16End\":7,\"timeMs\":1000}]",
+        )
+
+        assertTrue(EnhancedLrcWordTimingSource.timingsFor(swapped).isEmpty())
+    }
+
+    @Test
     fun unreliableStoredSpanFallsBackToEmptyRatherThanFabricatingATime() {
         val good = importedLine(
             "[00:12.00]<00:12.00>go <00:12.35>go <00:12.80>home\n",

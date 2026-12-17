@@ -396,14 +396,16 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 20c — Remove translation offsets before clamping playback
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 08
 - **What to build:** In `LrcRuleSplitter`, recover the original start from the unclamped value, remove the translation-side offset, apply the original-side offset once and clamp the final start.
 - **Reference:** S2.07, S3.06 · Stories 19–25 · Database §4
 
+- **Evidence:** For the references above, MuMu V2241A API 35 (ANDROID_SERIAL=127.0.0.1:16384), runbook .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest --tests com.lyricautopsy.app.library.EnhancedLrcWordTimingTest --tests com.lyricautopsy.app.lyricimport.ReviewedLyricsTest --tests com.lyricautopsy.app.library.LyricLineImportMapperTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.lyricimport.BilingualSplitDeviceTest" passed. Plain Go and translated Go both start at 1000 ms. Checked repeated tags, order, genuine negative starts, derived ends and swapped markers. Combined file and line offsets gave Go 750–2500 ms across reopen (11 device tests). Request only, no audio check.
+
 ### Acceptance criteria
-- [ ] In `ReviewedLyricsTest` and `LyricLineImportMapperTest`, verify `[00:01.00]Go\t<-2000>走` starts at 1000 ms in review and storage. Compare against the same original without a translation.
-- [ ] Exercise file and original offsets together, genuinely negative starts, repeated tags and inline word times. Verify ordering, derived ends and reopened playback requests.
+- [x] In `ReviewedLyricsTest` and `LyricLineImportMapperTest`, verify `[00:01.00]Go\t<-2000>走` starts at 1000 ms in review and storage. Compare against the same original without a translation.
+- [x] Exercise file and original offsets together, genuinely negative starts, repeated tags and inline word times. Verify ordering, derived ends and reopened playback requests.
 
 ---
 

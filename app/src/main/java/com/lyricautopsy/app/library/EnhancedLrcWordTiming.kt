@@ -139,26 +139,27 @@ object EnhancedLrcWordTimingSource : PracticeWordTimingSource {
         line: LyricLineEntity,
         spans: List<LrcReliableSpan>,
         parsedLines: List<ParsedLyricLine>,
-    ): Boolean = parsedLines.any { parsed ->
-        // The raw parsed row must begin with the complete saved original side;
-        // this check is row-level, not repeated for each timed segment.
-        if (!parsed.text.startsWith(line.normalizedText)) return@any false
-        val shiftMs = line.startTimeMs - parsed.startTimeMs
-        val ranges = parsed.inlineTextRanges.orEmpty()
-        spans.all { span ->
-            val text = runCatching {
-                line.normalizedText.substring(span.utf16Start, span.utf16End)
-            }.getOrNull() ?: return@all false
-            ranges.any { range ->
-                // A split row stores only the original side, while the raw
-                // source range can continue through an unmarked translation.
-                // Match the exact UTF-16 position and original prefix so a
-                // repeated word cannot be rebound to another occurrence.
-                range.utf16Start == span.utf16Start &&
-                    span.utf16End <= line.normalizedText.length &&
-                    span.utf16End == range.utf16End.coerceAtMost(line.normalizedText.length) &&
-                    range.text.take(span.utf16End - span.utf16Start) == text &&
-                    range.timeMs + shiftMs == span.timeMs
+    ): Boolean {
+        return parsedLines.any { parsed ->
+            // The raw parsed row must begin with the complete saved original side;
+            // this check is row-level, not repeated for each timed segment.
+            if (!parsed.text.startsWith(line.normalizedText)) return@any false
+            val ranges = parsed.inlineTextRanges.orEmpty()
+            val shiftMs = line.startTimeMs - parsed.unclampedStartTimeMs
+            spans.all { span ->
+                val text = runCatching {
+                    line.normalizedText.substring(span.utf16Start, span.utf16End)
+                }.getOrNull() ?: return@all false
+                ranges.any { range ->
+                    // A split row stores only the original side, while the raw
+                    // source range can continue through an unmarked translation.
+                    // Match exact position, text and marker time in source order.
+                    range.utf16Start == span.utf16Start &&
+                        span.utf16End <= line.normalizedText.length &&
+                        span.utf16End == range.utf16End.coerceAtMost(line.normalizedText.length) &&
+                        range.text.take(span.utf16End - span.utf16Start) == text &&
+                        range.timeMs + shiftMs == span.timeMs
+                }
             }
         }
     }

@@ -109,7 +109,7 @@ internal object LrcRuleSplitter {
 
         // If a line-level offset lived only on the translation side, it must
         // not shift the original's start either.
-        val adjustedStart = (line.startTimeMs - allLineOffset + originalLineOffset)
+        val adjustedStart = (line.unclampedStartTimeMs - allLineOffset + originalLineOffset)
             .coerceAtLeast(0L)
 
         // Ticket 09: map only original-side inline TIME markers into the final

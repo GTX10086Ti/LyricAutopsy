@@ -10,6 +10,21 @@ import org.junit.Test
 
 class LyricLineImportMapperTest {
     @Test
+    fun `translation-side negative offset does not change stored original interval`() {
+        val reviewed = com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder.build(
+            sourceText = "[00:01.00]Go\t<-2000>走\n[00:03.00]Next",
+            audioFileName = "song.wav",
+            lyricsFileName = "song.lrc",
+            splitRule = "TAB",
+        )
+
+        val lines = LyricLineImportMapper.from(reviewed, durationMs = 5_000L, versionUuid = "v1")
+
+        assertEquals(listOf(1_000L, 3_000L), lines.map { it.startTimeMs })
+        assertEquals(3_000L, lines.first().endTimeMs)
+        assertEquals("走", lines.first().translationText)
+    }
+    @Test
     fun `ordinary lrc keeps raw layers and derives end from next start`() {
         val lines = LyricLineImportMapper.map(
             lines = listOf(
