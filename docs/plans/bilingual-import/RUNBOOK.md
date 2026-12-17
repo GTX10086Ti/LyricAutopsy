@@ -38,3 +38,7 @@ Run from the repository root in PowerShell. Device tests require a connected And
 <!-- Append 1–5 notes after each batch. -->
 
 - The baseline includes Ticket 24. Readable temporary audio should advance with a warning. Ticket 20h covers the stale retry assertion documented under Ticket 20.
+- Batch 20a–20h complete through b1abe03. Tickets 21, 22, 23 and 25 are ready. Ticket 26 remains blocked. MuMu API 35 appears twice in adb. Set `$env:ANDROID_SERIAL='127.0.0.1:16384'` before running connected tests.
+- For 21 and 23 reuse the eager reviewed digest, exact content comparison and shared LRC picker launcher. Keep the requested route until fallback is resolved. For split-line timing, undo translation offsets using the unclamped start. Use the reader’s recovered intervals for availability.
+- REPLACE now compares the active selection with the preview snapshot. Preview again before a repeat restore. The v1/v2 restore tests cover failed guards, projection rollback and staged audio cleanup.
+- Final batch checks passed compile, lint, 1,165 JVM tests and a combined 51 picker/media device tests. Screenshots are in `../LA_screenshot/LA20h/`. One earlier combined run lost focus in the exact-match UI test. Real providers, grant loss, audible playback, manual accessibility and the full connected suite remain for release verification.
