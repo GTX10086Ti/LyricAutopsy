@@ -22,6 +22,7 @@ object MigrationImportReader {
         local: MigrationImportLibrarySnapshot,
     ): MigrationImportRead {
         val packageValue = verified.packageValue
+        v1PackageRejection(packageValue)?.let { return MigrationImportRead.Rejected(it) }
         val sections = packageValue.sections
         val duplicateConflicts = duplicatesInPackage(sections)
 
@@ -50,6 +51,47 @@ object MigrationImportReader {
             preview = previewOf(verified, conflicts, audio),
             snapshot = snapshot,
         )
+    }
+
+    /**
+     * A v1 backup is only normalized after its own package marker, original
+     * section list, manifest counts and section checksums all agree. Rechecking
+     * here (in addition to the verifier gate) keeps the reader safe even when a
+     * caller hands it a hand-built Verified value, and guarantees no model is
+     * decoded from an unknown format or an incomplete section set.
+     */
+    private fun v1PackageRejection(packageValue: MigrationPackage): String? {
+        val manifest = packageValue.manifest
+        val sections = packageValue.sections
+        if (manifest.format != MIGRATION_PACKAGE_FORMAT) {
+            return "不是 LyricAutopsy 迁移包：format 为 ${manifest.format}，" +
+                "期望 \"$MIGRATION_PACKAGE_FORMAT\""
+        }
+        if (manifest.schemaVersion != MIGRATION_PACKAGE_SCHEMA_VERSION) {
+            return "不支持的迁移包 schemaVersion：${manifest.schemaVersion}，" +
+                "仅支持 v1（$MIGRATION_PACKAGE_SCHEMA_VERSION）"
+        }
+        val missing = MigrationSections.ALL.filterNot { it in sections }
+        if (missing.isNotEmpty()) {
+            return "v1 迁移包缺少原版数据段：${missing.joinToString("、")}，无法还原完整备份"
+        }
+        val extra = sections.keys.filterNot { it in MigrationSections.ALL }.sorted()
+        if (extra.isNotEmpty()) {
+            return "v1 迁移包包含原版数据段列表之外的数据段：${extra.joinToString("、")}，" +
+                "不能当作 v1 备份还原"
+        }
+        if (manifest.checksums.keys != sections.keys) {
+            return "迁移包 checksums 与 sections 的数据段必须完全一致"
+        }
+        val checksumMismatches = MigrationChecksums.verify(sections, manifest.checksums)
+        if (checksumMismatches.isNotEmpty()) {
+            return "数据段校验和不匹配：${checksumMismatches.joinToString("、")}"
+        }
+        manifest.dataSummary.validateAgainst(sections)?.let { return it }
+        if (packageValue.isEmpty()) {
+            return "迁移包为空，无法导入：请重新导出包含数据的备份"
+        }
+        return null
     }
 
     private fun decodeSnapshot(packageValue: MigrationPackage): MigrationImportSnapshot {
@@ -127,6 +169,15 @@ object MigrationImportReader {
         }
         snapshot.occurrences.firstOrNull { (it.trackUuid to it.lineKey) !in lineKeys.toSet() }?.let {
             return "出现位置引用了包内不存在的歌词行 ${it.trackUuid}/${it.lineKey}"
+        }
+        snapshot.reviewStates.firstOrNull { it.lexemeUuid !in lexemeUuids }?.let {
+            return "复习状态引用了包内不存在的词条 ${it.lexemeUuid}"
+        }
+        snapshot.reviewEvents.firstOrNull { it.lexemeUuid !in lexemeUuids }?.let {
+            return "复习事件引用了包内不存在的词条 ${it.lexemeUuid}"
+        }
+        snapshot.userContent.firstOrNull { it.externalUuid !in lexemeUuids }?.let {
+            return "用户内容引用了包内不存在的词条 ${it.externalUuid}"
         }
         snapshot.grammarPacks.firstOrNull { it.metadata.trackExternalUuid !in trackUuids }?.let {
             return "语法提示引用了包内不存在的歌曲 ${it.metadata.trackExternalUuid}"
