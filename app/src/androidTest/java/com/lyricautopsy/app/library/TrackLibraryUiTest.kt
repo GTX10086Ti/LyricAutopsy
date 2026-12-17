@@ -11,11 +11,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -45,6 +49,41 @@ import java.util.UUID
 class TrackLibraryUiTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun libraryRowOverflowLinksToLyricManagementWithoutVersionLabels() {
+        var opened: LibraryTrack? = null
+        composeRule.setContent {
+            MaterialTheme {
+                TrackLibrarySection(
+                    items = listOf(libraryTrack(6L, MediaHealthState.HEALTHY)),
+                    onOpenLyricManagement = { opened = it },
+                )
+            }
+        }
+
+        // Rows stay free of version labels, counts, 当前 or direct switching.
+        composeRule.onAllNodesWithText("版本", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("歌词管理", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("当前", substring = true).assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("歌曲更多操作").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("library_overflow_6").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("歌词管理").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("library_menu_lyric_management_6")
+            .assertIsDisplayed()
+            .assertTextEquals("歌词管理")
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(6L, opened?.trackId)
+        assertEquals("Midnight Static", opened?.title)
+        composeRule.onNodeWithTag("library_menu_lyric_management_6").assertDoesNotExist()
+        composeRule.onAllNodesWithText("版本", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("当前", substring = true).assertCountEquals(0)
+    }
 
     @Test
     fun legacyTitleUsesResolvedAudioDisplayName() {

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -390,6 +391,7 @@ class TrackDetailUiTest {
         identity: TrackDetailIdentity = defaultIdentity(),
         trackDurationMs: Long? = identity.trackDurationMs,
         lexemes: List<LineLexeme>? = null,
+        onOpenLyricManagement: () -> Unit = {},
     ) {
         composeRule.setContent {
             MaterialTheme {
@@ -398,9 +400,37 @@ class TrackDetailUiTest {
                     lyricLineDataSource = FakeLyricLineDataSource(lines),
                     onBack = {},
                     lexemeDataSource = lexemes?.let { FakeLexemeDataSource(it) },
+                    onOpenLyricManagement = onOpenLyricManagement,
                 )
             }
         }
+    }
+
+    @Test
+    fun detailOverflowOpensLyricManagementWithoutLeakingVersionsIntoTheReader() {
+        var opened = 0
+        setDetailContent(lines = threeLines(), onOpenLyricManagement = { opened += 1 })
+
+        // The header/reader never show version labels, counts or switchers.
+        composeRule.onNodeWithTag("track_detail_song_title").assertTextEquals("Midnight Static")
+        composeRule.onNodeWithTag("track_detail_back").assertIsDisplayed()
+        composeRule.onAllNodesWithText("歌词管理", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("版本", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("当前版本", substring = true).assertCountEquals(0)
+
+        composeRule.onNodeWithContentDescription("本曲更多操作").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("歌词管理").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("menu_lyric_management")
+            .assertIsDisplayed()
+            .assertTextEquals("歌词管理")
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, opened)
+        composeRule.onNodeWithTag("menu_lyric_management").assertDoesNotExist()
+        composeRule.onNodeWithTag("track_detail_song_title").assertTextEquals("Midnight Static")
+        composeRule.onAllNodesWithText("版本", substring = true).assertCountEquals(0)
     }
 
     /** Depth-first test tags, so "the card ends after the next line" is checkable. */

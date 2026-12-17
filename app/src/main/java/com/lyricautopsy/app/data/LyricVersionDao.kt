@@ -1,11 +1,32 @@
 package com.lyricautopsy.app.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import java.util.UUID
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Ticket 18: one aggregated 歌词管理 list row. Counts come from scalar
+ * subqueries over `lyric_lines` grouped by this Song and version; the full
+ * `lyric_version_sources` text is never part of the projection or any join.
+ */
+data class LyricVersionSummaryRow(
+    @ColumnInfo(name = "versionUuid") val versionUuid: String,
+    @ColumnInfo(name = "trackId") val trackId: Long,
+    @ColumnInfo(name = "displayName") val displayName: String,
+    @ColumnInfo(name = "fileName") val fileName: String?,
+    @ColumnInfo(name = "primaryLanguage") val primaryLanguage: String?,
+    @ColumnInfo(name = "isMixedLanguage") val isMixedLanguage: Boolean,
+    @ColumnInfo(name = "createdAt") val createdAt: Long,
+    @ColumnInfo(name = "lineCount") val lineCount: Int,
+    @ColumnInfo(name = "translatedLineCount") val translatedLineCount: Int,
+    @ColumnInfo(name = "wordTimedLineCount") val wordTimedLineCount: Int,
+    @ColumnInfo(name = "activeVersionUuid") val activeVersionUuid: String?,
+)
 
 /**
  * Read and write seam over `lyric_versions`.
@@ -27,6 +48,39 @@ interface LyricVersionDao {
         "SELECT * FROM lyric_versions WHERE trackId = :trackId AND versionUuid = :versionUuid LIMIT 1",
     )
     suspend fun versionFor(trackId: Long, versionUuid: String): LyricVersionEntity?
+
+    /**
+     * Ticket 18 management list: only this Song's versions, newest first and
+     * tie-broken by the stable version UUID (same order as [versionsForTrack]).
+     * Line, translation-coverage and available-word-timing counts are scalar
+     * aggregates over `lyric_lines`; full lyric sources live in another table
+     * and are never read here. The active identity comes from the Song's single
+     * `track_lyric_state` row. Observing all three tables keeps the list fresh
+     * after a rename, line write or activation.
+     */
+    @Query(
+        "SELECT v.versionUuid AS versionUuid, v.trackId AS trackId, " +
+            "v.displayName AS displayName, v.fileName AS fileName, " +
+            "v.primaryLanguage AS primaryLanguage, v.isMixedLanguage AS isMixedLanguage, " +
+            "v.createdAt AS createdAt, " +
+            "(SELECT COUNT(*) FROM lyric_lines l " +
+            "  WHERE l.trackId = v.trackId AND l.versionUuid = v.versionUuid) AS lineCount, " +
+            "(SELECT COUNT(*) FROM lyric_lines l " +
+            "  WHERE l.trackId = v.trackId AND l.versionUuid = v.versionUuid " +
+            "  AND l.translationText IS NOT NULL AND TRIM(l.translationText) <> '') " +
+            "  AS translatedLineCount, " +
+            "(SELECT COUNT(*) FROM lyric_lines l " +
+            "  WHERE l.trackId = v.trackId AND l.versionUuid = v.versionUuid " +
+            "  AND ((l.inlineRangesJson IS NOT NULL AND TRIM(l.inlineRangesJson) NOT IN ('', '[]')) " +
+            "    OR (l.inlineTimingMs IS NOT NULL AND TRIM(l.inlineTimingMs) <> ''))) " +
+            "  AS wordTimedLineCount, " +
+            "(SELECT s.activeVersionUuid FROM track_lyric_state s " +
+            "  WHERE s.trackId = v.trackId) AS activeVersionUuid " +
+            "FROM lyric_versions v " +
+            "WHERE v.trackId = :trackId " +
+            "ORDER BY v.createdAt DESC, v.versionUuid ASC",
+    )
+    fun observeVersionSummaries(trackId: Long): Flow<List<LyricVersionSummaryRow>>
 
     @Query("SELECT versionUuid FROM lyric_versions WHERE trackId = :trackId AND contentFingerprint = :fingerprint ORDER BY createdAt DESC, versionUuid ASC")
     suspend fun versionUuidsWithFingerprint(trackId: Long, fingerprint: String): List<String>

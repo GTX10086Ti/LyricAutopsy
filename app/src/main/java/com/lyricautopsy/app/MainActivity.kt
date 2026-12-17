@@ -25,6 +25,7 @@ import com.lyricautopsy.app.grammar.RoomGrammarPackStateSource
 import com.lyricautopsy.app.interop.AnkiCsvExportSource
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
+import com.lyricautopsy.app.library.LyricVersionManagementSource
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.lyricimport.LyricImportPreferencesStore
@@ -140,6 +141,10 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var lyricImportPreferencesStore: LyricImportPreferencesStore
 
+    /** Ticket 18: read + rename source for 歌词管理 over the same Room database. */
+    @Inject
+    lateinit var lyricVersionManagementSource: LyricVersionManagementSource
+
     /**
      * T14.10: built from the two read seams the app already injects, so the
      * grammar state needs no new Hilt binding and no screen-level query.
@@ -187,6 +192,7 @@ class MainActivity : ComponentActivity() {
                         importRoutePreferencesStore = importRoutePreferencesStore,
                         lyricImportPreferencesStore = lyricImportPreferencesStore,
                         database = database,
+                        lyricVersionManagementSource = lyricVersionManagementSource,
                     )
                 }
             }

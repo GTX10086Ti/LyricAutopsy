@@ -8,6 +8,8 @@ import com.lyricautopsy.app.lexicon.DefaultLibraryLexemeBackfill
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LexemeExtractionService
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
+import com.lyricautopsy.app.library.LyricVersionManagementSource
+import com.lyricautopsy.app.library.RoomLyricVersionManagementSource
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
 import com.lyricautopsy.app.migration.MigrationAudioExportSource
@@ -166,6 +168,13 @@ abstract class DatabaseModule {
     abstract fun bindSearchRepository(
         implementation: SearchRepositoryImpl,
     ): SearchRepository
+
+    /** Ticket 18: read + rename source for 歌词管理 over the same Room database. */
+    @Binds
+    @Singleton
+    abstract fun bindLyricVersionManagementSource(
+        implementation: RoomLyricVersionManagementSource,
+    ): LyricVersionManagementSource
 
     companion object {
         /**

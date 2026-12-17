@@ -1,0 +1,548 @@
+package com.lyricautopsy.app.library
+
+import android.view.ViewTreeObserver
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+
+private const val LYRIC_VERSION_SAVE_FAILED_PREFIX = "保存失败："
+
+/**
+ * Ticket 18 · S4.02–04 · Stories 30, 33–34, 46 · Database §§2, 5–6.
+ *
+ * 歌词管理: only this Song's versions, newest first with the UUID tie-breaker,
+ * each identified by A's check/outline/当前 marker and a separate row overflow
+ * target. The screen is read-and-rename only: switching, reparse, add-version
+ * and guarded deletion belong to Tickets 19–22 and are not shown as
+ * placeholders. The current and sole version expose delete protection in
+ * their row menu (disabled 删除版本 with the reason).
+ */
+@Composable
+fun LyricVersionManagementScreen(
+    source: LyricVersionManagementSource,
+    trackId: Long,
+    trackTitle: String?,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val versionsFlow = remember(source, trackId) {
+        if (trackId > 0L) source.observeVersions(trackId) else flowOf(emptyList())
+    }
+    val versionsState by versionsFlow.collectAsState(initial = null)
+    val versions = versionsState
+    val scope = rememberCoroutineScope()
+    val view = LocalView.current
+
+    // Dialog state survives rotation: target UUID and the edited draft name.
+    var renameTargetUuid by rememberSaveable(trackId) { mutableStateOf<String?>(null) }
+    var renameDraftName by rememberSaveable(trackId) { mutableStateOf("") }
+    var renameError by remember(trackId) { mutableStateOf<String?>(null) }
+    var renameSaving by remember(trackId) { mutableStateOf(false) }
+    // After dismissal, focus returns to the row's overflow target.
+    var restoreFocusUuid by remember(trackId) { mutableStateOf<String?>(null) }
+    val focusRequesters = remember(trackId) { mutableMapOf<String, FocusRequester>() }
+    val overflowFocusStates = remember(trackId) { mutableStateMapOf<String, Boolean>() }
+    val pendingRestoreFocus = rememberUpdatedState(restoreFocusUuid)
+
+    // The management screen owns system Back while no dialog is open; the
+    // dialog window consumes Back itself and only restores this list.
+    BackHandler(onBack = onBack)
+
+    LaunchedEffect(versions, renameTargetUuid) {
+        val list = versions
+        val target = renameTargetUuid
+        if (list != null && target != null && list.none { it.versionUuid == target }) {
+            renameTargetUuid = null
+            renameError = null
+            renameSaving = false
+        }
+    }
+
+    LaunchedEffect(restoreFocusUuid, versions) {
+        val uuid = restoreFocusUuid ?: return@LaunchedEffect
+        val list = versions ?: return@LaunchedEffect
+        if (list.none { it.versionUuid == uuid }) {
+            restoreFocusUuid = null
+            return@LaunchedEffect
+        }
+        // The dialog window releases its own focus after disposal; retry over
+        // frames until the row's overflow target reports focused, so keyboard
+        // and screen-reader focus return to the control that opened the menu.
+        repeat(30) {
+            withFrameNanos { }
+            if (overflowFocusStates[uuid] != true) {
+                runCatching { focusRequesters[uuid]?.requestFocus() }
+            }
+            if (overflowFocusStates[uuid] == true) {
+                restoreFocusUuid = null
+                return@LaunchedEffect
+            }
+        }
+        restoreFocusUuid = null
+    }
+
+    // A modal dialog can take window focus while closing; once the window is
+    // focused again, hand focus back if the frame retry above has not won yet.
+    DisposableEffect(view) {
+        val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+            if (hasFocus) {
+                pendingRestoreFocus.value?.let { uuid ->
+                    runCatching { focusRequesters[uuid]?.requestFocus() }
+                }
+            }
+        }
+        view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
+        onDispose { view.viewTreeObserver.removeOnWindowFocusChangeListener(listener) }
+    }
+
+    fun openRenameDialog(version: LyricVersionSummary) {
+        renameTargetUuid = version.versionUuid
+        renameDraftName = version.displayName
+        renameError = null
+    }
+
+    fun closeRenameDialog(restoreFocus: Boolean) {
+        val target = renameTargetUuid
+        renameTargetUuid = null
+        renameError = null
+        renameSaving = false
+        if (restoreFocus && target != null) restoreFocusUuid = target
+    }
+
+    fun submitRename() {
+        val target = renameTargetUuid ?: return
+        if (renameSaving) return
+        if (normalizeLyricVersionName(renameDraftName) == null) {
+            renameError = LYRIC_VERSION_BLANK_NAME_ERROR
+            return
+        }
+        renameSaving = true
+        renameError = null
+        scope.launch {
+            val outcome = try {
+                source.renameVersion(trackId, target, renameDraftName)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                LyricVersionRenameOutcome.Rejected(
+                    LYRIC_VERSION_SAVE_FAILED_PREFIX + (error.message ?: "本机数据不可用"),
+                )
+            }
+            renameSaving = false
+            when (outcome) {
+                is LyricVersionRenameOutcome.Renamed -> closeRenameDialog(restoreFocus = true)
+                is LyricVersionRenameOutcome.Rejected -> renameError = outcome.message
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("lyric_management_screen"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            TextButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("lyric_management_back"),
+            ) {
+                Text("返回")
+            }
+            Text(
+                text = "歌词管理",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("lyric_management_title")
+                    .semantics { heading() },
+            )
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .testTag("lyric_management_list"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = SongDisplayName.title(trackTitle),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("lyric_management_song_title")
+                    .semantics { heading() },
+            )
+            when {
+                versions == null -> {
+                    Text(
+                        text = "正在读取歌词版本…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lyric_management_loading"),
+                    )
+                }
+                versions.isEmpty() -> {
+                    Text(
+                        text = "0 个版本",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lyric_management_version_count"),
+                    )
+                    Text(
+                        text = "暂无歌词版本。",
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.testTag("lyric_management_empty"),
+                    )
+                }
+                else -> {
+                    Text(
+                        text = "${versions.size} 个版本",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lyric_management_version_count"),
+                    )
+                    versions.forEach { version ->
+                        val requester = focusRequesters.getOrPut(version.versionUuid) { FocusRequester() }
+                        LyricVersionRow(
+                            version = version,
+                            versionCount = versions.size,
+                            overflowFocusRequester = requester,
+                            onOverflowFocusChanged = { focused ->
+                                overflowFocusStates[version.versionUuid] = focused
+                            },
+                            onRename = { openRenameDialog(version) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val renameTarget = versions?.firstOrNull { it.versionUuid == renameTargetUuid }
+    if (renameTarget != null) {
+        LyricVersionRenameDialog(
+            name = renameDraftName,
+            onNameChange = { value ->
+                renameDraftName = value
+                if (renameError != null) renameError = null
+            },
+            error = renameError,
+            saving = renameSaving,
+            onDismiss = { if (!renameSaving) closeRenameDialog(restoreFocus = true) },
+            onConfirm = { submitRename() },
+        )
+    }
+}
+
+@Composable
+private fun LyricVersionRow(
+    version: LyricVersionSummary,
+    versionCount: Int,
+    overflowFocusRequester: FocusRequester,
+    onOverflowFocusChanged: (Boolean) -> Unit,
+    onRename: () -> Unit,
+) {
+    val active = version.isActive
+    val colors = MaterialTheme.colorScheme
+    var menuExpanded by remember { mutableStateOf(false) }
+    val deleteProtection = lyricVersionDeleteProtectionMessage(version, versionCount)
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("lyric_version_row_${version.versionUuid}")
+            .semantics { selected = active },
+        border = BorderStroke(
+            width = if (active) 2.dp else 1.dp,
+            color = if (active) colors.primary else colors.outlineVariant,
+        ),
+        colors = CardDefaults.cardColors(
+            containerColor = if (active) colors.surfaceContainerHigh else colors.surfaceVariant,
+        ),
+        shape = RoundedCornerShape(16.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            // A's leading mark: a check on the outlined current row, a radio
+            // outline elsewhere. Decorative for accessibility; the active row
+            // also carries the visible 当前 badge and selected semantics.
+            Box(
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .testTag("lyric_version_mark_${version.versionUuid}"),
+            ) {
+                Text(
+                    text = if (active) "✓" else "○",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (active) colors.primary else colors.onSurfaceVariant,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = version.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .testTag("lyric_version_name_${version.versionUuid}"),
+                    )
+                    if (active) {
+                        Text(
+                            text = "当前",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.primary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.testTag("lyric_version_current_${version.versionUuid}"),
+                        )
+                    }
+                }
+                Text(
+                    text = lyricVersionMetaLabel(version),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.testTag("lyric_version_meta_${version.versionUuid}"),
+                )
+                Text(
+                    text = lyricVersionImportDateLabel(version.createdAt),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.testTag("lyric_version_date_${version.versionUuid}"),
+                )
+            }
+            // Separate per-row overflow target (>= 48 dp), labeled with the
+            // version name for screen readers.
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .focusRequester(overflowFocusRequester)
+                        .onFocusChanged { state -> onOverflowFocusChanged(state.isFocused) }
+                        .focusable()
+                        .testTag("lyric_version_overflow_${version.versionUuid}")
+                        .semantics { contentDescription = "${version.displayName} 的更多操作" },
+                ) {
+                    Text("⋮", style = MaterialTheme.typography.titleLarge)
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("重命名") },
+                        onClick = {
+                            menuExpanded = false
+                            onRename()
+                        },
+                        modifier = Modifier.testTag("lyric_version_menu_rename_${version.versionUuid}"),
+                    )
+                    // Ticket 22 owns guarded deletion. Until it lands, only the
+                    // protected states are exposed: the current and last
+                    // remaining version show a disabled 删除版本 with the A
+                    // explanation. Deletable inactive rows show no delete
+                    // placeholder at all.
+                    if (deleteProtection != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("删除版本")
+                                    Text(
+                                        text = deleteProtection,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("lyric_version_menu_delete_protected_${version.versionUuid}"),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricVersionRenameDialog(
+    name: String,
+    onNameChange: (String) -> Unit,
+    error: String?,
+    saving: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val inputFocusRequester = remember { FocusRequester() }
+    val blank = name.trim().isEmpty()
+    LaunchedEffect(Unit) {
+        runCatching { inputFocusRequester.requestFocus() }
+    }
+    Dialog(onDismissRequest = { if (!saving) onDismiss() }) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            // Keep the dialog clear of the system keyboard on short screens
+            // and when the font scale is enlarged.
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .testTag("lyric_version_rename_dialog"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "重命名歌词版本",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = onNameChange,
+                    singleLine = true,
+                    enabled = !saving,
+                    label = { Text("歌词版本名称") },
+                    supportingText = if (blank) {
+                        { Text(LYRIC_VERSION_BLANK_NAME_ERROR) }
+                    } else {
+                        null
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = { if (!saving && !blank) onConfirm() },
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(inputFocusRequester)
+                        .testTag("lyric_version_rename_input"),
+                )
+                if (error != null) {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("lyric_version_rename_error")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = !saving,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("lyric_version_rename_cancel"),
+                    ) {
+                        Text("取消")
+                    }
+                    Button(
+                        onClick = onConfirm,
+                        enabled = !saving && !blank,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("lyric_version_rename_confirm"),
+                    ) {
+                        Text("保存")
+                    }
+                }
+            }
+        }
+    }
+}

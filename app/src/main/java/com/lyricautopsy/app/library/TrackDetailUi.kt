@@ -398,6 +398,12 @@ fun TrackDetailScreen(
      * single-line exceptions without any version UI in the reader (Ticket 19).
      */
     activeVersionUuid: String? = null,
+    /**
+     * Ticket 18: Song details → ⋮ → 歌词管理 entry. The shell owns the
+     * destination; the reader, title bar and library rows stay free of version
+     * labels, counts and switching controls.
+     */
+    onOpenLyricManagement: () -> Unit = {},
     modifier: Modifier = Modifier,
     statusContent: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -1397,6 +1403,7 @@ fun TrackDetailScreen(
             onOpenPracticeClips = { showClipList = true },
             onOpenExternalAnnotation = ::openExternalAnnotation,
             onOpenPracticeSettings = ::openPracticeSettings,
+            onOpenLyricManagement = onOpenLyricManagement,
             onBack = {
                 stopPracticeAudio()
                 playback?.release()
@@ -3240,6 +3247,7 @@ private fun TrackDetailHeader(
     onOpenExternalAnnotation: () -> Unit,
     onOpenPracticeSettings: () -> Unit,
     onBack: () -> Unit,
+    onOpenLyricManagement: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -3283,6 +3291,16 @@ private fun TrackDetailHeader(
                 expanded = exportMenuExpanded,
                 onDismissRequest = { onExportMenuExpandedChange(false) },
             ) {
+                // Ticket 18: version switching/management lives in Song details
+                // under ⋮ → 歌词管理, never in the reader or title bar.
+                DropdownMenuItem(
+                    text = { Text("歌词管理") },
+                    onClick = {
+                        onExportMenuExpandedChange(false)
+                        onOpenLyricManagement()
+                    },
+                    modifier = Modifier.testTag("menu_lyric_management"),
+                )
                 DropdownMenuItem(
                     text = { Text("外部标注") },
                     onClick = {

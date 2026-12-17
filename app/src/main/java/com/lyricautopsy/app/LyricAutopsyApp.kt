@@ -76,6 +76,8 @@ import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.AndroidPracticeWaveformLoader
 import com.lyricautopsy.app.library.AndroidRecordingAccessProbe
 import com.lyricautopsy.app.library.GrammarHintView
+import com.lyricautopsy.app.library.LyricVersionManagementScreen
+import com.lyricautopsy.app.library.LyricVersionManagementSource
 import com.lyricautopsy.app.library.PracticeWaveformRepository
 import com.lyricautopsy.app.library.RoomExternalAnnotationApplyGuard
 import com.lyricautopsy.app.library.TrackDetailIdentity
@@ -176,6 +178,11 @@ fun LyricAutopsyApp(
      * clear share a single transaction; null keeps previews/tests on fake DAOs.
      */
     database: LyricAutopsyDatabase? = null,
+    /**
+     * Ticket 18: read + rename source for 歌词管理. Null keeps previews/tests
+     * without a navigation destination; production injects the Room source.
+     */
+    lyricVersionManagementSource: LyricVersionManagementSource? = null,
 ) {
     // Ticket 22 / P17, P19: one preparation seam for the whole app. Song detail,
     // a lexeme context and a revealed review answer all prepare the same
@@ -201,6 +208,12 @@ fun LyricAutopsyApp(
     var openTrack by rememberSaveable(stateSaver = TrackDetailIdentitySaver) {
         mutableStateOf(TrackDetailIdentity(trackId = 0L))
     }
+    // Ticket 18: 歌词管理 is its own full-screen surface above Song details
+    // (or directly from a library row). trackId 0 = closed; closing returns to
+    // whichever surface opened it without touching the reader or playback.
+    var managedTrack by rememberSaveable(stateSaver = TrackDetailIdentitySaver) {
+        mutableStateOf(TrackDetailIdentity(trackId = 0L))
+    }
     var unavailableMessage by rememberSaveable { mutableStateOf<String?>(null) }
     // Search is a local overlay over both destinations; it hides any open detail
     // while it is on screen and closes first on system back.
@@ -218,6 +231,7 @@ fun LyricAutopsyApp(
     var importFlowFocused by rememberSaveable { mutableStateOf(false) }
     val destinationStateHolder = rememberSaveableStateHolder()
     val detailOpen = openTrack.trackId != 0L
+    val managementOpen = managedTrack.trackId != 0L
     val focusedDestination = searchOpen || reviewSessionFocused || importFlowFocused
     val detailDataSource = lyricLineDataSource
     // Search and review results intentionally carry only a local track ID.
@@ -497,10 +511,17 @@ fun LyricAutopsyApp(
     }
     // System back leaves the detail screen instead of finishing the activity.
     BackHandler(enabled = detailOpen && !searchOpen) { closeDetail() }
+    // Ticket 18: system back closes 歌词管理 (a dialog inside handles its own
+    // Back first) and returns to Song details or the library.
+    BackHandler(enabled = managementOpen && !searchOpen) {
+        managedTrack = TrackDetailIdentity(trackId = 0L)
+    }
 
     Scaffold(
         topBar = {
-            if (!reviewSessionFocused && !importFlowFocused && (!detailOpen || searchOpen)) {
+            if (!reviewSessionFocused && !importFlowFocused &&
+                ((!detailOpen && !managementOpen) || searchOpen)
+            ) {
                 TopAppBar(
                     title = {
                         Text(
@@ -557,7 +578,7 @@ fun LyricAutopsyApp(
             }
         },
         bottomBar = {
-            if (!focusedDestination) {
+            if (!focusedDestination && !managementOpen) {
                 NavigationBar(modifier = Modifier.testTag("primary_navigation")) {
                     PrimaryDestination.entries.forEach { destination ->
                         NavigationBarItem(
@@ -607,18 +628,30 @@ fun LyricAutopsyApp(
                     ),
             ) {
             val message = unavailableMessage
-            if (!searchOpen && !reviewSessionFocused && !detailOpen && message != null) {
+            if (!searchOpen && !reviewSessionFocused && !detailOpen && !managementOpen && message != null) {
                 StatusNotice(
                     message = message,
                     testTag = "track_detail_unavailable",
                     onDismiss = { unavailableMessage = null },
                 )
             }
-            if (!searchOpen && !reviewSessionFocused && !detailOpen) {
+            if (!searchOpen && !reviewSessionFocused && !detailOpen && !managementOpen) {
                 StatusNotice(backfillMessage, "lexeme_backfill_status")
                 StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
             }
-            if (detailOpen && detailDataSource != null) {
+            if (managementOpen && lyricVersionManagementSource != null) {
+                // Ticket 18 · S4.02–04: version list + rename for this Song.
+                // Reader, title bar and library rows show no version labels.
+                LyricVersionManagementScreen(
+                    source = lyricVersionManagementSource,
+                    trackId = managedTrack.trackId,
+                    trackTitle = managedTrack.title,
+                    onBack = { managedTrack = TrackDetailIdentity(trackId = 0L) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                )
+            } else if (detailOpen && detailDataSource != null) {
                 TrackDetailScreen(
                     track = openTrack,
                     lyricLineDataSource = detailDataSource,
@@ -635,6 +668,15 @@ fun LyricAutopsyApp(
                     showTranslationsFlow = showTranslationsFlow,
                     onSetShowTranslations = onSetShowTranslations,
                     activeVersionUuid = lyricState?.activeVersionUuid,
+                    // Ticket 18: reach 歌词管理 from Song details → ⋮.
+                    onOpenLyricManagement = {
+                        if (lyricVersionManagementSource == null) {
+                            unavailableMessage = "无法打开歌词管理：歌词数据层不可用。"
+                        } else {
+                            unavailableMessage = null
+                            managedTrack = openTrack
+                        }
+                    },
                     // Ticket 10: the library row owns the validated SAF relink
                     // flow. Returning there keeps every saved clip untouched.
                     practiceWaveformRepository = practiceWaveformRepository,
@@ -716,6 +758,22 @@ fun LyricAutopsyApp(
                                     // The library row is the only entry point that
                                     // carries the stable identity a Grammar Pack
                                     // request needs (external UUID + fingerprint).
+                                    externalUuid = track.externalUuid,
+                                    sourceFingerprint = track.sourceFingerprint,
+                                    primaryLanguage = track.primaryLanguage,
+                                )
+                            }
+                        },
+                        onOpenLyricManagement = { track ->
+                            if (lyricVersionManagementSource == null) {
+                                unavailableMessage = "无法打开歌词管理：歌词数据层不可用。"
+                            } else {
+                                unavailableMessage = null
+                                managedTrack = TrackDetailIdentity(
+                                    trackId = track.trackId,
+                                    title = track.title,
+                                    artist = track.artist,
+                                    trackDurationMs = track.durationMs,
                                     externalUuid = track.externalUuid,
                                     sourceFingerprint = track.sourceFingerprint,
                                     primaryLanguage = track.primaryLanguage,
@@ -903,6 +961,8 @@ private fun DestinationScreen(
     onReviewSessionFocused: (Boolean) -> Unit = {},
     onImportFlowFocusChanged: (Boolean) -> Unit = {},
     onOpenTrack: (LibraryTrack) -> Unit = {},
+    /** Ticket 18: library overflow → 歌词管理 for that Song. */
+    onOpenLyricManagement: (LibraryTrack) -> Unit = {},
     /** T14.10: per-song grammar state badge source for the Song screen library. */
     grammarPackStateSource: GrammarPackStateSource? = null,
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
@@ -926,6 +986,7 @@ private fun DestinationScreen(
                 trackImportRepository = trackImportRepository,
                 languagePackRepository = languagePackRepository,
                 onOpenTrack = onOpenTrack,
+                onOpenLyricManagement = onOpenLyricManagement,
                 grammarPackStateSource = grammarPackStateSource,
                 onAudioRelinked = onAudioRelinked,
                 onImportFlowFocusChanged = onImportFlowFocusChanged,

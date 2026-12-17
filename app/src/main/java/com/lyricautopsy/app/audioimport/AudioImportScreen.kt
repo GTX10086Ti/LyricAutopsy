@@ -134,6 +134,8 @@ fun SongLearningScreen(
     trackImportRepository: TrackImportRepository,
     languagePackRepository: LanguagePackRepository? = null,
     onOpenTrack: (LibraryTrack) -> Unit = {},
+    /** Ticket 18: library row overflow → 歌词管理 for the same Song. */
+    onOpenLyricManagement: (LibraryTrack) -> Unit = {},
     grammarPackStateSource: GrammarPackStateSource? = null,
     onAudioRelinked: (String) -> Unit = {},
     /** Reports when the full-screen flow wants the app shell to hide navigation. */
@@ -782,6 +784,7 @@ fun SongLearningScreen(
                     relinkPicker.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
                 },
                 onOpenTrack = onOpenTrack,
+                onOpenLyricManagement = onOpenLyricManagement,
                 grammarStateSource = grammarPackStateSource,
                 interactionsEnabled = true,
             )
