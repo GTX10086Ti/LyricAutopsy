@@ -214,17 +214,28 @@ class TrackImportRepositoryImpl @Inject constructor(
 
     override suspend fun refreshMediaHealth(trackId: Long): MediaHealthSnapshot? {
         val source = dataSource.mediaSourcesForTrack(trackId).firstOrNull() ?: return null
-        val (healthState, detail) = source.evaluateHealth()
-        val refreshed = source.copy(
-            healthState = healthState.storageKey,
-            permissionDetail = detail,
-        )
-        if (refreshed.healthState != source.healthState ||
-            refreshed.permissionDetail != source.permissionDetail
-        ) {
-            dataSource.updateMediaSource(refreshed)
+        // Probe real access outside any Room transaction, then write back only
+        // for this exact media row, locator and recording revision.
+        val decision = source.toMediaHealthDecision(audioImportEnvironment)
+        val nextHealth = decision.healthState.storageKey
+        val nextDetail = decision.detail
+        if (nextHealth == source.healthState && nextDetail == source.permissionDetail) {
+            return source.toSnapshot()
         }
-        return refreshed.toSnapshot()
+        val updated = dataSource.updateMediaHealthIfCurrent(
+            mediaSourceId = source.mediaSourceId,
+            trackId = source.trackId,
+            locator = source.locator,
+            recordingRevision = source.recordingRevision,
+            healthState = nextHealth,
+            permissionDetail = nextDetail,
+        )
+        // A newer binding owns this Song now; discard the stale probe result.
+        if (updated != 1) return null
+        return source.copy(
+            healthState = nextHealth,
+            permissionDetail = nextDetail,
+        ).toSnapshot()
     }
 
     override suspend fun refreshLibraryMediaHealth(): List<MediaHealthSnapshot> =
@@ -239,25 +250,22 @@ class TrackImportRepositoryImpl @Inject constructor(
         val permission = draft.permissionState
         val healthState = permission.toHealthState()
         when (permission) {
-            AudioUriPermissionState.Persisted -> {
+            AudioUriPermissionState.Persisted,
+            AudioUriPermissionState.NotPersistable,
+            -> {
                 val relinked = source.copy(
                     locator = draft.uriString,
                     healthState = healthState.storageKey,
                     permissionState = permission.toStorageKey(),
                     permissionDetail = null,
+                    // A newer binding invalidates late probes from the old one.
+                    recordingRevision = source.recordingRevision + 1,
                 )
                 dataSource.updateMediaSource(relinked)
                 // Ticket 22: bumped on every success, including a relink that
                 // keeps the same locator and duration.
                 waveformRevisions.bump(draft.uriString)
                 return TrackRelinkResult.Success(trackId = trackId, healthState = healthState)
-            }
-            AudioUriPermissionState.NotPersistable -> {
-                return TrackRelinkResult.Rejected(
-                    trackId = trackId,
-                    healthState = healthState,
-                    reason = "所选音频无法持久保存读取权限，仅本次会话可读。",
-                )
             }
             is AudioUriPermissionState.Error -> {
                 return TrackRelinkResult.Rejected(
@@ -289,24 +297,6 @@ class TrackImportRepositoryImpl @Inject constructor(
         }
         return null
     }
-
-    private fun MediaSourceEntity.evaluateHealth(): Pair<MediaHealthState, String?> =
-        when (permissionState) {
-            "PERSISTED" -> try {
-                if (audioImportEnvironment.hasPersistedReadPermission(locator)) {
-                    MediaHealthState.HEALTHY to null
-                } else {
-                    MediaHealthState.STALE_PERMISSION to "保存的读取权限已失效，请重新关联音频。"
-                }
-            } catch (exception: RuntimeException) {
-                MediaHealthState.ERROR to
-                    "读取权限检查失败：${exception.message ?: "未知错误"}"
-            }
-            "NOT_PERSISTABLE" -> MediaHealthState.NOT_PERSISTABLE to permissionDetail
-            "ERROR" -> MediaHealthState.ERROR to
-                (permissionDetail ?: "本地音频读取权限为错误状态，请重新关联音频。")
-            else -> MediaHealthState.ERROR to "未知的读取权限状态：$permissionState"
-        }
 
     private fun MediaSourceEntity.toSnapshot() = MediaHealthSnapshot(
         trackId = trackId,

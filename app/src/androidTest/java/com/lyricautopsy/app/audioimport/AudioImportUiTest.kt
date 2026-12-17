@@ -297,11 +297,11 @@ class AudioImportUiTest {
 
     @Test
     fun rejectedRelinkShowsFailureReasonInsteadOfSuccessMessage() {
-        val reason = "所选音频无法持久保存读取权限，仅本次会话可读。"
+        val reason = "所选文件没有可播放的音频内容，请重新选择音频文件。"
         val repository = RelinkFakeRepository(
             relinkResult = TrackRelinkResult.Rejected(
                 trackId = 2L,
-                healthState = MediaHealthState.NOT_PERSISTABLE,
+                healthState = MediaHealthState.ERROR,
                 reason = reason,
             ),
         )
@@ -320,7 +320,7 @@ class AudioImportUiTest {
                             override fun summary(destination: PrimaryDestination) =
                                 destination.name
                         },
-                        audioImportDraftFactory = AudioImportDraftFactory(RejectedPermissionEnvironment),
+                        audioImportDraftFactory = AudioImportDraftFactory(UnplayableAudioEnvironment),
                         lrcImportInteractor = LrcImportInteractor(NoopLrcImportEnvironment),
                         trackImporter = NoopTrackImporter,
                         trackImportRepository = repository,
@@ -336,7 +336,7 @@ class AudioImportUiTest {
         composeRule.waitUntil(timeoutMillis = 5_000) { repository.relinkCalls == 1 }
 
         assertEquals(1, repository.relinkCalls)
-        assertEquals(AudioUriPermissionState.NotPersistable, repository.lastDraft?.permissionState)
+        assertTrue(repository.lastDraft?.permissionState is AudioUriPermissionState.Error)
         composeRule.onNodeWithTag("relink_status")
             .assertIsDisplayed()
             .assertTextContains(reason, substring = true)
@@ -464,9 +464,10 @@ class AudioImportUiTest {
         override val activityResultRegistry: ActivityResultRegistry,
     ) : ActivityResultRegistryOwner
 
-    private object RejectedPermissionEnvironment : AudioImportEnvironment {
+    private object UnplayableAudioEnvironment : AudioImportEnvironment {
         override fun resolveDisplayName(uriString: String) = "unusable.flac"
-        override fun persistReadPermission(uriString: String) = throw SecurityException("权限不可持久保存")
+        override fun containsAudioTrack(uriString: String) = false
+        override fun persistReadPermission(uriString: String) = Unit
         override fun hasPersistedReadPermission(uriString: String) = false
     }
 

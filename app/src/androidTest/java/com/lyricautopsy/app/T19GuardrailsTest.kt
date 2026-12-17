@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -105,7 +106,8 @@ class T19GuardrailsTest {
         composeRule.onNodeWithText("语法提示已就绪").assertIsDisplayed()
         composeRule.onNodeWithText("语法提示已过期（歌词已变化）").assertIsDisplayed()
         // A missing/unreadable audio source states its recovery step.
-        composeRule.onNodeWithText("无法读取这首歌的音频。重新选择音频文件以恢复播放。").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_media_unavailable_2")
+            .assertTextEquals("音频不可用")
         composeRule.onNodeWithTag("relink_audio_2")
             .assertIsDisplayed()
             .assert(hasClickAction())

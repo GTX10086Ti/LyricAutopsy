@@ -29,6 +29,12 @@ data class LibraryTrack(
     val sourceFingerprint: String,
     @ColumnInfo(name = "healthState")
     val mediaHealthState: String? = null,
+    /** Ticket 24: stored permission state for the one shared media-health decision. */
+    @ColumnInfo(name = "mediaPermissionState")
+    val mediaPermissionState: String? = null,
+    /** Ticket 24: stored explanation shown beside an unavailable recording. */
+    @ColumnInfo(name = "mediaPermissionDetail")
+    val mediaPermissionDetail: String? = null,
     /** Transient URI for resolving a legacy file name; never persisted on tracks. */
     @ColumnInfo(name = "audioLocator")
     val audioLocator: String? = null,
@@ -95,6 +101,29 @@ interface TrackLibraryDataSource : TrackMediaSourceDataSource {
     fun observeLibrary(): Flow<List<LibraryTrack>>
     suspend fun mediaSourcesForTrack(trackId: Long): List<MediaSourceEntity>
     suspend fun updateMediaSource(mediaSource: MediaSourceEntity)
+
+    /**
+     * Ticket 24: refresh access writes only health and explanation for the
+     * exact probed media row (ID, locator and recording revision). Returns the
+     * number of updated rows; 0 discards a stale probe result.
+     */
+    suspend fun updateMediaHealthIfCurrent(
+        mediaSourceId: Long,
+        trackId: Long,
+        locator: String,
+        recordingRevision: Int,
+        healthState: String,
+        permissionDetail: String?,
+    ): Int {
+        val current = mediaSourcesForTrack(trackId).firstOrNull {
+            it.mediaSourceId == mediaSourceId
+        } ?: return 0
+        if (current.locator != locator || current.recordingRevision != recordingRevision) return 0
+        if (current.healthState == healthState && current.permissionDetail == permissionDetail) return 1
+        updateMediaSource(current.copy(healthState = healthState, permissionDetail = permissionDetail))
+        return 1
+    }
+
     override fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?>
 }
 
@@ -145,6 +174,12 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
             "(SELECT media_sources.healthState FROM media_sources " +
             "WHERE media_sources.trackId = tracks.id " +
             "ORDER BY media_sources.id ASC LIMIT 1) AS healthState " +
+            ",(SELECT media_sources.permissionState FROM media_sources " +
+            "WHERE media_sources.trackId = tracks.id " +
+            "ORDER BY media_sources.id ASC LIMIT 1) AS mediaPermissionState " +
+            ",(SELECT media_sources.permissionDetail FROM media_sources " +
+            "WHERE media_sources.trackId = tracks.id " +
+            "ORDER BY media_sources.id ASC LIMIT 1) AS mediaPermissionDetail " +
             ",(SELECT media_sources.locator FROM media_sources " +
             "WHERE media_sources.trackId = tracks.id " +
             "ORDER BY media_sources.id ASC LIMIT 1) AS audioLocator " +
@@ -450,6 +485,21 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
 
     @Update(onConflict = OnConflictStrategy.ABORT)
     override suspend fun updateMediaSource(mediaSource: MediaSourceEntity)
+
+    @Query(
+        "UPDATE media_sources SET healthState = :healthState, " +
+            "permissionDetail = :permissionDetail " +
+            "WHERE id = :mediaSourceId AND trackId = :trackId " +
+            "AND locator = :locator AND recordingRevision = :recordingRevision",
+    )
+    override suspend fun updateMediaHealthIfCurrent(
+        mediaSourceId: Long,
+        trackId: Long,
+        locator: String,
+        recordingRevision: Int,
+        healthState: String,
+        permissionDetail: String?,
+    ): Int
 
     @Query(
         "SELECT l.* FROM lyric_lines AS l " +

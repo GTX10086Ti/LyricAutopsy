@@ -151,10 +151,39 @@ class TrackLibraryUiTest {
 
         composeRule.onNodeWithTag("library_media_unavailable_1").assertDoesNotExist()
         composeRule.onNodeWithTag("relink_audio_1").assertIsNotDisplayed()
-        composeRule.onNodeWithText("无法读取这首歌的音频。重新选择音频文件以恢复播放。").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_media_unavailable_2")
+            .assertIsDisplayed()
+            .assertTextEquals("音频不可用")
         composeRule.onNodeWithTag("relink_audio_2").assertIsDisplayed().performClick()
 
         assertEquals(2L, relinkedTrackId)
+    }
+
+    @Test
+    fun libraryShowsTemporaryWarningWithoutOfferingRelinkAndKeepsTheRowPlayable() {
+        composeRule.setContent {
+            MaterialTheme {
+                TrackLibrarySection(
+                    items = listOf(
+                        libraryTrack(3L, MediaHealthState.NOT_PERSISTABLE).copy(
+                            mediaPermissionState = "NOT_PERSISTABLE",
+                        ),
+                        libraryTrack(5L, MediaHealthState.HEALTHY).copy(
+                            mediaPermissionState = "APP_PRIVATE",
+                        ),
+                    ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("library_media_temporary_3")
+            .assertIsDisplayed()
+            .assertTextEquals("仅临时可读，失效后可重新关联")
+        composeRule.onNodeWithTag("library_media_unavailable_3").assertDoesNotExist()
+        composeRule.onNodeWithTag("relink_audio_3").assertDoesNotExist()
+        composeRule.onNodeWithTag("open_track_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_media_unavailable_5").assertDoesNotExist()
+        composeRule.onNodeWithTag("library_media_temporary_5").assertDoesNotExist()
     }
 
     @Test

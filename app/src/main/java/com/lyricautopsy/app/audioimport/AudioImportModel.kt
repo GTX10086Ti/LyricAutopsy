@@ -3,9 +3,6 @@ package com.lyricautopsy.app.audioimport
 import javax.inject.Inject
 import com.lyricautopsy.app.library.SongDisplayName
 
-internal const val PERSIST_PERMISSION_RECOVERY_MESSAGE =
-    "无法保存音频读取权限。请从「内部存储」中的 Download 文件夹重新选择歌曲音频。"
-
 /** MIME types offered to SAF. MP3, FLAC and other common local audio files stay local-only. */
 object AudioImportMimeTypes {
     val ACCEPTED: List<String> = listOf(
@@ -59,14 +56,11 @@ data class AudioImportDraft(
 }
 
 /** Android platform calls used by [AudioImportDraftFactory], replaced by fakes in unit tests. */
-interface AudioImportEnvironment {
+interface AudioImportEnvironment : com.lyricautopsy.app.library.MediaAccessProbe {
     fun resolveDisplayName(uriString: String): String
     fun resolveMimeType(uriString: String): String? = null
-    fun canRead(uriString: String): Boolean = true
-    fun containsAudioTrack(uriString: String): Boolean = true
     fun resolveDurationMs(uriString: String): Long? = null
     fun persistReadPermission(uriString: String)
-    fun hasPersistedReadPermission(uriString: String): Boolean
 }
 
 /** Turns an SAF result into a user-visible draft without hiding permission failures. */
@@ -134,20 +128,15 @@ class AudioImportDraftFactory @Inject constructor(
             if (environment.hasPersistedReadPermission(uriString)) {
                 AudioUriPermissionState.Persisted
             } else {
-                AudioUriPermissionState.Error("系统未确认已保存的读取权限。")
-            }
-        } catch (exception: SecurityException) {
-            if (!grant.canPersistReadPermission) {
+                // The stream already opened and plays; a grant the system did
+                // not actually persist is readable temporary access, never a
+                // reason to block the import.
                 AudioUriPermissionState.NotPersistable
-            } else {
-                AudioUriPermissionState.Error(
-                    PERSIST_PERMISSION_RECOVERY_MESSAGE,
-                )
             }
+        } catch (_: SecurityException) {
+            AudioUriPermissionState.NotPersistable
         } catch (_: RuntimeException) {
-            AudioUriPermissionState.Error(
-                PERSIST_PERMISSION_RECOVERY_MESSAGE,
-            )
+            AudioUriPermissionState.NotPersistable
         }
 
         return AudioImportDraft(uriString, displayName, state, durationMs)

@@ -383,6 +383,8 @@ fun TrackDetailScreen(
     practiceAudioDurationFlow: Flow<Long?>? = null,
     /** Ticket 10 seam: opens relinking for this song (SAF in production). */
     onRelinkAudio: (() -> Unit)? = null,
+    /** Ticket 24: probes real access on playback failure for this Song. */
+    onPlaybackFailure: () -> Unit = {},
     /** Ticket 10 seam: learner-facing relink outcome, shown in the clip list. */
     relinkFeedback: Flow<String?>? = null,
     /**
@@ -765,12 +767,17 @@ fun TrackDetailScreen(
     val idleStates = remember { MutableStateFlow<PlaybackState>(PlaybackState.Idle) }
     val playbackStates = remember(playback) { playback?.state ?: idleStates }
     val playbackState by playbackStates.collectAsState()
-    val health = remember(mediaSource) {
-        mediaSource?.healthState?.let(::mediaHealthStateOf)
+    val healthDecision = remember(mediaSource) {
+        mediaSource?.toMediaHealthDecision()
+            ?: evaluateMediaHealth(
+                locator = null,
+                healthState = null,
+                permissionState = null,
+                permissionDetail = null,
+            )
     }
-    val audioUri = mediaSource?.locator?.takeIf { it.isNotBlank() }
-    val audioBlocked = health == MediaHealthState.STALE_PERMISSION ||
-        health == MediaHealthState.ERROR
+    val audioUri = mediaSource?.locator?.takeIf { !healthDecision.isUnavailable && it.isNotBlank() }
+    val audioBlocked = healthDecision.isUnavailable
     val canPlayAudio = playback != null && audioUri != null && !audioBlocked
 
     val annotationRecordingRevision = mediaSource?.recordingRevision
@@ -889,9 +896,12 @@ fun TrackDetailScreen(
         when (playbackState) {
             is PlaybackState.PlayingMain,
             is PlaybackState.MainPaused,
-            is PlaybackState.Error,
             PlaybackState.Idle,
             -> cancelBoundaryAudition()
+            is PlaybackState.Error -> {
+                cancelBoundaryAudition()
+                onPlaybackFailure()
+            }
             else -> Unit
         }
     }
@@ -1612,7 +1622,8 @@ fun TrackDetailScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 TrackPlaybackBar(
                                     track = track,
-                                    health = health,
+                                    decision = healthDecision,
+                                    hasMediaSource = mediaSource != null,
                                     audioUri = audioUri,
                                     playback = playback,
                                     state = playbackState,
@@ -1668,7 +1679,8 @@ fun TrackDetailScreen(
                 headerContent = {
                     TrackPlaybackBar(
                         track = track,
-                        health = health,
+                        decision = healthDecision,
+                        hasMediaSource = mediaSource != null,
                         audioUri = audioUri,
                         playback = playback,
                         state = playbackState,
@@ -3373,7 +3385,8 @@ private fun TrackDetailHeader(
 @Composable
 private fun TrackPlaybackBar(
     track: TrackDetailIdentity,
-    health: MediaHealthState?,
+    decision: MediaHealthDecision,
+    hasMediaSource: Boolean,
     audioUri: String?,
     playback: PlaybackController?,
     state: PlaybackState,
@@ -3385,8 +3398,7 @@ private fun TrackPlaybackBar(
     onSeek: (Long) -> Unit,
     onRelinkAudio: (() -> Unit)? = null,
 ) {
-    val blocked = health == MediaHealthState.STALE_PERMISSION ||
-        health == MediaHealthState.ERROR
+    val blocked = decision.isUnavailable
     val parked = state as? PlaybackState.MainPausedForPreview
     val mainLabel = when {
         state is PlaybackState.PlayingMain && state.trackId == track.trackId -> "暂停整曲"
@@ -3462,22 +3474,53 @@ private fun TrackPlaybackBar(
                     .semantics { contentDescription = "播放进度" },
             )
             Text(
-                text = "音频状态：${health?.let(::mediaHealthLabel) ?: "未关联音频"}",
+                text = "音频状态：${if (!hasMediaSource) "未关联音频" else mediaHealthLabel(decision)}",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("track_media_health"),
             )
-            when {
-                blocked || health == null || audioUri == null -> {
+            if (decision.isTemporary) {
+                Text(
+                    text = decision.warning ?: MEDIA_TEMPORARY_WARNING,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier
+                        .testTag("track_media_temporary_warning")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            if (blocked || audioUri == null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("audio_unavailable_card"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Text(
-                        text = "音频不可用，请重新关联音频后再播放（学习进度不会受影响）。",
+                        text = MEDIA_UNAVAILABLE_TITLE,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .testTag("main_play_unavailable")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    Text(
+                        text = MEDIA_UNAVAILABLE_MESSAGE,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("main_play_unavailable_detail"),
+                    )
+                    Text(
+                        text = "原因：${decision.unavailableReason}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag("main_play_unavailable"),
+                        modifier = Modifier.testTag("main_play_unavailable_reason"),
                     )
                     if (onRelinkAudio != null) {
-                        TextButton(
+                        OutlinedButton(
                             onClick = onRelinkAudio,
-                            modifier = Modifier.testTag("track_relink_audio"),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("track_relink_audio"),
                         ) { Text("重新关联音频") }
                     }
                 }
@@ -5754,15 +5797,15 @@ private fun saturatedAddMs(value: Long, delta: Long): Long = try {
     if (delta >= 0L) Long.MAX_VALUE else Long.MIN_VALUE
 }
 
-private fun mediaHealthStateOf(storageKey: String): MediaHealthState? =
-    MediaHealthState.entries.firstOrNull { it.storageKey == storageKey }
-
-private fun mediaHealthLabel(health: MediaHealthState): String = when (health) {
-    MediaHealthState.HEALTHY -> "可用"
-    MediaHealthState.NOT_PERSISTABLE -> "可播放，但重启后可能需要重新关联"
-    MediaHealthState.STALE_PERMISSION -> "权限失效"
-    MediaHealthState.ERROR -> "文件错误"
-    MediaHealthState.PENDING -> "待检查"
+private fun mediaHealthLabel(decision: MediaHealthDecision): String = when {
+    decision.isUnavailable -> when (decision.healthState) {
+        MediaHealthState.STALE_PERMISSION -> "权限失效"
+        MediaHealthState.ERROR -> "文件错误"
+        MediaHealthState.PENDING -> "待检查"
+        else -> "不可用"
+    }
+    decision.isTemporary -> "仅临时可读"
+    else -> "可用"
 }
 
 /**

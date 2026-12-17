@@ -408,6 +408,17 @@ private fun ReviewDetailContextCard(
                     Text("语法提示")
                 }
             }
+            val availableAudio = audio as? ReviewTrackAudio.Available
+            availableAudio?.warning?.let { warning ->
+                Text(
+                    text = warning,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .testTag("review_context_audio_warning")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
             if (!playable && !previewing) {
                 Text(
                     text = "未关联音频或该句时间轴不可用，无法试听原句" +

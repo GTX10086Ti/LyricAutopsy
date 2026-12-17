@@ -1118,9 +1118,55 @@ class TrackDetailPlaybackUiTest {
 
         composeRule.onNodeWithTag("main_play_pause").assertIsNotEnabled()
         composeRule.onNodeWithTag("main_play_unavailable", useUnmergedTree = true)
+            .assertTextContains("音频不可用")
+        composeRule.onNodeWithTag("main_play_unavailable_detail", useUnmergedTree = true)
+            .assertTextContains("仍可浏览歌词、编辑笔记和管理练习片段。")
+        composeRule.onNodeWithTag("main_play_unavailable_reason", useUnmergedTree = true)
             .assertTextContains("重新关联音频", substring = true)
         composeRule.onNodeWithTag("track_media_health")
             .assertTextContains("权限失效", substring = true)
+    }
+
+    @Test
+    fun readableTemporaryAudioStaysPlayableWithTheExactWarning() {
+        mediaSource.value = healthySource(MediaHealthState.NOT_PERSISTABLE).copy(
+            permissionState = "NOT_PERSISTABLE",
+        )
+        setDetailContent()
+
+        composeRule.onNodeWithTag("track_media_temporary_warning", useUnmergedTree = true)
+            .assertTextEquals("仅临时可读，失效后可重新关联")
+        composeRule.onNodeWithTag("main_play_unavailable").assertDoesNotExist()
+        composeRule.onNodeWithTag("track_media_health")
+            .assertTextContains("仅临时可读", substring = true)
+        composeRule.onNodeWithTag("main_play_pause").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, controller.playTrackCalls)
+    }
+
+    @Test
+    fun playbackFailureTriggersTheAccessProbeCallback() {
+        var failures = 0
+        setDetailContent(onPlaybackFailure = { failures += 1 })
+
+        controller.state.value = PlaybackState.Error(PlaybackStage.PREVIEW, "解码失败")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { failures == 1 }
+        assertEquals(1, failures)
+    }
+
+    @Test
+    fun unavailableAudioKeepsLyricsAndLyricManagementReachable() {
+        mediaSource.value = healthySource(MediaHealthState.STALE_PERMISSION)
+        var manageCalls = 0
+        setDetailContent(onOpenLyricManagement = { manageCalls += 1 })
+
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
+        composeRule.onNodeWithTag("main_play_pause").assertIsNotEnabled()
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_lyric_management")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(1, manageCalls)
     }
 
     @Test
@@ -3183,6 +3229,8 @@ class TrackDetailPlaybackUiTest {
         store: PracticePreferencesStore = practicePrefsStore,
         audition: BoundaryAuditionScheduler? = null,
         onRelinkAudio: (() -> Unit)? = null,
+        onPlaybackFailure: () -> Unit = {},
+        onOpenLyricManagement: () -> Unit = {},
         loader: PracticeWaveformLoader? = null,
         lexemes: List<LineLexeme> = emptyList(),
         wordTimings: List<PracticeWordTiming> = emptyList(),
@@ -3199,6 +3247,8 @@ class TrackDetailPlaybackUiTest {
                     practicePreferencesStore = store,
                     boundaryAuditionScheduler = audition,
                     onRelinkAudio = onRelinkAudio,
+                    onPlaybackFailure = onPlaybackFailure,
+                    onOpenLyricManagement = onOpenLyricManagement,
                     practiceWaveformLoader = loader ?: defaultWaveformLoader,
                     lexemeDataSource = FakeLexemeDataSource(lexemes),
                     practiceWordTimingSource = PracticeWordTimingSource { wordTimings },

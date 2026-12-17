@@ -456,7 +456,11 @@ interface MigrationImportDao {
                             } else {
                                 MediaHealthState.STALE_PERMISSION.storageKey
                             },
-                            permissionState = if (locator != null) "persisted" else "RELINK_REQUIRED",
+                            permissionState = if (locator != null) {
+                                com.lyricautopsy.app.library.APP_PRIVATE_PERMISSION
+                            } else {
+                                "RELINK_REQUIRED"
+                            },
                             permissionDetail = if (locator != null) {
                                 null
                             } else {

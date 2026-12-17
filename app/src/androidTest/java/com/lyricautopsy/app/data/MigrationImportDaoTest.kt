@@ -206,6 +206,7 @@ class MigrationImportDaoTest {
         val source = database.trackDao().mediaSourcesForTrack(trackId).single()
         assertEquals("file:///app/migration-import-audio/a.mp3", source.locator)
         assertEquals(MediaHealthState.HEALTHY.storageKey, source.healthState)
+        assertEquals("APP_PRIVATE", source.permissionState)
     }
 
     @Test

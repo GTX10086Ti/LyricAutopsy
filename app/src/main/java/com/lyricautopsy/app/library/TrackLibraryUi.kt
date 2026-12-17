@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -31,7 +32,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.LibraryTrack
-import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.grammar.GrammarPackState
 import com.lyricautopsy.app.grammar.GrammarPackStateSource
 import com.lyricautopsy.app.language.LanguageGate
@@ -433,12 +433,27 @@ fun TrackLibrarySection(
                                     trackId = item.trackId,
                                 )
                             }
-                            if (!item.mediaHealthState.isHealthy()) {
+                            val healthDecision = remember(
+                                item.mediaHealthState,
+                                item.mediaPermissionState,
+                                item.mediaPermissionDetail,
+                                item.audioLocator,
+                            ) {
+                                evaluateMediaHealth(
+                                    locator = item.audioLocator,
+                                    healthState = item.mediaHealthState,
+                                    permissionState = item.mediaPermissionState,
+                                    permissionDetail = item.mediaPermissionDetail,
+                                )
+                            }
+                            if (healthDecision.isUnavailable) {
                                 Text(
-                                    text = "无法读取这首歌的音频。重新选择音频文件以恢复播放。",
+                                    text = MEDIA_UNAVAILABLE_TITLE,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.testTag("library_media_unavailable_${item.trackId}"),
+                                    modifier = Modifier
+                                        .testTag("library_media_unavailable_${item.trackId}")
+                                        .semantics { liveRegion = LiveRegionMode.Polite },
                                 )
                                 Button(
                                     onClick = {
@@ -447,10 +462,20 @@ fun TrackLibrarySection(
                                     enabled = interactionsEnabled,
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                         .testTag("relink_audio_${item.trackId}"),
                                 ) {
                                     Text("重新关联音频")
                                 }
+                            } else if (healthDecision.isTemporary) {
+                                Text(
+                                    text = healthDecision.warning ?: MEDIA_TEMPORARY_WARNING,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier
+                                        .testTag("library_media_temporary_${item.trackId}")
+                                        .semantics { liveRegion = LiveRegionMode.Polite },
+                                )
                             }
                             TextButton(
                                 onClick = { if (interactionsEnabled) onOpenTrack(item) },
@@ -498,5 +523,3 @@ private fun String?.languageLabel(): String {
     val language = SupportedLanguage.fromTag(this)
     return if (language == null) this else "${language.displayName}（$this）"
 }
-
-private fun String?.isHealthy(): Boolean = this == MediaHealthState.HEALTHY.storageKey

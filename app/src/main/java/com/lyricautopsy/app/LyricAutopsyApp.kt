@@ -1,6 +1,8 @@
 package com.lyricautopsy.app
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,12 +26,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,8 +52,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
+import com.lyricautopsy.app.audioimport.AudioImportMimeTypes
+import com.lyricautopsy.app.audioimport.OpenAudioDocument
 import com.lyricautopsy.app.audioimport.SongLearningScreen
+import com.lyricautopsy.app.audioimport.UriGrantSnapshot
 import com.lyricautopsy.app.baseline.BaselineContentProvider
 import com.lyricautopsy.app.fileimport.ImportRoutePreferencesStore
 import com.lyricautopsy.app.lyricimport.LyricImportPreferencesStore
@@ -85,12 +95,14 @@ import com.lyricautopsy.app.library.TrackDetailScreen
 import com.lyricautopsy.app.library.fileWaveformEnvelopeStore
 import com.lyricautopsy.app.library.sharedPreferencesWaveformRevisionStore
 import com.lyricautopsy.app.library.TrackImportRepository
+import com.lyricautopsy.app.library.TrackRelinkResult
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.migration.MigrationExportControls
 import com.lyricautopsy.app.migration.MigrationExportUiController
 import com.lyricautopsy.app.migration.MigrationImportControls
 import com.lyricautopsy.app.migration.MigrationImportUiController
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.review.REVIEW_EVENT_WRITE_ERROR_TEST_TAG
 import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewFinalResult
@@ -234,6 +246,94 @@ fun LyricAutopsyApp(
     val managementOpen = managedTrack.trackId != 0L
     val focusedDestination = searchOpen || reviewSessionFocused || importFlowFocused
     val detailDataSource = lyricLineDataSource
+    val appScope = applicationScope ?: rememberCoroutineScope()
+    val latestOpenTrackId by rememberUpdatedState(openTrack.trackId)
+    val latestManagementOpen by rememberUpdatedState(managementOpen)
+    var detailRelinkTrackId by remember { mutableStateOf<Long?>(null) }
+
+    // Ticket 24: probe on reopen, foreground return and playback failure. The
+    // repository probes outside Room and only writes for the same media row,
+    // locator and recording revision, so a late result cannot replace a newer
+    // binding.
+    LaunchedEffect(trackImportRepository) {
+        runCatching { trackImportRepository.refreshLibraryMediaHealth() }
+    }
+    LaunchedEffect(openTrack.trackId, trackImportRepository) {
+        val trackId = openTrack.trackId
+        if (trackId != 0L) {
+            runCatching { trackImportRepository.refreshMediaHealth(trackId) }
+        }
+    }
+    val foregroundLifecycleOwner = LocalLifecycleOwner.current
+    var hasResumedOnce by remember { mutableStateOf(false) }
+    DisposableEffect(foregroundLifecycleOwner, trackImportRepository) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (!hasResumedOnce) {
+                    hasResumedOnce = true
+                } else {
+                    appScope.launch {
+                        val openId = latestOpenTrackId
+                        runCatching {
+                            if (openId != 0L && !latestManagementOpen) {
+                                trackImportRepository.refreshMediaHealth(openId)
+                            } else {
+                                trackImportRepository.refreshLibraryMediaHealth()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        foregroundLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { foregroundLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(playbackController, trackImportRepository) {
+        playbackController?.state?.collect { state ->
+            if (state is PlaybackState.Error && latestOpenTrackId == 0L) {
+                runCatching { trackImportRepository.refreshLibraryMediaHealth() }
+            }
+        }
+    }
+    val detailRelinkLauncher = rememberLauncherForActivityResult(OpenAudioDocument()) { result ->
+        val relinkTrackId = detailRelinkTrackId
+        detailRelinkTrackId = null
+        if (result == null || relinkTrackId == null) return@rememberLauncherForActivityResult
+        appScope.launch {
+            val candidateAttempt = withContext(Dispatchers.IO) {
+                runCatching {
+                    audioImportDraftFactory.createDraft(
+                        uriString = result.uriString,
+                        grant = UriGrantSnapshot(
+                            hasReadPermission =
+                                result.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0,
+                            canPersistReadPermission =
+                                result.intentFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0,
+                        ),
+                    )
+                }
+            }
+            val candidate = candidateAttempt.getOrElse { exception ->
+                unavailableMessage =
+                    "重新关联失败：${exception.message ?: "无法检查所选音频"}"
+                return@launch
+            }
+            val outcome = runCatching {
+                trackImportRepository.relinkMedia(relinkTrackId, candidate)
+            }.getOrElse { exception ->
+                unavailableMessage = "重新关联失败：${exception.message ?: "未知错误"}"
+                return@launch
+            }
+            unavailableMessage = when (outcome) {
+                is TrackRelinkResult.Success -> "已重新关联音频；歌词与学习数据保持不变。"
+                is TrackRelinkResult.Rejected -> "重新关联失败：${outcome.reason}"
+                TrackRelinkResult.TrackNotFound -> "未找到需要重新关联的曲目。"
+            }
+            if (outcome is TrackRelinkResult.Success) {
+                practiceWaveformRepository.invalidate(candidate.uriString)
+            }
+        }
+    }
     // Search and review results intentionally carry only a local track ID.
     // Resolve the persisted song identity before enabling its Grammar Pack
     // export. The effect is keyed by the complete deep link and canceled when
@@ -677,14 +777,19 @@ fun LyricAutopsyApp(
                             managedTrack = openTrack
                         }
                     },
-                    // Ticket 10: the library row owns the validated SAF relink
-                    // flow. Returning there keeps every saved clip untouched.
+                    // Ticket 10/24: the unavailable state's direct recovery opens
+                    // the audio picker without leaving Song details. Every saved
+                    // clip and lyric version stays untouched.
                     practiceWaveformRepository = practiceWaveformRepository,
                     onRelinkAudio = {
-                        val title = openTrack.title
-                        openTrack = TrackDetailIdentity(trackId = 0L)
-                        unavailableMessage =
-                            "请在曲库为《$title》点「重新关联音频」；歌词与练习片段保持不变。"
+                        detailRelinkTrackId = openTrack.trackId
+                        detailRelinkLauncher.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
+                    },
+                    onPlaybackFailure = {
+                        val failedTrackId = openTrack.trackId
+                        appScope.launch {
+                            runCatching { trackImportRepository.refreshMediaHealth(failedTrackId) }
+                        }
                     },
                     lexemeDataSource = lexemeDataSource,
                     lexemeExtraction = lexemeExtractionService,
