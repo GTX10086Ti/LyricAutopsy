@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.ActivityResultRegistry
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -68,13 +69,11 @@ import com.lyricautopsy.app.library.TrackImportResult
 import com.lyricautopsy.app.library.TrackLibrarySection
 import com.lyricautopsy.app.library.TrackRelinkResult
 import com.lyricautopsy.app.library.statusText
-import com.lyricautopsy.app.lyricimport.GetContentLrcDocument
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.lyricimport.LrcLoadOutcome
 import com.lyricautopsy.app.lyricimport.LYRIC_IMPORT_PREFS_NAME
 import com.lyricautopsy.app.lyricimport.LrcSelectionResult
 import com.lyricautopsy.app.lyricimport.LyricImportPreferencesStore
-import com.lyricautopsy.app.lyricimport.OpenLrcDocument
 import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder
 import com.lyricautopsy.app.lyricimport.SharedPreferencesLyricImportPreferencesStore
@@ -146,6 +145,8 @@ fun SongLearningScreen(
     lyricImportPreferencesStore: LyricImportPreferencesStore? = null,
     /** Android handler resolution seam; replaceable in tests. */
     pickerRouteResolver: PickerRouteResolver? = null,
+    /** Narrow seam for a temporarily unavailable LRC picker registry. */
+    lrcRegistryProvider: (() -> ActivityResultRegistry?)? = null,
     modifier: Modifier = Modifier,
 ) {
     val appContext = LocalContext.current.applicationContext
@@ -475,6 +476,7 @@ fun SongLearningScreen(
 
     fun launchAudioPicker(requested: PickerRoute) {
         if (draft.busy != null || draft.success != null) return
+        val registry = runCatching { activityResultRegistryOwner?.activityResultRegistry }.getOrNull() ?: return
         val otherAppAvailable = runCatching {
             routeResolver.otherAppHandler(ImportFileKind.AUDIO) != null
         }.getOrDefault(false)
@@ -494,7 +496,6 @@ fun SongLearningScreen(
         routeCheckTick += 1
         val token = draft.audioRequestId
         val key = "$pickerKeyPrefix:audio:$token:${route.name}"
-        val registry = activityResultRegistryOwner?.activityResultRegistry ?: return
         val holder = arrayOfNulls<ActivityResultLauncher<Array<String>>>(1)
         val launcher: ActivityResultLauncher<Array<String>> = if (route == PickerRoute.SYSTEM) {
             registry.register(key, OpenAudioDocument()) { result ->
@@ -513,6 +514,12 @@ fun SongLearningScreen(
 
     fun launchLrcPicker(requested: PickerRoute) {
         if (draft.busy != null || draft.success != null) return
+        val registry = if (lrcRegistryProvider != null) lrcRegistryProvider()
+            else runCatching { activityResultRegistryOwner?.activityResultRegistry }.getOrNull()
+        if (registry == null) {
+            draft = draft.failLrcPick(draft.lrcRequestId, "无法打开歌词选择器，请重试。")
+            return
+        }
         val otherAppAvailable = runCatching {
             routeResolver.otherAppHandler(ImportFileKind.LYRICS) != null
         }.getOrDefault(false)
@@ -532,21 +539,12 @@ fun SongLearningScreen(
         routeCheckTick += 1
         val token = draft.lrcRequestId
         val key = "$pickerKeyPrefix:lrc:$token:${route.name}"
-        val registry = activityResultRegistryOwner?.activityResultRegistry ?: return
-        val holder = arrayOfNulls<ActivityResultLauncher<Unit>>(1)
-        val launcher: ActivityResultLauncher<Unit> = if (route == PickerRoute.SYSTEM) {
-            registry.register(key, OpenLrcDocument()) { result ->
-                handleLrcResult(token, result)
-                holder[0]?.let { mainHandler.post { it.unregister() } }
-            }
-        } else {
-            registry.register(key, GetContentLrcDocument()) { result ->
-                handleLrcResult(token, result)
-                holder[0]?.let { mainHandler.post { it.unregister() } }
-            }
+        if (!com.lyricautopsy.app.fileimport.launchLrcPicker(
+                registry, key, route == PickerRoute.SYSTEM, mainHandler,
+            ) { result -> handleLrcResult(token, result) }
+        ) {
+            draft = draft.failLrcPick(token, "无法打开歌词选择器，请重试。")
         }
-        holder[0] = launcher
-        launcher.launch(Unit)
     }
 
     fun openRouteSheet(kind: ImportFileKind) {

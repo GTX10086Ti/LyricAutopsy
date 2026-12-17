@@ -203,6 +203,10 @@ data class SingleSongImportDraft(
     fun cancelLrcPick(): SingleSongImportDraft =
         if (busy == ImportBusy.CHOOSING_LYRICS) copy(busy = null) else this
 
+    fun failLrcPick(requestId: Long, reason: String): SingleSongImportDraft =
+        if (requestId != lrcRequestId || busy !in setOf(null, ImportBusy.CHOOSING_LYRICS)) this
+        else copy(busy = null, lrcError = reason, pickerNotice = null)
+
     fun beginLrcLoad(): SingleSongImportDraft =
         if (busy == ImportBusy.CHOOSING_LYRICS) copy(busy = ImportBusy.LOADING_LYRICS) else this
 

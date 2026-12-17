@@ -31,6 +31,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.fileimport.InMemoryImportRoutePreferencesStore
+import com.lyricautopsy.app.fileimport.PickerRoute
 import com.lyricautopsy.app.lyricimport.LyricsContentFingerprint
 import com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder
 import kotlinx.coroutines.CompletableDeferred
@@ -522,8 +524,8 @@ class ImportStateFlowTest {
         composeRule.onNodeWithTag("select_audio").performClick()
         composeRule.waitForTag("retry_select_audio")
         composeRule.onNodeWithTag("import_error_message")
-            .assert(hasText("内部存储", substring = true))
-            .assert(hasText("重新选择歌曲音频", substring = true))
+            .assert(hasText("无法读取所选音频", substring = true))
+            .assert(hasText("重新选择", substring = true))
         composeRule.onNodeWithTag("import_illustration_audio").assertIsDisplayed()
         composeRule.onNodeWithTag("select_audio").assertIsDisplayed().assertIsEnabled()
         composeRule.onNodeWithTag("select_lrc_lyrics").assertDoesNotExist()
@@ -540,6 +542,64 @@ class ImportStateFlowTest {
         composeRule.onNodeWithTag("audio_file_name").assertTextEquals("fixture.flac")
         composeRule.onNodeWithTag("import_error_notice").assertDoesNotExist()
         composeRule.onNodeWithTag("picker_source_hint").assertIsDisplayed()
+    }
+
+    @Test
+    fun lrcPickerLaunchExceptionClearsBusyAndRetrySucceeds() {
+        val registry = ControlledResultRegistry().apply { throwOnLrcLaunch = true }
+        setGuidedScreen(composeRule, registry)
+        composeRule.openGuidedImport()
+        registry.audioResults.add(audioSelection())
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("import_error_message")
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertIsEnabled()
+
+        registry.throwOnLrcLaunch = false
+        registry.lrcResults.add(lrcSelection("content://fixture/lrc/retry"))
+        composeRule.onNodeWithTag("retry_select_lyrics").performClick()
+        composeRule.waitForTag("confirm_language")
+    }
+
+    @Test
+    fun missingRegistryInGuidedLyricsStepKeepsRouteAndOffersRetry() {
+        val registry = ControlledResultRegistry()
+        var registryAvailable = true
+        val routeStore = InMemoryImportRoutePreferencesStore()
+        setGuidedScreen(
+            composeRule, registry, routeStore = routeStore,
+            lrcRegistryProvider = { if (registryAvailable) registry else null },
+        )
+        composeRule.openGuidedImport()
+        registry.audioResults.add(audioSelection())
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        registryAvailable = false
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("import_error_message")
+        assertEquals(PickerRoute.SYSTEM, routeStore.preferences.value.lyrics)
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertIsEnabled()
+        registryAvailable = true
+        registry.lrcResults.add(lrcSelection("content://fixture/lrc/retry"))
+        composeRule.onNodeWithTag("retry_select_lyrics").performClick()
+        composeRule.waitForTag("confirm_language")
+        assertEquals(PickerRoute.SYSTEM, routeStore.preferences.value.lyrics)
+    }
+
+    @Test
+    fun failedPersistGrantWithReadableAudioShowsTemporaryWarningAndContinues() {
+        val registry = ControlledResultRegistry()
+        val env = TemporaryPersistFailureEnvironment()
+        setGuidedScreen(composeRule, registry, audioEnvironment = env)
+        composeRule.openGuidedImport()
+        registry.audioResults.add(audioSelection())
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithText("仅临时可读，失效后可重新关联", substring = false)
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_file_name").assertTextEquals("temporary.flac")
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertIsEnabled()
     }
 
     @Test

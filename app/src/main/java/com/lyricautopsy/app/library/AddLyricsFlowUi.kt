@@ -7,7 +7,7 @@ import android.os.Looper
 import android.view.ViewTreeObserver
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
-import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.ActivityResultRegistry
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -89,13 +89,11 @@ import com.lyricautopsy.app.fileimport.SharedPreferencesImportRoutePreferencesSt
 import com.lyricautopsy.app.fileimport.displayLabel
 import com.lyricautopsy.app.language.LanguageDetector
 import com.lyricautopsy.app.language.TrackLanguageDetection
-import com.lyricautopsy.app.lyricimport.GetContentLrcDocument
 import com.lyricautopsy.app.lyricimport.LYRIC_IMPORT_PREFS_NAME
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.lyricimport.LrcLoadOutcome
 import com.lyricautopsy.app.lyricimport.LrcSelectionResult
 import com.lyricautopsy.app.lyricimport.LyricImportPreferencesStore
-import com.lyricautopsy.app.lyricimport.OpenLrcDocument
 import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder
 import com.lyricautopsy.app.lyricimport.SharedPreferencesLyricImportPreferencesStore
@@ -136,6 +134,7 @@ internal fun AddLyricsFlowView(
     lyricImportPreferencesStore: LyricImportPreferencesStore? = null,
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
     pickerRouteResolver: PickerRouteResolver? = null,
+    lrcRegistryProvider: (() -> ActivityResultRegistry?)? = null,
     /** Ticket 20: invoked only after a committed add or reuse activation. */
     onVersionActivated: (Long, String) -> Unit = { _, _ -> },
     onClose: (notice: String?) -> Unit,
@@ -378,6 +377,12 @@ internal fun AddLyricsFlowView(
 
     fun launchLrcPicker(requested: PickerRoute) {
         if (draft.busy != null) return
+        val registry = if (lrcRegistryProvider != null) lrcRegistryProvider()
+            else runCatching { activityResultRegistryOwner?.activityResultRegistry }.getOrNull()
+        if (registry == null) {
+            draft = draft.failLrcPick(draft.lrcRequestId, "无法打开歌词选择器，请重试。")
+            return
+        }
         val otherAppAvailable = runCatching {
             routeResolver.otherAppHandler(ImportFileKind.LYRICS) != null
         }.getOrDefault(false)
@@ -397,21 +402,12 @@ internal fun AddLyricsFlowView(
         routeCheckTick += 1
         val token = draft.lrcRequestId
         val key = "$pickerKeyPrefix:add-lrc:$token:${route.name}"
-        val registry = activityResultRegistryOwner?.activityResultRegistry ?: return
-        val holder = arrayOfNulls<ActivityResultLauncher<Unit>>(1)
-        val launcher: ActivityResultLauncher<Unit> = if (route == PickerRoute.SYSTEM) {
-            registry.register(key, OpenLrcDocument()) { result ->
-                handleLrcResult(token, result)
-                holder[0]?.let { mainLauncher -> mainHandler.post { mainLauncher.unregister() } }
-            }
-        } else {
-            registry.register(key, GetContentLrcDocument()) { result ->
-                handleLrcResult(token, result)
-                holder[0]?.let { mainLauncher -> mainHandler.post { mainLauncher.unregister() } }
-            }
+        if (!com.lyricautopsy.app.fileimport.launchLrcPicker(
+                registry, key, route == PickerRoute.SYSTEM, mainHandler,
+            ) { result -> handleLrcResult(token, result) }
+        ) {
+            draft = draft.failLrcPick(token, "无法打开歌词选择器，请重试。")
         }
-        holder[0] = launcher
-        launcher.launch(Unit)
     }
 
     fun submitSave() {
@@ -624,7 +620,7 @@ internal fun AddLyricsFlowView(
                             actionLabel = "重新选择歌词",
                             actionTag = "retry_select_lyrics",
                             enabled = interactionEnabled,
-                            onAction = { launchLrcPicker(effectiveLrcRoute) },
+                            onAction = { launchLrcPicker(routePreferences.lyrics) },
                         )
                     }
                     Column(
@@ -656,7 +652,7 @@ internal fun AddLyricsFlowView(
                             actionLabel = "重新选择歌词",
                             actionTag = "retry_select_lyrics",
                             enabled = interactionEnabled,
-                            onAction = { launchLrcPicker(effectiveLrcRoute) },
+                            onAction = { launchLrcPicker(routePreferences.lyrics) },
                         )
                     }
                     if (saveError != null) {
@@ -690,7 +686,7 @@ internal fun AddLyricsFlowView(
                             )
                         }
                         TextButton(
-                            onClick = { launchLrcPicker(effectiveLrcRoute) },
+                            onClick = { launchLrcPicker(routePreferences.lyrics) },
                             enabled = interactionEnabled,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
@@ -754,7 +750,7 @@ internal fun AddLyricsFlowView(
                     routeTag = "select_lrc_route",
                     routeDescription = "切换歌词选择方式",
                     enabled = interactionEnabled,
-                    onPick = { launchLrcPicker(effectiveLrcRoute) },
+                    onPick = { launchLrcPicker(routePreferences.lyrics) },
                     onOpenRoutes = {
                         routeCheckTick += 1
                         draft = draft.openRouteSheet(ImportFileKind.LYRICS)
@@ -773,7 +769,7 @@ internal fun AddLyricsFlowView(
                 ) { Text("填写分隔符") }
             } else if (reviewedBuildError != null) {
                 PrimaryStudyButton(
-                    onClick = { launchLrcPicker(effectiveLrcRoute) },
+                    onClick = { launchLrcPicker(routePreferences.lyrics) },
                     enabled = interactionEnabled,
                     modifier = Modifier
                         .fillMaxWidth()

@@ -472,15 +472,17 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 20h — Keep picker failures recoverable and test temporary audio access
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 20, Ticket 24
 - **What to build:** Share LRC picker launch and cleanup across `AudioImportScreen` and `AddLyricsFlowUi`. Resolve the registry before entering busy state. Correct the stale permission expectation in `ImportStateFlowTest`.
 - **Reference:** S1.03–05, S2.07, S4.07 · Stories 4–6 · Spec file access and testing decision 1
 
+- **Evidence:** For the references above, MuMu V2241A API 35 (ANDROID_SERIAL=127.0.0.1:16384), runbook .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest  :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.audioimport.ImportStateFlowTest,com.lyricautopsy.app.library.LyricVersionAddFlowUiDeviceTest,com.lyricautopsy.app.library.Ticket24MediaAccessDeviceTest,com.lyricautopsy.app.audioimport.AudioImportUiTest,com.lyricautopsy.app.audioimport.ImportRouteFlowTest" passed. Full JVM suite and 51 device tests passed together on rerun after one earlier focus failure. Both flows tested missing registry, thrown launch, fallback, cancellation, late results and retry. Verified route independence, retained preview, unreadable retry and playable failed grant warning. Screenshots ../LA_screenshot/LA20h (S1, S2, S4). Controlled providers only. Manual TalkBack, keyboard/insets and real grant loss remain for device verification.
+
 ### Acceptance criteria
-- [ ] Exercise both entry points with an unavailable registry, launch failure, provider fallback, cancellation and late results. Preserve the accepted preview and route preferences, clear busy state and allow a successful retry. Keep audio and LRC routing independent.
-- [ ] Update `validationFailureShowsActionableRetryAndSuccessfulRetryAdvances` to fail on genuinely unreadable audio before a successful retry. Retain the assertions that private exception details stay hidden.
-- [ ] Separately simulate a failed persist grant with playable audio. Verify 仅临时可读，失效后可重新关联 and progression to lyrics. Run `ImportStateFlowTest`, `LyricVersionAddFlowUiDeviceTest` and `Ticket24MediaAccessDeviceTest` together.
+- [x] Exercise both entry points with an unavailable registry, launch failure, provider fallback, cancellation and late results. Preserve the accepted preview and route preferences, clear busy state and allow a successful retry. Keep audio and LRC routing independent.
+- [x] Update `validationFailureShowsActionableRetryAndSuccessfulRetryAdvances` to fail on genuinely unreadable audio before a successful retry. Retain the assertions that private exception details stay hidden.
+- [x] Separately simulate a failed persist grant with playable audio. Verify 仅临时可读，失效后可重新关联 and progression to lyrics. Run `ImportStateFlowTest`, `LyricVersionAddFlowUiDeviceTest` and `Ticket24MediaAccessDeviceTest` together.
 
 ---
 

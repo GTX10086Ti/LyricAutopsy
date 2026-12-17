@@ -1,5 +1,7 @@
 package com.lyricautopsy.app.library
 
+import androidx.activity.result.ActivityResultRegistry
+
 import android.view.ViewTreeObserver
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -107,6 +109,7 @@ fun LyricVersionManagementScreen(
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
     lyricImportPreferencesStore: LyricImportPreferencesStore? = null,
     pickerRouteResolver: PickerRouteResolver? = null,
+    lrcRegistryProvider: (() -> ActivityResultRegistry?)? = null,
     /** Ticket 20: called only after a committed add or reuse activation. */
     onVersionActivated: (Long, String) -> Unit = { _, _ -> },
 ) {
@@ -283,6 +286,7 @@ fun LyricVersionManagementScreen(
             lyricImportPreferencesStore = lyricImportPreferencesStore,
             importRoutePreferencesStore = importRoutePreferencesStore,
             pickerRouteResolver = pickerRouteResolver,
+            lrcRegistryProvider = lrcRegistryProvider,
             onVersionActivated = onVersionActivated,
             onClose = { notice ->
                 addExpectedActiveVersionUuid = null

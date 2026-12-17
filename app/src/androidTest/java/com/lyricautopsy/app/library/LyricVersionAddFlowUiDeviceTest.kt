@@ -1,6 +1,7 @@
 package com.lyricautopsy.app.library
 
 import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -10,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -207,6 +209,8 @@ class LyricVersionAddFlowUiDeviceTest {
         source: LyricVersionManagementSource = realSource,
         lrcEnvironment: LrcImportEnvironment = defaultEnv(),
         onBack: () -> Unit = {},
+        pickerRouteResolver: FakePickerRouteResolver = FakePickerRouteResolver(lrcHandlerLabel = "MT 管理器"),
+        lrcRegistryProvider: (() -> ActivityResultRegistry?)? = null,
     ) {
         composeRule.setContent {
             CompositionLocalProvider(
@@ -226,9 +230,8 @@ class LyricVersionAddFlowUiDeviceTest {
                             lrcImportInteractor = LrcImportInteractor(lrcEnvironment),
                             importRoutePreferencesStore = routeStore,
                             lyricImportPreferencesStore = ruleStore,
-                            pickerRouteResolver = FakePickerRouteResolver(
-                                lrcHandlerLabel = "MT 管理器",
-                            ),
+                            pickerRouteResolver = pickerRouteResolver,
+                            lrcRegistryProvider = lrcRegistryProvider,
                             onVersionActivated = { t, v -> activated += t to v },
                         )
                     }
@@ -690,6 +693,60 @@ class LyricVersionAddFlowUiDeviceTest {
         }
         assertEquals(newVersion.versionUuid, activeVersionUuid())
         assertEquals(listOf(trackId to newVersion.versionUuid), activated)
+    }
+
+    @Test
+    fun missingRegistryDuringLyricsReplacementPreservesPreviewAndRetries() {
+        var registryAvailable = true
+        render(lrcRegistryProvider = { if (registryAvailable) registry else null })
+        enterAddFlow()
+        pickLrcAndWaitForReview()
+        val routeBefore = routeStore.preferences.value.lyrics
+        registryAvailable = false
+        composeRule.onNodeWithTag("change_lyrics").performClick()
+        composeRule.waitForTag("retry_select_lyrics")
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("新增歌词.lrc")
+        assertEquals(routeBefore, routeStore.preferences.value.lyrics)
+        registryAvailable = true
+        registry.lrcResults.addLast(lrcSelection("content://fixture/lrc/added"))
+        composeRule.onNodeWithTag("retry_select_lyrics").performClick()
+        composeRule.waitForTag("confirm_language")
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("新增歌词.lrc")
+        assertEquals(routeBefore, routeStore.preferences.value.lyrics)
+    }
+
+    @Test
+    fun missingOtherAppFallsBackAndCancelledLateLyricsResultIsIgnored() {
+        routeStore = InMemoryImportRoutePreferencesStore(
+            ImportRoutePreferences(lyrics = PickerRoute.OTHER_APP),
+        )
+        render(pickerRouteResolver = FakePickerRouteResolver())
+        enterAddFlow()
+        val routeBefore = routeStore.preferences.value.lyrics
+        registry.lrcResults.addLast(null)
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.onNodeWithTag("picker_route_notice").assertIsDisplayed()
+        assertEquals(1, registry.lrcSystemLaunchCount)
+        assertEquals(PickerRoute.SYSTEM, routeStore.preferences.value.audio)
+        assertEquals(routeBefore, routeStore.preferences.value.lyrics)
+        registry.deliverLateLrc(lrcSelection("content://fixture/lrc/late"))
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("check_lrc_name").assertCountEquals(0)
+        assertEquals(routeBefore, routeStore.preferences.value.lyrics)
+    }
+
+    @Test
+    fun lrcPickerLaunchExceptionClearsBusyAndRetryWorks() {
+        registry.throwOnLrcLaunch = true
+        render()
+        enterAddFlow()
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("retry_select_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertIsEnabled()
+        registry.throwOnLrcLaunch = false
+        registry.lrcResults.addLast(lrcSelection("content://fixture/lrc/added"))
+        composeRule.onNodeWithTag("retry_select_lyrics").performClick()
+        composeRule.waitForTag("confirm_language")
     }
 
     @Test

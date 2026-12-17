@@ -35,6 +35,26 @@ class SingleSongImportDraftTest {
         SingleSongImportDraftSaver.restore(saveDraft(draft))!!
     private val otherLrc = "[00:07.00]Goodbye\n"
 
+    @Test
+    fun `unavailable registry reports retryable error without entering busy state`() {
+        val initial = SingleSongImportDraft().copy(step = SingleSongImportStep.LYRICS)
+        val failed = initial.failLrcPick(initial.lrcRequestId, "无法打开歌词选择器，请重试。")
+        assertNull(failed.busy)
+        assertEquals("无法打开歌词选择器，请重试。", failed.lrcError)
+    }
+
+    @Test
+    fun `picker launch failure clears choosing state and preserves accepted lyrics`() {
+        var draft = draftAtReview()
+        draft = draft.goPreviousStep()
+        draft = draft.requestLrcPick()
+        val failed = draft.failLrcPick(draft.lrcRequestId, "无法打开歌词选择器，请重试。")
+        assertNull(failed.busy)
+        assertEquals(draft.lrcUri, failed.lrcUri)
+        assertEquals(draft.lrcRawText, failed.lrcRawText)
+        assertEquals("无法打开歌词选择器，请重试。", failed.lrcError)
+    }
+
     private fun draftAtReview(
         languageTag: String? = "en",
         mixed: Boolean = false,

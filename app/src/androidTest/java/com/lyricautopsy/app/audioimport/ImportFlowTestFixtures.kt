@@ -88,6 +88,7 @@ internal fun longLrc(lineCount: Int = 80): String = buildString {
 
 /** Registry that queues automatic results and can hold one request for late/cancel delivery. */
 internal class ControlledResultRegistry : ActivityResultRegistry() {
+    var throwOnLrcLaunch = false
     val audioResults = ArrayDeque<AudioSelectionResult?>()
     val lrcResults = ArrayDeque<LrcSelectionResult?>()
 
@@ -135,6 +136,7 @@ internal class ControlledResultRegistry : ActivityResultRegistry() {
                 }
             }
             is OpenLrcDocument, is GetContentLrcDocument -> {
+                if (throwOnLrcLaunch) error("fixture picker launch failure")
                 lrcLaunchCount += 1
                 if (contract is OpenLrcDocument) lrcSystemLaunchCount += 1 else lrcOtherLaunchCount += 1
                 @Suppress("UNCHECKED_CAST")
@@ -205,6 +207,16 @@ internal class RegistryOwner(
     override val activityResultRegistry: ActivityResultRegistry,
 ) : ActivityResultRegistryOwner
 
+internal class TemporaryPersistFailureEnvironment : AudioImportEnvironment {
+    override fun resolveDisplayName(uriString: String): String = "temporary.flac"
+    override fun resolveMimeType(uriString: String): String = "audio/flac"
+    override fun resolveDurationMs(uriString: String): Long? = 225_000L
+    override fun canRead(uriString: String): Boolean = true
+    override fun containsAudioTrack(uriString: String): Boolean = true
+    override fun persistReadPermission(uriString: String) { throw SecurityException("fixture grant failed") }
+    override fun hasPersistedReadPermission(uriString: String): Boolean = false
+}
+
 internal open class FakeAudioEnvironment(
     private val displayNameById: Map<String, String> = mapOf("1" to "fixture.flac", "2" to "new.flac"),
     private val durationById: Map<String, Long?> = mapOf("1" to 225_000L, "2" to 200_000L),
@@ -254,6 +266,11 @@ internal class RecoverablePermissionEnvironment : AudioImportEnvironment {
     override fun resolveDisplayName(uriString: String): String = "fixture.flac"
     override fun resolveMimeType(uriString: String): String = "audio/flac"
     override fun resolveDurationMs(uriString: String): Long? = 225_000L
+    private var firstRead = true
+    override fun canRead(uriString: String): Boolean = if (firstRead) {
+        firstRead = false
+        false
+    } else true
     override fun persistReadPermission(uriString: String) {
         persistCalls += 1
         if (persistCalls == 1) {
@@ -471,6 +488,7 @@ internal fun setGuidedScreen(
         com.lyricautopsy.app.fileimport.InMemoryImportRoutePreferencesStore(),
     lyricRuleStore: LyricImportPreferencesStore = InMemoryLyricImportPreferencesStore(),
     routeResolver: com.lyricautopsy.app.fileimport.PickerRouteResolver = FakePickerRouteResolver(),
+    lrcRegistryProvider: (() -> ActivityResultRegistry?)? = null,
 ) {
     val content: @androidx.compose.runtime.Composable () -> Unit = {
         CompositionLocalProvider(
@@ -495,6 +513,7 @@ internal fun setGuidedScreen(
                     importRoutePreferencesStore = routeStore,
                     lyricImportPreferencesStore = lyricRuleStore,
                     pickerRouteResolver = routeResolver,
+                    lrcRegistryProvider = lrcRegistryProvider,
                 )
             }
         }
