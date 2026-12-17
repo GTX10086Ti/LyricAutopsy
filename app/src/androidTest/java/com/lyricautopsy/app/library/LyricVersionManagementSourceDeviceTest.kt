@@ -176,7 +176,10 @@ class LyricVersionManagementSourceDeviceTest {
         insertVersion(database, songB, "other-version", "别的歌版本", "other.lrc", createdAt = 9_999L)
         database.trackDao().insertLyricLinesForVersion(songB, "other-version", listOf(line(1, "Other")))
 
-        val source = RoomLyricVersionManagementSource(database.lyricVersionDao())
+        val source = RoomLyricVersionManagementSource(
+            database.lyricVersionDao(),
+            database.trackLyricStateDao(),
+        )
         val versions = source.observeVersions(songA).first()
 
         assertEquals(
@@ -227,7 +230,10 @@ class LyricVersionManagementSourceDeviceTest {
         val database = openDatabase(newFileDatabaseName())
         val song = insertSong(database, "song-refresh", "刷新", createdAt = 1_000L)
         insertVersion(database, song, "v-2", "旧名称", "two.lrc", createdAt = 2_000L)
-        val source = RoomLyricVersionManagementSource(database.lyricVersionDao())
+        val source = RoomLyricVersionManagementSource(
+            database.lyricVersionDao(),
+            database.trackLyricStateDao(),
+        )
 
         val updates = Channel<List<LyricVersionSummary>>(Channel.UNLIMITED)
         val job = launch(Dispatchers.Default) {
@@ -294,7 +300,10 @@ class LyricVersionManagementSourceDeviceTest {
 
         val versionDao = database.lyricVersionDao()
         val sourceDao = database.lyricVersionSourceDao()
-        val source = RoomLyricVersionManagementSource(versionDao)
+        val source = RoomLyricVersionManagementSource(
+            versionDao,
+            database.trackLyricStateDao(),
+        )
 
         val trackBefore = database.trackDao().findByExternalUuid("song-rename")
         val otherTrackBefore = database.trackDao().findByExternalUuid("song-other")
@@ -365,7 +374,10 @@ class LyricVersionManagementSourceDeviceTest {
         database.close()
         database = openDatabase(dbName)
         assertOnlyNameChanged(database)
-        val sourceAfterReopen = RoomLyricVersionManagementSource(database.lyricVersionDao())
+        val sourceAfterReopen = RoomLyricVersionManagementSource(
+            database.lyricVersionDao(),
+            database.trackLyricStateDao(),
+        )
         val listed = sourceAfterReopen.observeVersions(song).first()
         assertEquals(
             listOf("v-1", "v-2", "song-rename"),
@@ -388,7 +400,10 @@ class LyricVersionManagementSourceDeviceTest {
         database.lyricVersionSourceDao().saveSource("big-v", bigSource)
         assertEquals(bigSource.length.toLong(), database.lyricVersionSourceDao().sourceByteLength("big-v"))
 
-        val versions = RoomLyricVersionManagementSource(database.lyricVersionDao())
+        val versions = RoomLyricVersionManagementSource(
+            database.lyricVersionDao(),
+            database.trackLyricStateDao(),
+        )
             .observeVersions(song)
             .first()
 
@@ -413,7 +428,10 @@ class LyricVersionManagementSourceDeviceTest {
                 return 0
             }
         }
-        val zeroSource = RoomLyricVersionManagementSource(zeroDao)
+        val zeroSource = RoomLyricVersionManagementSource(
+            zeroDao,
+            database.trackLyricStateDao(),
+        )
         assertEquals(
             LyricVersionRenameOutcome.Rejected(LYRIC_VERSION_RENAME_MISSING_ERROR),
             zeroSource.renameVersion(song, "v-1", "新名称"),
@@ -433,7 +451,10 @@ class LyricVersionManagementSourceDeviceTest {
             }
         }
         val thrown = runCatching {
-            RoomLyricVersionManagementSource(throwingDao).renameVersion(song, "v-1", "新名称")
+            RoomLyricVersionManagementSource(
+                throwingDao,
+                database.trackLyricStateDao(),
+            ).renameVersion(song, "v-1", "新名称")
         }.exceptionOrNull()
         assertTrue(thrown is IllegalStateException)
         assertEquals("injected rename failure", thrown?.message)

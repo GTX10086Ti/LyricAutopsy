@@ -8,6 +8,19 @@ import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 /**
+ * Result of the Ticket 19 guarded switch transaction. Only [SWITCHED] writes
+ * anything; [UNCHANGED] is a valid re-selection of the already active version;
+ * every other value leaves state, language projection and players untouched.
+ */
+enum class LyricVersionActivationResult {
+    SWITCHED,
+    UNCHANGED,
+    STALE_SELECTION,
+    TARGET_NOT_OWNED,
+    MISSING_STATE,
+}
+
+/**
  * One row per Song: the active lyric version and the Song-wide translation
  * visibility preference. No delete method is exposed: a committed Song always
  * keeps exactly one owned state row.
@@ -84,6 +97,52 @@ interface TrackLyricStateDao {
         )
         check(projected == 1) { "Song $trackId is missing while activating version $nextVersionUuid" }
         return updated
+    }
+
+    /**
+     * Ticket 19 · Database §5 Activation. The learner explicitly selected
+     * [nextVersionUuid] for [trackId] while the list showed [expectedActiveVersionUuid]
+     * as current.
+     *
+     * Runs in one Room transaction:
+     * 1. read the owned state row and refuse a stale expected selection or a
+     *    missing state before touching anything;
+     * 2. require [nextVersionUuid] to be owned by this Song (foreign/missing
+     *    targets are rejected without writing);
+     * 3. return [LyricVersionActivationResult.UNCHANGED] when the selection is
+     *    already active (re-selecting the current version writes nothing);
+     * 4. run the guarded UPDATE and require exactly one affected row;
+     * 5. copy both language projection fields from that version to `tracks`
+     *    and require exactly one row; a failure throws so Room rolls the whole
+     *    transaction back. `showTranslations` is never touched.
+     */
+    @Transaction
+    suspend fun activateFromSelection(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        nextVersionUuid: String,
+    ): LyricVersionActivationResult {
+        val current = stateFor(trackId)?.activeVersionUuid
+            ?: return LyricVersionActivationResult.MISSING_STATE
+        if (current != expectedActiveVersionUuid) {
+            return LyricVersionActivationResult.STALE_SELECTION
+        }
+        val target = versionFor(trackId, nextVersionUuid)
+            ?: return LyricVersionActivationResult.TARGET_NOT_OWNED
+        if (current == nextVersionUuid) {
+            return LyricVersionActivationResult.UNCHANGED
+        }
+        val updated = activateGuarded(trackId, expectedActiveVersionUuid, nextVersionUuid)
+        if (updated != 1) return LyricVersionActivationResult.STALE_SELECTION
+        val projected = updateLanguageProjection(
+            trackId = trackId,
+            primaryLanguage = target.primaryLanguage,
+            isMixedLanguage = target.isMixedLanguage,
+        )
+        check(projected == 1) {
+            "Song $trackId is missing while activating version $nextVersionUuid"
+        }
+        return LyricVersionActivationResult.SWITCHED
     }
 
     /** Updates only translation visibility on the one owned state row. */

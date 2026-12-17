@@ -115,4 +115,21 @@ class LyricVersionManagementTest {
         assertNull(normalizeLyricVersionName("   "))
         assertNull(normalizeLyricVersionName(""))
     }
+
+    @Test
+    fun switchNoticeAndHintUseTheS409Wording() {
+        assertEquals("已启用「晚风 · 校订版」", lyricVersionSwitchedNotice("晚风 · 校订版"))
+        assertEquals(
+            "整曲进度保留，旧版练习已停止",
+            LYRIC_VERSION_SWITCH_HINT,
+        )
+        assertEquals(
+            LyricVersionSwitchOutcome.Rejected(LYRIC_VERSION_SWITCH_STALE_ERROR),
+            LyricVersionSwitchOutcome.Rejected("未能切换：当前歌词版本已变化，请重试"),
+        )
+        assertEquals(
+            "未能切换：所选歌词版本不存在或不属于这首歌",
+            LYRIC_VERSION_SWITCH_MISSING_ERROR,
+        )
+    }
 }

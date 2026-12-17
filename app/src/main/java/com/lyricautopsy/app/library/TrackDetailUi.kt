@@ -1247,8 +1247,10 @@ fun TrackDetailScreen(
         if (previous != null && previous != version) {
             stopPracticeAudio()
             pendingAudition = null
-            // Ticket 14: a pending external annotation preview targets the old
-            // version; switching discards it so stale work cannot attach here.
+            // Ticket 14/19: a pending or open external annotation preview
+            // targets the old version; switching discards it (including an
+            // armed open waiting for a snapshot) so stale work cannot attach.
+            pendingExternalAnnotationOpen = false
             showExternalAnnotation = false
             externalTarget = null
             externalTargetLines = emptyList()
@@ -1269,8 +1271,13 @@ fun TrackDetailScreen(
             expandedLexemeId = NO_EXPANDED_LEXEME
             hiddenTranslationLineIds = emptySet()
             temporaryRevealLineId = null
+            // Ticket 19: the old line pointer belongs to the old timing. Keep
+            // the same player and playhead, and reposition the highlight from
+            // the current playback position against the new version's own
+            // timing even when editing had paused follow-playback. An idle /
+            // other Song position safely resolves to the first line.
             val newContexts = contexts
-            if (followPlayback && newContexts != null && newContexts.isNotEmpty()) {
+            if (newContexts != null && newContexts.isNotEmpty()) {
                 selectedIndex = activeLineIndexAt(newContexts, playbackPositionMs)
             }
         }

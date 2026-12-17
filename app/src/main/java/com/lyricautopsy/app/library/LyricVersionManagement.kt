@@ -1,8 +1,10 @@
 package com.lyricautopsy.app.library
 
 import com.lyricautopsy.app.data.DEFAULT_LYRIC_VERSION_DISPLAY_NAME
+import com.lyricautopsy.app.data.LyricVersionActivationResult
 import com.lyricautopsy.app.data.LyricVersionDao
 import com.lyricautopsy.app.data.LyricVersionSummaryRow
+import com.lyricautopsy.app.data.TrackLyricStateDao
 import com.lyricautopsy.app.model.SupportedLanguage
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -46,6 +48,38 @@ const val LYRIC_VERSION_RENAME_MISSING_ERROR =
     "未能保存名称：该歌词版本不存在或不属于这首歌"
 const val LYRIC_VERSION_CURRENT_PROTECTED_MESSAGE = "当前版本受保护，请先切换"
 const val LYRIC_VERSION_SOLE_PROTECTED_MESSAGE = "当前且唯一的歌词版本受保护，无法删除"
+
+/**
+ * Ticket 19 · S4.09 · Stories 27–28, 43–44 · Database §§5–6.
+ *
+ * Result of an explicit selection in 歌词管理. [Unchanged] is the valid
+ * re-selection of the already active version; [Rejected] carries a
+ * learner-facing explanation and never reports success.
+ */
+sealed interface LyricVersionSwitchOutcome {
+    data class Switched(
+        val versionUuid: String,
+        val displayName: String,
+    ) : LyricVersionSwitchOutcome
+
+    data class Unchanged(
+        val versionUuid: String,
+        val displayName: String,
+    ) : LyricVersionSwitchOutcome
+
+    data class Rejected(val message: String) : LyricVersionSwitchOutcome
+}
+
+const val LYRIC_VERSION_SWITCH_STALE_ERROR = "未能切换：当前歌词版本已变化，请重试"
+const val LYRIC_VERSION_SWITCH_MISSING_ERROR = "未能切换：所选歌词版本不存在或不属于这首歌"
+const val LYRIC_VERSION_SWITCH_UNAVAILABLE_ERROR = "未能切换：歌词数据层不可用"
+const val LYRIC_VERSION_SWITCH_FAILED_PREFIX = "切换失败："
+
+/** S4.09 confirmation notice shown in 歌词管理 after a committed switch. */
+fun lyricVersionSwitchedNotice(displayName: String): String = "已启用「$displayName」"
+
+/** S4.02 hint under the version list: whole-song position is kept, practice stops. */
+const val LYRIC_VERSION_SWITCH_HINT = "整曲进度保留，旧版练习已停止"
 
 /**
  * Editable display name for a version (database guide §2): the trimmed stored
@@ -112,10 +146,11 @@ fun normalizeLyricVersionName(raw: String): String? =
     raw.trim().takeIf { it.isNotEmpty() }
 
 /**
- * Ticket 18 read + rename seam for 歌词管理. The screen only observes one
- * Song's list and issues a rename for the exact owned `(trackId, versionUuid)`
- * pair; switching, reparse, add-version and guarded deletion belong to later
- * tickets and are intentionally absent.
+ * Ticket 18/19 read, rename and switch seam for 歌词管理. The screen observes
+ * one Song's list and issues an owner-checked rename or a guarded switch for
+ * the exact `(trackId, expectedActiveVersionUuid, versionUuid)` selection.
+ * Adding, reparsing and guarded deletion belong to later tickets and are
+ * intentionally absent.
  */
 interface LyricVersionManagementSource {
     fun observeVersions(trackId: Long): Flow<List<LyricVersionSummary>>
@@ -130,11 +165,31 @@ interface LyricVersionManagementSource {
         versionUuid: String,
         newName: String,
     ): LyricVersionRenameOutcome
+
+    /**
+     * Ticket 19 · Database §5 Activation: make [targetVersionUuid] the active
+     * version only when the Song's recorded selection still equals
+     * [expectedActiveVersionUuid] and the target is owned by this Song.
+     * Re-selecting the active version may return [LyricVersionSwitchOutcome.Unchanged].
+     * Storage failures propagate so the caller can report them and reload.
+     */
+    suspend fun switchVersion(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        targetVersionUuid: String,
+    ): LyricVersionSwitchOutcome = LyricVersionSwitchOutcome.Rejected(
+        LYRIC_VERSION_SWITCH_UNAVAILABLE_ERROR,
+    )
 }
 
-/** Room-backed implementation; the only write is [LyricVersionDao.rename]. */
+/**
+ * Room-backed implementation over the same database for list, rename and
+ * guarded switch. Rename touches only `lyric_versions.displayName`; switch runs
+ * [TrackLyricStateDao.activateFromSelection] in one transaction.
+ */
 class RoomLyricVersionManagementSource @Inject constructor(
     private val versionDao: LyricVersionDao,
+    private val stateDao: TrackLyricStateDao,
 ) : LyricVersionManagementSource {
     override fun observeVersions(trackId: Long): Flow<List<LyricVersionSummary>> =
         versionDao.observeVersionSummaries(trackId).map { rows -> rows.map { it.toSummary() } }
@@ -157,6 +212,45 @@ class RoomLyricVersionManagementSource @Inject constructor(
             LyricVersionRenameOutcome.Renamed(trimmed)
         } else {
             LyricVersionRenameOutcome.Rejected(LYRIC_VERSION_RENAME_MISSING_ERROR)
+        }
+    }
+
+    override suspend fun switchVersion(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        targetVersionUuid: String,
+    ): LyricVersionSwitchOutcome {
+        if (trackId <= 0L ||
+            expectedActiveVersionUuid.isBlank() ||
+            targetVersionUuid.isBlank()
+        ) {
+            return LyricVersionSwitchOutcome.Rejected(LYRIC_VERSION_SWITCH_MISSING_ERROR)
+        }
+        val result = stateDao.activateFromSelection(
+            trackId = trackId,
+            expectedActiveVersionUuid = expectedActiveVersionUuid,
+            nextVersionUuid = targetVersionUuid,
+        )
+        return when (result) {
+            LyricVersionActivationResult.SWITCHED,
+            LyricVersionActivationResult.UNCHANGED,
+            -> {
+                val target = versionDao.versionFor(trackId, targetVersionUuid)
+                    ?: return LyricVersionSwitchOutcome.Rejected(
+                        LYRIC_VERSION_SWITCH_MISSING_ERROR,
+                    )
+                val name = lyricVersionDisplayName(target.displayName, target.fileName)
+                if (result == LyricVersionActivationResult.SWITCHED) {
+                    LyricVersionSwitchOutcome.Switched(target.versionUuid, name)
+                } else {
+                    LyricVersionSwitchOutcome.Unchanged(target.versionUuid, name)
+                }
+            }
+            LyricVersionActivationResult.STALE_SELECTION ->
+                LyricVersionSwitchOutcome.Rejected(LYRIC_VERSION_SWITCH_STALE_ERROR)
+            LyricVersionActivationResult.TARGET_NOT_OWNED,
+            LyricVersionActivationResult.MISSING_STATE,
+            -> LyricVersionSwitchOutcome.Rejected(LYRIC_VERSION_SWITCH_MISSING_ERROR)
         }
     }
 }

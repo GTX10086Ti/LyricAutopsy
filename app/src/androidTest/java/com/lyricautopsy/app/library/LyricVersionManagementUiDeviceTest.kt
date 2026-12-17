@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -26,10 +27,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.audioimport.assertMinTouchTarget
 import com.lyricautopsy.app.ui.LyricAutopsyTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -56,6 +59,7 @@ class LyricVersionManagementUiDeviceTest {
     ) : LyricVersionManagementSource {
         val versions = MutableStateFlow(initial)
         val renameCalls = mutableListOf<Triple<Long, String, String>>()
+        val switchCalls = mutableListOf<Triple<Long, String, String>>()
         var handler: suspend (Long, String, String) -> LyricVersionRenameOutcome =
             { _, versionUuid, newName ->
                 val trimmed = normalizeLyricVersionName(newName)
@@ -68,6 +72,25 @@ class LyricVersionManagementUiDeviceTest {
                     LyricVersionRenameOutcome.Renamed(trimmed)
                 }
             }
+        var switchHandler: suspend (Long, String, String) -> LyricVersionSwitchOutcome =
+            { _, expected, target ->
+                val current = versions.value.firstOrNull { it.isActive }?.versionUuid
+                val targetSummary = versions.value.firstOrNull { it.versionUuid == target }
+                when {
+                    targetSummary == null ->
+                        LyricVersionSwitchOutcome.Rejected(LYRIC_VERSION_SWITCH_MISSING_ERROR)
+                    current != expected ->
+                        LyricVersionSwitchOutcome.Rejected(LYRIC_VERSION_SWITCH_STALE_ERROR)
+                    current == target ->
+                        LyricVersionSwitchOutcome.Unchanged(target, targetSummary.displayName)
+                    else -> {
+                        versions.value = versions.value.map {
+                            it.copy(isActive = it.versionUuid == target)
+                        }
+                        LyricVersionSwitchOutcome.Switched(target, targetSummary.displayName)
+                    }
+                }
+            }
 
         override fun observeVersions(trackId: Long): Flow<List<LyricVersionSummary>> = versions
 
@@ -78,6 +101,15 @@ class LyricVersionManagementUiDeviceTest {
         ): LyricVersionRenameOutcome {
             renameCalls += Triple(trackId, versionUuid, newName)
             return handler(trackId, versionUuid, newName)
+        }
+
+        override suspend fun switchVersion(
+            trackId: Long,
+            expectedActiveVersionUuid: String,
+            targetVersionUuid: String,
+        ): LyricVersionSwitchOutcome {
+            switchCalls += Triple(trackId, expectedActiveVersionUuid, targetVersionUuid)
+            return switchHandler(trackId, expectedActiveVersionUuid, targetVersionUuid)
         }
     }
 
@@ -183,7 +215,7 @@ class LyricVersionManagementUiDeviceTest {
         .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
 
     @Test
-    fun listsVersionsWithCheckOutlineCurrentMetadataAndNoSwitchControls() {
+    fun listsVersionsWithCheckOutlineCurrentMetadataAndSwitchesByRowTap() {
         val source = FakeManagementSource(threeVersions())
         render(source)
 
@@ -228,21 +260,106 @@ class LyricVersionManagementUiDeviceTest {
         composeRule.assertMinTouchTarget("lyric_version_overflow_v1")
         composeRule.assertMinTouchTarget("lyric_version_overflow_v2")
         composeRule.assertMinTouchTarget("lyric_version_overflow_v3")
+        composeRule.onNodeWithTag("lyric_version_switch_hint")
+            .assertTextEquals("整曲进度保留，旧版练习已停止")
 
-        // Tapping a row never switches (Ticket 19 owns switching): the active
-        // version stays the same and no rename is triggered.
-        composeRule.onNodeWithTag("lyric_version_row_v2").performClick()
+        // Tapping the active row re-selects nothing: no write, no notice.
+        composeRule.onNodeWithTag("lyric_version_row_v1").performClick()
         composeRule.waitForIdle()
+        assertTrue(source.switchCalls.isEmpty())
         composeRule.onNodeWithTag("lyric_version_row_v1").assertIsSelected()
-        composeRule.onNodeWithTag("lyric_version_row_v2").assertIsNotSelected()
+
+        // Tapping the inactive row body switches through the guarded source:
+        // expected is the displayed active UUID, target is that row's UUID.
+        composeRule.onNodeWithTag("lyric_version_row_v2").performClick()
+        awaitText("已启用「晚风 · 校订版」")
+        assertEquals(listOf(Triple(7L, "v1", "v2")), source.switchCalls)
+        composeRule.onNodeWithTag("lyric_version_switch_notice")
+            .assertTextEquals("已启用「晚风 · 校订版」")
+        composeRule.onNodeWithTag("lyric_version_row_v2").assertIsSelected()
+        composeRule.onNodeWithTag("lyric_version_current_v2").assertTextEquals("当前")
+        composeRule.onNodeWithTag("lyric_version_row_v1").assertIsNotSelected()
+        composeRule.onNodeWithTag("lyric_version_current_v1").assertDoesNotExist()
         assertTrue(source.renameCalls.isEmpty())
 
-        // No placeholder controls for later tickets (switch, reparse, add,
-        // delete, import) appear before a row menu is opened.
-        composeRule.onAllNodesWithText("切换", substring = true).assertCountEquals(0)
+        // No placeholder controls for later tickets (add, reparse, delete).
         composeRule.onAllNodesWithText("重新解析", substring = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("导入歌词", substring = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("删除版本", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun rowTapIsLockedWhileASwitchIsInFlightAndPublishesOnlyCommittedNotice() {
+        val source = FakeManagementSource(threeVersions())
+        val gate = CompletableDeferred<LyricVersionSwitchOutcome>()
+        source.switchHandler = { _, _, _ -> gate.await() }
+        render(source)
+        awaitTag("lyric_version_row_v2")
+
+        composeRule.onNodeWithTag("lyric_version_row_v2").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { source.switchCalls.size == 1 }
+        assertEquals(listOf(Triple(7L, "v1", "v2")), source.switchCalls)
+        // A second row tap while the first is still in flight starts nothing.
+        composeRule.onNodeWithTag("lyric_version_row_v3").performTouchInput { click() }
+        composeRule.waitForIdle()
+        assertEquals(1, source.switchCalls.size)
+        composeRule.onNodeWithTag("lyric_version_switch_notice").assertDoesNotExist()
+
+        source.versions.value = source.versions.value.map {
+            it.copy(isActive = it.versionUuid == "v2")
+        }
+        gate.complete(LyricVersionSwitchOutcome.Switched("v2", "晚风 · 校订版"))
+        awaitText("已启用「晚风 · 校订版」")
+        composeRule.onNodeWithTag("lyric_version_row_v2").assertIsSelected()
+        composeRule.onNodeWithTag("lyric_version_current_v2").assertTextEquals("当前")
+    }
+
+    @Test
+    fun staleRejectionAndStorageFailureKeepOldSelectionAndShowErrorThenRetrySucceeds() {
+        val source = FakeManagementSource(threeVersions())
+        source.switchHandler = { _, _, _ ->
+            LyricVersionSwitchOutcome.Rejected(LYRIC_VERSION_SWITCH_STALE_ERROR)
+        }
+        render(source)
+        awaitTag("lyric_version_row_v2")
+
+        composeRule.onNodeWithTag("lyric_version_row_v2").performClick()
+        awaitTag("lyric_version_switch_error")
+        composeRule.onNodeWithTag("lyric_version_switch_error")
+            .assertTextEquals(LYRIC_VERSION_SWITCH_STALE_ERROR)
+        composeRule.onNodeWithTag("lyric_version_switch_notice").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_version_row_v1").assertIsSelected()
+        composeRule.onNodeWithTag("lyric_version_row_v2").assertIsNotSelected()
+        assertEquals(listOf(Triple(7L, "v1", "v2")), source.switchCalls)
+
+        // A thrown storage error is reported, never treated as a switch.
+        source.switchHandler = { _, _, _ -> throw IllegalStateException("disk full") }
+        composeRule.onNodeWithTag("lyric_version_row_v2").performClick()
+        awaitText("切换失败：disk full")
+        composeRule.onNodeWithTag("lyric_version_switch_error")
+            .assertTextEquals("切换失败：disk full")
+        composeRule.onNodeWithTag("lyric_version_row_v1").assertIsSelected()
+        assertEquals("v1", source.versions.value.single { it.isActive }.versionUuid)
+        assertEquals(2, source.switchCalls.size)
+
+        // Retrying with the same captured expected selection succeeds.
+        source.switchHandler = { _, expected, target ->
+            val targetSummary = source.versions.value.single { it.versionUuid == target }
+            val current = source.versions.value.single { it.isActive }.versionUuid
+            if (current != expected) {
+                LyricVersionSwitchOutcome.Rejected(LYRIC_VERSION_SWITCH_STALE_ERROR)
+            } else {
+                source.versions.value = source.versions.value.map {
+                    it.copy(isActive = it.versionUuid == target)
+                }
+                LyricVersionSwitchOutcome.Switched(target, targetSummary.displayName)
+            }
+        }
+        composeRule.onNodeWithTag("lyric_version_row_v2").performClick()
+        awaitText("已启用「晚风 · 校订版」")
+        composeRule.onNodeWithTag("lyric_version_switch_error").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_version_row_v2").assertIsSelected()
+        assertEquals(Triple(7L, "v1", "v2"), source.switchCalls.last())
     }
 
     @Test

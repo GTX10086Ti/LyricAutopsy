@@ -187,8 +187,15 @@ class TrackDetailVersionSwitchUiTest {
     @Test
     fun staleDeepLinkFromInactiveVersionReturnsToCurrentSongFirstLine() {
         val fixture = runBlocking { seedTwoVersionSong(sameLineKeys = true) }
-        // Activate B before opening; the deep link points at A's second line id.
-        switchActive(fixture.trackId, fixture.versionA, fixture.versionB)
+        // Activate B through Ticket 19's guarded management source before
+        // opening; the deep link points at A's second line id.
+        runBlocking {
+            assertEquals(
+                LyricVersionSwitchOutcome.Switched(fixture.versionB, "Version B"),
+                RoomLyricVersionManagementSource(versionDao, stateDao)
+                    .switchVersion(fixture.trackId, fixture.versionA, fixture.versionB),
+            )
+        }
         // Keep playback Idle so the follow-playback loop never drives selection:
         // selection must come only from the deep-link resolution.
         controller.setIdle()

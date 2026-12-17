@@ -4,6 +4,7 @@ import android.view.ViewTreeObserver
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,13 +49,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -68,14 +73,17 @@ import kotlinx.coroutines.launch
 private const val LYRIC_VERSION_SAVE_FAILED_PREFIX = "保存失败："
 
 /**
- * Ticket 18 · S4.02–04 · Stories 30, 33–34, 46 · Database §§2, 5–6.
+ * Ticket 18/19 · S4.02–04, S4.09 · Stories 27–30, 33–34, 43–44, 46 · Database §§2, 5–6.
  *
  * 歌词管理: only this Song's versions, newest first with the UUID tie-breaker,
  * each identified by A's check/outline/当前 marker and a separate row overflow
- * target. The screen is read-and-rename only: switching, reparse, add-version
- * and guarded deletion belong to Tickets 19–22 and are not shown as
- * placeholders. The current and sole version expose delete protection in
- * their row menu (disabled 删除版本 with the reason).
+ * target. Tapping an inactive row switches the active version through the
+ * guarded transaction while the reader keeps the same whole-song playback
+ * position [LyricVersionSwitchOutcome]; the notice matches S4.09 and the hint
+ * under the list states that practice stops. Reparse, add-version and guarded
+ * deletion belong to Tickets 20–22 and are not shown as placeholders. The
+ * current and sole version expose delete protection in their row menu
+ * (disabled 删除版本 with the reason).
  */
 @Composable
 fun LyricVersionManagementScreen(
@@ -98,6 +106,12 @@ fun LyricVersionManagementScreen(
     var renameDraftName by rememberSaveable(trackId) { mutableStateOf("") }
     var renameError by remember(trackId) { mutableStateOf<String?>(null) }
     var renameSaving by remember(trackId) { mutableStateOf(false) }
+    // Ticket 19: the switch in flight, its S4.09 notice and any rejection or
+    // storage failure. Success also arrives through the observed list (the
+    // 当前 marker moves); these states only explain what happened.
+    var switchingVersionUuid by remember(trackId) { mutableStateOf<String?>(null) }
+    var switchNotice by rememberSaveable(trackId) { mutableStateOf<String?>(null) }
+    var switchError by remember(trackId) { mutableStateOf<String?>(null) }
     // After dismissal, focus returns to the row's overflow target.
     var restoreFocusUuid by remember(trackId) { mutableStateOf<String?>(null) }
     val focusRequesters = remember(trackId) { mutableMapOf<String, FocusRequester>() }
@@ -167,6 +181,46 @@ fun LyricVersionManagementScreen(
         renameError = null
         renameSaving = false
         if (restoreFocus && target != null) restoreFocusUuid = target
+    }
+
+    fun submitSwitch(version: LyricVersionSummary) {
+        // The active row is already selected; re-selecting it writes nothing.
+        if (version.isActive || switchingVersionUuid != null) return
+        val expected = versions?.firstOrNull { it.isActive }?.versionUuid
+        if (expected == null) {
+            switchNotice = null
+            switchError = LYRIC_VERSION_SWITCH_STALE_ERROR
+            return
+        }
+        switchingVersionUuid = version.versionUuid
+        switchNotice = null
+        switchError = null
+        scope.launch {
+            val outcome = try {
+                source.switchVersion(trackId, expected, version.versionUuid)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                LyricVersionSwitchOutcome.Rejected(
+                    LYRIC_VERSION_SWITCH_FAILED_PREFIX + (error.message ?: "本机数据不可用"),
+                )
+            }
+            switchingVersionUuid = null
+            when (outcome) {
+                is LyricVersionSwitchOutcome.Switched -> {
+                    switchError = null
+                    switchNotice = lyricVersionSwitchedNotice(outcome.displayName)
+                }
+                is LyricVersionSwitchOutcome.Unchanged -> {
+                    switchError = null
+                    switchNotice = lyricVersionSwitchedNotice(outcome.displayName)
+                }
+                is LyricVersionSwitchOutcome.Rejected -> {
+                    switchNotice = null
+                    switchError = outcome.message
+                }
+            }
+        }
     }
 
     fun submitRename() {
@@ -242,6 +296,29 @@ fun LyricVersionManagementScreen(
                     .testTag("lyric_management_song_title")
                     .semantics { heading() },
             )
+            switchNotice?.let { notice ->
+                Text(
+                    text = notice,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("lyric_version_switch_notice")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            switchError?.let { error ->
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("lyric_version_switch_error")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
             when {
                 versions == null -> {
                     Text(
@@ -276,6 +353,8 @@ fun LyricVersionManagementScreen(
                         LyricVersionRow(
                             version = version,
                             versionCount = versions.size,
+                            switchEnabled = switchingVersionUuid == null,
+                            onSelect = { submitSwitch(version) },
                             overflowFocusRequester = requester,
                             onOverflowFocusChanged = { focused ->
                                 overflowFocusStates[version.versionUuid] = focused
@@ -283,6 +362,14 @@ fun LyricVersionManagementScreen(
                             onRename = { openRenameDialog(version) },
                         )
                     }
+                    Text(
+                        text = LYRIC_VERSION_SWITCH_HINT,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("lyric_version_switch_hint"),
+                    )
                 }
             }
         }
@@ -308,6 +395,8 @@ fun LyricVersionManagementScreen(
 private fun LyricVersionRow(
     version: LyricVersionSummary,
     versionCount: Int,
+    switchEnabled: Boolean,
+    onSelect: () -> Unit,
     overflowFocusRequester: FocusRequester,
     onOverflowFocusChanged: (Boolean) -> Unit,
     onRename: () -> Unit,
@@ -316,12 +405,33 @@ private fun LyricVersionRow(
     val colors = MaterialTheme.colorScheme
     var menuExpanded by remember { mutableStateOf(false) }
     val deleteProtection = lyricVersionDeleteProtectionMessage(version, versionCount)
+    // Tapping the row body switches; the separate ⋮ target still opens the
+    // row menu. The active row stays selected and exposes no switch action.
+    val canSelect = switchEnabled && !active
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("lyric_version_row_${version.versionUuid}")
-            .semantics { selected = active },
+            .semantics {
+                selected = active
+                if (canSelect) {
+                    role = Role.RadioButton
+                    onClick(label = "切换到 ${version.displayName}") {
+                        onSelect()
+                        true
+                    }
+                }
+            }
+            .then(
+                if (canSelect) {
+                    Modifier.pointerInput(version.versionUuid, canSelect) {
+                        detectTapGestures { onSelect() }
+                    }
+                } else {
+                    Modifier
+                },
+            ),
         border = BorderStroke(
             width = if (active) 2.dp else 1.dp,
             color = if (active) colors.primary else colors.outlineVariant,

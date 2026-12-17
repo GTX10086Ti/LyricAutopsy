@@ -102,9 +102,17 @@ class ExternalAnnotationVersionSwitchDeviceTest {
         composeRule.waitForIdle()
         assertTrue("picker must be waiting for a file", pendingRead != null)
 
-        // Switch the active version while the preview is still open.
+        // Switch the active version through Ticket 19's management source
+        // while the preview is still open.
         runBlocking {
-            assertEquals(1, stateDao.activate(fixture.trackId, fixture.versionA, fixture.versionB))
+            val switchSource = RoomLyricVersionManagementSource(
+                versionDao,
+                stateDao,
+            )
+            assertEquals(
+                LyricVersionSwitchOutcome.Switched(fixture.versionB, "Version B"),
+                switchSource.switchVersion(fixture.trackId, fixture.versionA, fixture.versionB),
+            )
         }
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithTag("external_annotation_dialog")

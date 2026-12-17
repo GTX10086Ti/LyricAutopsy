@@ -3,6 +3,7 @@ package com.lyricautopsy.app
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -244,6 +246,13 @@ fun LyricAutopsyApp(
     val destinationStateHolder = rememberSaveableStateHolder()
     val detailOpen = openTrack.trackId != 0L
     val managementOpen = managedTrack.trackId != 0L
+    // Ticket 19: 歌词管理 opened over Song details stays an overlay while the
+    // reader below keeps its main player, playhead and pending work alive; a
+    // version switch then reaches the still-composed reader, which stops the
+    // old preview/practice/audition/annotation work and repositions from the
+    // current playback time. Opened from the library there is no reader below.
+    val managementSource = lyricVersionManagementSource
+    val managementVisible = managementOpen && managementSource != null
     val focusedDestination = searchOpen || reviewSessionFocused || importFlowFocused
     val detailDataSource = lyricLineDataSource
     val appScope = applicationScope ?: rememberCoroutineScope()
@@ -739,82 +748,129 @@ fun LyricAutopsyApp(
                 StatusNotice(backfillMessage, "lexeme_backfill_status")
                 StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
             }
-            if (managementOpen && lyricVersionManagementSource != null) {
-                // Ticket 18 · S4.02–04: version list + rename for this Song.
-                // Reader, title bar and library rows show no version labels.
+            if (detailOpen && detailDataSource != null) {
+                // Ticket 19 · S4.09 · Stories 27–28, 43–44: the reader stays
+                // composed under 歌词管理. Its composables keep observing one
+                // active-version snapshot, so a committed switch clears stale
+                // selection, reveals, previews, practice, auditions and
+                // annotation work and repositions highlighting from the live
+                // playhead, while the main player is never released or rebuilt.
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (managementVisible) {
+                                    Modifier.clearAndSetSemantics {}
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        TrackDetailScreen(
+                            track = openTrack,
+                            lyricLineDataSource = detailDataSource,
+                            onBack = { closeDetail() },
+                            mediaSourceDataSource = trackMediaSourceDataSource,
+                            playback = playbackController,
+                            practiceClipDao = practiceClipDao,
+                            // Ticket 14: apply revalidates owner, active
+                            // version, live lines and recording revision in
+                            // one Room transaction.
+                            externalAnnotationApplyGuard = remember(database) {
+                                database?.let { RoomExternalAnnotationApplyGuard(it) }
+                            },
+                            // Ticket 10: only this Song's state row is read and written.
+                            showTranslationsFlow = showTranslationsFlow,
+                            onSetShowTranslations = onSetShowTranslations,
+                            activeVersionUuid = lyricState?.activeVersionUuid,
+                            // Ticket 18: reach 歌词管理 from Song details → ⋮.
+                            onOpenLyricManagement = {
+                                if (lyricVersionManagementSource == null) {
+                                    unavailableMessage = "无法打开歌词管理：歌词数据层不可用。"
+                                } else {
+                                    unavailableMessage = null
+                                    managedTrack = openTrack
+                                }
+                            },
+                            // Ticket 10/24: the unavailable state's direct recovery opens
+                            // the audio picker without leaving Song details. Every saved
+                            // clip and lyric version stays untouched.
+                            practiceWaveformRepository = practiceWaveformRepository,
+                            onRelinkAudio = {
+                                detailRelinkTrackId = openTrack.trackId
+                                detailRelinkLauncher.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
+                            },
+                            onPlaybackFailure = {
+                                val failedTrackId = openTrack.trackId
+                                appScope.launch {
+                                    runCatching { trackImportRepository.refreshMediaHealth(failedTrackId) }
+                                }
+                            },
+                            lexemeDataSource = lexemeDataSource,
+                            lexemeExtraction = lexemeExtractionService,
+                            userContentRepository = userContentRepository,
+                            grammarPackFlow = grammarPackFlow,
+                            grammarStateFlow = grammarStateFlow,
+                            grammarHintsFlow = grammarHintsFlow,
+                            onToggleGrammarHintHidden = onToggleGrammarHintHidden,
+                            onDeleteGrammarPack = onDeleteGrammarPack,
+                            interopExportSource = interopExportSource,
+                            grammarPackSink = grammarPackSink,
+                            statusContent = {
+                                StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
+                                unavailableMessage?.let { message ->
+                                    StatusNotice(
+                                        message = message,
+                                        testTag = "track_detail_unavailable",
+                                        onDismiss = { unavailableMessage = null },
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                        )
+                    }
+                    if (managementVisible) {
+                        LyricVersionManagementScreen(
+                            source = managementSource,
+                            trackId = managedTrack.trackId,
+                            trackTitle = managedTrack.title,
+                            onBack = { managedTrack = TrackDetailIdentity(trackId = 0L) },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                                .pointerInput(Unit) {
+                                    // Claim every touch over the covered reader
+                                    // so nothing behind the overlay can be tapped
+                                    // or scrolled while 歌词管理 is open.
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent()
+                                        }
+                                    }
+                                }
+                                .testTag("lyric_management_overlay"),
+                        )
+                    }
+                }
+            } else if (managementVisible) {
+                // Ticket 18/19 · S4.02–04, S4.09: version list, rename and switch
+                // opened from the library row overflow. Reader, title bar and
+                // library rows show no version labels.
                 LyricVersionManagementScreen(
-                    source = lyricVersionManagementSource,
+                    source = managementSource,
                     trackId = managedTrack.trackId,
                     trackTitle = managedTrack.title,
                     onBack = { managedTrack = TrackDetailIdentity(trackId = 0L) },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize(),
-                )
-            } else if (detailOpen && detailDataSource != null) {
-                TrackDetailScreen(
-                    track = openTrack,
-                    lyricLineDataSource = detailDataSource,
-                    onBack = { closeDetail() },
-                    mediaSourceDataSource = trackMediaSourceDataSource,
-                    playback = playbackController,
-                    practiceClipDao = practiceClipDao,
-                    // Ticket 14: apply revalidates owner, active version, live
-                    // lines and recording revision in one Room transaction.
-                    externalAnnotationApplyGuard = remember(database) {
-                        database?.let { RoomExternalAnnotationApplyGuard(it) }
-                    },
-                    // Ticket 10: only this Song's state row is read and written.
-                    showTranslationsFlow = showTranslationsFlow,
-                    onSetShowTranslations = onSetShowTranslations,
-                    activeVersionUuid = lyricState?.activeVersionUuid,
-                    // Ticket 18: reach 歌词管理 from Song details → ⋮.
-                    onOpenLyricManagement = {
-                        if (lyricVersionManagementSource == null) {
-                            unavailableMessage = "无法打开歌词管理：歌词数据层不可用。"
-                        } else {
-                            unavailableMessage = null
-                            managedTrack = openTrack
-                        }
-                    },
-                    // Ticket 10/24: the unavailable state's direct recovery opens
-                    // the audio picker without leaving Song details. Every saved
-                    // clip and lyric version stays untouched.
-                    practiceWaveformRepository = practiceWaveformRepository,
-                    onRelinkAudio = {
-                        detailRelinkTrackId = openTrack.trackId
-                        detailRelinkLauncher.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
-                    },
-                    onPlaybackFailure = {
-                        val failedTrackId = openTrack.trackId
-                        appScope.launch {
-                            runCatching { trackImportRepository.refreshMediaHealth(failedTrackId) }
-                        }
-                    },
-                    lexemeDataSource = lexemeDataSource,
-                    lexemeExtraction = lexemeExtractionService,
-                    userContentRepository = userContentRepository,
-                    grammarPackFlow = grammarPackFlow,
-                    grammarStateFlow = grammarStateFlow,
-                    grammarHintsFlow = grammarHintsFlow,
-                    onToggleGrammarHintHidden = onToggleGrammarHintHidden,
-                    onDeleteGrammarPack = onDeleteGrammarPack,
-                    interopExportSource = interopExportSource,
-                    grammarPackSink = grammarPackSink,
-                    statusContent = {
-                        StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
-                        unavailableMessage?.let { message ->
-                            StatusNotice(
-                                message = message,
-                                testTag = "track_detail_unavailable",
-                                onDismiss = { unavailableMessage = null },
-                            )
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .padding(24.dp),
                 )
             } else {
                 destinationStateHolder.SaveableStateProvider(
