@@ -11,6 +11,12 @@ A learning item that brings together a recording and its timed lyrics.
 A word, phrase or fixed expression that learners study and review across songs. The same lexeme can appear in many songs.
 _Avoid_: 单词 as the general name, Surface
 
+**词条原形（Headword）**:
+The form used to name a lexeme across songs. For example, the headword of `残って` is `残る`.
+
+**原形读音（Headword reading）**:
+The pronunciation of a lexeme's headword, such as `のこる` for `残る`. It is independent of how a particular lyric is sung.
+
 **歌词原句（Lyric line）**:
 One timed line of the song's original lyrics. It preserves the wording as sung, including the original form of any lexeme that appears in it.
 
