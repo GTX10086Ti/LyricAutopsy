@@ -514,23 +514,26 @@ class ExternalAnnotationApplyDeviceTest {
         composeRule.onNodeWithTag("external_row_match_1_0").performScrollTo().assertIsSelected()
         composeRule.onNodeWithTag("external_row_match_2_1").performScrollTo().assertIsSelected()
 
-        // Rebind the first row to occurrence 2: it now shares row 2's passage
-        // with a different time, so its 12.000 s timing becomes an alternative.
-        composeRule.onNodeWithTag("external_row_match_1_1").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("external_row_effective_1").performScrollTo()
-            .assertTextContains("已选择", substring = true)
-            .assertTextContains("本句第 2/2 处", substring = true)
-        composeRule.onNodeWithTag("external_row_match_1_1").assertIsSelected()
-        composeRule.onNodeWithTag("external_row_match_1_0").performScrollTo().assertIsNotSelected()
-        composeRule.onNodeWithTag("external_apply_preview_counts")
-            .assertTextContains("新增 1 · 跳过 1 · 重复 0 · 无效 0", substring = true)
-
+        // Explicitly keep the early row on occurrence 1. Since explicit rows
+        // do not consume automatic ordinals, the late row also maps to 1 and
+        // is an alternative with a different time.
         composeRule.onNodeWithTag("external_row_match_1_0").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("external_row_effective_1").performScrollTo()
             .assertTextContains("已选择", substring = true)
             .assertTextContains("本句第 1/2 处", substring = true)
+        composeRule.onNodeWithTag("external_row_match_1_0").assertIsSelected()
+        composeRule.onNodeWithTag("external_row_match_1_1").performScrollTo().assertIsNotSelected()
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 1 · 跳过 1 · 重复 0 · 无效 0", substring = true)
+
+        // Choosing occurrence 2 for the early row leaves occurrence 1 for
+        // the late automatic row, so both annotations are distinct additions.
+        composeRule.onNodeWithTag("external_row_match_1_1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("external_row_effective_1").performScrollTo()
+            .assertTextContains("已选择", substring = true)
+            .assertTextContains("本句第 2/2 处", substring = true)
         composeRule.onNodeWithTag("external_apply_preview_counts")
             .assertTextContains("新增 2 · 跳过 0 · 重复 0 · 无效 0", substring = true)
 
@@ -539,10 +542,10 @@ class ExternalAnnotationApplyDeviceTest {
         assertEquals(2, clips.all.size)
         val earlyClip = clips.all.single { it.startMs == 12_000L }
         val lateClip = clips.all.single { it.startMs == 12_350L }
-        assertEquals(0, earlyClip.utf16Start)
-        assertEquals(2, earlyClip.utf16End)
-        assertEquals(3, lateClip.utf16Start)
-        assertEquals(5, lateClip.utf16End)
+        assertEquals(3, earlyClip.utf16Start)
+        assertEquals(5, earlyClip.utf16End)
+        assertEquals(0, lateClip.utf16Start)
+        assertEquals(2, lateClip.utf16End)
     }
 
     /**

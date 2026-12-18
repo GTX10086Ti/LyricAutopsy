@@ -573,13 +573,15 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 25a — Keep annotation preview counts consistent with confirmed matches
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 14a
 - **Reference:** Ticket 14a · S6.01–04 · Stories 47, 53 · Database §§5–6
 
+- **Evidence:** The device fixture predated 0323a11. Explicit rows consume no automatic ordinal. Verified competing choices yield one addition and one skipped alternative, distinct choices yield two additions, and committed offsets are 3–5 and 0–2. All 14 device tests passed with production matching unchanged. MuMu API 35 (127.0.0.1:16384), .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.library.ExternalAnnotationApplyDeviceTest" passed.
+
 ### Acceptance criteria
-- [ ] Reproduce ExternalAnnotationApplyDeviceTest reporting two additions after an explicit repeated-word override. Determine the correct result from the annotation contract. Verify preview totals, selected ranges and committed clips for both choices.
-- [ ] Run the affected class on MuMu and record the diagnosis, regression coverage and result.
+- [x] Reproduce ExternalAnnotationApplyDeviceTest reporting two additions after an explicit repeated-word override. Determine the correct result from the annotation contract. Verify preview totals, selected ranges and committed clips for both choices.
+- [x] Run the affected class on MuMu and record the diagnosis, regression coverage and result.
 
 ---
 
