@@ -168,13 +168,23 @@ class LyricVersionManagementShellDeviceTest {
         )
         trackDao.insertLyricLinesForVersion(
             trackId, midUuid,
-            listOf(line(1, "Mid one", translation = "中一"), line(2, "Mid two")),
+            listOf(
+                line(1, "Mid one", translation = "中一", inlineTimingMs = "1000").copy(
+                    rawText = "[00:00.00]Mid one<00:01.00>",
+                ),
+                line(2, "Mid two"),
+            ),
         )
         trackDao.insertLyricLinesForVersion(
             trackId, newUuid,
             listOf(
-                line(1, "New one", translation = "新一", inlineTimingMs = "0,500"),
-                line(2, "New two"),
+                line(1, "New one"),
+                line(
+                    2, "Hi!", translation = "你好", inlineTimingMs = "1100,1500",
+                ).copy(
+                    rawText = "[00:01.00]<00:01.10>Hi<00:01.50>!\t你好",
+                    inlineRangesJson = """[{"utf16Start":0,"utf16End":2,"timeMs":1100},{"utf16Start":2,"utf16End":3,"timeMs":1500}]""",
+                ),
                 line(3, "New three"),
             ),
         )

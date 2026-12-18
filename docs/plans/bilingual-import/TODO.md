@@ -587,13 +587,15 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 25b — Verify usable word timing in the management shell
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 20e
 - **Reference:** S4.02–03 · Stories 33–34 · Database §§2, 6
 
+- **Evidence:** The old fixture expected a badge from a marker at the end of the line. The management shell now exercises a terminal-only 1,000 ms marker without a badge and two usable interior spans with a badge. The device test passed including rename and back navigation. MuMu API 35 (127.0.0.1:16384), .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.library.LyricVersionManagementShellDeviceTest" passed.
+
 ### Acceptance criteria
-- [ ] Resolve LyricVersionManagementShellDeviceTest expecting word timing at a line boundary. Exercise usable and unusable timing and preserve rename, navigation and ownership checks.
-- [ ] Run the affected class on MuMu and record the diagnosis, regression coverage and result.
+- [x] Resolve LyricVersionManagementShellDeviceTest expecting word timing at a line boundary. Exercise usable and unusable timing and preserve rename, navigation and ownership checks.
+- [x] Run the affected class on MuMu and record the diagnosis, regression coverage and result.
 
 ---
 
