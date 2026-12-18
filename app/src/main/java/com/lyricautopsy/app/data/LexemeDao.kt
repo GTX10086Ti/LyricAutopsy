@@ -254,60 +254,40 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
      * `ReviewLexemeDataSource.observeLexemeCounts`, so it carries no
      * `@VisibleForTesting`: callers of the interface are entitled to it.
      */
-    @Query(
-        "SELECT language, COUNT(*) AS count FROM lexemes " +
-            "WHERE language IN (:languages) GROUP BY language",
-    )
+    /**
+     * Ticket 13: "范围内" per language from the shared study projection —
+     * distinct encountered Lexemes after saved scope and exceptions, including
+     * mastered and future cards. An absent scope row means ALL, so every
+     * stored lexeme is counted exactly as before.
+     */
+    @Query(com.lyricautopsy.app.study.StudyProjection.IN_SCOPE_COUNTS)
     override fun observeLexemeCounts(languages: List<String>): Flow<List<LexemeCountByLanguage>>
 
     /**
-     * Words of these languages whose Review State has come due at [now].
-     *
-     * Joins `review_states` rather than counting reviews: the append-only event
-     * history records what happened, not when the lexeme is next expected. A
-     * lexeme that was never reviewed has no state row and is therefore **not**
-     * due — it is [observeNewCounts].
+     * Words of these languages whose Review State has come due at [now] and
+     * which are in the saved study scope (Ticket 13). An out-of-scope or
+     * IGNORE card contributes nothing; a state due exactly at [now] counts.
      */
-    @Query(
-        "SELECT l.language AS language, COUNT(*) AS count FROM lexemes l " +
-            "JOIN review_states s ON s.lexemeId = l.id " +
-        "LEFT JOIN user_lexeme_content c ON c.lexemeId = l.id " +
-            "WHERE l.language IN (:languages) AND s.dueAt <= :now GROUP BY l.language",
-    )
+    @Query(com.lyricautopsy.app.study.StudyProjection.DUE_COUNTS)
     override fun observeDueCounts(
         languages: List<String>,
         now: Long,
     ): Flow<List<LexemeCountByLanguage>>
 
     /**
-     * Words of these languages that have never been reviewed (no state row).
-     *
-     * A LEFT JOIN with `IS NULL` rather than `NOT EXISTS`: Room's Flow
-     * invalidation watches every table in the statement's FROM clause, so a new
-     * state row (i.e. a word that just stopped being new) re-emits this count.
+     * Words of these languages that are in the saved study scope, unmastered
+     * and have never been reviewed (no Review State row). Hidden affects list
+     * visibility only, never eligibility.
      */
-    @Query(
-        "SELECT l.language AS language, COUNT(*) AS count FROM lexemes l " +
-            "LEFT JOIN review_states s ON s.lexemeId = l.id " +
-        "LEFT JOIN user_lexeme_content c ON c.lexemeId = l.id " +
-            "WHERE l.language IN (:languages) AND s.lexemeId IS NULL " +
-            "AND COALESCE(c.familiarity, 'UNKNOWN') != 'KNOWN' " +
-            "GROUP BY l.language",
-    )
+    @Query(com.lyricautopsy.app.study.StudyProjection.NEW_COUNTS)
     override fun observeNewCounts(languages: List<String>): Flow<List<LexemeCountByLanguage>>
 
     /**
-     * Stable review candidates: ordered by the `(language, normalizedForm)`
-     * identity, never by the local auto-increment id alone.
+     * Stable review candidates from the same study projection: in-scope cards
+     * that are new or due at [now], ordered by the `(language, normalizedForm)`
+     * identity rather than by the local auto-increment id alone.
      */
-    @Query(
-        "SELECT l.id AS lexemeId, l.language, l.normalizedForm FROM lexemes l " +
-            "LEFT JOIN review_states s ON s.lexemeId = l.id " +
-            "LEFT JOIN user_lexeme_content c ON c.lexemeId = l.id " +
-            "WHERE l.language IN (:languages) AND " +
-            "((s.lexemeId IS NULL AND COALESCE(c.familiarity, 'UNKNOWN') != 'KNOWN') OR s.dueAt <= :now) " +
-            "ORDER BY l.language ASC, l.normalizedForm ASC, l.id ASC",
-    )
+    @Query(com.lyricautopsy.app.study.StudyProjection.QUEUE_ENTRIES)
     override fun observeLexemeEntries(
         languages: List<String>,
         now: Long,

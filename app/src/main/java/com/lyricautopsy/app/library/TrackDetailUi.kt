@@ -147,6 +147,9 @@ import com.lyricautopsy.app.playback.PreviewRequest
 import com.lyricautopsy.app.usercontent.LexemeUserContent
 import com.lyricautopsy.app.usercontent.FieldOrigin
 import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
+import com.lyricautopsy.app.model.SupportedLanguage
+import com.lyricautopsy.app.study.LearningScopeDialog
+import com.lyricautopsy.app.study.LearningScopeRepository
 import com.lyricautopsy.app.usercontent.ImportedLexemeFields
 import com.lyricautopsy.app.usercontent.UserContentFileRead
 import com.lyricautopsy.app.usercontent.UserContentRepository
@@ -416,6 +419,8 @@ fun TrackDetailScreen(
      * separate from built-in columns; null keeps previews/tests on built-in values.
      */
     importedFieldsLookup: ImportedFieldsLookup? = null,
+    /** Ticket 13: Song overflow → 学习范围 opens the shared scope editor. */
+    scopeRepository: LearningScopeRepository? = null,
     modifier: Modifier = Modifier,
     statusContent: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -590,6 +595,16 @@ fun TrackDetailScreen(
         )
     }
     var showExternalAnnotation by remember(track.trackId) { mutableStateOf(false) }
+    // Ticket 13: the scope editor language follows the Song's primary language,
+    // falling back to the first active line's language and then English.
+    var scopeLanguage by rememberSaveable(track.trackId) { mutableStateOf<String?>(null) }
+    val scopeLanguageForSong = remember(track.primaryLanguage, contexts) {
+        val fromIdentity = SupportedLanguage.fromTag(track.primaryLanguage)
+        val fromLine = contexts.orEmpty().firstNotNullOfOrNull {
+            SupportedLanguage.fromTag(it.current.language)
+        }
+        (fromIdentity ?: fromLine ?: SupportedLanguage.ENGLISH).tag
+    }
     // Ticket 14: target and original-line snapshot captured when the external
     // annotation preview opens. A version switch or recording revision change
     // closes the preview; apply revalidates this exact capture.
@@ -1441,6 +1456,11 @@ fun TrackDetailScreen(
             onOpenExternalAnnotation = ::openExternalAnnotation,
             onOpenPracticeSettings = ::openPracticeSettings,
             onOpenLyricManagement = onOpenLyricManagement,
+            onOpenLearningScope = if (scopeRepository != null) {
+                { scopeLanguage = scopeLanguageForSong }
+            } else {
+                null
+            },
             onRelinkAudio = onRelinkAudio,
             onBack = {
                 stopPracticeAudio()
@@ -2077,6 +2097,14 @@ fun TrackDetailScreen(
             clipIssue = ::clipIssue,
             onRename = ::renameClip,
             onDelete = ::deleteClip,
+        )
+    }
+    val openScopeLanguage = scopeLanguage
+    if (openScopeLanguage != null && scopeRepository != null) {
+        LearningScopeDialog(
+            repository = scopeRepository,
+            initialLanguage = openScopeLanguage,
+            onDismiss = { scopeLanguage = null },
         )
     }
 }
@@ -3422,6 +3450,7 @@ private fun TrackDetailHeader(
     onOpenPracticeSettings: () -> Unit,
     onBack: () -> Unit,
     onOpenLyricManagement: () -> Unit = {},
+    onOpenLearningScope: (() -> Unit)? = null,
     onRelinkAudio: (() -> Unit)? = null,
 ) {
     Column(
@@ -3482,6 +3511,16 @@ private fun TrackDetailHeader(
                     },
                     modifier = Modifier.testTag("menu_lyric_management"),
                 )
+                if (onOpenLearningScope != null) {
+                    DropdownMenuItem(
+                        text = { Text("学习范围") },
+                        onClick = {
+                            onExportMenuExpandedChange(false)
+                            onOpenLearningScope()
+                        },
+                        modifier = Modifier.testTag("menu_learning_scope"),
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("外部标注") },
                     onClick = {

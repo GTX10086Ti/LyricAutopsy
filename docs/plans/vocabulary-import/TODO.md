@@ -243,7 +243,7 @@
 
 ## Ticket 13 — Choose and preview a Learning scope per language
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 04, Ticket 08
 - **What to build:** Choose all encountered Lexemes or a union of groups for one language. See the proposed total before applying it across Songs and future review sessions.
 - **Storyboard:** 02 scope, 05 manage, 08 review, 01 song
@@ -251,11 +251,13 @@
 
 ### Acceptance criteria
 
-- [ ] Reach the scope editor from the Song menu, vocabulary management and review language card. Load the relevant language. Fresh and upgraded libraries start in 全部词条, excluding reference-only heads.
-- [ ] Show encountered matches per group and the saved and proposed language totals. IELTS plus CET-4 previews 4 → 7, with happy counted once. Never infer membership in another exam group.
-- [ ] Cancel or use Back to discard the draft. Switching language loads its saved settings without committing the previous draft. Reject a stale group selection and refresh the proposal.
-- [ ] Apply one language atomically. Reopen with the same choice. The fixture gives five eligible English cards and eight mixed after the change, with Japanese unchanged. Returning to all retains prior group selections.
-- [ ] Allow an explicitly empty selection with a warning about forced inclusions. With no exceptions show zero, disable the English start and retain the three Japanese cards. Offer a return to all.
+- [x] Reach the scope editor from the Song menu, vocabulary management and review language card. Load the relevant language. Fresh and upgraded libraries start in 全部词条, excluding reference-only heads.
+- [x] Show encountered matches per group and the saved and proposed language totals. IELTS plus CET-4 previews 4 → 7, with happy counted once. Never infer membership in another exam group.
+- [x] Cancel or use Back to discard the draft. Switching language loads its saved settings without committing the previous draft. Reject a stale group selection and refresh the proposal.
+- [x] Apply one language atomically. Reopen with the same choice. The fixture gives five eligible English cards and eight mixed after the change, with Japanese unchanged. Returning to all retains prior group selections.
+- [x] Allow an explicitly empty selection with a warning about forced inclusions. With no exceptions show zero, disable the English start and retain the three Japanese cards. Offer a return to all.
+
+**Verification** — Gradle compileDebugKotlin, lintDebug (0 errors, 37 baseline warnings) and testDebugUnitTest passed (1243 tests). MuMu API 35 connectedDebugAndroidTest passed LearningScopeRepositoryTest, LearningScopeUiDeviceTest, LearningScopeEntryPointsDeviceTest and ReviewHomeUiTest (28 tests). Shared StudyProjection/StudyEligibilityRepository feeds Tickets 14–17; session freeze during scope edits remains Ticket 16. Full connected suite not run. UI evidence in LearningScopeUiDeviceTest and LearningScopeEntryPointsDeviceTest; no separate screenshot.
 
 ---
 

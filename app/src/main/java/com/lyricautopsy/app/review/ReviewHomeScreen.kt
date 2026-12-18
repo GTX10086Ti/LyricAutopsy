@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -35,6 +36,8 @@ import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.library.SongDisplayName
 import com.lyricautopsy.app.library.PracticePreferencesStore
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.study.LearningScopeDialog
+import com.lyricautopsy.app.study.LearningScopeRepository
 import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import java.util.Locale
@@ -99,7 +102,10 @@ fun ReviewHomeScreen(
     showTitle: Boolean = true,
     notices: List<ReviewNotice> = emptyList(),
     library: Flow<List<LibraryTrack>>? = null,
+    /** Ticket 13: language cards open the shared learning-scope editor. */
+    scopeRepository: LearningScopeRepository? = null,
 ) {
+    var scopeLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     // The instant the "due" count is computed at. Held per home visit rather than
     // per process: a `dueAt` can pass while the home stays composed, and a Flow
     // created once would keep asking about the old instant for its whole life.
@@ -349,6 +355,7 @@ fun ReviewHomeScreen(
                 onStartMixed = {
                     startFresh(ReviewQueueMode.MIXED)
                 },
+                onOpenScope = scopeRepository?.let { { tag -> scopeLanguage = tag } },
             )
         } else {
             if (loadedEntries == null) {
@@ -421,6 +428,15 @@ fun ReviewHomeScreen(
             }
         }
     }
+
+    val openScopeLanguage = scopeLanguage
+    if (openScopeLanguage != null && scopeRepository != null) {
+        LearningScopeDialog(
+            repository = scopeRepository,
+            initialLanguage = openScopeLanguage,
+            onDismiss = { scopeLanguage = null },
+        )
+    }
 }
 
 /**
@@ -470,6 +486,7 @@ private fun ReviewHomeCards(
     showTitle: Boolean,
     onStart: (String) -> Unit,
     onStartMixed: () -> Unit,
+    onOpenScope: ((String) -> Unit)?,
 ) {
     if (showTitle) {
         Text(
@@ -546,23 +563,34 @@ private fun ReviewHomeCards(
                         text = languageBadgeLabel(summary.tag),
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    Text(
-                        text = summary.tag.uppercase(Locale.ROOT),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = summary.tag.uppercase(Locale.ROOT),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (onOpenScope != null) {
+                            TextButton(
+                                onClick = { onOpenScope(summary.tag) },
+                                modifier = Modifier
+                                    .testTag("review_scope_${summary.tag}")
+                                    .semantics { contentDescription = "调整${languageBadgeLabel(summary.tag)}学习范围" },
+                            ) { Text("范围") }
+                        }
+                    }
                 }
                 Text(
                     text = "到期 ${summary.due} · 新词 ${summary.newCount} · 范围内 ${summary.inScope}",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.testTag("review_count_${summary.tag}"),
                 )
+                val eligible = summary.due + summary.newCount
                 Button(
                     onClick = { onStart(summary.tag) },
-                    enabled = entriesReady && (summary.due + summary.newCount > 0),
+                    enabled = entriesReady && eligible > 0,
                     modifier = Modifier.testTag("review_start_${summary.tag}"),
                 ) {
-                    Text("开始")
+                    Text(if (eligible > 0) "开始复习 · $eligible 词" else "暂无待复习词条")
                 }
             }
         }
@@ -586,18 +614,24 @@ private fun ReviewHomeCards(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val mixedEligible = summaries.sumOf { it.due + it.newCount }
+            Text(
+                text = "可复习 $mixedEligible 词",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("review_mixed_count"),
+            )
             Button(
                 onClick = onStartMixed,
-                enabled = entriesReady && summaries.any { it.due + it.newCount > 0 },
+                enabled = entriesReady && mixedEligible > 0,
                 modifier = Modifier.testTag("review_start_mixed"),
             ) {
-                Text("开始混合复习")
+                Text(if (mixedEligible > 0) "开始混合复习 · $mixedEligible 词" else "暂无待复习词条")
             }
         }
     }
 
     Text(
-        text = "到期数量按本机复习记录计算。",
+        text = "到期数量按本机复习记录计算，并受当前学习范围与学习偏好影响。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.testTag("review_due_explanation"),

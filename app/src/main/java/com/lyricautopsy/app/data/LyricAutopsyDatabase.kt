@@ -131,4 +131,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** Ticket 08: group membership reads and transactional writes. */
     abstract fun vocabularyMembershipDao(): VocabularyMembershipDao
+
+    /** Ticket 13: shared study eligibility projection and per-language scope state. */
+    abstract fun studyScopeDao(): StudyScopeDao
 }

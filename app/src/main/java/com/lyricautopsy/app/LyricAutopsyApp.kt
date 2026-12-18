@@ -114,6 +114,8 @@ import com.lyricautopsy.app.review.ReviewLexemeContext
 import com.lyricautopsy.app.review.ReviewNotice
 import com.lyricautopsy.app.review.ReviewRepository
 import com.lyricautopsy.app.review.recordReviewEventOrNull
+import com.lyricautopsy.app.study.LearningScopeRepository
+import com.lyricautopsy.app.study.RoomLearningScopeRepository
 import com.lyricautopsy.app.search.SearchRepository
 import com.lyricautopsy.app.search.SearchResult
 import com.lyricautopsy.app.search.SearchOpenTarget
@@ -634,6 +636,10 @@ fun LyricAutopsyApp(
     val vocabularyMembershipRepository = remember(database) {
         database?.let { RoomVocabularyMembershipRepository(it) }
     }
+    // Ticket 13: one shared scope editor repository over the same Room database.
+    val learningScopeRepository: LearningScopeRepository? = remember(database) {
+        database?.let { RoomLearningScopeRepository(it) }
+    }
     var lookupId by rememberSaveable { mutableStateOf<Long?>(null) }
     fun openSearchResult(result: SearchResult) {
         if (lookupDao != null && result.lexemeId != null) {
@@ -850,6 +856,7 @@ fun LyricAutopsyApp(
                             activeVersionUuid = lyricState?.activeVersionUuid,
                             // Ticket 18: reach 歌词管理 from Song details → ⋮.
                             importedFieldsLookup = importedFieldsLookup,
+                            scopeRepository = learningScopeRepository,
                             onOpenLyricManagement = {
                                 if (lyricVersionManagementSource == null) {
                                     unavailableMessage = "无法打开歌词管理：歌词数据层不可用。"
@@ -1039,6 +1046,7 @@ fun LyricAutopsyApp(
                         grammarPackStateSource = grammarPackStateSource,
                         importRoutePreferencesStore = importRoutePreferencesStore,
                         lyricImportPreferencesStore = lyricImportPreferencesStore,
+                        scopeRepository = learningScopeRepository,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxSize(),
@@ -1134,6 +1142,7 @@ fun LyricAutopsyApp(
             dictionaryImportRepository = vocabularyDictionaryRepository,
             membershipRepository = vocabularyMembershipRepository,
             importRoutePreferencesStore = importRoutePreferencesStore,
+            scopeRepository = learningScopeRepository,
         )
     }
 
@@ -1247,6 +1256,8 @@ private fun DestinationScreen(
     grammarPackStateSource: GrammarPackStateSource? = null,
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
     lyricImportPreferencesStore: LyricImportPreferencesStore? = null,
+    /** Ticket 13: review language cards open the shared scope editor. */
+    scopeRepository: LearningScopeRepository? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -1291,6 +1302,7 @@ private fun DestinationScreen(
                 showTitle = false,
                 notices = reviewNotices,
                 library = trackImportRepository.library,
+                scopeRepository = scopeRepository,
             )
         }
     }

@@ -22,6 +22,8 @@ import com.lyricautopsy.app.data.VocabularyGroupSummary
 import com.lyricautopsy.app.fileimport.ImportRoutePreferencesStore
 import com.lyricautopsy.app.fileimport.PickerRouteResolver
 import com.lyricautopsy.app.model.SupportedLanguage
+import com.lyricautopsy.app.study.LearningScopeRepository
+import com.lyricautopsy.app.study.LearningScopeScreen
 import com.lyricautopsy.app.ui.SecondaryStudyButton
 import com.lyricautopsy.app.vocabulary.VocabularyDictionaryImportRepository
 import com.lyricautopsy.app.vocabulary.VocabularyGroupClearOutcome
@@ -49,15 +51,26 @@ internal fun VocabularyManagementScreen(
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
     pickerRouteResolver: PickerRouteResolver? = null,
     vocabularyRegistryProvider: (() -> ActivityResultRegistry?)? = null,
+    /** Ticket 13: opens the shared learning-scope editor for the current language. */
+    scopeRepository: LearningScopeRepository? = null,
 ) {
     var language by rememberSaveable { mutableStateOf("en") }
     var importOpen by rememberSaveable { mutableStateOf(false) }
+    var scopeLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     Dialog(
         onDismissRequest = { if (importOpen) importOpen = false else onBack() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(Modifier.fillMaxSize()) {
-            if (importOpen) {
+            val openScope = scopeLanguage
+            if (openScope != null && scopeRepository != null) {
+                LearningScopeScreen(
+                    repository = scopeRepository,
+                    initialLanguage = openScope,
+                    onBack = { scopeLanguage = null },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (importOpen) {
                 val interactor = vocabularyImportInteractor
                 if (interactor == null) {
                     Column(
@@ -127,6 +140,14 @@ internal fun VocabularyManagementScreen(
                             .fillMaxWidth()
                             .testTag("open_vocabulary_import"),
                     ) { Text("预览导入") }
+                    if (scopeRepository != null) {
+                        SecondaryStudyButton(
+                            onClick = { scopeLanguage = language },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_learning_scope"),
+                        ) { Text("学习范围") }
+                    }
                     if (dao == null) {
                         CircularProgressIndicator()
                     } else {
