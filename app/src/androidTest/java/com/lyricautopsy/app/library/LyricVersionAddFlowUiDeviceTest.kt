@@ -538,6 +538,10 @@ class LyricVersionAddFlowUiDeviceTest {
             )
         }
         render()
+        // Management first loads the selected version asynchronously. Wait for
+        // the user-visible selection marker before targeting its overflow menu.
+        composeRule.waitForTag("lyric_version_current_$external")
+        composeRule.onNodeWithTag("lyric_version_current_$external").assertTextEquals("当前")
         composeRule.onNodeWithTag("lyric_version_overflow_$storedUuid").performClick()
         composeRule.waitForTag("lyric_version_menu_reparse_$storedUuid")
         composeRule.onNodeWithTag("lyric_version_menu_reparse_$storedUuid").performClick()
@@ -561,6 +565,11 @@ class LyricVersionAddFlowUiDeviceTest {
     @Test
     fun legacyVersionWithoutSourceRequiresSelectingLrcAgain() {
         render()
+        // The legacy Song's version is active, but the Room-backed screen may
+        // still be loading when render() returns. Synchronize on its selected
+        // state before opening that version's menu.
+        composeRule.waitForTag("lyric_version_current_$external")
+        composeRule.onNodeWithTag("lyric_version_current_$external").assertTextEquals("当前")
         composeRule.onNodeWithTag("lyric_version_overflow_$external").performClick()
         composeRule.waitForTag("lyric_version_menu_reparse_$external")
         composeRule.onNodeWithTag("lyric_version_menu_reparse_$external").performClick()

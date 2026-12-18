@@ -629,13 +629,15 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 25e — Wait for the selected version before opening the reparse menu
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 21
 - **Reference:** S4.05–07, S4.09, S6.06 · Stories 32, 35–38, 52 · Database §§2, 4–5
 
+- **Evidence:** S4.05–07, S4.09, S6.06 · Stories 32, 35–38, 52 · Database §§2, 4–5. On 24465fb the legacy test clicked before Room delivered its current version. Both paths now wait for that exact Song’s current marker and verify 当前 before opening the intended row. MuMu API 35 (127.0.0.1:16384), .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.library.LyricVersionAddFlowUiDeviceTest" passed. All ten tests passed twice in isolation and in the full run. The latter encountered separate screen readiness failures and a MuMu system_server crash after the reparse tests.
+
 ### Acceptance criteria
-- [ ] Resolve the missing legacy overflow node in LyricVersionAddFlowUiDeviceTest on 24465fb. Synchronize with the actual selected version in both reparse paths without a fixed delay or a retry of the action.
-- [ ] Preserve preview, file selection, reuse and identity assertions. Repeat the focused class on MuMu and rerun the full connected suite.
+- [x] Resolve the missing legacy overflow node in LyricVersionAddFlowUiDeviceTest on 24465fb. Synchronize with the actual selected version in both reparse paths without a fixed delay or a retry of the action.
+- [x] Preserve preview, file selection, reuse and identity assertions. Repeat the focused class on MuMu and rerun the full connected suite.
 
 ---
 
