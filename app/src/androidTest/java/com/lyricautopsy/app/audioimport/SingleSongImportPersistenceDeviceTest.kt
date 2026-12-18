@@ -21,7 +21,9 @@ import com.lyricautopsy.app.data.LyricAutopsyDatabase
 import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
-import com.lyricautopsy.app.library.TrackImportResult
+import com.lyricautopsy.app.library.ReviewedImportChoice
+import com.lyricautopsy.app.library.ReviewedImportOutcome
+import com.lyricautopsy.app.library.ReviewedImportRequest
 import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.trackbundle.AudioMetadata
 import com.lyricautopsy.app.trackbundle.AudioMetadataReadOutcome
@@ -378,10 +380,13 @@ class SingleSongImportPersistenceDeviceTest {
         var calls = 0
             private set
 
-        override suspend fun persistReviewed(
+        override suspend fun decideReviewed(
             bundle: TrackBundle,
             reviewed: ReviewedLyrics,
-        ): TrackImportResult {
+            request: ReviewedImportRequest?,
+            choice: ReviewedImportChoice?,
+            targetTrackId: Long?,
+        ): ReviewedImportOutcome {
             val call = synchronized(this) {
                 calls += 1
                 calls
@@ -390,7 +395,7 @@ class SingleSongImportPersistenceDeviceTest {
                 firstCallStarted = true
                 awaitCancellation()
             }
-            return delegate.persistReviewed(bundle, reviewed)
+            return delegate.decideReviewed(bundle, reviewed, request, choice, targetTrackId)
         }
     }
 }

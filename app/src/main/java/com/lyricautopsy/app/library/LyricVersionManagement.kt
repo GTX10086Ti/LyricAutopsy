@@ -215,6 +215,9 @@ const val SAVE_AND_ACTIVATE_LABEL = "保存并启用"
 interface LyricVersionManagementSource {
     fun observeVersions(trackId: Long): Flow<List<LyricVersionSummary>>
 
+    /** Checks every owned version, including inactive versions, using exact source and output. */
+    suspend fun verifiedVersionMatch(trackId: Long, reviewed: ReviewedLyrics): LyricVersionAddOutcome? = null
+
     /** Reparse input is scoped to an explicitly selected owned version. */
     suspend fun reparseSource(trackId: Long, versionUuid: String): ReparseLyricSource? = null
 
@@ -269,6 +272,13 @@ interface LyricVersionManagementSource {
         LYRIC_VERSION_ADD_UNAVAILABLE_ERROR,
     )
 
+    suspend fun addVersionGuarded(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        reviewed: ReviewedLyrics,
+        expectedCandidates: List<com.lyricautopsy.app.data.ImportCandidateSnapshot>,
+    ): LyricVersionAddOutcome = addVersion(trackId, expectedActiveVersionUuid, reviewed)
+
     /** Same add contract, with an explicit reparse source identity snapshot. */
     suspend fun reparseVersion(
         trackId: Long,
@@ -305,6 +315,18 @@ class RoomLyricVersionManagementSource @Inject constructor(
      */
     private val database: LyricAutopsyDatabase? = null,
 ) : LyricVersionManagementSource {
+    override suspend fun verifiedVersionMatch(
+        trackId: Long,
+        reviewed: ReviewedLyrics,
+    ): LyricVersionAddOutcome? {
+        val db = database ?: return null
+        return findVerifiedMatch(db, trackId, reviewed)?.let { match ->
+            LyricVersionAddOutcome.ReuseOffered(
+                versionUuid = match.versionUuid,
+                displayName = lyricVersionDisplayName(match.displayName, match.fileName),
+            )
+        }
+    }
     override suspend fun reparseSource(trackId: Long, versionUuid: String): ReparseLyricSource? {
         if (trackId <= 0L || versionUuid.isBlank()) return null
         val db = database ?: return null
@@ -422,11 +444,19 @@ class RoomLyricVersionManagementSource @Inject constructor(
         reviewed: ReviewedLyrics,
     ): LyricVersionAddOutcome = addVersionInternal(trackId, expectedActiveVersionUuid, reviewed, null)
 
+    override suspend fun addVersionGuarded(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        reviewed: ReviewedLyrics,
+        expectedCandidates: List<com.lyricautopsy.app.data.ImportCandidateSnapshot>,
+    ): LyricVersionAddOutcome = addVersionInternal(trackId, expectedActiveVersionUuid, reviewed, null, expectedCandidates)
+
     private suspend fun addVersionInternal(
         trackId: Long,
         expectedActiveVersionUuid: String,
         reviewed: ReviewedLyrics,
         reparseSnapshot: ReparseLyricSource?,
+        expectedCandidates: List<com.lyricautopsy.app.data.ImportCandidateSnapshot>? = null,
     ): LyricVersionAddOutcome {
         val db = database
             ?: return LyricVersionAddOutcome.Rejected(LYRIC_VERSION_ADD_UNAVAILABLE_ERROR)
@@ -458,6 +488,9 @@ class RoomLyricVersionManagementSource @Inject constructor(
             )
         }
         return db.withTransaction {
+            if (expectedCandidates != null && db.trackDao().importCandidateSnapshots() != expectedCandidates) {
+                return@withTransaction LyricVersionAddOutcome.Rejected(LYRIC_VERSION_ADD_STALE_ERROR)
+            }
             // One transaction: recheck owner, expected active selection and the
             // all-versions comparison, then insert version, exact source and
             // owned lines and activate through Ticket 19's guarded operation.

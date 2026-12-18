@@ -7,12 +7,23 @@ import android.media.MediaMetadataRetriever
 import android.provider.OpenableColumns
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.io.InputStream
 import javax.inject.Inject
 
 /** Performs the real SAF/ContentResolver work for the import draft. */
 class AndroidAudioImportEnvironment @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : AudioImportEnvironment {
+    override fun openAudioStream(uriString: String): InputStream? {
+        return try {
+            val uri = Uri.parse(uriString)
+            if (uri.scheme == "file") File(uri.path ?: return null).inputStream()
+            else context.contentResolver.openInputStream(uri)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     override fun resolveDisplayName(uriString: String): String {
         val uri = Uri.parse(uriString)
         if (uri.scheme == "file") {

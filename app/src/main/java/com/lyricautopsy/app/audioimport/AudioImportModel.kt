@@ -1,6 +1,7 @@
 package com.lyricautopsy.app.audioimport
 
 import javax.inject.Inject
+import java.io.InputStream
 import com.lyricautopsy.app.library.SongDisplayName
 
 /** MIME types offered to SAF. MP3, FLAC and other common local audio files stay local-only. */
@@ -60,6 +61,8 @@ interface AudioImportEnvironment : com.lyricautopsy.app.library.MediaAccessProbe
     fun resolveDisplayName(uriString: String): String
     fun resolveMimeType(uriString: String): String? = null
     fun resolveDurationMs(uriString: String): Long? = null
+    /** Opens a fresh provider stream for bounded duplicate-evidence hashing. */
+    fun openAudioStream(uriString: String): InputStream? = null
     fun persistReadPermission(uriString: String)
 }
 

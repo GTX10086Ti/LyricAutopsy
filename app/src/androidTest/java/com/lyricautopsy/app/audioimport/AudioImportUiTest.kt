@@ -23,6 +23,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.performScrollTo
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -34,6 +36,8 @@ import com.lyricautopsy.app.library.MediaHealthSnapshot
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportResult
 import com.lyricautopsy.app.library.TrackRelinkResult
+import com.lyricautopsy.app.library.ReviewedImportCandidate
+import com.lyricautopsy.app.library.ReviewedImportRequest
 import com.lyricautopsy.app.lyricimport.LrcImportEnvironment
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.lyricimport.LrcParseResult
@@ -429,6 +433,53 @@ class AudioImportUiTest {
         composeRule.onNodeWithTag("import_toolbar_title").assertIsDisplayed()
         composeRule.onNodeWithTag("lrc_preview_list").assertExists()
         composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(80)
+    }
+
+    @Test
+    fun duplicateReviewShowsChoicesAndOpensSelectedSong() {
+        val repository = FakeImportRepository(initialItems = listOf(libraryFixture(2L)))
+        repository.decisionRequestNext = ReviewedImportRequest(
+            token = "fixture-token",
+            externalUuid = "retry-stable-song-uuid",
+            sourceFingerprint = "fingerprint",
+            expectedCandidates = emptyList(),
+            candidates = listOf(
+                ReviewedImportCandidate(2L, "existing-2", "Existing song", exactLyrics = true),
+            ),
+            evidenceUncertain = false,
+        )
+        val registry = ControlledResultRegistry()
+        var openedTrack: LibraryTrack? = null
+        registry.audioResults.add(audioSelection())
+        registry.lrcResults.add(lrcSelection())
+        setGuidedScreen(composeRule, registry, repository = repository, onOpenTrack = { openedTrack = it })
+        composeRule.openGuidedImport()
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("check_lrc_name")
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("duplicate_decision_dialog")
+
+        composeRule.onNodeWithTag("duplicate_target_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("duplicate_add_version").assertIsDisplayed()
+        composeRule.onNodeWithTag("duplicate_save_independent").assertIsDisplayed()
+        composeRule.onNodeWithTag("duplicate_cancel").assertIsDisplayed()
+        // Capture the observable decision surface as a screenshot artifact in the test result.
+        val screenshot = composeRule.onNodeWithTag("duplicate_decision_dialog").captureToImage()
+        assertTrue(screenshot.width > 0 && screenshot.height > 0)
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        context.cacheDir.resolve("ticket23-duplicate-decision.png").outputStream().use { stream ->
+            screenshot.asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
+        }
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand("screencap -p /sdcard/Download/ticket23-duplicate-decision.png")
+            .close()
+
+        composeRule.onNodeWithTag("duplicate_open_existing").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { openedTrack != null }
+        assertEquals(2L, openedTrack?.trackId)
     }
 
     private fun setDraft(draft: AudioImportDraft?) {

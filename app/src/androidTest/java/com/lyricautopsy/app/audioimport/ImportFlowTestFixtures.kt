@@ -26,6 +26,10 @@ import com.lyricautopsy.app.library.MediaHealthSnapshot
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
 import com.lyricautopsy.app.library.TrackImportResult
+import com.lyricautopsy.app.library.ReviewedImportChoice
+import com.lyricautopsy.app.library.ReviewedImportCandidate
+import com.lyricautopsy.app.library.ReviewedImportOutcome
+import com.lyricautopsy.app.library.ReviewedImportRequest
 import com.lyricautopsy.app.library.TrackRelinkResult
 import com.lyricautopsy.app.lyricimport.GetContentLrcDocument
 import com.lyricautopsy.app.lyricimport.LrcImportEnvironment
@@ -372,6 +376,8 @@ internal class FakeImportRepository(
     var persistGate: CompletableDeferred<Unit>? = null
     var nextError: RuntimeException? = null
     var duplicateNext = false
+    var decisionRequestNext: ReviewedImportRequest? = null
+    var lastDecisionChoice: ReviewedImportChoice? = null
     var lastPrimaryLanguage: String? = null
         private set
     var lastIsMixedLanguage: Boolean = false
@@ -414,6 +420,33 @@ internal class FakeImportRepository(
             isMixedLanguage = reviewed.isMixedLanguage,
             lineLanguages = reviewed.lineLanguages,
         )
+    }
+
+    override suspend fun decideReviewed(
+        bundle: TrackBundle,
+        reviewed: ReviewedLyrics,
+        request: ReviewedImportRequest?,
+        choice: ReviewedImportChoice?,
+        targetTrackId: Long?,
+    ): ReviewedImportOutcome {
+        lastReviewed = reviewed
+        lastDecisionChoice = choice
+        if (choice == null && decisionRequestNext != null) {
+            return ReviewedImportOutcome.NeedsDecision(decisionRequestNext!!)
+        }
+        return when (choice) {
+            ReviewedImportChoice.CANCEL -> ReviewedImportOutcome.Cancelled
+            ReviewedImportChoice.OPEN_EXISTING -> {
+                val candidate = request?.candidates?.firstOrNull { it.trackId == targetTrackId }
+                    ?: return ReviewedImportOutcome.Rejected("no target")
+                ReviewedImportOutcome.Opened(candidate.trackId, "existing-${candidate.trackId}")
+            }
+            ReviewedImportChoice.ADD_VERSION -> ReviewedImportOutcome.Saved(targetTrackId ?: 1L, "existing-${targetTrackId ?: 1L}")
+            ReviewedImportChoice.SAVE_INDEPENDENT, null -> when (val result = persistReviewed(bundle, reviewed)) {
+                is TrackImportResult.Saved -> ReviewedImportOutcome.Saved(result.trackId, result.externalUuid)
+                is TrackImportResult.Duplicate -> ReviewedImportOutcome.Rejected("duplicate")
+            }
+        }
     }
 
     override suspend fun persist(

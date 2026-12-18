@@ -521,16 +521,18 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 23 — Resolve duplicate recordings and lyrics across providers
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 03, Ticket 20
 - **What to build:** Recognize a previously imported recording under another provider. Open an exact match, add different lyrics to the chosen Song, save independently or cancel without silently merging records.
 - **Reference:** S2.09–11, S4.07, S4.10, S6.06 · Stories 12–14, 31, 35, 52 · Database §§4–5
 
+- **Evidence:** S2.09–11, S4.07, S4.10, S6.06 · Stories 12–14, 31, 35, 52 · Database §§4–5. MuMu API 35 (127.0.0.1:16384), .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.audioimport.AudioImportUiTest,com.lyricautopsy.app.audioimport.SingleSongImportPersistenceDeviceTest,com.lyricautopsy.app.library.LyricVersionAddSourceDeviceTest,com.lyricautopsy.app.audioimport.ImportStateFlowTest" passed (45 device tests) after updating rotation interception to decideReviewed. AudioContentDigestTest and TrackImportRepositoryImplTest cover bounded hashing, two provider substitutes, unknown size, exact match, changed URI bytes, distinct live audio, collision identity and an injected competing insert before the guard. Device decision dialog → existing Song, cancellation/retry and version persistence. Capture ../LA_screenshot/ticket-23/ticket23-duplicate-decision.png. Real providers, accessibility and end-to-end device exercise of every choice remain for release verification.
+
 ### Acceptance criteria
-- [ ] Use size and available duration or locator evidence to screen candidates. Stream actual bytes in bounded buffers outside Room for plausible matches. Verify mutable cached evidence, including a changed file at the same URI. Names and duration alone never prove equality.
-- [ ] Check exact audio plus verified lyrics first, including inactive versions. Offer opening the existing Song without a duplicate write. For the same audio and different lyrics present open, add version, save separately and cancel. Allow target choice for multiple Songs and an explicit decision when evidence is insufficient.
-- [ ] Preserve the original Song UUID and source fingerprint through relinks. For verified distinct or explicit independent saves use the §4 track-independent-v2 digest on collision and keep the chosen new UUID stable across retries. Audio and lyric hashes remain nonunique.
-- [ ] Serialize the last check and insert. Revalidate candidate IDs and media revisions, retry comparison outside Room if evidence changed and verify identity after any constraint rollback. Test racing imports, unknown size, two providers, a live performance and an existing URI with changed bytes.
+- [x] Use size and available duration or locator evidence to screen candidates. Stream actual bytes in bounded buffers outside Room for plausible matches. Verify mutable cached evidence, including a changed file at the same URI. Names and duration alone never prove equality.
+- [x] Check exact audio plus verified lyrics first, including inactive versions. Offer opening the existing Song without a duplicate write. For the same audio and different lyrics present open, add version, save separately and cancel. Allow target choice for multiple Songs and an explicit decision when evidence is insufficient.
+- [x] Preserve the original Song UUID and source fingerprint through relinks. For verified distinct or explicit independent saves use the §4 track-independent-v2 digest on collision and keep the chosen new UUID stable across retries. Audio and lyric hashes remain nonunique.
+- [x] Serialize the last check and insert. Revalidate candidate IDs and media revisions, retry comparison outside Room if evidence changed and verify identity after any constraint rollback. Test racing imports, unknown size, two providers, a live performance and an existing URI with changed bytes.
 
 ---
 

@@ -49,6 +49,23 @@ data class LibraryTrack(
     val activeVersionUuid: String? = null,
 )
 
+/** Stable duplicate-screen snapshot; revision changes whenever audio is relinked. */
+data class ImportCandidateSnapshot(
+    val trackId: Long,
+    val externalUuid: String,
+    val sourceFingerprint: String,
+    val mediaSourceId: Long?,
+    val locator: String?,
+    val byteSize: Long?,
+    val audioSha256: String?,
+    val recordingRevision: Int?,
+    val activeVersionUuid: String?,
+)
+
+class ImportCandidateSnapshotChangedException : IllegalStateException(
+    "Import candidate set changed; retry duplicate comparison",
+)
+
 enum class TrackPersistDuplicateReason {
     EXTERNAL_UUID,
     SOURCE_FINGERPRINT,
@@ -70,6 +87,7 @@ sealed interface TrackPersistOutcome {
 
 /** Plain seam so the persistence use-case can be unit tested without Android. */
 interface TrackLibraryDataSource : TrackMediaSourceDataSource {
+    suspend fun importCandidateSnapshots(): List<ImportCandidateSnapshot> = emptyList()
     suspend fun findByExternalUuid(externalUuid: String): TrackEntity?
     suspend fun findBySourceFingerprint(sourceFingerprint: String): TrackEntity?
     suspend fun persistIfAbsent(
@@ -92,6 +110,15 @@ interface TrackLibraryDataSource : TrackMediaSourceDataSource {
         version: LyricVersionEntity,
         sourceText: String,
     ): TrackPersistOutcome = persistIfAbsent(track, mediaSource, lyricLines, version)
+
+    suspend fun persistIfAbsentWithSourceGuarded(
+        track: TrackEntity,
+        mediaSource: MediaSourceEntity,
+        lyricLines: List<LyricLineEntity>,
+        version: LyricVersionEntity,
+        sourceText: String,
+        expectedCandidates: List<ImportCandidateSnapshot>,
+    ): TrackPersistOutcome = persistIfAbsentWithSource(track, mediaSource, lyricLines, version, sourceText)
     suspend fun insertTrackWithMediaSource(
         track: TrackEntity,
         mediaSource: MediaSourceEntity,
@@ -162,6 +189,17 @@ interface LyricLineDataSource {
 
 @Dao
 interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
+    @Query(
+        "SELECT t.id AS trackId, t.externalUuid AS externalUuid, " +
+            "t.sourceFingerprint AS sourceFingerprint, m.id AS mediaSourceId, " +
+            "m.locator AS locator, m.byteSize AS byteSize, m.audioSha256 AS audioSha256, " +
+            "m.recordingRevision AS recordingRevision, s.activeVersionUuid AS activeVersionUuid " +
+            "FROM tracks t LEFT JOIN media_sources m ON m.id = (" +
+            "SELECT id FROM media_sources WHERE trackId = t.id ORDER BY id ASC LIMIT 1) " +
+            "LEFT JOIN track_lyric_state s ON s.trackId = t.id ORDER BY t.id",
+    )
+    override suspend fun importCandidateSnapshots(): List<ImportCandidateSnapshot>
+
     @Query("SELECT * FROM tracks WHERE externalUuid = :externalUuid LIMIT 1")
     override suspend fun findByExternalUuid(externalUuid: String): TrackEntity?
 
@@ -235,6 +273,19 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
         version = version,
         sourceText = sourceText,
     )
+
+    @Transaction
+    override suspend fun persistIfAbsentWithSourceGuarded(
+        track: TrackEntity,
+        mediaSource: MediaSourceEntity,
+        lyricLines: List<LyricLineEntity>,
+        version: LyricVersionEntity,
+        sourceText: String,
+        expectedCandidates: List<ImportCandidateSnapshot>,
+    ): TrackPersistOutcome {
+        if (importCandidateSnapshots() != expectedCandidates) throw ImportCandidateSnapshotChangedException()
+        return persistNewSong(track, mediaSource, lyricLines, version, sourceText)
+    }
 
     /**
      * Shared transactional body. Duplicate lookups return before any write;

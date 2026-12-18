@@ -8,6 +8,7 @@ import com.lyricautopsy.app.data.DEFAULT_LYRIC_VERSION_DISPLAY_NAME
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_CUSTOM
 import com.lyricautopsy.app.data.LYRIC_SPLIT_RULE_NONE
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.data.ImportCandidateSnapshotChangedException
 import com.lyricautopsy.app.data.LyricVersionEntity
 import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.MediaSourceEntity
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -37,7 +39,160 @@ class TrackImportRepositoryImpl @Inject constructor(
      * bytes from the old ones, so every successful relink moves this forward.
      */
     private val waveformRevisions: WaveformRevisionStore = InMemoryWaveformRevisionStore(),
+    private val lyricVersions: LyricVersionManagementSource? = null,
 ) : TrackImportRepository {
+    override suspend fun decideReviewed(
+        bundle: TrackBundle,
+        reviewed: ReviewedLyrics,
+        request: ReviewedImportRequest?,
+        choice: ReviewedImportChoice?,
+        targetTrackId: Long?,
+    ): ReviewedImportOutcome {
+        val stableUuid = request?.externalUuid ?: UUID.randomUUID().toString()
+        var currentRequest = request?.copy(externalUuid = stableUuid)
+        var currentChoice = choice
+        val retries = request?.retryCount ?: 0
+        repeat(3 - retries.coerceAtMost(2)) { attempt ->
+            try {
+                val outcome = decideReviewedAttempt(
+                    bundle, reviewed, currentRequest, currentChoice, targetTrackId, stableUuid,
+                )
+                if (outcome is ReviewedImportOutcome.NeedsDecision) return outcome
+                return outcome
+            } catch (_: ImportCandidateSnapshotChangedException) {
+                if (retries + attempt >= 2) return ReviewedImportOutcome.Rejected("歌曲库正在变化，请重新核对后再试")
+                currentRequest = ReviewedImportRequest(
+                    token = currentRequest?.token ?: UUID.randomUUID().toString(),
+                    externalUuid = stableUuid,
+                    sourceFingerprint = bundle.sourceFingerprint,
+                    expectedCandidates = dataSource.importCandidateSnapshots(),
+                    candidates = emptyList(), evidenceUncertain = true,
+                    selectedAudio = null, retryCount = retries + attempt + 1,
+                )
+                currentChoice = null // stale approvals never survive a changed candidate set
+            }
+        }
+        return ReviewedImportOutcome.Rejected("歌曲库正在变化，请重新核对后再试")
+    }
+
+    private suspend fun decideReviewedAttempt(
+        bundle: TrackBundle,
+        reviewed: ReviewedLyrics,
+        request: ReviewedImportRequest?,
+        choice: ReviewedImportChoice?,
+        targetTrackId: Long?,
+        stableUuid: String,
+    ): ReviewedImportOutcome {
+        if (choice == ReviewedImportChoice.CANCEL) return ReviewedImportOutcome.Cancelled
+        val snapshots = request?.expectedCandidates ?: dataSource.importCandidateSnapshots()
+        // Revalidate evidence outside Room; a transaction below guards this exact snapshot.
+        if (request != null && dataSource.importCandidateSnapshots() != request.expectedCandidates) {
+            throw ImportCandidateSnapshotChangedException()
+        }
+        val selectedAudio = withContext(Dispatchers.IO) {
+            readAudioEvidence(bundle.mediaLocator.uriString)
+        }
+        if (request?.selectedAudio != null && selectedAudio != request.selectedAudio) {
+            return ReviewedImportOutcome.NeedsDecision(request.copy(
+                candidates = emptyList(), selectedAudio = selectedAudio,
+                evidenceUncertain = true,
+            ))
+        }
+        val tracks = library.first().associateBy { it.trackId }
+        var uncertain = false
+        var verifiedDistinctFingerprint = false
+        val candidates = mutableListOf<ReviewedImportCandidate>()
+        for (snapshot in snapshots) {
+            val track = tracks[snapshot.trackId] ?: continue
+            val existingDuration = track.durationMs
+            val incomingDuration = bundle.durationMs
+            val sameSourceFingerprint = snapshot.sourceFingerprint == bundle.sourceFingerprint
+            val plausible = when {
+                sameSourceFingerprint -> true
+                selectedAudio?.byteSize != null && snapshot.byteSize != null -> selectedAudio.byteSize == snapshot.byteSize
+                selectedAudio == null && snapshot.byteSize != null -> existingDuration != null && incomingDuration != null &&
+                    kotlin.math.abs(existingDuration - incomingDuration) < 2_000
+                else -> true // unknown size is evidence to stream, never a mismatch
+            }
+            if (!plausible) continue
+            val candidateBytes = snapshot.locator?.let { locator -> withContext(Dispatchers.IO) { readAudioEvidence(locator) } }
+            if (candidateBytes == null || selectedAudio == null) {
+                uncertain = true
+                candidates += ReviewedImportCandidate(track.trackId, track.externalUuid, track.title, false)
+            } else if (snapshot.audioSha256 != null && snapshot.audioSha256 != candidateBytes.sha256) {
+                // Stored evidence became stale (including same-locator mutation).
+                if (sameSourceFingerprint && candidateBytes.sha256 != selectedAudio.sha256) {
+                    verifiedDistinctFingerprint = true
+                }
+                uncertain = true
+                candidates += ReviewedImportCandidate(track.trackId, track.externalUuid, track.title, false)
+            } else if (candidateBytes.sha256 == selectedAudio.sha256) {
+                val exact = lyricVersions?.verifiedVersionMatch(track.trackId, reviewed) is LyricVersionAddOutcome.ReuseOffered
+                candidates += ReviewedImportCandidate(track.trackId, track.externalUuid, track.title, exact)
+            } else if (sameSourceFingerprint) {
+                verifiedDistinctFingerprint = true
+            }
+        }
+        if ((choice == null && (candidates.isNotEmpty() || uncertain)) ||
+            (uncertain && choice != ReviewedImportChoice.SAVE_INDEPENDENT && targetTrackId == null)
+        ) {
+            return ReviewedImportOutcome.NeedsDecision(request?.copy(
+                candidates = candidates, evidenceUncertain = uncertain, selectedAudio = selectedAudio,
+            ) ?: ReviewedImportRequest(UUID.randomUUID().toString(), stableUuid,
+                bundle.sourceFingerprint, snapshots, candidates, uncertain, selectedAudio))
+        }
+        if (choice == ReviewedImportChoice.OPEN_EXISTING) {
+            val match = candidates.firstOrNull { targetTrackId == null || it.trackId == targetTrackId }
+                ?: return ReviewedImportOutcome.Rejected("未找到可打开的匹配歌曲")
+            return ReviewedImportOutcome.Opened(match.trackId, match.externalUuid)
+        }
+        if (choice == ReviewedImportChoice.ADD_VERSION) {
+            val target = candidates.firstOrNull { it.trackId == targetTrackId }
+                ?: return ReviewedImportOutcome.Rejected("请选择要添加歌词版本的歌曲")
+            val active = tracks[target.trackId]?.activeVersionUuid
+                ?: return ReviewedImportOutcome.Rejected("歌曲版本状态已变化，请重试")
+            return when (val added = lyricVersions?.addVersionGuarded(target.trackId, active, reviewed, snapshots)
+                ?: return ReviewedImportOutcome.Rejected("歌词版本管理不可用")) {
+                is LyricVersionAddOutcome.Added -> ReviewedImportOutcome.Saved(target.trackId, target.externalUuid)
+                is LyricVersionAddOutcome.ReuseOffered -> ReviewedImportOutcome.Rejected("相同歌词版本已存在")
+                is LyricVersionAddOutcome.Rejected -> ReviewedImportOutcome.Rejected(added.message)
+            }
+        }
+        val saved = persistReviewedWithIdentity(
+            bundle, reviewed, stableUuid, bundle.sourceFingerprint, snapshots, selectedAudio,
+            approvedCollision = verifiedDistinctFingerprint ||
+                (choice == ReviewedImportChoice.SAVE_INDEPENDENT &&
+                    snapshots.any { it.sourceFingerprint == bundle.sourceFingerprint }),
+        )
+        if (saved is TrackImportResult.Duplicate) throw ImportCandidateSnapshotChangedException()
+        return when (saved) {
+            is TrackImportResult.Saved -> ReviewedImportOutcome.Saved(saved.trackId, saved.externalUuid)
+            is TrackImportResult.Duplicate -> ReviewedImportOutcome.Rejected("歌曲来源指纹发生冲突，请重试")
+        }
+    }
+
+    private fun independentFingerprint(original: String, uuid: String): String {
+        fun quote(value: String): String = buildString {
+            append('"')
+            value.forEach { ch ->
+                when (ch) {
+                    '"' -> append("\\\"")
+                    '\\' -> append("\\\\")
+                    '\b' -> append("\\b")
+                    '\u000c' -> append("\\f")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> if (ch.code < 0x20) append("\\u%04x".format(ch.code)) else append(ch)
+                }
+            }
+            append('"')
+        }
+        val json = "[\"track-independent-v2\",${quote(original)},${quote(uuid)}]"
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest(json.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    }
+
     override val library: Flow<List<LibraryTrack>> = dataSource.observeLibrary()
         .map { tracks ->
             tracks.map { track ->
@@ -76,6 +231,7 @@ class TrackImportRepositoryImpl @Inject constructor(
             createdAt = now,
         )
         val permission = bundle.mediaLocator.permissionState
+        val audioEvidence = readAudioEvidence(bundle.mediaLocator.uriString)
         val mediaSource = MediaSourceEntity(
             trackId = 0L,
             sourceKind = MediaSourceKind.LOCAL_FILE.storageKey,
@@ -84,6 +240,8 @@ class TrackImportRepositoryImpl @Inject constructor(
             permissionState = permission.toStorageKey(),
             permissionDetail = (permission as? AudioUriPermissionState.Error)?.message,
             createdAt = now,
+            byteSize = audioEvidence?.byteSize,
+            audioSha256 = audioEvidence?.sha256,
         )
 
         val versionUuid = UUID.randomUUID().toString()
@@ -134,7 +292,23 @@ class TrackImportRepositoryImpl @Inject constructor(
         bundle: TrackBundle,
         reviewed: ReviewedLyrics,
     ): TrackImportResult {
-        val stableUuid = UUID.randomUUID().toString()
+        val snapshot = dataSource.importCandidateSnapshots()
+        val audio = withContext(Dispatchers.IO) { readAudioEvidence(bundle.mediaLocator.uriString) }
+        return persistReviewedWithIdentity(
+            bundle, reviewed, UUID.randomUUID().toString(), bundle.sourceFingerprint,
+            snapshot, audio, approvedCollision = false,
+        )
+    }
+
+    private suspend fun persistReviewedWithIdentity(
+        bundle: TrackBundle,
+        reviewed: ReviewedLyrics,
+        stableUuid: String,
+        sourceFingerprint: String,
+        candidateSnapshot: List<com.lyricautopsy.app.data.ImportCandidateSnapshot>,
+        selectedAudio: AudioContentDigest?,
+        approvedCollision: Boolean,
+    ): TrackImportResult {
         val now = System.currentTimeMillis()
         val primaryLanguage = reviewed.primaryLanguage?.trim()?.takeIf { it.isNotEmpty() }
         val track = TrackEntity(
@@ -144,7 +318,7 @@ class TrackImportRepositoryImpl @Inject constructor(
             durationMs = bundle.metadata.durationMs,
             primaryLanguage = primaryLanguage,
             isMixedLanguage = reviewed.isMixedLanguage,
-            sourceFingerprint = bundle.sourceFingerprint,
+            sourceFingerprint = if (approvedCollision) independentFingerprint(bundle.sourceFingerprint, stableUuid) else sourceFingerprint,
             createdAt = now,
         )
         val permission = bundle.mediaLocator.permissionState
@@ -156,6 +330,8 @@ class TrackImportRepositoryImpl @Inject constructor(
             permissionState = permission.toStorageKey(),
             permissionDetail = (permission as? AudioUriPermissionState.Error)?.message,
             createdAt = now,
+            byteSize = selectedAudio?.byteSize,
+            audioSha256 = selectedAudio?.sha256,
         )
 
         var versionUuid = UUID.randomUUID().toString()
@@ -186,12 +362,13 @@ class TrackImportRepositoryImpl @Inject constructor(
             versionUuid = versionUuid,
         )
         val outcome = try {
-            dataSource.persistIfAbsentWithSource(
+            dataSource.persistIfAbsentWithSourceGuarded(
                 track = track,
                 mediaSource = mediaSource,
                 lyricLines = lyricLines,
                 version = version,
                 sourceText = reviewed.sourceText,
+                expectedCandidates = candidateSnapshot,
             )
         } catch (constraint: SQLiteConstraintException) {
             duplicateAfterConstraint(track) ?: throw constraint
@@ -296,6 +473,15 @@ class TrackImportRepositoryImpl @Inject constructor(
             )
         }
         return null
+    }
+
+    /** Probe candidate bytes before Room; inaccessible providers simply retain unknown evidence. */
+    private fun readAudioEvidence(locator: String): AudioContentDigest? = try {
+        audioImportEnvironment.openAudioStream(locator)?.let { stream ->
+            digestAudio { stream }
+        }
+    } catch (_: Exception) {
+        null
     }
 
     private fun MediaSourceEntity.toSnapshot() = MediaHealthSnapshot(

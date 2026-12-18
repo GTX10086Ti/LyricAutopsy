@@ -11,6 +11,8 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.ActivityResultRegistry
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.WindowInsets
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,7 +68,9 @@ import com.lyricautopsy.app.library.ImportState
 import com.lyricautopsy.app.library.ImportWriteOutcome
 import com.lyricautopsy.app.library.SongDisplayName
 import com.lyricautopsy.app.library.TrackImportRepository
-import com.lyricautopsy.app.library.TrackImportResult
+import com.lyricautopsy.app.library.ReviewedImportChoice
+import com.lyricautopsy.app.library.ReviewedImportOutcome
+import com.lyricautopsy.app.library.ReviewedImportRequest
 import com.lyricautopsy.app.library.TrackLibrarySection
 import com.lyricautopsy.app.library.TrackRelinkResult
 import com.lyricautopsy.app.library.statusText
@@ -191,6 +196,9 @@ fun SongLearningScreen(
     var lrcJob by remember { mutableStateOf<Job?>(null) }
     var saveJob by remember { mutableStateOf<Job?>(null) }
     var cachedReviewedImport by remember { mutableStateOf<CachedReviewedImport?>(null) }
+    var duplicateRequest by remember { mutableStateOf<ReviewedImportRequest?>(null) }
+    var duplicateTargetTrackId by remember { mutableStateOf<Long?>(null) }
+    var duplicateActionInFlight by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // Library data for the entry screen and the success screen's 打开歌曲.
@@ -334,6 +342,7 @@ fun SongLearningScreen(
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (exception: RuntimeException) {
+                duplicateActionInFlight = false
                 if (activeGate.isCancelled) return@launch
                 if (draft.audioRequestId == requestId &&
                     draft.busy == ImportBusy.VALIDATING_AUDIO
@@ -561,7 +570,11 @@ fun SongLearningScreen(
         }
     }
 
-    fun startSaving() {
+    fun startSaving(
+        decisionRequest: ReviewedImportRequest? = null,
+        decision: ReviewedImportChoice? = null,
+        targetTrackId: Long? = null,
+    ) {
         if (draft.busy != null || draft.success != null) return
         val audio = draft.audio ?: return
         val fileName = draft.lrcFileName
@@ -612,7 +625,9 @@ fun SongLearningScreen(
                     ).also { cachedReviewedImport = it }
                 }
                 val outcome = when (val tracked = activeGate.runTracked {
-                    trackImportRepository.persistReviewed(prepared.bundle, prepared.reviewed)
+                    trackImportRepository.decideReviewed(
+                        prepared.bundle, prepared.reviewed, decisionRequest, decision, targetTrackId,
+                    )
                 }) {
                     ImportWriteOutcome.CancelledBeforeWrite -> return@launch
                     is ImportWriteOutcome.CancelledAfterCommit -> {
@@ -624,8 +639,41 @@ fun SongLearningScreen(
                     is ImportWriteOutcome.Committed -> tracked.value
                 }
                 currentCoroutineContext().ensureActive()
+                if (decisionRequest != null && duplicateRequest?.token != decisionRequest.token) return@launch
                 if (draft.busy != ImportBusy.SAVING) return@launch
-                if (outcome is TrackImportResult.Saved) {
+                if (outcome is ReviewedImportOutcome.NeedsDecision) {
+                    duplicateActionInFlight = false
+                    if (decisionRequest == null || decisionRequest.token == outcome.request.token) {
+                        duplicateRequest = outcome.request
+                        duplicateTargetTrackId = outcome.request.candidates
+                            .sortedByDescending { it.exactLyrics }.firstOrNull()?.trackId
+                    }
+                    draft = draft.returnToReviewAfterReuseOffer()
+                    return@launch
+                }
+                if (outcome is ReviewedImportOutcome.Cancelled) {
+                    duplicateActionInFlight = false
+                    duplicateRequest = null
+                    draft = draft.returnToReviewAfterReuseOffer()
+                    return@launch
+                }
+                if (outcome is ReviewedImportOutcome.Opened) {
+                    duplicateActionInFlight = false
+                    val track = library?.firstOrNull { it.trackId == outcome.trackId }
+                    duplicateRequest = null
+                    draft = draft.returnToReviewAfterReuseOffer()
+                    if (track != null) {
+                        exitToLibrary()
+                        onOpenTrack(track)
+                    }
+                    return@launch
+                }
+                if (outcome is ReviewedImportOutcome.Rejected) {
+                    duplicateActionInFlight = false
+                    draft = draft.failSaving(outcome.message)
+                    return@launch
+                }
+                if (outcome is ReviewedImportOutcome.Saved) {
                     lyricRuleStore.setRule(
                         prepared.reviewed.splitRule,
                         prepared.reviewed.separator,
@@ -636,7 +684,7 @@ fun SongLearningScreen(
                     audioFileName = audio.fileName,
                 )
                 val success = when (outcome) {
-                    is TrackImportResult.Saved -> ImportedSongSuccess(
+                    is ReviewedImportOutcome.Saved -> ImportedSongSuccess(
                         trackId = outcome.trackId,
                         externalUuid = outcome.externalUuid,
                         title = savedTitle(outcome.trackId),
@@ -644,15 +692,10 @@ fun SongLearningScreen(
                         isMixedLanguage = mixed,
                         message = "歌曲已保存到本机曲库。",
                     )
-                    is TrackImportResult.Duplicate -> ImportedSongSuccess(
-                        trackId = outcome.trackId,
-                        externalUuid = outcome.externalUuid,
-                        title = savedTitle(outcome.trackId),
-                        languageTag = languageTag,
-                        isMixedLanguage = mixed,
-                        message = "已找到这首歌曲的本机记录。",
-                    )
+                    else -> return@launch
                 }
+                duplicateRequest = null
+                duplicateActionInFlight = false
                 draft = draft.completeSaving(success)
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -858,6 +901,91 @@ fun SongLearningScreen(
             onSelectRoute = { kind, route -> selectRoute(kind, route) },
             onDismissRouteSheet = { draft = draft.dismissRouteSheet() },
             modifier = modifier,
+        )
+    }
+
+    duplicateRequest?.let { request ->
+        val orderedCandidates = request.candidates.sortedByDescending { it.exactLyrics }
+        AlertDialog(
+            onDismissRequest = {
+                if (!duplicateActionInFlight) {
+                    duplicateRequest = null
+                    duplicateTargetTrackId = null
+                    draft = draft.returnToReviewAfterReuseOffer()
+                }
+            },
+            title = { Text("发现可能重复的歌曲") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (request.evidenceUncertain) "录音证据不足，可能是已有歌曲。请选择处理方式。"
+                        else "已验证录音相同。请选择要打开或添加歌词的歌曲。",
+                    )
+                    Column(
+                        modifier = Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+                    ) {
+                        orderedCandidates.forEach { candidate ->
+                            val selected = duplicateTargetTrackId == candidate.trackId
+                            TextButton(
+                                onClick = { duplicateTargetTrackId = candidate.trackId },
+                                enabled = !duplicateActionInFlight,
+                                modifier = Modifier.testTag("duplicate_target_${candidate.trackId}"),
+                            ) {
+                                val marker = if (request.evidenceUncertain) " · 证据不足"
+                                    else if (candidate.exactLyrics) " · 歌词相同" else " · 歌词不同"
+                                Text(
+                                    (if (selected) "✓ " else "") + (candidate.title ?: "歌曲 ${candidate.trackId}") + marker,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Column {
+                    if (orderedCandidates.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                duplicateActionInFlight = true
+                                startSaving(request, ReviewedImportChoice.OPEN_EXISTING, duplicateTargetTrackId)
+                            },
+                            enabled = !duplicateActionInFlight,
+                            modifier = Modifier.testTag("duplicate_open_existing"),
+                        ) { Text("打开现有歌曲") }
+                        TextButton(
+                            onClick = {
+                                duplicateActionInFlight = true
+                                startSaving(request, ReviewedImportChoice.ADD_VERSION, duplicateTargetTrackId)
+                            },
+                            enabled = !duplicateActionInFlight && orderedCandidates.none {
+                                it.trackId == duplicateTargetTrackId && it.exactLyrics
+                            },
+                            modifier = Modifier.testTag("duplicate_add_version"),
+                        ) { Text("添加歌词版本") }
+                    }
+                    TextButton(
+                        onClick = {
+                            duplicateActionInFlight = true
+                            startSaving(request, ReviewedImportChoice.SAVE_INDEPENDENT)
+                        },
+                        enabled = !duplicateActionInFlight,
+                        modifier = Modifier.testTag("duplicate_save_independent"),
+                    ) { Text("独立保存") }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !duplicateActionInFlight,
+                    onClick = {
+                        duplicateRequest = null
+                        duplicateTargetTrackId = null
+                        draft = draft.returnToReviewAfterReuseOffer()
+                    },
+                    modifier = Modifier.testTag("duplicate_cancel"),
+                ) { Text("取消") }
+            },
+            modifier = Modifier.testTag("duplicate_decision_dialog"),
         )
     }
 }

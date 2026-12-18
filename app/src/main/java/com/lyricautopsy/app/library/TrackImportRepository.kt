@@ -31,6 +31,26 @@ sealed interface TrackImportResult {
     ) : TrackImportResult
 }
 
+enum class ReviewedImportChoice { OPEN_EXISTING, ADD_VERSION, SAVE_INDEPENDENT, CANCEL }
+data class ReviewedImportCandidate(val trackId: Long, val externalUuid: String, val title: String?, val exactLyrics: Boolean)
+data class ReviewedImportRequest(
+    val token: String,
+    val externalUuid: String,
+    val sourceFingerprint: String,
+    val expectedCandidates: List<com.lyricautopsy.app.data.ImportCandidateSnapshot>,
+    val candidates: List<ReviewedImportCandidate>,
+    val evidenceUncertain: Boolean,
+    val selectedAudio: AudioContentDigest? = null,
+    val retryCount: Int = 0,
+)
+sealed interface ReviewedImportOutcome {
+    data class NeedsDecision(val request: ReviewedImportRequest) : ReviewedImportOutcome
+    data class Opened(val trackId: Long, val externalUuid: String) : ReviewedImportOutcome
+    data class Saved(val trackId: Long, val externalUuid: String) : ReviewedImportOutcome
+    data object Cancelled : ReviewedImportOutcome
+    data class Rejected(val message: String) : ReviewedImportOutcome
+}
+
 data class MediaHealthSnapshot(
     val trackId: Long,
     val mediaSourceId: Long?,
@@ -91,6 +111,14 @@ interface TrackImportRepository {
         isMixedLanguage = reviewed.isMixedLanguage,
         lineLanguages = reviewed.lineLanguages,
     )
+
+    suspend fun decideReviewed(
+        bundle: TrackBundle,
+        reviewed: ReviewedLyrics,
+        request: ReviewedImportRequest? = null,
+        choice: ReviewedImportChoice? = null,
+        targetTrackId: Long? = null,
+    ): ReviewedImportOutcome = ReviewedImportOutcome.Rejected("重复检查暂不可用")
 
     fun observeMediaHealth(trackId: Long): Flow<MediaHealthSnapshot?>
 

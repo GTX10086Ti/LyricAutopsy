@@ -34,11 +34,14 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.UUID
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 
 class TrackImportRepositoryImplTest {
     @Test
@@ -130,6 +133,21 @@ class TrackImportRepositoryImplTest {
         assertEquals(LyricTimingSource.DERIVED.storageKey, lines[1].timingSource)
         assertTrue(lines.all { it.validityState == LyricLineValidityState.VALID.storageKey })
         assertEquals(1, dataSource.persistIfAbsentCalls)
+    }
+
+    @Test
+    fun `persist stores actual streamed recording size and digest`() = runBlocking {
+        val bytes = "same recording from a provider".toByteArray()
+        val env = FakeAudioImportEnvironment(audioBytes = bytes)
+        val source = FakeTrackLibraryDataSource()
+
+        TrackImportRepositoryImpl(source, env).persist(bundle())
+
+        assertEquals(bytes.size.toLong(), source.mediaSources.single().byteSize)
+        assertEquals(
+            "b61b44e5d93d477ca5d6cfb772841f87302dd8093c3b4905a336372e12afa3ce",
+            source.mediaSources.single().audioSha256,
+        )
     }
 
     @Test
@@ -552,6 +570,163 @@ class TrackImportRepositoryImplTest {
         assertEquals(1, dataSource.lyricLines.count { it.versionUuid == version.versionUuid })
     }
 
+    @Test
+    fun `independent save without a fingerprint collision retains original fingerprint`() = runBlocking {
+        val dataSource = FakeTrackLibraryDataSource()
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment())
+        val source = "[00:01.00]Hello\n"
+        val reviewed = ReviewedLyricsBuilder.build(source, "song.flac", "song.lrc")
+            .withLanguageConfirmation("en", false)
+        val uuid = "90ab482f-7dd0-4d17-a1a2-f874cfbaf4b5"
+        val request = ReviewedImportRequest(
+            token = "request-token", externalUuid = uuid,
+            sourceFingerprint = bundle().sourceFingerprint,
+            expectedCandidates = emptyList(), candidates = emptyList(), evidenceUncertain = true,
+        )
+
+        val result = repository.decideReviewed(
+            bundle(), reviewed, request, ReviewedImportChoice.SAVE_INDEPENDENT,
+        )
+
+        assertTrue(result is ReviewedImportOutcome.Saved)
+        assertEquals(uuid, dataSource.tracks.single().externalUuid)
+        assertEquals(bundle().sourceFingerprint, dataSource.tracks.single().sourceFingerprint)
+    }
+
+    @Test
+    fun `unknown media size still streams and identifies matching recording from another provider`() = runBlocking {
+        val bytes = byteArrayOf(1, 3, 5, 7, 9)
+        val existingLocator = "content://provider-a/audio/old"
+        val selectedLocator = "content://provider-b/audio/new"
+        val dataSource = FakeTrackLibraryDataSource().apply {
+            emitLibrary(listOf(LibraryTrack(
+                trackId = 42L, externalUuid = "song-42", title = "Cross provider",
+                artist = null, durationMs = 225_000L, primaryLanguage = "en",
+                sourceFingerprint = "old-fingerprint", audioLocator = existingLocator,
+                activeVersionUuid = "active-42",
+            )))
+            candidateSnapshots = listOf(com.lyricautopsy.app.data.ImportCandidateSnapshot(
+                trackId = 42L, externalUuid = "song-42", sourceFingerprint = "old-fingerprint",
+                mediaSourceId = 2L, locator = existingLocator, byteSize = null,
+                audioSha256 = null, recordingRevision = 0, activeVersionUuid = "active-42",
+            ))
+        }
+        val audio = FakeAudioImportEnvironment(audioBytesByUri = mapOf(existingLocator to bytes, selectedLocator to bytes))
+        val versions = object : LyricVersionManagementSource {
+            override fun observeVersions(trackId: Long) = kotlinx.coroutines.flow.flowOf(emptyList<LyricVersionSummary>())
+            override suspend fun renameVersion(trackId: Long, versionUuid: String, newName: String) =
+                LyricVersionRenameOutcome.Rejected("unused")
+            override suspend fun verifiedVersionMatch(trackId: Long, reviewed: com.lyricautopsy.app.lyricimport.ReviewedLyrics) =
+                LyricVersionAddOutcome.ReuseOffered("inactive-exact-version", "Old lyrics")
+        }
+        val repository = TrackImportRepositoryImpl(dataSource, audio, lyricVersions = versions)
+        val reviewed = ReviewedLyricsBuilder.build("[00:01.00]Hello\n", "track.flac", "track.lrc")
+            .withLanguageConfirmation("en", false)
+
+        val result = repository.decideReviewed(bundle(uriString = selectedLocator), reviewed)
+
+        assertTrue(result is ReviewedImportOutcome.NeedsDecision)
+        val decision = result as ReviewedImportOutcome.NeedsDecision
+        assertEquals(listOf(42L), decision.request.candidates.map { it.trackId })
+        assertTrue(decision.request.candidates.single().exactLyrics)
+        assertFalse(decision.request.evidenceUncertain)
+        assertEquals(bytes.size.toLong(), decision.request.selectedAudio?.byteSize)
+    }
+
+    @Test
+    fun `cached bytes changed at same URI requires a fresh decision`() = runBlocking {
+        val locator = "content://provider/audio/same"
+        val old = byteArrayOf(1, 2, 3)
+        val current = byteArrayOf(8, 9, 10)
+        val oldHash = digestAudio { ByteArrayInputStream(old) }.sha256
+        val dataSource = FakeTrackLibraryDataSource().apply {
+            emitLibrary(listOf(LibraryTrack(
+                trackId = 7L, externalUuid = "same-song", title = "Mutable source",
+                artist = null, durationMs = 225_000L, primaryLanguage = "en",
+                sourceFingerprint = "unchanged-fp", audioLocator = locator,
+            )))
+            candidateSnapshots = listOf(com.lyricautopsy.app.data.ImportCandidateSnapshot(
+                7L, "same-song", bundle(uriString = locator).sourceFingerprint, 1L, locator,
+                old.size.toLong(), oldHash, 0, "active-7",
+            ))
+        }
+        val repository = TrackImportRepositoryImpl(
+            dataSource,
+            FakeAudioImportEnvironment(audioBytesByUri = mapOf(locator to current)),
+        )
+        val reviewed = ReviewedLyricsBuilder.build("[00:01.00]Hello\n", "track.flac", "track.lrc")
+            .withLanguageConfirmation("en", false)
+
+        val result = repository.decideReviewed(bundle(uriString = locator), reviewed)
+
+        assertTrue(result is ReviewedImportOutcome.NeedsDecision)
+        assertTrue((result as ReviewedImportOutcome.NeedsDecision).request.evidenceUncertain)
+    }
+
+    @Test
+    fun `snapshot race reruns comparison and returns decision instead of inserting`() = runBlocking {
+        val bytes = byteArrayOf(4, 4, 4, 1)
+        val selectedLocator = "content://selected/audio"
+        val existingLocator = "content://racer/audio"
+        val dataSource = FakeTrackLibraryDataSource()
+        dataSource.beforeGuardedPersist = {
+            dataSource.emitLibrary(listOf(LibraryTrack(
+                trackId = 88L, externalUuid = "racing-song", title = "Raced Song", artist = null,
+                durationMs = 225_000L, primaryLanguage = "en", sourceFingerprint = "other-fingerprint",
+                audioLocator = existingLocator, activeVersionUuid = "active-race",
+            )))
+            dataSource.candidateSnapshots = listOf(com.lyricautopsy.app.data.ImportCandidateSnapshot(
+                88L, "racing-song", "other-fingerprint", 4L, existingLocator,
+                bytes.size.toLong(), digestAudio { ByteArrayInputStream(bytes) }.sha256, 0, "active-race",
+            ))
+        }
+        val repository = TrackImportRepositoryImpl(dataSource, FakeAudioImportEnvironment(audioBytesByUri = mapOf(
+            selectedLocator to bytes, existingLocator to bytes,
+        )))
+        val reviewed = ReviewedLyricsBuilder.build("[00:01.00]Hello\n", "track.flac", "track.lrc")
+            .withLanguageConfirmation("en", false)
+
+        val result = repository.decideReviewed(bundle(uriString = selectedLocator), reviewed)
+
+        assertTrue(result is ReviewedImportOutcome.NeedsDecision)
+        assertEquals(0, dataSource.writes)
+        assertTrue(dataSource.tracks.isEmpty())
+        assertEquals(listOf(88L), (result as ReviewedImportOutcome.NeedsDecision).request.candidates.map { it.trackId })
+    }
+
+    @Test
+    fun `verified distinct bytes on same source fingerprint save independently`() = runBlocking {
+        val locator = "content://provider/audio/same-live"
+        val old = byteArrayOf(1, 1, 2)
+        val live = byteArrayOf(9, 9, 2)
+        val fingerprint = bundle(uriString = locator).sourceFingerprint
+        val dataSource = FakeTrackLibraryDataSource().apply {
+            emitLibrary(listOf(LibraryTrack(
+                12L, "live-song", "Live Song", null, 225_000L, "en", false,
+                fingerprint, audioLocator = locator,
+            )))
+            candidateSnapshots = listOf(com.lyricautopsy.app.data.ImportCandidateSnapshot(
+                12L, "live-song", fingerprint, 12L, locator, old.size.toLong(),
+                digestAudio { ByteArrayInputStream(old) }.sha256, 0, "active-live",
+            ))
+        }
+        val repository = TrackImportRepositoryImpl(
+            dataSource, FakeAudioImportEnvironment(audioBytesByUri = mapOf(locator to live)),
+        )
+        val reviewed = ReviewedLyricsBuilder.build("[00:01.00]Hello\n", "track.flac", "track.lrc")
+            .withLanguageConfirmation("en", false)
+        val first = repository.decideReviewed(bundle(uriString = locator), reviewed)
+        assertTrue(first is ReviewedImportOutcome.NeedsDecision)
+        val saved = repository.decideReviewed(
+            bundle(uriString = locator), reviewed,
+            (first as ReviewedImportOutcome.NeedsDecision).request,
+            ReviewedImportChoice.SAVE_INDEPENDENT,
+        )
+        assertTrue(saved is ReviewedImportOutcome.Saved)
+        assertEquals(1, dataSource.tracks.size)
+        assertNotEquals(fingerprint, dataSource.tracks.single().sourceFingerprint)
+    }
+
     private fun bundle(
         uriString: String = sampleUri,
         lines: List<String> = listOf("[00:03.00]Hello", "[00:05.00]World"),
@@ -589,6 +764,8 @@ class TrackImportRepositoryImplTest {
         val lyricLines = mutableListOf<LyricLineEntity>()
         val versions = mutableListOf<LyricVersionEntity>()
         val sources = mutableListOf<LyricVersionSourceEntity>()
+        var candidateSnapshots = emptyList<com.lyricautopsy.app.data.ImportCandidateSnapshot>()
+        var beforeGuardedPersist: (suspend () -> Unit)? = null
         private val library = MutableStateFlow<List<LibraryTrack>>(emptyList())
         private val mediaSourceFlow = MutableStateFlow<MediaSourceEntity?>(null)
         private val persistMutex = Mutex()
@@ -622,6 +799,8 @@ class TrackImportRepositoryImplTest {
 
         override suspend fun findByExternalUuid(externalUuid: String): TrackEntity? =
             tracks.firstOrNull { it.externalUuid == externalUuid }
+
+        override suspend fun importCandidateSnapshots() = candidateSnapshots
 
         override suspend fun findBySourceFingerprint(sourceFingerprint: String): TrackEntity? =
             tracks.firstOrNull { it.sourceFingerprint == sourceFingerprint }
@@ -687,6 +866,21 @@ class TrackImportRepositoryImplTest {
             TrackPersistOutcome.Saved(trackId = trackId, externalUuid = track.externalUuid)
         }
 
+        override suspend fun persistIfAbsentWithSourceGuarded(
+            track: TrackEntity,
+            mediaSource: MediaSourceEntity,
+            lyricLines: List<LyricLineEntity>,
+            version: LyricVersionEntity,
+            sourceText: String,
+            expectedCandidates: List<com.lyricautopsy.app.data.ImportCandidateSnapshot>,
+        ): TrackPersistOutcome {
+            beforeGuardedPersist?.let { hook -> beforeGuardedPersist = null; hook() }
+            if (candidateSnapshots != expectedCandidates) {
+                throw com.lyricautopsy.app.data.ImportCandidateSnapshotChangedException()
+            }
+            return persistIfAbsentWithSource(track, mediaSource, lyricLines, version, sourceText)
+        }
+
         override suspend fun insertTrackWithMediaSource(
             track: TrackEntity,
             mediaSource: MediaSourceEntity,
@@ -740,6 +934,8 @@ class TrackImportRepositoryImplTest {
         var readable: Boolean = true,
         var playable: Boolean = true,
         val appPrivateUris: MutableSet<String> = mutableSetOf(),
+        private val audioBytes: ByteArray? = null,
+        private val audioBytesByUri: Map<String, ByteArray> = emptyMap(),
     ) : AudioImportEnvironment {
         val displayNameQueries = mutableListOf<String>()
         var grantChecks = 0
@@ -764,6 +960,8 @@ class TrackImportRepositoryImplTest {
         override fun canRead(uriString: String): Boolean = readable
         override fun containsAudioTrack(uriString: String): Boolean = playable
         override fun isAppPrivateFile(uriString: String): Boolean = uriString in appPrivateUris
+        override fun openAudioStream(uriString: String): InputStream? =
+            (audioBytesByUri[uriString] ?: audioBytes)?.let(::ByteArrayInputStream)
     }
 
     private companion object {
