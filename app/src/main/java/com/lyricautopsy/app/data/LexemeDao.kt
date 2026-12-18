@@ -238,6 +238,7 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
     @Query(
         "SELECT l.language AS language, COUNT(*) AS count FROM lexemes l " +
             "JOIN review_states s ON s.lexemeId = l.id " +
+        "LEFT JOIN user_lexeme_content c ON c.lexemeId = l.id " +
             "WHERE l.language IN (:languages) AND s.dueAt <= :now GROUP BY l.language",
     )
     override fun observeDueCounts(
@@ -255,7 +256,9 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
     @Query(
         "SELECT l.language AS language, COUNT(*) AS count FROM lexemes l " +
             "LEFT JOIN review_states s ON s.lexemeId = l.id " +
+        "LEFT JOIN user_lexeme_content c ON c.lexemeId = l.id " +
             "WHERE l.language IN (:languages) AND s.lexemeId IS NULL " +
+            "AND COALESCE(c.familiarity, 'UNKNOWN') != 'KNOWN' " +
             "GROUP BY l.language",
     )
     override fun observeNewCounts(languages: List<String>): Flow<List<LexemeCountByLanguage>>
@@ -265,12 +268,16 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
      * identity, never by the local auto-increment id alone.
      */
     @Query(
-        "SELECT id AS lexemeId, language, normalizedForm FROM lexemes " +
-            "WHERE language IN (:languages) " +
-            "ORDER BY language ASC, normalizedForm ASC, id ASC",
+        "SELECT l.id AS lexemeId, l.language, l.normalizedForm FROM lexemes l " +
+            "LEFT JOIN review_states s ON s.lexemeId = l.id " +
+            "LEFT JOIN user_lexeme_content c ON c.lexemeId = l.id " +
+            "WHERE l.language IN (:languages) AND " +
+            "((s.lexemeId IS NULL AND COALESCE(c.familiarity, 'UNKNOWN') != 'KNOWN') OR s.dueAt <= :now) " +
+            "ORDER BY l.language ASC, l.normalizedForm ASC, l.id ASC",
     )
     override fun observeLexemeEntries(
         languages: List<String>,
+        now: Long,
     ): Flow<List<ReviewLexemeEntry>>
 
     @Query("SELECT * FROM occurrences WHERE lyricLineId = :lyricLineId ORDER BY utf16Start ASC")

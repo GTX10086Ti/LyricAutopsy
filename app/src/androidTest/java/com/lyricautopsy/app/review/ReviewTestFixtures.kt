@@ -28,8 +28,8 @@ val ENTRIES = listOf(
  * `ReviewEventRecordingUiTest`; this fake only feeds the UI contract tests.
  */
 private val DEFAULT_SUMMARIES = listOf(
-    ReviewLanguageSummary("en", due = 0, newCount = 3),
-    ReviewLanguageSummary("ja", due = 0, newCount = 2),
+    ReviewLanguageSummary("en", due = 0, newCount = 3, inScope = 3),
+    ReviewLanguageSummary("ja", due = 0, newCount = 2, inScope = 2),
 )
 
 /**
@@ -54,7 +54,7 @@ class FakeReviewRepository(
     override fun observeLanguageSummaries(now: Long): Flow<List<ReviewLanguageSummary>> =
         if (summariesNeverEmit) flow { awaitCancellation() } else summaries
 
-    override fun observeLexemeEntries(): Flow<List<ReviewLexemeEntry>> =
+    override fun observeLexemeEntries(now: Long): Flow<List<ReviewLexemeEntry>> =
         if (entriesNeverEmit) flow { awaitCancellation() } else entries
 
     override fun observeLexemeContexts(

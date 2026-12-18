@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -34,11 +35,11 @@ class ReviewHomeUiTest {
         composeRule.onNodeWithTag("review_card_en").assertIsDisplayed()
         composeRule.onNodeWithText("英语 EN").assertIsDisplayed()
         composeRule.onNodeWithTag("review_count_en")
-            .assert(hasText("到期 0 · 新词 3", substring = true))
+            .assert(hasText("到期 0 · 新词 3 · 范围内 3"))
         composeRule.onNodeWithTag("review_card_ja").assertIsDisplayed()
         composeRule.onNodeWithText("日语 JA").assertIsDisplayed()
         composeRule.onNodeWithTag("review_count_ja")
-            .assert(hasText("到期 0 · 新词 2", substring = true))
+            .assert(hasText("到期 0 · 新词 2 · 范围内 2"))
         composeRule.onNodeWithTag("review_due_explanation")
             .assert(hasText("到期数量按本机复习记录计算", substring = true))
         composeRule.onNodeWithText("T11.9", substring = true).assertDoesNotExist()
@@ -157,6 +158,21 @@ class ReviewHomeUiTest {
         composeRule.onNodeWithTag("review_recall_empty").assertDoesNotExist()
         composeRule.onNodeWithTag("review_recall_progress").assertDoesNotExist()
         composeRule.onNodeWithTag("review_entries_loading").assertIsDisplayed()
+    }
+
+    @Test
+    fun emptyReviewCountsDisableSingleAndMixedStarts() {
+        val repository = FakeReviewRepository(
+            summaries = listOf(
+                ReviewLanguageSummary("en", due = 0, newCount = 0, inScope = 4),
+                ReviewLanguageSummary("ja", due = 0, newCount = 0, inScope = 2),
+            ),
+        )
+        setReviewHome(repository)
+
+        composeRule.onNodeWithTag("review_start_en").assertIsNotEnabled()
+        composeRule.onNodeWithTag("review_start_ja").assertIsNotEnabled()
+        composeRule.onNodeWithTag("review_start_mixed").assertIsNotEnabled()
     }
 
     @Test

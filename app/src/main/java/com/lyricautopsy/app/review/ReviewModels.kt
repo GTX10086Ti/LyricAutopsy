@@ -41,6 +41,7 @@ data class ReviewLanguageSummary(
     val tag: String,
     val due: Int = 0,
     val newCount: Int,
+    val inScope: Int = 0,
 )
 
 enum class ReviewQueueMode {

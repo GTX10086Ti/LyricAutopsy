@@ -460,7 +460,7 @@ class LexemeExtractionVersionTest {
         override fun observeNewCounts(languages: List<String>): Flow<List<LexemeCountByLanguage>> =
             flowOf(emptyList())
 
-        override fun observeLexemeEntries(languages: List<String>): Flow<List<ReviewLexemeEntry>> =
+        override fun observeLexemeEntries(languages: List<String>, now: Long): Flow<List<ReviewLexemeEntry>> =
             flowOf(emptyList())
     }
 }

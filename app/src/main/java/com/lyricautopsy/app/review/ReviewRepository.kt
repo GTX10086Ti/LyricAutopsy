@@ -20,7 +20,7 @@ interface ReviewLexemeDataSource {
 
     /** Lexemes that have never been reviewed (no Review State row yet). */
     fun observeNewCounts(languages: List<String>): Flow<List<LexemeCountByLanguage>>
-    fun observeLexemeEntries(languages: List<String>): Flow<List<ReviewLexemeEntry>>
+    fun observeLexemeEntries(languages: List<String>, now: Long): Flow<List<ReviewLexemeEntry>>
 
     /**
      * Cross-song occurrence contexts of one Lexeme in one language.
@@ -49,7 +49,7 @@ interface ReviewRepository {
         now: Long = System.currentTimeMillis(),
     ): Flow<List<ReviewLanguageSummary>>
 
-    fun observeLexemeEntries(): Flow<List<ReviewLexemeEntry>>
+    fun observeLexemeEntries(now: Long = System.currentTimeMillis()): Flow<List<ReviewLexemeEntry>>
 
     /**
      * T12 detail source: all contexts for [lexemeId] in [languageTag].
@@ -82,21 +82,24 @@ class ReviewRepositoryImpl @Inject constructor(
         return combine(
             dataSource.observeDueCounts(SUPPORTED_TAGS, now),
             dataSource.observeNewCounts(SUPPORTED_TAGS),
-        ) { dueCounts, newCounts ->
+            dataSource.observeLexemeCounts(SUPPORTED_TAGS),
+        ) { dueCounts, newCounts, totals ->
             val dueByTag = dueCounts.associateBy { it.languageTag }
             val newByTag = newCounts.associateBy { it.languageTag }
+            val totalByTag = totals.associateBy { it.languageTag }
             SupportedLanguage.entries.map { language ->
                 ReviewLanguageSummary(
                     tag = language.tag,
                     due = dueByTag[language.tag]?.count ?: 0,
                     newCount = newByTag[language.tag]?.count ?: 0,
+                    inScope = totalByTag[language.tag]?.count ?: 0,
                 )
             }
         }
     }
 
-    override fun observeLexemeEntries(): Flow<List<ReviewLexemeEntry>> =
-        dataSource.observeLexemeEntries(SUPPORTED_TAGS)
+    override fun observeLexemeEntries(now: Long): Flow<List<ReviewLexemeEntry>> =
+        dataSource.observeLexemeEntries(SUPPORTED_TAGS, now)
 
     override fun observeLexemeContexts(
         lexemeId: Long,

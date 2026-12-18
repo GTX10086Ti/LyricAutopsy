@@ -70,7 +70,7 @@
 
 ## Ticket 04 — Make daily review counts predict the queue
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Start a single-language or mixed session containing exactly the eligible new and due Lexemes displayed on review home. Apply the existing Familiarity rules before adding group filters.
 - **Storyboard:** 08 review
@@ -78,10 +78,12 @@
 
 ### Acceptance criteria
 
-- [ ] At one reference instant, each encountered Lexeme contributes at most once. Include unrated 未知 and 学习中, skip unrated 已掌握, and include scheduled cards only when due, even when mastered.
-- [ ] Test a due date equal to the reference instant, a future card, hidden new vocabulary and a rated card with no active example. Hidden controls list visibility only.
-- [ ] Show 到期, 新词 and 范围内 for each language with all encountered Lexemes initially in scope. Refresh time at start. Single and mixed counts match the ordered eligible IDs and empty starts are disabled.
-- [ ] Keep the existing scheduler, clue-free recall and provisional rating flow. Selecting candidates never records a review or changes Familiarity. Verify through review home and queue tests without requiring the new schema.
+- [x] At one reference instant, each encountered Lexeme contributes at most once. Include unrated 未知 and 学习中, skip unrated 已掌握, and include scheduled cards only when due, even when mastered.
+- [x] Test a due date equal to the reference instant, a future card, hidden new vocabulary and a rated card with no active example. Hidden controls list visibility only.
+- [x] Show 到期, 新词 and 范围内 for each language with all encountered Lexemes initially in scope. Refresh time at start. Single and mixed counts match the ordered eligible IDs and empty starts are disabled.
+- [x] Keep the existing scheduler, clue-free recall and provisional rating flow. Selecting candidates never records a review or changes Familiarity. Verify through review home and queue tests without requiring the new schema.
+
+**Verification** — Gradle compileDebugKotlin, testDebugUnitTest, lintDebug and connectedDebugAndroidTest passed on 2610901 plus this change. MuMu API 35 passed ReviewHomeUiTest and ReviewLexemeCountsDaoTest (14 tests). UI evidence in ReviewHomeUiTest, no separate screenshot.
 
 ---
 

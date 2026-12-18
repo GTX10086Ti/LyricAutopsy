@@ -41,6 +41,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
  * S4 review home: one language at a time by default, mixed review only as an
@@ -107,8 +109,8 @@ fun ReviewHomeScreen(
     ) {
         repository?.observeLanguageSummaries(dueReferenceTime) ?: flowOf(emptyList())
     }
-    val entriesFlow: Flow<List<ReviewLexemeEntry>> = remember(repository) {
-        repository?.observeLexemeEntries() ?: flowOf(emptyList())
+    val entriesFlow: Flow<List<ReviewLexemeEntry>> = remember(repository, dueReferenceTime) {
+        repository?.observeLexemeEntries(dueReferenceTime) ?: flowOf(emptyList())
     }
     val summaries: List<ReviewLanguageSummary>? by
         summariesFlow.collectAsState(initial = null as List<ReviewLanguageSummary>?)
@@ -118,6 +120,7 @@ fun ReviewHomeScreen(
     // The cast only pins the state type: a bare `null` would infer `Nothing?`.
     val entries: List<ReviewLexemeEntry>? by
         entriesFlow.collectAsState(initial = null as List<ReviewLexemeEntry>?)
+    val startScope = androidx.compose.runtime.rememberCoroutineScope()
 
     // Session: created by an explicit click, never rebuilt by a recomposition.
     // T11.3 holds the stage and the provisional rating here instead of a bare
@@ -202,6 +205,36 @@ fun ReviewHomeScreen(
                 completionNotice = true
             }
             null -> Unit
+        }
+    }
+
+    // A home count can go stale while the screen is open. At the actual tap,
+    // take a new clock instant and read both the candidates and summary using
+    // that same instant. Never turn a stale enabled button into an empty round.
+    fun startFresh(mode: ReviewQueueMode, languageTag: String? = null) {
+        val instant = now()
+        dueReferenceTime = instant
+        startScope.launch {
+            val freshEntries = repository?.observeLexemeEntries(instant)?.first()
+                ?: entries.orEmpty()
+            val freshSummaries = repository?.observeLanguageSummaries(instant)?.first()
+                ?: emptyList()
+            val eligible = if (mode == ReviewQueueMode.SINGLE) {
+                freshEntries.filter { it.languageTag == languageTag }
+            } else {
+                freshEntries
+            }
+            if (eligible.isEmpty()) return@launch
+            if (mode == ReviewQueueMode.SINGLE &&
+                freshSummaries.firstOrNull { it.tag == languageTag }
+                    .let { it == null || it.due + it.newCount == 0 }
+            ) return@launch
+            completionNotice = false
+            onRoundStart()
+            session = ReviewSessionState(
+                ReviewQueueState.fromEntries(eligible, mode, languageTag),
+                recallShownAt = now(),
+            )
         }
     }
 
@@ -308,32 +341,10 @@ fun ReviewHomeScreen(
                 completionNotice = completionNotice,
                 showTitle = showTitle,
                 onStart = start@{ tag ->
-                    // The buttons are disabled until entries arrive; the guard
-                    // keeps a queue from being frozen over a half-loaded list.
-                    val available = entries ?: return@start
-                    completionNotice = false
-                    onRoundStart()
-                    session = ReviewSessionState(
-                        ReviewQueueState.fromEntries(
-                            entries = available,
-                            mode = ReviewQueueMode.SINGLE,
-                            languageTag = tag,
-                        ),
-                        // T11.8: this recall page is shown now.
-                        recallShownAt = now(),
-                    )
+                    startFresh(ReviewQueueMode.SINGLE, tag)
                 },
-                onStartMixed = mixed@{
-                    val available = entries ?: return@mixed
-                    completionNotice = false
-                    onRoundStart()
-                    session = ReviewSessionState(
-                        ReviewQueueState.fromEntries(
-                            entries = available,
-                            mode = ReviewQueueMode.MIXED,
-                        ),
-                        recallShownAt = now(),
-                    )
+                onStartMixed = {
+                    startFresh(ReviewQueueMode.MIXED)
                 },
             )
         } else {
@@ -538,13 +549,13 @@ private fun ReviewHomeCards(
                     )
                 }
                 Text(
-                    text = "到期 ${summary.due} · 新词 ${summary.newCount}",
+                    text = "到期 ${summary.due} · 新词 ${summary.newCount} · 范围内 ${summary.inScope}",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.testTag("review_count_${summary.tag}"),
                 )
                 Button(
                     onClick = { onStart(summary.tag) },
-                    enabled = entriesReady,
+                    enabled = entriesReady && (summary.due + summary.newCount > 0),
                     modifier = Modifier.testTag("review_start_${summary.tag}"),
                 ) {
                     Text("开始")
@@ -573,7 +584,7 @@ private fun ReviewHomeCards(
             )
             Button(
                 onClick = onStartMixed,
-                enabled = entriesReady,
+                enabled = entriesReady && summaries.any { it.due + it.newCount > 0 },
                 modifier = Modifier.testTag("review_start_mixed"),
             ) {
                 Text("开始混合复习")

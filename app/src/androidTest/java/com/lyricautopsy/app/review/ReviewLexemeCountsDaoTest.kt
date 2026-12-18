@@ -8,6 +8,9 @@ import com.lyricautopsy.app.data.LexemeDao
 import com.lyricautopsy.app.data.LexemeEntity
 import com.lyricautopsy.app.data.LexemeProvenance
 import com.lyricautopsy.app.data.LyricAutopsyDatabase
+import com.lyricautopsy.app.data.Familiarity
+import com.lyricautopsy.app.data.ReviewStateEntity
+import com.lyricautopsy.app.data.UserLexemeContentEntity
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
@@ -66,6 +69,39 @@ class ReviewLexemeCountsDaoTest {
         val entries = repository.observeLexemeEntries().first()
         assertEquals(3, entries.size)
         assertEquals(setOf("en", "ja"), entries.map { it.languageTag }.toSet())
+    }
+
+    @Test
+    fun countsAndBothQueueSourcesShareEligibilityAtOneInstant() = runBlocking {
+        val now = 1_700_000_000_000L
+        val fresh = lexemeDao.insertLexeme(lexeme("fresh", "en", "fresh"))
+        val masteredNew = lexemeDao.insertLexeme(lexeme("known-new", "en", "known"))
+        val learningNew = lexemeDao.insertLexeme(lexeme("learning-new", "en", "learning"))
+        val dueAtBoundary = lexemeDao.insertLexeme(lexeme("boundary", "en", "boundary"))
+        val dueMastered = lexemeDao.insertLexeme(lexeme("known-due", "en", "mastered"))
+        val future = lexemeDao.insertLexeme(lexeme("future", "en", "future"))
+        val hidden = lexemeDao.insertLexeme(lexeme("hidden", "en", "hidden"))
+
+        val content = database.userContentDao()
+        content.upsertContent(UserLexemeContentEntity(masteredNew, familiarity = Familiarity.KNOWN.storageKey, updatedAt = now))
+        content.upsertContent(UserLexemeContentEntity(learningNew, familiarity = Familiarity.LEARNING.storageKey, updatedAt = now))
+        content.upsertContent(UserLexemeContentEntity(dueMastered, familiarity = Familiarity.KNOWN.storageKey, updatedAt = now))
+        content.upsertContent(UserLexemeContentEntity(hidden, hidden = true, updatedAt = now))
+        val states = database.reviewStateDao()
+        states.upsertState(ReviewStateEntity(dueAtBoundary, "KNOW", now - 100, now, 1, now))
+        states.upsertState(ReviewStateEntity(dueMastered, "KNOW", now - 100, now, 1, now))
+        states.upsertState(ReviewStateEntity(future, "KNOW", now - 100, now + 1, 1, now))
+
+        val summary = repository.observeLanguageSummaries(now).first().first { it.tag == "en" }
+        val queueIds = repository.observeLexemeEntries(now).first().map { it.lexemeId }.toSet()
+
+        assertEquals(2, summary.due)
+        assertEquals(3, summary.newCount) // fresh, learning, hidden
+        assertEquals(7, summary.inScope)
+        assertEquals(setOf(fresh, learningNew, dueAtBoundary, dueMastered, hidden), queueIds)
+        assertTrue(masteredNew !in queueIds)
+        assertTrue(future !in queueIds)
+        assertTrue(hidden in queueIds) // hidden controls visibility, not eligibility
     }
 
     @Test
