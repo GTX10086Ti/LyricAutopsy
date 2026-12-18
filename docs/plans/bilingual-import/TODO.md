@@ -554,7 +554,7 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 25 — Relink audio and recover out-of-range playback
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 14, Ticket 24
 - **What to build:** Choose 更换音频 for a working or missing recording without reimporting lyrics. See the impact of a shorter source, then restore the original recording and hear the same saved intervals again.
 - **Reference:** S5.01–07, S6.01 · Stories 47–52 · Database §§2, 5–6, 8
@@ -562,12 +562,14 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 - **Verification in progress:** S5.01–07, S6.01 · Stories 47–52 · Database §§2, 5–6, 8. Working tree on f788e8e, MuMu V2241A API 35, ANDROID_SERIAL=127.0.0.1:16384. .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.library.RelinkWarningDialogDeviceTest,com.lyricautopsy.app.data.TrackDaoTest,com.lyricautopsy.app.library.Ticket24DetailRelinkDeviceTest,com.lyricautopsy.app.library.PracticeWaveformRestartDeviceTest,com.lyricautopsy.app.library.PracticeWaveformSharingDeviceTest,com.lyricautopsy.app.library.TrackDetailPlaybackUiTest,com.lyricautopsy.app.audioimport.AudioImportUiTest,com.lyricautopsy.app.library.RelinkAudioPlaybackDeviceTest" passed (1,177 JVM and 137 device tests). Working and unavailable entry points, warning cancel/confirm, stale and absent primary, extra sources, unknown duration, independent line and clip counts, range reasons, waveform refresh and recovery. Capture ../LA_screenshot/ticket-25/ticket25-short-source-warning.png. The direct-relink fixture now supplies matching 4 s metadata and WAV. The rejection fake now supplies a preview.
 - **Listening check outstanding:** RelinkAudioPlaybackDeviceTest generated 220 Hz WAVs, switched from 4 s to 2 s and back, reopened file-backed Room and exercised the real Media3 preview at 2,500–3,200 ms. Playback state passed. Two additional runs of adb -s 127.0.0.1:16384 shell am instrument -w -e class com.lyricautopsy.app.library.RelinkAudioPlaybackDeviceTest com.lyricautopsy.app.test/com.lyricautopsy.app.LyricAutopsyTestRunner both passed. Android logged player start/stop. Windows Core Audio peak meters on MuMuNxDevice (PID 10928) and the default render endpoint both reached 0.2441101, matching the 8,000/32,768 WAV amplitude. The second run showed 74 nonzero readings over about 790 ms. The Windows endpoint reported muted and volume 0. Its settings were preserved. Output signal verified, audible listening still unconfirmed. Manual screen reader and full release verification also remain.
 
+- **Final evidence:** MuMu V2241A API 35, serial 127.0.0.1:16384. The file-backed playback test passed again on 2026-12-19. Android reports unmuted media, speaker route, player started on device 2 and stopped after the saved interval. User confirmed hearing the 700 ms tone on the repeat. Original 4 s recording restored after the 2 s warning case; reopened Room retained exact interval and waveform recovered.
+
 ### Acceptance criteria
 - [x] Offer the same audio-only flow from the library and Song menus and from the unavailable state. Validate and probe before writing. An ordinary replacement finishes directly. A deliberate relink needs no fingerprint match. Cancel or reject unreadable candidates without stopping valid playback.
 - [x] Compare old and proposed availability for all versions' lines and each Song clip once. Only newly unavailable ranges trigger A's warning with both durations, affected counts and possible sync difference. Handle unknown duration conservatively. Do not shift, trim or permanently invalidate intervals.
 - [x] Recheck the lowest-ID primary media source and expected recordingRevision, or recheck absence before insertion. Preserve extra sources. Atomically update locator, access, byte evidence, duration including unknown and revision. Preserve Song UUID, source fingerprint, all versions and clip endpoints.
 - [x] After success stop old playback and previews, invalidate pending work and refresh all clients including review. Integrate V1.1 waveform revision handling so a late decode for the same URI cannot win. Give each unusable interval a reason.
-- [ ] Test normal replacement, warning cancellation, accepted shorter audio, stale revision rejection and return to longer audio. Reopen and verify audible playback, refreshed waveform, exact saved times and no duplicate Song.
+- [x] Test normal replacement, warning cancellation, accepted shorter audio, stale revision rejection and return to longer audio. Reopen and verify audible playback, refreshed waveform, exact saved times and no duplicate Song.
 
 ---
 
@@ -663,6 +665,9 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 - **What to build:** Demonstrate the shipped single-Song flow, version isolation, audio recovery, migration and portable restore together on Android. Produce evidence another agent can reproduce.
 - **Reference:** S1.01–10, S2.01–13, S3.01–06, S4.01–10, S5.01–07, S6.01–08 · Stories 1–54 · Database §8 and all seven spec testing decisions
 
+- **Progress evidence at 81a36b4:** 1,177 JVM tests passed. Full connected suite passed 815 tests with 3 process-restart cases skipped by the single-invocation runner. Those three plus the fourth restart stage passed in the documented separate-process sequence. SQLite migration probes passed 12/12.
+- **Additional integration pass on MuMu:** 14 focused device classes, 59 tests, 0 skipped/failures, spanning first import, bilingual split, version switch, clips, review context, relink, v13/v14 migration, interruption and v1/v2 restore. ReviewRecallUiTest also passed in the full suite.
+- **Remaining:** only DocumentsUI resolves for both picker intents; no separate third-party provider or real grant-loss path is available here. No screen reader service is installed. The current capture inventory contains 36 of 54 storyboard frames, so transition and visual review remains incomplete. Do not close Ticket 26 until these device checks have evidence or a separately approved test setup.
 ### Acceptance criteria
 - [ ] Account for all 54 A frames with actual Android captures and transition results. Include narrow and enlarged text, both themes, system Back, keyboard, insets, screen-reader actions and reachable fixed controls. Report any mismatch by frame. Exclude prototype-only alternatives and future batch controls.
 - [ ] Run library → guided import → Song details → review after restart. Cross both real picker routes, test fallback and cancellation, then exercise all seven rules in first import, add-version and reparse. Check exact counts, language reconfirmation, repeated timestamps, offsets, inline spans and original-only learning data.
