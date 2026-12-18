@@ -970,7 +970,7 @@ fun SongLearningScreen(
                                 startSaving(request, ReviewedImportChoice.OPEN_EXISTING, duplicateTargetTrackId)
                             },
                             enabled = !duplicateActionInFlight,
-                            modifier = Modifier.testTag("duplicate_open_existing"),
+                            modifier = Modifier.fillMaxWidth().testTag("duplicate_open_existing"),
                         ) { Text("打开现有歌曲") }
                         TextButton(
                             onClick = {
@@ -980,7 +980,7 @@ fun SongLearningScreen(
                             enabled = !duplicateActionInFlight && orderedCandidates.none {
                                 it.trackId == duplicateTargetTrackId && it.exactLyrics
                             },
-                            modifier = Modifier.testTag("duplicate_add_version"),
+                            modifier = Modifier.fillMaxWidth().testTag("duplicate_add_version"),
                         ) { Text("添加歌词版本") }
                     }
                     TextButton(
@@ -989,20 +989,18 @@ fun SongLearningScreen(
                             startSaving(request, ReviewedImportChoice.SAVE_INDEPENDENT)
                         },
                         enabled = !duplicateActionInFlight,
-                        modifier = Modifier.testTag("duplicate_save_independent"),
+                        modifier = Modifier.fillMaxWidth().testTag("duplicate_save_independent"),
                     ) { Text("独立保存") }
+                    TextButton(
+                        enabled = !duplicateActionInFlight,
+                        onClick = {
+                            duplicateRequest = null
+                            duplicateTargetTrackId = null
+                            draft = draft.returnToReviewAfterReuseOffer()
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("duplicate_cancel"),
+                    ) { Text("取消") }
                 }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !duplicateActionInFlight,
-                    onClick = {
-                        duplicateRequest = null
-                        duplicateTargetTrackId = null
-                        draft = draft.returnToReviewAfterReuseOffer()
-                    },
-                    modifier = Modifier.testTag("duplicate_cancel"),
-                ) { Text("取消") }
             },
             modifier = Modifier.testTag("duplicate_decision_dialog"),
         )

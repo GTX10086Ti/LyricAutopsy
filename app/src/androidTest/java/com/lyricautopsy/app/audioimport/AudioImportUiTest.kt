@@ -439,6 +439,15 @@ class AudioImportUiTest {
 
     @Test
     fun duplicateReviewShowsChoicesAndOpensSelectedSong() {
+        verifyDuplicateChoices(exactLyrics = true)
+    }
+
+    @Test
+    fun differentLyricsOfferAlignedActionsAndAllowAddingVersion() {
+        verifyDuplicateChoices(exactLyrics = false)
+    }
+
+    private fun verifyDuplicateChoices(exactLyrics: Boolean) {
         val repository = FakeImportRepository(initialItems = listOf(libraryFixture(2L)))
         repository.decisionRequestNext = ReviewedImportRequest(
             token = "fixture-token",
@@ -446,7 +455,7 @@ class AudioImportUiTest {
             sourceFingerprint = "fingerprint",
             expectedCandidates = emptyList(),
             candidates = listOf(
-                ReviewedImportCandidate(2L, "existing-2", "Existing song", exactLyrics = true),
+                ReviewedImportCandidate(2L, "existing-2", "Existing song", exactLyrics = exactLyrics),
             ),
             evidenceUncertain = false,
         )
@@ -465,9 +474,15 @@ class AudioImportUiTest {
         composeRule.waitForTag("duplicate_decision_dialog")
 
         composeRule.onNodeWithTag("duplicate_target_2").assertIsDisplayed()
-        composeRule.onNodeWithTag("duplicate_add_version").assertIsDisplayed()
-        composeRule.onNodeWithTag("duplicate_save_independent").assertIsDisplayed()
-        composeRule.onNodeWithTag("duplicate_cancel").assertIsDisplayed()
+        val addVersion = composeRule.onNodeWithTag("duplicate_add_version")
+        if (exactLyrics) addVersion.assertIsNotEnabled() else addVersion.assertIsEnabled()
+        val actions = listOf(
+            "duplicate_open_existing", "duplicate_add_version", "duplicate_save_independent", "duplicate_cancel",
+        ).map { composeRule.onNodeWithTag(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+        actions.zipWithNext().forEach { (above, below) ->
+            assertTrue("Expected aligned duplicate actions: $actions",
+                above.left == below.left && above.right == below.right && above.bottom <= below.top)
+        }
         // Capture the observable decision surface as a screenshot artifact in the test result.
         val screenshot = composeRule.onNodeWithTag("duplicate_decision_dialog").captureToImage()
         assertTrue(screenshot.width > 0 && screenshot.height > 0)
