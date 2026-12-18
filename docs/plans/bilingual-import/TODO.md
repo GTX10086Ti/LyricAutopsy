@@ -571,10 +571,58 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ---
 
+## Ticket 25a — Keep annotation preview counts consistent with confirmed matches
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 14a
+- **Reference:** Ticket 14a · S6.01–04 · Stories 47, 53 · Database §§5–6
+
+### Acceptance criteria
+- [ ] Reproduce ExternalAnnotationApplyDeviceTest reporting two additions after an explicit repeated-word override. Determine the correct result from the annotation contract. Verify preview totals, selected ranges and committed clips for both choices.
+- [ ] Run the affected class on MuMu and record the diagnosis, regression coverage and result.
+
+---
+
+## Ticket 25b — Verify usable word timing in the management shell
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 20e
+- **Reference:** S4.02–03 · Stories 33–34 · Database §§2, 6
+
+### Acceptance criteria
+- [ ] Resolve LyricVersionManagementShellDeviceTest expecting word timing at a line boundary. Exercise usable and unusable timing and preserve rename, navigation and ownership checks.
+- [ ] Run the affected class on MuMu and record the diagnosis, regression coverage and result.
+
+---
+
+## Ticket 25c — Restore access to Lexemes at enlarged text sizes
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 11
+- **Reference:** S3.01, S3.05–06 · Stories 24, 39–40, 43–44 · Database §§4–6
+
+### Acceptance criteria
+- [ ] Resolve TrackDetailReachabilityShellTest failing to display mode_lexemes after returning to the top. Demonstrate real access to the last line and navigation at 1.0× and 1.3× and restore device settings.
+- [ ] Run the affected class on MuMu and record the diagnosis, regression coverage and result.
+
+---
+
+## Ticket 25d — Prevent database closure during version-switch observation
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 19
+- **Reference:** S3.01–06, S4.09 · Stories 39–44 · Database §§5–6, 8
+
+### Acceptance criteria
+- [ ] Investigate the intermittent closed connection pool in TrackDetailVersionSwitchUiTest. Ensure observers finish before database teardown. Repeat switch and highlight checks without suppressing exceptions or adding sleeps.
+- [ ] Run the affected class on MuMu and record the diagnosis, regression coverage and result.
+
+---
+
 ## Ticket 26 — Verify the entire approved import-to-review experience
 
 - **Status:** ready-for-agent
-- **Blocked by:** Ticket 07, Ticket 08, Ticket 14a, Ticket 14b, Ticket 20d, Ticket 20e, Ticket 20f, Ticket 20g, Ticket 20h, Ticket 21, Ticket 22, Ticket 23, Ticket 25
+- **Blocked by:** Ticket 07, Ticket 08, Ticket 14a, Ticket 14b, Ticket 20d, Ticket 20e, Ticket 20f, Ticket 20g, Ticket 20h, Ticket 21, Ticket 22, Ticket 23, Ticket 25, Ticket 25a, Ticket 25b, Ticket 25c, Ticket 25d
 - **What to build:** Demonstrate the shipped single-Song flow, version isolation, audio recovery, migration and portable restore together on Android. Produce evidence another agent can reproduce.
 - **Reference:** S1.01–10, S2.01–13, S3.01–06, S4.01–10, S5.01–07, S6.01–08 · Stories 1–54 · Database §8 and all seven spec testing decisions
 
