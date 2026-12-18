@@ -52,7 +52,7 @@
 
 ## Ticket 03 — Look up an existing Lexeme from the current line
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Tap a recognized word in the current-line card, compare its active Song examples and return to the original passage. Deliver the shared detail view using the existing library.
 - **Storyboard:** 01 song, 03 word
@@ -60,11 +60,13 @@
 
 ### Acceptance criteria
 
-- [ ] In layout A, tapping the full-list row selects its line. Tapping a recognized Occurrence in the current card opens its Headword and language. Existing translation and listening gestures still work.
-- [ ] Show available pronunciation, meaning and field sources, any missing-value explanations, and the existing personal content actions. Resolve the fields independently of whether a first lyric example exists.
-- [ ] List active-version examples from all Songs, including both occurrences of a repeated word. Selecting an example targets the exact line and position. A version change refreshes stale destinations.
-- [ ] With no active example, retain the learning record and show an empty-context explanation. Unavailable audio disables playback only. Back restores the originating Song, tab and playback context without starting audio.
-- [ ] Exercise the existing lookup and navigation flow on the v14-compatible model. Imported values, study controls and visual markers arrive in their own tickets.
+- [x] In layout A, tapping the full-list row selects its line. Tapping a recognized Occurrence in the current card opens its Headword and language. Existing translation and listening gestures still work.
+- [x] Show available pronunciation, meaning and field sources, any missing-value explanations, and the existing personal content actions. Resolve the fields independently of whether a first lyric example exists.
+- [x] List active-version examples from all Songs, including both occurrences of a repeated word. Selecting an example targets the exact line and position. A version change refreshes stale destinations.
+- [x] With no active example, retain the learning record and show an empty-context explanation. Unavailable audio disables playback only. Back restores the originating Song, tab and playback context without starting audio.
+- [x] Exercise the existing lookup and navigation flow on the v14-compatible model. Imported values, study controls and visual markers arrive in their own tickets.
+
+**Verification** — Gradle compileDebugKotlin, testDebugUnitTest, lintDebug and connectedDebugAndroidTest passed. MuMu API 35 passed 15 tests in TrackDetailLexemeUiTest, SearchActiveVersionTest and SearchNavigationUiTest. See C:/code/LA_screenshot/03/2610901-working. Live audio restoration and multi-Song navigation still need end-to-end checks.
 
 ---
 

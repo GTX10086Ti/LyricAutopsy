@@ -4,6 +4,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -164,10 +166,27 @@ class TrackDetailLexemeUiTest {
         composeRule.onAllNodesWithTag("lexeme_pack_missing").assertCountEquals(0)
     }
 
+    @Test
+    fun tappingRecognizedTextOpensTheMatchingLearningRecord() {
+        var opened: Long? = null
+        val line = lyricLine(1, "Happy rain")
+        setContent(
+            listOf(line),
+            listOf(lineLexeme(1, "happy", "Happy", 0, 5, null, lexemeId = 42)),
+            onLookup = { opened = it },
+        )
+        composeRule.onNodeWithTag("line_lexeme_happy").assertExists()
+        composeRule.onNodeWithTag("current_lyric_text").performTouchInput {
+            click(androidx.compose.ui.geometry.Offset(10f, centerY))
+        }
+        composeRule.runOnIdle { assertEquals(42L, opened) }
+    }
+
     private fun setContent(
         lines: List<LyricLineEntity>,
         lexemes: List<LineLexeme>,
         extraction: FakeExtraction = FakeExtraction(),
+        onLookup: (Long) -> Unit = {},
     ) {
         composeRule.setContent {
             MaterialTheme {
@@ -175,6 +194,7 @@ class TrackDetailLexemeUiTest {
                     track = TrackDetailIdentity(trackId = 7L, title = "Midnight Static"),
                     lyricLineDataSource = FakeLyricLineDataSource(lines),
                     onBack = {},
+                    onLookup = onLookup,
                     lexemeDataSource = FakeLexemeDataSource(lexemes),
                     lexemeExtraction = extraction,
                     activeVersionUuid = "version-A",

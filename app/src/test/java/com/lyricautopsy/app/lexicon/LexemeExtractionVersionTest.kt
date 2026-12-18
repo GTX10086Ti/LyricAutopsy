@@ -440,6 +440,9 @@ class LexemeExtractionVersionTest {
                 }
             }
 
+        override fun observeHeadword(id: Long): Flow<LexemeEntity?> =
+            flowOf(lexemeRows.firstOrNull { it.lexemeId == id })
+
         override fun observeLineLexemes(lyricLineId: Long): Flow<List<LineLexeme>> = flowOf(emptyList())
 
         override fun observeTrackLexemes(trackId: Long): Flow<List<LineLexeme>> = flowOf(emptyList())

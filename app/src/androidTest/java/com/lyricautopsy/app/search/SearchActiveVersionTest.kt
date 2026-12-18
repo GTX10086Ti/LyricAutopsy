@@ -1,6 +1,19 @@
 package com.lyricautopsy.app.search
 
 import androidx.room.Room
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertIsDisplayed
+import com.lyricautopsy.app.library.LexemeLookup
+import org.junit.Rule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.data.Familiarity
@@ -41,6 +54,42 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class SearchActiveVersionTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun lookupRetainsMeaningWhenTheLastExampleBecomesInactive() {
+        val song = runBlocking { seedTwoVersionSong("lookup", "Every lingered lingered") }
+        val id = runBlocking {
+            val line = trackDao.observeLyricLines(song.trackId).first()[1]
+            lexemeDao.upsertLexemesForVersion(
+                song.trackId, song.versionA,
+                listOf(LexemeWrite(lexeme("linger", "逗留"), listOf(
+                    occurrence(0, line.lyricLineId, "lingered", 6),
+                    occurrence(0, line.lyricLineId, "lingered", 15),
+                ))),
+            )
+            requireNotNull(lexemeDao.findLexeme("en", "linger")).lexemeId
+        }
+        compose.setContent {
+            LexemeLookup(id, lexemeDao, trackDao, null, null, null) {}
+        }
+        fun awaitText(text: String) {
+            compose.waitUntil(5000) {
+                compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+        awaitText("歌词语境（2 处）")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("第 16 字", substring = true))
+        compose.onNodeWithText("第 16 字", substring = true).performScrollTo().performClick()
+        awaitText("当前句")
+        compose.onNodeWithTag("current_lyric_text").assertTextContains("Every lingered lingered")
+        runBlocking { stateDao.activate(song.trackId, song.versionA, song.versionB) }
+        awaitText("暂无歌词语境")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("逗留", substring = true))
+        compose.onNodeWithText("逗留", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Every lingered lingered", substring = true).assertDoesNotExist()
+    }
+
     private lateinit var database: LyricAutopsyDatabase
     private lateinit var searchDao: SearchDao
     private lateinit var trackDao: TrackDao
@@ -290,7 +339,7 @@ class SearchActiveVersionTest {
         val versionB: String,
     )
 
-    private suspend fun seedTwoVersionSong(prefix: String): SongFixture {
+    private suspend fun seedTwoVersionSong(prefix: String, second: String = "Every lingered here"): SongFixture {
         val stamp = System.nanoTime()
         val trackId = trackDao.insertTrack(
             TrackEntity(
@@ -322,8 +371,8 @@ class SearchActiveVersionTest {
                     trackId,
                     key = "key-2",
                     order = 2,
-                    normalized = "Every lingered here",
-                    rawText = "Every lingered here",
+                    normalized = second,
+                    rawText = second,
                     start = 3_000L,
                 ),
             ),

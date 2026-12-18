@@ -612,7 +612,13 @@ fun LyricAutopsyApp(
         }
     }
 
+    val lookupDao = database?.lexemeDao()
+    var lookupId by rememberSaveable { mutableStateOf<Long?>(null) }
     fun openSearchResult(result: SearchResult) {
+        if (lookupDao != null && result.lexemeId != null) {
+            lookupId = result.lexemeId
+            return
+        }
         when (val target = searchOpenTarget(result)) {
             SearchOpenTarget.NoCurrentContext -> {
                 // A global headword/note/tag can outlive its last active lyric
@@ -805,6 +811,7 @@ fun LyricAutopsyApp(
                     ) {
                         TrackDetailScreen(
                             track = openTrack,
+                            onLookup = if (lookupDao != null) ({ id -> lookupId = id }) else null,
                             lyricLineDataSource = detailDataSource,
                             onBack = { closeDetail() },
                             mediaSourceDataSource = trackMediaSourceDataSource,
@@ -1030,6 +1037,15 @@ fun LyricAutopsyApp(
                         .fillMaxSize(),
                 )
             }
+        }
+    }
+
+    lookupId?.let { id ->
+        if (lookupDao != null) {
+            com.lyricautopsy.app.library.LexemeLookup(
+                id, lookupDao, detailDataSource, trackMediaSourceDataSource,
+                playbackController, userContentRepository,
+            ) { lookupId = null }
         }
     }
 

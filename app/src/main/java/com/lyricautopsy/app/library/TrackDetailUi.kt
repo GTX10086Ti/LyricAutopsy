@@ -400,6 +400,8 @@ fun TrackDetailScreen(
      * single-line exceptions without any version UI in the reader (Ticket 19).
      */
     activeVersionUuid: String? = null,
+    onLookup: ((Long) -> Unit)? = null,
+    focusedOccurrence: Long? = null,
     /**
      * Ticket 18: Song details → ⋮ → 歌词管理 entry. The shell owns the
      * destination; the reader, title bar and library rows stay free of version
@@ -928,7 +930,7 @@ fun TrackDetailScreen(
     }
     val canSeekCurrentTrack = canPlayAudio && playbackState.mainTrackIdOrNull() == track.trackId
     val playbackPositionTrackId = playbackState.positionTrackId(contexts)
-    var followPlayback by rememberSaveable(track.trackId) { mutableStateOf(true) }
+    var followPlayback by rememberSaveable(track.trackId) { mutableStateOf(focusedOccurrence == null) }
     var playbackPositionMs by remember(track.trackId) {
         mutableStateOf(
             if (playbackPositionTrackId == track.trackId) {
@@ -1391,7 +1393,8 @@ fun TrackDetailScreen(
         onDispose {
             cancelBoundaryAudition()
             stopPracticeAudio()
-            playback?.release()
+            // The example reader borrows the parked player from the originating reader.
+            if (focusedOccurrence == null) playback?.release()
         }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1424,7 +1427,7 @@ fun TrackDetailScreen(
             onRelinkAudio = onRelinkAudio,
             onBack = {
                 stopPracticeAudio()
-                playback?.release()
+                if (focusedOccurrence == null) playback?.release()
                 onBack()
             },
         )
@@ -1669,6 +1672,8 @@ fun TrackDetailScreen(
         } else {
             val lineContexts = lines.orEmpty()
             LyricLineBrowser(
+                onLookup = onLookup,
+                focusedOccurrence = focusedOccurrence,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -3590,6 +3595,8 @@ private fun TrackPlaybackBar(
 
 @Composable
 private fun LyricLineBrowser(
+    onLookup: ((Long) -> Unit)?,
+    focusedOccurrence: Long?,
     modifier: Modifier = Modifier,
     contexts: List<LyricLineContext>?,
     selectedIndex: Int,
@@ -3742,6 +3749,8 @@ private fun LyricLineBrowser(
                     val current = requireNotNull(selected)
                     item(key = "lyric_context") {
                         LyricContextCard(
+                            onLookup = onLookup,
+                            focusedOccurrence = focusedOccurrence,
                             context = current,
                             lineIndex = selectedIndex,
                             lineCount = contexts.size,
@@ -3911,6 +3920,8 @@ private fun LyricLineBrowser(
 
 @Composable
 private fun LyricContextCard(
+    onLookup: ((Long) -> Unit)?,
+    focusedOccurrence: Long?,
     context: LyricLineContext,
     lineIndex: Int,
     lineCount: Int,
@@ -3935,6 +3946,8 @@ private fun LyricContextCard(
                 tagPrefix = "previous",
             )
             CurrentLineBlock(
+                onLookup = onLookup,
+                focusedOccurrence = focusedOccurrence,
                 line = context.current,
                 lexemes = lineLexemes,
                 translationUi = translationUi,
@@ -4068,6 +4081,8 @@ private fun TranslationBelowOriginal(
  */
 @Composable
 private fun CurrentLineBlock(
+    onLookup: ((Long) -> Unit)?,
+    focusedOccurrence: Long?,
     line: LyricLineEntity,
     modifier: Modifier = Modifier,
     lexemes: List<LineLexeme> = emptyList(),
@@ -4083,8 +4098,24 @@ private fun CurrentLineBlock(
     val spans = remember(lexemes) {
         lexemes.map { LexemeHighlightSpan(utf16Start = it.utf16Start, utf16End = it.utf16End) }
     }
-    val highlighted = remember(text, spans, highlightStyle) {
-        buildHighlightedLine(text, spans, highlightStyle)
+    val focusColor = MaterialTheme.colorScheme.tertiaryContainer
+    val highlighted = androidx.compose.ui.text.buildAnnotatedString {
+        append(buildHighlightedLine(text, spans, highlightStyle))
+        for (word in lexemes) {
+            val start = word.utf16Start
+            val end = word.utf16End
+            if (start < 0 || end <= start || end > text.length) continue
+            if (word.occurrenceId == focusedOccurrence) {
+                addStyle(SpanStyle(background = focusColor, textDecoration =
+                    androidx.compose.ui.text.style.TextDecoration.Underline), start, end)
+            }
+            if (onLookup != null) {
+                addLink(androidx.compose.ui.text.LinkAnnotation.Clickable(
+                    tag = word.occurrenceId.toString(),
+                    linkInteractionListener = { onLookup(word.lexemeId) },
+                ), start, end)
+            }
+        }
     }
     // One row per distinct head form; the first surface in offset order wins, so
     // the learner still sees the word as it is written in this line.

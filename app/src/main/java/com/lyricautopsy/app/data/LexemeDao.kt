@@ -103,6 +103,9 @@ interface LexemeDataSource {
 
 @Dao
 interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
+    @Query("SELECT * FROM lexemes WHERE id = :id")
+    fun observeHeadword(id: Long): Flow<LexemeEntity?>
+
     @Query(
         "SELECT o.id AS occurrenceId, o.lexemeId AS lexemeId, o.lyricLineId AS lyricLineId, " +
             "ll.lineOrder AS lineOrder, o.language AS language, o.surface AS surface, " +
