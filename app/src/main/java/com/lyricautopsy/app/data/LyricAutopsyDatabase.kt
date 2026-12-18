@@ -128,4 +128,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** Ticket 06: imported reference dictionary reads and transactional writes. */
     abstract fun vocabularyDictionaryDao(): VocabularyDictionaryDao
+
+    /** Ticket 08: group membership reads and transactional writes. */
+    abstract fun vocabularyMembershipDao(): VocabularyMembershipDao
 }

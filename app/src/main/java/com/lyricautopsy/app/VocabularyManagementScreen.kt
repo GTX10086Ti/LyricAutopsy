@@ -11,6 +11,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -22,10 +24,15 @@ import com.lyricautopsy.app.fileimport.PickerRouteResolver
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.ui.SecondaryStudyButton
 import com.lyricautopsy.app.vocabulary.VocabularyDictionaryImportRepository
+import com.lyricautopsy.app.vocabulary.VocabularyGroupClearOutcome
 import com.lyricautopsy.app.vocabulary.VocabularyGroupPolicy
 import com.lyricautopsy.app.vocabulary.VocabularyImportInteractor
 import com.lyricautopsy.app.vocabulary.VocabularyImportScreen
+import com.lyricautopsy.app.vocabulary.VocabularyMembershipRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val englishPresets = VocabularyGroupPolicy.englishPresets
 private val japanesePresets = VocabularyGroupPolicy.japanesePresets
@@ -37,6 +44,8 @@ internal fun VocabularyManagementScreen(
     vocabularyImportInteractor: VocabularyImportInteractor? = null,
     /** Ticket 06: dictionary-only plan/apply seam; null keeps confirmation disabled. */
     dictionaryImportRepository: VocabularyDictionaryImportRepository? = null,
+    /** Ticket 08: membership-only plan/apply and clear seam; null hides clear actions. */
+    membershipRepository: VocabularyMembershipRepository? = null,
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
     pickerRouteResolver: PickerRouteResolver? = null,
     vocabularyRegistryProvider: (() -> ActivityResultRegistry?)? = null,
@@ -68,6 +77,7 @@ internal fun VocabularyManagementScreen(
                     VocabularyImportScreen(
                         interactor = interactor,
                         dictionaryImportRepository = dictionaryImportRepository,
+                        membershipImportRepository = membershipRepository,
                         initialLanguage = if (language == "ja") {
                             SupportedLanguage.JAPANESE
                         } else {
@@ -120,7 +130,9 @@ internal fun VocabularyManagementScreen(
                     if (dao == null) {
                         CircularProgressIndicator()
                     } else {
-                        key(dao, language) { VocabularyCatalog(dao, language) }
+                        key(dao, language) {
+                            VocabularyCatalog(dao, language, membershipRepository)
+                        }
                     }
                 }
             }
@@ -129,7 +141,11 @@ internal fun VocabularyManagementScreen(
 }
 
 @Composable
-private fun VocabularyCatalog(dao: VocabularyDao, language: String) {
+private fun VocabularyCatalog(
+    dao: VocabularyDao,
+    language: String,
+    membershipRepository: VocabularyMembershipRepository?,
+) {
     val groups by remember { dao.observeGroups(language) }.collectAsState(initial = emptyList())
     val entries by remember { dao.observeEntryCount(language) }.collectAsState(initial = 0)
     val selectedScope by remember { dao.observeSelectedScope(language) }.collectAsState(initial = false)
@@ -137,6 +153,8 @@ private fun VocabularyCatalog(dao: VocabularyDao, language: String) {
     val presetNames = remember { presets.associateBy { VocabularyGroupPolicy.normalizeKey(it) } }
     val byKey = remember(groups) { groups.associateBy { it.groupKey } }
     var showCreate by rememberSaveable { mutableStateOf(false) }
+    var clearingGroup by remember { mutableStateOf<VocabularyGroupSummary?>(null) }
+    var clearNotice by remember { mutableStateOf<String?>(null) }
 
     Column(
         Modifier.verticalScroll(rememberScrollState()),
@@ -145,11 +163,34 @@ private fun VocabularyCatalog(dao: VocabularyDao, language: String) {
         Text(if (entries == 0) "词典为空" else "词典词头：$entries")
         val scope = if (selectedScope) "已选分组（${groups.count { it.selected }}）" else "全部词条"
         Text("范围：$scope · 分组成员：${groups.sumOf { it.memberCount }}")
+        clearNotice?.let { notice ->
+            Text(
+                text = notice,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("vocabulary_clear_notice"),
+            )
+        }
         Text("考试分组", style = MaterialTheme.typography.titleMedium)
-        presetNames.forEach { (key, name) -> GroupRow(name, byKey[key]) }
+        presetNames.forEach { (key, name) ->
+            val group = byKey[key]
+            GroupRow(
+                name = name,
+                group = group,
+                canClear = membershipRepository != null && group != null,
+                onClear = { group?.let { clearingGroup = it } },
+            )
+        }
         Text("自定义分组", style = MaterialTheme.typography.titleMedium)
         groups.forEach { group ->
-            if (group.groupKey !in presetNames) GroupRow(group.displayName, group)
+            if (group.groupKey !in presetNames) {
+                GroupRow(
+                    name = group.displayName,
+                    group = group,
+                    canClear = membershipRepository != null,
+                    onClear = { clearingGroup = group },
+                )
+            }
         }
         Button(
             onClick = { showCreate = true },
@@ -161,14 +202,126 @@ private fun VocabularyCatalog(dao: VocabularyDao, language: String) {
     if (showCreate) {
         CreateGroupDialog(dao, language, presetNames.keys) { showCreate = false }
     }
+    clearingGroup?.let { group ->
+        val repository = membershipRepository
+        if (repository != null) {
+            ClearGroupDialog(
+                group = group,
+                language = language,
+                repository = repository,
+                onDismiss = { clearingGroup = null },
+                onCleared = { removed ->
+                    clearNotice = "已清空「${group.displayName}」的 $removed 个成员"
+                    clearingGroup = null
+                },
+            )
+        }
+    }
 }
 
 @Composable
-private fun GroupRow(name: String, group: VocabularyGroupSummary?) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+private fun GroupRow(
+    name: String,
+    group: VocabularyGroupSummary?,
+    canClear: Boolean = false,
+    onClear: () -> Unit = {},
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text("$name · ${group?.memberCount ?: 0} 词", Modifier.weight(1f))
         if (group?.selected == true) Text("已选", color = MaterialTheme.colorScheme.primary)
+        if (canClear && group != null) {
+            TextButton(
+                onClick = onClear,
+                modifier = Modifier
+                    .testTag("clear_group_${group.groupKey}")
+                    .semantics { contentDescription = "清空分组 $name" },
+            ) { Text("清空分组") }
+        }
     }
+}
+
+@Composable
+private fun ClearGroupDialog(
+    group: VocabularyGroupSummary,
+    language: String,
+    repository: VocabularyMembershipRepository,
+    onDismiss: () -> Unit,
+    onCleared: (Int) -> Unit,
+) {
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun clear() {
+        if (saving) return
+        saving = true
+        error = null
+        scope.launch {
+            val outcome = try {
+                withContext(Dispatchers.IO) { repository.clearGroup(language, group.groupKey) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (exception: RuntimeException) {
+                VocabularyGroupClearOutcome.Failed(
+                    "清空分组失败，未修改任何成员：${
+                        exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"
+                    }",
+                )
+            }
+            when (outcome) {
+                is VocabularyGroupClearOutcome.Cleared -> onCleared(outcome.removedMembers)
+                is VocabularyGroupClearOutcome.Failed -> {
+                    error = outcome.reason.ifBlank { "清空分组失败，未修改任何成员。" }
+                    saving = false
+                }
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        modifier = Modifier.testTag("clear_group_dialog"),
+        title = { Text("清空分组") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "确认清空分组「${group.displayName}」的 ${group.memberCount} 个成员？",
+                    modifier = Modifier.testTag("clear_group_dialog_name"),
+                )
+                Text(
+                    text = "分组定义会保留；其他分组、词典词条、个人标签、笔记、评分和复习计划保持不变。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                error?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("clear_group_error"),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { clear() },
+                enabled = !saving,
+                modifier = Modifier.testTag("clear_group_confirm"),
+            ) { Text(if (saving) "正在清空…" else "确认清空") }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !saving,
+                modifier = Modifier.testTag("clear_group_cancel"),
+            ) { Text("取消") }
+        },
+    )
 }
 
 @Composable

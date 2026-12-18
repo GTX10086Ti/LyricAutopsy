@@ -125,6 +125,7 @@ import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.RoomImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import com.lyricautopsy.app.vocabulary.RoomVocabularyDictionaryImportRepository
+import com.lyricautopsy.app.vocabulary.RoomVocabularyMembershipRepository
 import com.lyricautopsy.app.ui.StudyStateBanner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -629,6 +630,10 @@ fun LyricAutopsyApp(
     val vocabularyDictionaryRepository = remember(database) {
         database?.let { RoomVocabularyDictionaryImportRepository(it) }
     }
+    // Ticket 08: group-only membership import and explicit group clearing.
+    val vocabularyMembershipRepository = remember(database) {
+        database?.let { RoomVocabularyMembershipRepository(it) }
+    }
     var lookupId by rememberSaveable { mutableStateOf<Long?>(null) }
     fun openSearchResult(result: SearchResult) {
         if (lookupDao != null && result.lexemeId != null) {
@@ -1127,6 +1132,7 @@ fun LyricAutopsyApp(
             onBack = { vocabularyManagementOpen = false },
             vocabularyImportInteractor = vocabularyImportInteractor,
             dictionaryImportRepository = vocabularyDictionaryRepository,
+            membershipRepository = vocabularyMembershipRepository,
             importRoutePreferencesStore = importRoutePreferencesStore,
         )
     }

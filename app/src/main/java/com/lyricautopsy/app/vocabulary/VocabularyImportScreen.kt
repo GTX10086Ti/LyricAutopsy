@@ -112,6 +112,11 @@ internal fun VocabularyImportScreen(
      * disabled (previews/tests without a database); production injects Room.
      */
     dictionaryImportRepository: VocabularyDictionaryImportRepository? = null,
+    /**
+     * Ticket 08: membership-only plan/apply and clear seam. Null keeps
+     * membership-only confirmation disabled; production injects Room.
+     */
+    membershipImportRepository: VocabularyMembershipRepository? = null,
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
     pickerRouteResolver: PickerRouteResolver? = null,
     registryProvider: (() -> ActivityResultRegistry?)? = null,
@@ -197,35 +202,42 @@ internal fun VocabularyImportScreen(
     // old plan, summary and stale/error state; the write transaction rechecks
     // the snapshot so a plan can never apply to a changed dictionary.
     var dictionaryPlan by remember { mutableStateOf<VocabularyDictionaryPlan?>(null) }
+    var membershipPlan by remember { mutableStateOf<VocabularyMembershipPlan?>(null) }
     var plannedRows by remember { mutableStateOf<List<VocabularyValidRow>?>(null) }
     var planLoading by remember { mutableStateOf(false) }
     var planRefreshToken by remember { mutableIntStateOf(0) }
     var planError by remember { mutableStateOf<String?>(null) }
     var applying by remember { mutableStateOf(false) }
     var appliedSummary by remember { mutableStateOf<VocabularyDictionaryAppliedSummary?>(null) }
+    var membershipAppliedSummary by remember { mutableStateOf<VocabularyMembershipAppliedSummary?>(null) }
     var appliedSkippedRows by remember { mutableIntStateOf(0) }
     var stalePlanMessage by remember { mutableStateOf<String?>(null) }
     var applyErrorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(preview) {
         appliedSummary = null
+        membershipAppliedSummary = null
         appliedSkippedRows = 0
         stalePlanMessage = null
         applyErrorMessage = null
     }
 
-    LaunchedEffect(preview, dictionaryImportRepository, planRefreshToken) {
+    LaunchedEffect(preview, dictionaryImportRepository, membershipImportRepository, planRefreshToken) {
         stalePlanMessage = null
         applyErrorMessage = null
         val current = preview
-        val repository = dictionaryImportRepository
-        if (repository == null ||
-            current == null ||
+        val currentUses = current?.configuration?.uses
+        val dictionaryMode = currentUses?.let { it.dictionary && !it.membership } == true
+        val membershipMode = currentUses?.let { it.membership && !it.dictionary } == true
+        val dictionaryRepo = dictionaryImportRepository
+        val membershipRepo = membershipImportRepository
+        if (current == null ||
             current.isBlocked ||
             current.validRows.isEmpty() ||
-            !current.configuration.uses.dictionary
+            !((dictionaryMode && dictionaryRepo != null) || (membershipMode && membershipRepo != null))
         ) {
             dictionaryPlan = null
+            membershipPlan = null
             plannedRows = null
             planLoading = false
             planError = null
@@ -234,61 +246,114 @@ internal fun VocabularyImportScreen(
         planLoading = true
         planError = null
         dictionaryPlan = null
+        membershipPlan = null
         plannedRows = null
         try {
-            val plan = withContext(Dispatchers.IO) { repository.plan(current.validRows) }
-            dictionaryPlan = plan
+            if (dictionaryMode) {
+                val plan = withContext(Dispatchers.IO) { dictionaryRepo!!.plan(current.validRows) }
+                dictionaryPlan = plan
+            } else {
+                val plan = withContext(Dispatchers.IO) { membershipRepo!!.plan(current.validRows) }
+                membershipPlan = plan
+            }
             plannedRows = current.validRows
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (exception: RuntimeException) {
-            planError = "无法读取当前词库以生成差异：${
-                exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"
-            }"
+            val detail = exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"
+            planError = if (membershipMode) {
+                "无法读取当前分组以生成差异：$detail"
+            } else {
+                "无法读取当前词库以生成差异：$detail"
+            }
         } finally {
             planLoading = false
         }
     }
 
-    fun confirmDictionaryImport() {
-        val repository = dictionaryImportRepository ?: return
-        val plan = dictionaryPlan ?: return
+    fun confirmImport() {
         val current = preview ?: return
-        if (applying || appliedSummary != null || stalePlanMessage != null) return
+        val uses = current.configuration.uses
+        val dictionaryMode = uses.dictionary && !uses.membership
+        val membershipMode = uses.membership && !uses.dictionary
+        if (!dictionaryMode && !membershipMode) return
+        if (applying ||
+            appliedSummary != null ||
+            membershipAppliedSummary != null ||
+            stalePlanMessage != null
+        ) {
+            return
+        }
         if (plannedRows != current.validRows) return
         if (!current.canConfirm(draft.errorsAcknowledged)) return
-        if (!current.configuration.uses.dictionary || current.configuration.uses.membership) return
-        applying = true
-        applyErrorMessage = null
-        scope.launch {
-            val outcome = try {
-                withContext(Dispatchers.IO) { repository.apply(plan) }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (exception: RuntimeException) {
-                VocabularyDictionaryApplyOutcome.Failed(
-                    "保存词库失败，未写入任何更改：${
-                        exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"
-                    }",
-                )
-            }
-            when (outcome) {
-                is VocabularyDictionaryApplyOutcome.Applied -> {
-                    appliedSummary = outcome.summary
-                    appliedSkippedRows = current.rejectedRowCount
-                    applyErrorMessage = null
-                    stalePlanMessage = null
+        if (dictionaryMode) {
+            val repository = dictionaryImportRepository ?: return
+            val plan = dictionaryPlan ?: return
+            applying = true
+            applyErrorMessage = null
+            scope.launch {
+                val outcome = try {
+                    withContext(Dispatchers.IO) { repository.apply(plan) }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (exception: RuntimeException) {
+                    val detail = exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"
+                    VocabularyDictionaryApplyOutcome.Failed(
+                        "保存词库失败，未写入任何更改：$detail",
+                    )
                 }
-                is VocabularyDictionaryApplyOutcome.Stale -> {
-                    stalePlanMessage = outcome.reason.ifBlank {
-                        "词库内容在预览后已发生变化，请刷新预览后重试。"
+                when (outcome) {
+                    is VocabularyDictionaryApplyOutcome.Applied -> {
+                        appliedSummary = outcome.summary
+                        appliedSkippedRows = current.rejectedRowCount
+                        applyErrorMessage = null
+                        stalePlanMessage = null
+                    }
+                    is VocabularyDictionaryApplyOutcome.Stale -> {
+                        stalePlanMessage = outcome.reason.ifBlank {
+                            "词库内容在预览后已发生变化，请刷新预览后重试。"
+                        }
+                    }
+                    is VocabularyDictionaryApplyOutcome.Failed -> {
+                        applyErrorMessage = outcome.reason.ifBlank { "保存词库失败，未写入任何更改。" }
                     }
                 }
-                is VocabularyDictionaryApplyOutcome.Failed -> {
-                    applyErrorMessage = outcome.reason.ifBlank { "保存词库失败，未写入任何更改。" }
-                }
+                applying = false
             }
-            applying = false
+        } else {
+            val repository = membershipImportRepository ?: return
+            val plan = membershipPlan ?: return
+            applying = true
+            applyErrorMessage = null
+            scope.launch {
+                val outcome = try {
+                    withContext(Dispatchers.IO) { repository.apply(plan) }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (exception: RuntimeException) {
+                    val detail = exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"
+                    VocabularyMembershipApplyOutcome.Failed(
+                        "保存分组词表失败，未写入任何更改：$detail",
+                    )
+                }
+                when (outcome) {
+                    is VocabularyMembershipApplyOutcome.Applied -> {
+                        membershipAppliedSummary = outcome.summary
+                        appliedSkippedRows = current.rejectedRowCount
+                        applyErrorMessage = null
+                        stalePlanMessage = null
+                    }
+                    is VocabularyMembershipApplyOutcome.Stale -> {
+                        stalePlanMessage = outcome.reason.ifBlank {
+                            "分组或成员在预览后已发生变化，请刷新预览后重试。"
+                        }
+                    }
+                    is VocabularyMembershipApplyOutcome.Failed -> {
+                        applyErrorMessage = outcome.reason.ifBlank { "保存分组词表失败，未写入任何更改。" }
+                    }
+                }
+                applying = false
+            }
         }
     }
 
@@ -849,28 +914,41 @@ internal fun VocabularyImportScreen(
                     }
                 }
 
-                val dictionaryOnlyUse = preview.configuration.uses.dictionary &&
-                    !preview.configuration.uses.membership
-                val planMatchesPreview = dictionaryPlan != null &&
-                    plannedRows == preview.validRows
-                val readyPlan = if (dictionaryOnlyUse && planMatchesPreview) dictionaryPlan else null
+                val uses = preview.configuration.uses
+                val dictionaryOnlyUse = uses.dictionary && !uses.membership
+                val membershipOnlyUse = uses.membership && !uses.dictionary
+                val combinedUses = uses.dictionary && uses.membership
+                val planMatchesPreview = plannedRows == preview.validRows
+                val readyDictionaryPlan = if (dictionaryOnlyUse && planMatchesPreview) {
+                    dictionaryPlan
+                } else {
+                    null
+                }
+                val readyMembershipPlan = if (membershipOnlyUse && planMatchesPreview) {
+                    membershipPlan
+                } else {
+                    null
+                }
+                val readyPlanExists = readyDictionaryPlan != null || readyMembershipPlan != null
 
-                if (preview.configuration.uses.membership) {
+                if (combinedUses) {
                     Text(
-                        text = "本次仅支持参考词典导入；含分组词表的导入将在后续版本开放，当前无法确认。",
+                        text = "同时写入参考词典与分组词表将在后续版本开放；当前不会写入任何用途，无法确认。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag("vocabulary_membership_deferred"),
+                        modifier = Modifier.testTag("vocabulary_combined_deferred"),
                     )
                 }
-                if (dictionaryOnlyUse && planLoading) {
+                val awaitingPlan = (dictionaryOnlyUse && dictionaryImportRepository != null) ||
+                    (membershipOnlyUse && membershipImportRepository != null)
+                if (awaitingPlan && planLoading) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp))
                         Text(
-                            text = "正在比对现有词典…",
+                            text = if (membershipOnlyUse) "正在比对该分组现有成员…" else "正在比对现有词典…",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.testTag("vocabulary_plan_loading"),
                         )
@@ -900,12 +978,21 @@ internal fun VocabularyImportScreen(
                     }
                 }
 
-                if (readyPlan != null) {
-                    DictionaryPlanSection(plan = readyPlan)
+                if (readyDictionaryPlan != null) {
+                    DictionaryPlanSection(plan = readyDictionaryPlan)
+                }
+                if (readyMembershipPlan != null) {
+                    MembershipPlanSection(plan = readyMembershipPlan)
                 }
 
                 appliedSummary?.let { summary ->
                     DictionaryAppliedSummarySection(
+                        summary = summary,
+                        skippedRows = appliedSkippedRows,
+                    )
+                }
+                membershipAppliedSummary?.let { summary ->
+                    MembershipAppliedSummarySection(
                         summary = summary,
                         skippedRows = appliedSkippedRows,
                     )
@@ -930,6 +1017,7 @@ internal fun VocabularyImportScreen(
                                 onClick = {
                                     stalePlanMessage = null
                                     dictionaryPlan = null
+                                    membershipPlan = null
                                     plannedRows = null
                                     planRefreshToken += 1
                                 },
@@ -956,8 +1044,8 @@ internal fun VocabularyImportScreen(
                         ) {
                             Text(message, style = MaterialTheme.typography.bodyMedium)
                             TextButton(
-                                onClick = { confirmDictionaryImport() },
-                                enabled = !applying && readyPlan != null &&
+                                onClick = { confirmImport() },
+                                enabled = !applying && readyPlanExists &&
                                     stalePlanMessage == null &&
                                     preview.canConfirm(draft.errorsAcknowledged),
                                 modifier = Modifier.testTag("vocabulary_apply_retry"),
@@ -973,7 +1061,7 @@ internal fun VocabularyImportScreen(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp))
                         Text(
-                            text = "正在导入词库…",
+                            text = if (membershipOnlyUse) "正在导入分组词表…" else "正在导入词库…",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.testTag("vocabulary_apply_progress"),
                         )
@@ -981,22 +1069,28 @@ internal fun VocabularyImportScreen(
                 }
 
                 Text(
-                    text = "确认导入只写入参考词典，不会创建复习卡片或修改歌词。",
+                    text = if (membershipOnlyUse) {
+                        "确认导入只写入分组与成员关系，不会创建词典词条、复习卡片、个人标签或修改歌词识别。"
+                    } else {
+                        "确认导入只写入参考词典，不会创建复习卡片或修改歌词。"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("vocabulary_import_readonly"),
                 )
-                val canConfirmNow = dictionaryImportRepository != null &&
-                    dictionaryOnlyUse &&
-                    readyPlan != null &&
+                val activeRepositoryPresent = (dictionaryOnlyUse && dictionaryImportRepository != null) ||
+                    (membershipOnlyUse && membershipImportRepository != null)
+                val canConfirmNow = activeRepositoryPresent &&
+                    readyPlanExists &&
                     !planLoading &&
                     !applying &&
                     stalePlanMessage == null &&
                     appliedSummary == null &&
+                    membershipAppliedSummary == null &&
                     plannedRows == preview.validRows &&
                     preview.canConfirm(draft.errorsAcknowledged)
                 PrimaryStudyButton(
-                    onClick = { confirmDictionaryImport() },
+                    onClick = { confirmImport() },
                     enabled = canConfirmNow,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1004,8 +1098,10 @@ internal fun VocabularyImportScreen(
                 ) {
                     Text(
                         when {
-                            appliedSummary != null -> "已导入"
-                            dictionaryImportRepository == null -> "确认导入（暂未开放）"
+                            appliedSummary != null || membershipAppliedSummary != null -> "已导入"
+                            ((dictionaryOnlyUse && dictionaryImportRepository == null) ||
+                                (membershipOnlyUse && membershipImportRepository == null)) ->
+                                "确认导入（暂未开放）"
                             applying -> "正在导入…"
                             else -> "确认导入"
                         },
@@ -1210,6 +1306,113 @@ private fun DictionaryAppliedSummarySection(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("vocabulary_applied_note"),
+        )
+    }
+}
+
+@Composable
+private fun MembershipPlanSection(
+    plan: VocabularyMembershipPlan,
+    modifier: Modifier = Modifier,
+) {
+    StudySectionCard(modifier = modifier.testTag("vocabulary_membership_plan")) {
+        Text(
+            text = "分组词表差异预览",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.testTag("vocabulary_membership_plan_title"),
+        )
+        Text(
+            text = "目标分组 ${plan.targetCount} 个（新建 ${plan.groupCreationCount}，已有 ${plan.existingGroupCount}）" +
+                " · 未匹配新增 ${plan.additions} 个 · 已匹配 ${plan.unchanged} 个" +
+                " · 合并重复行 ${plan.duplicateRows} 行",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("vocabulary_membership_plan_totals"),
+        )
+        plan.targets.forEach { target ->
+            MembershipTargetSection(target)
+        }
+        Text(
+            text = "仅新增缺少的成员；已是成员的词头只保留一次，未出现在文件中的成员和其他分组保持不变。预设或自定义分组在首次使用时保存名称。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("vocabulary_membership_plan_note"),
+        )
+    }
+}
+
+@Composable
+private fun MembershipTargetSection(target: VocabularyMembershipTargetPlan) {
+    val suffix = "${target.language}_${target.groupKey}"
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vocabulary_membership_target_$suffix"),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = "${target.displayName}（${languageLabel(target.language)}）· " +
+                if (target.groupExistedBefore) "已有分组" else "新建分组",
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.testTag("vocabulary_membership_target_title_$suffix"),
+        )
+        Text(
+            text = "未匹配新增 ${target.additions.size} 个 · 已匹配 ${target.unchanged.size} 个" +
+                " · 合并重复行 ${target.duplicateRows} 行",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("vocabulary_membership_target_summary_$suffix"),
+        )
+        Text(
+            text = "新增成员：${limitedList(target.additions.map { it.displayForm })}",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("vocabulary_membership_target_additions_$suffix"),
+        )
+        Text(
+            text = "已匹配成员：${limitedList(target.unchanged.map { it.displayForm })}",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("vocabulary_membership_target_matches_$suffix"),
+        )
+    }
+}
+
+@Composable
+private fun MembershipAppliedSummarySection(
+    summary: VocabularyMembershipAppliedSummary,
+    skippedRows: Int,
+    modifier: Modifier = Modifier,
+) {
+    StudySectionCard(modifier = modifier.testTag("vocabulary_membership_applied_summary")) {
+        Text(
+            text = "分组词表导入完成",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.testTag("vocabulary_membership_applied_title"),
+        )
+        Text(
+            text = "目标分组 ${summary.targetCount} 个（新建 ${summary.groupCreationCount}）" +
+                " · 新增成员 ${summary.additions} 个 · 已匹配 ${summary.unchanged} 个" +
+                " · 合并重复行 ${summary.duplicateRows} 行",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("vocabulary_membership_applied_totals"),
+        )
+        Text(
+            text = "已跳过错误行 $skippedRows 行",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("vocabulary_membership_applied_skipped"),
+        )
+        summary.targets.forEach { target ->
+            val suffix = "${target.language}_${target.groupKey}"
+            Text(
+                text = "${target.displayName}（${languageLabel(target.language)}）：新增 ${target.added} 个" +
+                    " · 已是成员 ${target.unchanged} 个 · 合并重复行 ${target.duplicateRows} 行" +
+                    if (target.groupCreated) " · 新建分组" else "",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("vocabulary_membership_applied_target_$suffix"),
+            )
+        }
+        Text(
+            text = "未创建词典词条、学习记录或个人标签；既有词典、笔记、评分、复习计划及其它分组保持不变。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("vocabulary_membership_applied_note"),
         )
     }
 }

@@ -150,7 +150,7 @@
 
 ## Ticket 08 — Import and clear group memberships independently
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 05
 - **What to build:** Load headword-only or categorized lists into named groups, including words not yet encountered in a Song. Clear one group when replacing its membership list.
 - **Storyboard:** 05 manage, 06 import
@@ -158,11 +158,13 @@
 
 ### Acceptance criteria
 
-- [ ] Choose a preset or custom destination, or map a group column. Preview matched and unmatched heads and actual membership changes. Require valid destinations and explicit acknowledgment for skipped rows.
-- [ ] Group-only import writes no reference entries or learning records and changes no lyric recognition. A later matching Song finds the existing membership by language and Headword. Imported categories never create personal tags.
-- [ ] Import 5,000 IELTS members, then preview 300 including 100 new heads. Cancel at 5,000 and apply twice to reach 5,100. Duplicate rows and shared words across groups do not multiply membership within a group.
-- [ ] Confirm 清空分组 by name. Leave its definition and other groups intact. Reload the smaller list to reach 300. A same-named tag, dictionary data, notes, ratings and schedules survive.
-- [ ] Cancel clearing, fail an import and retry after reopening. Each operation leaves either its full committed result or the previous state. Use the shared headword conventions even before the advanced dictionary flow is available.
+- [x] Choose a preset or custom destination, or map a group column. Preview matched and unmatched heads and actual membership changes. Require valid destinations and explicit acknowledgment for skipped rows.
+- [x] Group-only import writes no reference entries or learning records and changes no lyric recognition. A later matching Song finds the existing membership by language and Headword. Imported categories never create personal tags.
+- [x] Import 5,000 IELTS members, then preview 300 including 100 new heads. Cancel at 5,000 and apply twice to reach 5,100. Duplicate rows and shared words across groups do not multiply membership within a group.
+- [x] Confirm 清空分组 by name. Leave its definition and other groups intact. Reload the smaller list to reach 300. A same-named tag, dictionary data, notes, ratings and schedules survive.
+- [x] Cancel clearing, fail an import and retry after reopening. Each operation leaves either its full committed result or the previous state. Use the shared headword conventions even before the advanced dictionary flow is available.
+
+**Verification** — Gradle compileDebugKotlin, lintDebug (0 errors, 37 warnings) and testDebugUnitTest passed (1230 tests). MuMu API 35 connectedDebugAndroidTest passed VocabularyMembershipImportRepositoryTest (7) and VocabularyMembershipImportUiDeviceTest (4); related existing vocabulary/management suites passed in the same run (44 total). 5,000-member flow uses synthetic lists in repository tests; full connected suite and device usability checks not run. UI evidence in VocabularyMembershipImportUiDeviceTest; no separate screenshot.
 
 ---
 
