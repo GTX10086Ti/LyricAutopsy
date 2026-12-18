@@ -1,0 +1,694 @@
+<!doctype html>
+<!-- LyricAutopsy V1.2 · disposable, offline UI prototype. Only A is the implementation reference.
+     S1/S2 compare guided steps, a paired form and a future batch queue. S3 compares readers.
+     ?variant=A|B|C. All data, providers and playback are simulated. -->
+<html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>双语歌词与歌曲管理 · LyricAutopsy V1.2</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#21322b;--sub:#5e6c62;--line:#d6ddd3;--paper:#f6f7f2;--moss:#466633;--lime:#d4fb63;--mono:Consolas,"SFMono-Regular",monospace}
+body{margin:0;font:14px/1.55 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:var(--ink);background:var(--paper);-webkit-font-smoothing:antialiased}
+button,input,textarea,select{font:inherit;color:inherit;min-width:0}
+button,a,summary,select{cursor:pointer}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:none;background:transparent;padding:0;line-height:1.36;border-radius:9px;text-align:inherit}
+button:hover:not(:disabled),summary:hover{background-color:#82917b20}
+button:active:not(:disabled){filter:brightness(.93)}
+button:disabled{cursor:default;opacity:.45}
+button:focus-visible,summary:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #91b548;outline-offset:1px}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:middle}
+h1,h2,h3,h4,p,dl,dd{margin:0}
+[hidden]{display:none!important}
+a{color:var(--moss);text-underline-offset:4px}
+.row,.between,.tools,.actions{display:flex;align-items:center;gap:8px}
+.between{justify-content:space-between}
+.grow{min-width:0;flex:1}
+.stack{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:12px}
+.mono,time{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.head{border-bottom:1px solid var(--line)}
+.head>div,.layout,footer{width:min(1380px,94%);margin:auto}
+.head>div{min-height:72px}
+.brand{font-size:20px;font-weight:720;letter-spacing:-.6px;gap:11px}
+.logo{display:grid;place-items:center;padding:6px;background:#213a2b;color:var(--lime);border-radius:11px}
+.logo svg{width:25px;height:25px;stroke-width:2.3}
+.build{font:600 12px var(--mono);color:var(--moss);background:#e4ebde;border-radius:5px;padding:5px 8px;letter-spacing:.03em}
+.toplabel{font-size:13px;color:var(--sub);margin-left:8px;padding-left:18px;border-left:1px solid var(--line);font-weight:500;letter-spacing:.04em}
+.tools{gap:6px;flex-wrap:wrap}
+.tools button,.tools select,.mini{height:36px;border:1px solid var(--line);background:#ffffff80;padding:0 11px;font-size:13px;border-radius:9px}
+.tools svg,.mini svg{width:16px;height:16px}
+.tools [aria-pressed=true]{background:#263d30;color:white}
+.layout{display:grid;grid-template-columns:minmax(220px,1fr) minmax(410px,1.8fr) minmax(300px,1.16fr);gap:clamp(18px,2.8vw,48px);align-items:start}
+aside,.guide{padding-top:clamp(22px,4.2vh,50px)}
+.kicker{font:600 12px/1.4 var(--mono);letter-spacing:.1em;color:var(--moss);display:flex;align-items:center;gap:9px}
+.kicker:before{content:"";width:24px;height:2px;background:#638952}
+h1{font-size:clamp(24px,2.04vw,32px);line-height:1.35;letter-spacing:-.04em;margin:12px 0 10px}
+.intro,.sub{color:var(--sub);line-height:1.72}
+.intro{max-width:25em;font-size:14px}
+nav{display:grid;gap:5px;margin:26px 0 18px}
+nav button{padding:13px 12px;gap:14px;text-align:left;border-radius:14px}
+nav button svg{width:21px;height:21px}
+nav .ni{display:grid;place-items:center;width:38px;height:38px;background:#e7ede2;border-radius:12px;color:#4f6847;flex:none}
+nav strong{font-size:15px;font-weight:620}
+nav small{display:block;margin-top:4px;color:var(--sub);font-size:12px;line-height:1.45}
+nav .num{font:12px var(--mono);color:#758477}
+nav [aria-current=true],nav [aria-current=true]:hover:not(:disabled){background:#243f31;color:white}
+nav [aria-current=true] .ni{color:var(--lime);background:#3c5744}
+nav [aria-current=true] .num{color:var(--lime)}
+nav [aria-current=true] small{color:#d3e1d5}
+.legend{border-top:1px solid var(--line);padding:16px 0;color:var(--sub);font-size:12px}
+.stage{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;overflow:hidden;min-height:calc(100dvh - 112px);padding:22px 0 18px;isolation:isolate;background:radial-gradient(ellipse,#d8e3cd88,transparent 70%),radial-gradient(#647f561e .85px,transparent 1px) center/17px 17px;mask-image:linear-gradient(90deg,transparent,#000 3%,#000 97%,transparent)}
+.stage:before{content:"";position:absolute;z-index:-1;width:100%;aspect-ratio:1;border-radius:100%;background:repeating-radial-gradient(closest-side,transparent 0 13px,#718f5c21 13px 14px);transform:scale(1.26);opacity:.65}
+.frame{border:6px solid #18201c;background:#18201c;border-radius:36px;box-shadow:0 22px 38px -12px #1a352841,0 4px 12px #22332022,0 0 0 1.5px #57645b;position:relative;max-width:94%}
+.phone{--bg:#181b18;--panel:#252a24;--high:#2f352e;--fg:#f6f3e8;--muted:#c1c7b7;--stroke:#3f473c;--outline:#5a6456;--accent:#d4fb63;--on:#182008;--active:#39491e;--activeInk:#ebffc0;--error:#ffb4ab;--amber:#ffda98;--fs:1;color-scheme:dark;color:var(--fg);background:var(--bg);font-size:calc(14px * var(--fs));line-height:1.5;width:var(--width,384px);max-width:100%;height:clamp(600px,calc(100dvh - 212px),800px);border-radius:30px;overflow:hidden;position:relative;isolation:isolate;overflow-wrap:anywhere}
+.phone.day{--bg:#fcfbf3;--panel:#eeefe3;--high:#e8e9dd;--fg:#21271e;--muted:#50594a;--stroke:#c8ccbe;--outline:#7a8474;--accent:#426317;--on:#fff;--active:#d4fb63;--activeInk:#182008;--error:#ba1a1a;--amber:#804507;color-scheme:light}
+.phone.big{--fs:1.3}
+.device{display:flex;flex-direction:column;height:100%}
+.status{height:30px;flex:none;padding:0 20px 0 24px;font:600 12px "Segoe UI",sans-serif;letter-spacing:.04em}
+.status svg{width:15px;height:15px;stroke-width:2}
+.status .row{gap:5px}
+.handle{height:17px;display:grid;place-items:center;flex:none}
+.handle:after{content:"";width:108px;height:4px;background:var(--fg);border-radius:8px;opacity:.85}
+.phone button,.phone select,.phone input:not([type=range]){min-height:48px;padding:8px 12px;max-width:100%;justify-content:center;font-weight:550;border-radius:12px;overflow-wrap:anywhere}
+.phone button svg{width:20px;height:20px}
+.phone .icon{width:48px;min-width:48px;padding:0;border-radius:50%}
+.phone .icon svg{width:22px;height:22px}
+.phone .primary,.phone .primary:hover:not(:disabled){background:var(--accent);color:var(--on)}
+.phone .secondary{background:var(--active);color:var(--activeInk)}
+.phone .text{color:var(--accent)}
+.phone .outline{border:1px solid var(--outline)}
+.phone .danger{color:var(--error)}
+.phone .warn{color:var(--amber)}
+.phone .wide{width:100%}
+.phone .left{justify-content:flex-start;text-align:left}
+.phone .quiet{color:var(--muted);font-weight:400}
+.phone h2{font-size:1.57em;line-height:1.35;font-weight:630}
+.phone h3{font-size:1.143em;line-height:1.5}
+.titlebar{min-height:54px;padding:0 6px;flex:none;gap:2px;border-bottom:1px solid var(--stroke)}
+.titlebar h2{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.titlebar h2:first-child{padding-left:12px}
+.scroll,.sheet{overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--outline) transparent;overflow:auto;min-height:0}
+.scroll{flex:1;padding:14px 16px}
+.phone .small{font-size:.86em;line-height:1.5;color:var(--muted)}
+.phone .card{border-radius:16px;background:var(--panel);padding:14px;min-width:0}
+.phone .tight{gap:5px}
+.actions{flex-wrap:wrap}
+.actions>*{flex:1 0 auto}
+.phone .box{padding:10px 12px;border:1px solid var(--outline);border-radius:10px}
+.phone input,.phone select,.phone textarea{width:100%;background:var(--bg);border:1px solid var(--outline);padding:10px;border-radius:10px;accent-color:var(--accent)}
+.phone textarea{resize:vertical;min-height:80px}
+.phone input[type=range]{padding:0;margin:0;height:36px;cursor:pointer}
+.phone input[type=checkbox]{width:20px;min-height:22px}
+.phone .foot{background:var(--bg);padding:8px 14px;border-top:1px solid var(--stroke);flex:none}
+.phone .listItem{justify-content:flex-start;width:100%;text-align:left;gap:12px;padding:11px 8px}
+.phone .hr{border-top:1px solid var(--stroke);padding-top:10px}
+.phone .fileicon{color:var(--accent);width:40px;height:40px;background:var(--active);display:grid;place-items:center;border-radius:12px;flex:none}
+.phone .choose{border:1px solid var(--outline);background:var(--panel);border-radius:12px;padding:0 0 0 10px;gap:3px}
+.phone .choose button:first-of-type{padding:10px 5px;text-align:left;justify-content:flex-start}
+.phone .choose button:last-child{border-left:1px solid var(--outline);border-radius:0}
+.phone .pill{border-radius:30px;padding:8px 18px}
+.phone .segments{background:var(--panel);border-radius:14px;display:flex;padding:3px;gap:4px}
+.segments button{flex:1;color:var(--muted)}
+.phone .segments button[aria-pressed=true]{background:var(--active);color:var(--activeInk)}
+.player{padding:12px 14px!important}
+.cover{width:50px;height:50px;border-radius:10px;overflow:hidden;flex:none;background:#a3bea6}
+.cover svg{width:100%;height:100%;stroke:none}
+.player .name{font-weight:630;font-size:1.14em;letter-spacing:.01em}
+.phone .player .icon{border-radius:50%}
+.player .small{font-size:.88em}
+.phone .seek{gap:10px;font:12px var(--mono);margin:5px 0 -4px}
+.phone .seek input{min-width:0;flex:1}
+.phone .tog{padding:0 6px;min-width:48px;font-size:.94em}
+.toggle{width:33px;height:20px;display:inline-flex;align-items:center;justify-content:flex-start;border-radius:20px;background:var(--outline);padding:3px}
+.toggle:after{content:'';width:14px;height:14px;border-radius:50%;background:var(--bg)}
+[aria-pressed=true] .toggle{background:var(--accent);justify-content:flex-end}
+[aria-pressed=true] .toggle:after{background:var(--on)}
+.verse{display:flex;align-items:flex-start;gap:11px;padding:3px 10px;border-radius:12px;position:relative;border-left:3px solid transparent}
+.verse time{color:var(--muted);font-size:.85em;line-height:48px}
+.phone .lyric{font:550 1.143em/1.35 "Segoe UI","Microsoft YaHei UI",sans-serif;justify-content:flex-start;width:100%;padding:9px 0;text-align:left}
+.phone .trans{font-size:1em;justify-content:flex-start;text-align:left;padding:0 0 7px;font-weight:400;color:var(--muted);width:100%;margin-top:-4px}
+.phone .verse.cur{background:var(--active);border-left-color:var(--accent)}
+.cur .lyric,.cur time{color:var(--activeInk)}
+.cur .trans{color:var(--activeInk);opacity:.88}
+.phone .reveal{min-width:48px;padding:0 6px;color:var(--accent);font-size:.92em}
+.parallel .verse .grow{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center}
+.parallel .verse .trans{margin:0;padding:0}
+.focusline{padding:26px 16px!important;text-align:center}
+.focusline h2{font-size:1.85em;margin:16px 0 6px}
+.phone .focusline .trans{text-align:center;justify-content:center}
+.phone .ruler{display:flex;gap:3px;height:32px;align-items:center}
+.ruler i{width:3px;background:var(--accent);border-radius:4px;flex:1}
+.phone .selected{outline:1.5px solid var(--accent);outline-offset:-1px}
+.phone .version{display:flex;align-items:flex-start;padding:8px 4px 8px 10px}
+.version .selectrow{padding:6px 4px;text-align:left;justify-content:flex-start;align-items:flex-start}
+.version .selectrow svg{margin-top:2px;color:var(--accent)}
+.version .small{font-weight:400;display:block;margin-top:5px}
+.phone .overlay{position:absolute;inset:0;background:#060a0799;display:flex;align-items:flex-end;justify-content:center;z-index:3}
+.phone .sheet{width:100%;max-height:92%;border-radius:24px 24px 0 0;background:var(--high);padding:8px 16px 22px;box-shadow:0 -8px 28px #0002}
+.sheet:before{content:'';display:block;width:32px;height:4px;background:var(--outline);margin:4px auto 10px;border-radius:6px}
+.phone .dialog{align-items:center;padding:18px}
+.dialog .sheet{border-radius:22px;padding:14px 18px 20px}
+.dialog .sheet:before{display:none}
+.phone .popup{align-items:flex-start;justify-content:flex-end;padding:75px 12px 10px;background:#0005}
+.popup .sheet{width:min(248px,98%);border-radius:12px;box-shadow:0 8px 18px #0004;padding:6px;max-height:100%}
+.popup .sheet:before{display:none}
+.phone .notice{font-size:.94em;color:var(--fg);background:var(--high);padding:10px 12px;border-radius:10px;border-left:3px solid var(--accent)}
+.phone .notice.error{color:var(--error);border-color:var(--error)}
+.phone .bottom{border-top:1px solid var(--stroke);padding:5px;display:flex;justify-content:space-around}
+.bottom button{flex-direction:column;font-size:.9em;gap:4px;min-width:84px}
+.bottom button[aria-pressed=true] svg{color:var(--accent)}
+.phone .compact{font-size:.92em}
+.phone .fieldlabel{font-size:.93em;color:var(--muted);display:block;margin-bottom:5px}
+.phone .linepreview{display:flex;align-items:baseline;gap:12px;padding:12px 0;border-bottom:1px solid var(--stroke)}
+.linepreview time{font-size:.88em;color:var(--muted)}
+.phone .linepreview .quiet{margin-top:4px}
+.variants{padding:5px 7px;border-radius:32px;background:#23392f;color:white;box-shadow:0 4px 14px #1427211c;display:flex;gap:3px;align-items:center}
+.variants button{width:35px;height:35px;border-radius:50%}
+.variants button:hover:not(:disabled){background:#ffffff20}
+.variants span{padding:0 10px;font-size:13px;min-width:178px;text-align:center}
+.variants b{color:var(--lime)}
+.guide{min-width:0;padding-bottom:18px}
+.guide h2{font-size:23px;line-height:1.35;margin:8px 0}
+.guide .steps{display:flex;gap:5px;flex-wrap:wrap;margin:16px 0 18px}
+.guide .steps button{font-size:13px;border:1px solid #cfd8ca;padding:7px 10px;background:#fff9;border-radius:8px}
+.guide .steps button[aria-pressed=true]{color:#304920;border-color:#86a56d;background:#e4efda;font-weight:650}
+.guide .steps button:hover{border-color:#638952}
+.bound{border-top:1px solid var(--line);padding:15px 0}
+.bound h3{font-size:14px;margin:0 0 11px;display:flex;align-items:center;gap:8px}
+.bound h3 svg{color:var(--moss);width:18px;height:18px}
+.list{padding:0;display:grid;gap:9px;margin:0;counter-reset:n}
+.list li{list-style:none;display:flex;gap:10px;color:#445147;line-height:1.65;font-size:13.5px}
+.list li:before{counter-increment:n;content:counter(n,decimal-leading-zero);font:12px/1.8 var(--mono);color:#5b7752;flex:none}
+.state{padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:#ffffff88}
+.state dt{color:var(--sub)}
+.state dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;font-size:13px}
+.state dd{text-align:right;font-weight:550;overflow-wrap:anywhere}
+.state h3{font-size:13px}
+.state h3:before{content:'';width:7px;height:7px;background:#759c41;border-radius:50%}
+.state p{font-size:12px;color:var(--moss);border-top:1px dashed var(--line);margin-top:10px;padding-top:9px}
+details{margin-top:14px;font-size:13px;color:var(--sub)}
+summary{padding:6px 0;color:var(--ink);font-weight:600}
+.more{white-space:pre-wrap;max-height:280px;overflow:auto;word-break:break-word;font:12px/1.5 var(--mono)}
+footer{border-top:1px solid var(--line);padding:14px 0 24px;color:var(--sub);font-size:12px;flex-wrap:wrap}
+@media(max-width:1080px){.layout{grid-template-columns:minmax(198px,.8fr) minmax(362px,1.55fr) minmax(254px,1fr);gap:14px}.head>div,.layout,footer{width:96%}nav button{gap:8px;padding:11px 7px}nav .ni{width:32px;height:32px}.toplabel{display:none}.stage{mask-image:none}.frame{max-width:99%}}
+@media(max-width:910px){.layout{grid-template-columns:minmax(0,1fr) minmax(270px,.85fr);gap:16px}aside{grid-column:1/-1;padding-top:14px}h1{margin:0;font-size:22px}aside .intro{max-width:none;font-size:13px}aside .kicker,.legend,nav small,nav .num{display:none}nav{display:flex;overflow:auto;gap:5px;margin:10px 0 0}nav button{flex:none;padding:6px 10px}nav .ni{background:none;width:20px}nav strong{font-size:13px}.head>div{flex-wrap:wrap;gap:6px;padding:10px 0}.stage{min-height:0}.guide{padding-top:20px}.head>div,.layout,footer{width:94%}}
+@media(max-width:690px){.layout{display:block}.guide{padding:5px 0 22px}.tools button,.tools select{height:34px;font-size:12px;padding:0 8px}.head>div{min-height:0}.brand{font-size:17px}.stage{padding:14px 0}.phone{height:clamp(540px,80dvh,770px)}.intro{margin-top:2px}.frame{max-width:100%}aside .intro{font-size:12px}.logo{padding:4px}.logo svg{width:21px;height:21px}.tools{gap:4px}.frame{border-width:4px}}
+.instruction{border-left:3px solid #86a56d;padding:0 0 0 12px;margin:12px 0 18px;font-size:13.5px;color:var(--sub)}
+.instruction strong{display:block;margin-bottom:3px;color:var(--ink)}
+.phone .lyric{align-items:flex-end;padding-bottom:3px}
+.phone .trans{align-items:flex-start;padding-top:5px;margin-top:0}
+.phone .verse{padding-block:1px}
+.phone .verse time{padding-top:8px}
+.phone .verse .reveal{align-self:center}
+.phone .verse:has(.reveal) .lyric,.phone .verse:not(:has(.trans)) .lyric{align-items:center;padding-bottom:9px}
+.phone .verse:not(:has(.trans)) time{padding-top:0}
+@media(min-width:911px){.stage{position:sticky;top:0}aside{position:sticky;top:0}}
+@media(max-width:690px){.layout{min-width:0}.frame{width:min(100%,calc(var(--width,384px) + 8px))}.stage{overflow:visible}.stage:before{transform:scale(1)}.phone{width:100%}}
+.phone .lyric{font-weight:500}
+.phone .cur .lyric{font-weight:650}
+.phone .status{overflow:hidden}
+.phone .verhint{padding:8px 0}
+.rail{display:flex;padding:12px 16px 10px;gap:8px;flex:none}
+.rail span{flex:1;display:flex;align-items:center;gap:5px;color:var(--muted);font-size:.91em;border-top:3px solid var(--stroke);padding-top:7px}
+.rail b{display:grid;place-items:center;font:600 12px var(--mono);border-radius:50%;background:var(--panel);width:19px;height:19px;flex:none}
+.rail svg{width:14px;height:14px}
+.rail .past,.rail .now{border-color:var(--accent);color:var(--accent)}
+.rail .now b{background:var(--accent);color:var(--on)}
+.rail .now{font-weight:650}
+.phone .purpose{text-align:center;margin:0 auto;max-width:22em}
+.purpose h2{margin:6px 0 10px}
+.albumArt{width:100%;height:clamp(100px,20vh,186px);display:block;margin:clamp(4px,4vh,40px) auto 14px}
+.albumArt svg{width:100%;height:100%;display:block;stroke:none;overflow:hidden}
+.phone .lyrArt{height:clamp(85px,14vh,130px);margin:10px auto 15px}
+.phone .dock{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:10px 16px 12px;text-align:center}
+.phone .splitpick{gap:2px}
+.phone .splitpick button{min-height:54px;font-size:1.1em}
+.phone .splitpick button:first-child{border-radius:16px 4px 4px 16px}
+.phone .splitpick button:last-child{border-radius:4px 16px 16px 4px;width:54px}
+.phone .focusFiles{padding:10px 12px;gap:6px}
+.phone .focusFiles button,.phone .langs{padding:5px;min-width:48px}
+.phone .langs{justify-content:space-between;text-align:left}
+.phone .lines{display:grid;gap:9px;margin:0 2px}
+.phone .lines .linepreview{padding:6px 0}
+.phone .full{display:block;text-align:center;min-height:52px;font-size:1.09em}
+.phone .qrow{padding:10px 12px;background:var(--panel);border-radius:12px}
+.phone .qrow .small{padding-top:3px}
+.phone .qrow .skip{color:var(--amber)}
+.phone .bucket{text-align:left;padding:0;width:100%}
+.phone .bucket .small{display:block}
+.phone .albumArt+.quiet{color:var(--muted)}
+.phone .longfile{word-break:break-word}.phone.big .focusFiles .cover{display:none}
+.phone .statbar{padding:12px 4px}
+.statbar b{display:block;font:600 1.7em var(--mono);margin-bottom:4px}
+.statbar>div{flex:1;text-align:center;border-right:1px solid var(--stroke)}
+.statbar>div:last-child{border:0}
+.phone .sourceHint{font-size:.9em;color:var(--muted)}
+.phone .wideMsg{display:block;font-weight:400;margin-top:3px}
+.phone.big .albumArt{height:92px;margin:6px auto}
+@media(max-height:840px){.albumArt,.phone .lyrArt{height:105px;margin:4px auto 10px}.phone .rail{padding-block:8px 4px}}
+</style></head>
+<body>
+<header class="head"><div class="between"><div class="row brand"><span class="logo" id="logo"></span>LyricAutopsy <b class="build">V1.2</b><span class="toplabel">交互分镜 · PROTOTYPE</span></div><div class="tools" id="tools"></div></div></header>
+<main class="layout">
+<aside><div class="kicker">ANDROID / STORYBOARD</div><h1>双语歌词与歌曲管理</h1>
+<p class="intro">选歌、配歌词、核对后导入。试试在每一步返回，再切换到批量导入预演。</p>
+<nav id="nav" aria-label="场景目录"></nav>
+<div class="legend">点手机自由操作，点分镜重置样例。<b>A 版</b>是推荐设计。S1 / S2 的 B 版用于对照，C 版仅预演未来批量导入。文件、录音与备份均为模拟。</div>
+</aside>
+<section class="stage" aria-label="Android 交互样机"><div class="frame"><div class="phone" id="phone"></div></div><div id="switcher"></div></section>
+<section class="guide" id="guide"></section>
+</main>
+<footer class="between"><span>LyricAutopsy / 1.2　·　离线交互原型　·　仅作设计参考</span><div class="row"><a href="spec.md">产品规格</a>　<a href="database.md">数据库实施指南</a></div></footer>
+<script>
+
+'use strict';
+const $=id=>document.getElementById(id), esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const art={
+ wave:'M3 10v4 M7.5 6v12 M12 2v20 M16.5 7v10 M21 9v6',
+ plus:'M12 5v14M5 12h14', close:'M6 6l12 12M18 6L6 18',prev:'M15 6l-6 6 6 6',next:'M9 6l6 6-6 6',down:'M6 9l6 6 6-6',back:'M20 12H4m7-7-7 7 7 7',
+ menu:'M12 5h.01M12 12h.01M12 19h.01',
+ folder:'M3 6a2 2 0 0 1 2-2h5l2 3h8a1 1 0 0 1 1 1v2H6L3 20V6Zm0 14h16l3-10',
+ file:'M14 3H5v18h14V8z M14 3v5h5M8 12h8M8 16h6',
+ book:'M3 4q5-1 9 2 4-3 9-2v15q-5-1-9 2-4-3-9-2zM12 6v15',
+ split:'M3 5h18M3 10h9M3 15h5M3 20h8M17 10v10m-4-4 4 4 4-4',
+ layers:'M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5',
+ music:'M9 18V6l12-3v12M9 10l12-3M9 18a3 3 0 1 1-3-3h3M21 15a3 3 0 1 1-3-3h3',
+ phones:'M3 17v-5a9 9 0 0 1 18 0v5M3 14h4v7H5q-2 0-2-2zm18 0h-4v7h2q2 0 2-2z',
+ backup:'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2',
+ note:'M5 3h14v18l-7-4-7 4z',moon:'M21 14a9 9 0 0 1-11-11 9 9 0 1 0 11 11z',
+ sun:'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5M18.5 18.5 20 20M4 20l1.5-1.5M18.5 5.5 20 4',
+ reset:'M4 10a8 8 0 1 1 1 7M4 4v6h6',
+ play:'M7 4l13 8-13 8z',pause:'M7 5h3v14H7z M14 5h3v14h-3z', check:'M4 12l5 5L20 6',
+ radio:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0',chosen:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6',
+ signal:'M4 20v-3M9 20v-7M14 20V9M19 20V5',battery:'M3 7h16v10H3zM22 11v2M6 10h9v4H6z',
+ wifi:'M2 8q10-8 20 0M6 12q6-5 12 0M9 16q3-2 6 0M12 19h.01',
+ edit:'M4 20l1-5L17 3l4 4-12 12zM14 6l4 4',
+ trash:'M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3M10 10v7M14 10v7',
+ list:'M9 6h12M9 12h12M9 18h12M3 6l1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2',
+ alert:'M12 3 2 20h20zM12 9v4m0 3v.1', link:'M10 14a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2M14 10a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l2-2',
+ text:'M2 19L8 4l6 15M4 14h8M15 11h7m-3.5 0v8'
+};
+const ic=k=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+art[k]+'" '+(k==='menu'?'stroke-width="3.5"':['play','pause'].includes(k)?'fill="currentColor"':'')+'/></svg>';
+$('logo').innerHTML=ic('wave');
+const cover='<div class="cover"><svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#648893"/><stop offset=".7" stop-color="#f0d794"/></linearGradient></defs><path fill="url(#sky)" d="M0 0h64v64H0z"/><circle cx="42" cy="23" r="10" fill="#fff2bd"/><path fill="#6c8981" d="M0 28l12-9 7 6 4-2 19 14 22-11v38H0"/><path fill="#3b6252" d="M0 29l28 12 13-2 23-10v35H0"/><path fill="#152f29" d="M0 41l29 5 35-9v27H0"/><path stroke="#eddfa6" stroke-width="1.1" d="M30 42q19 1 0 4t0 6q13 4-9 12"/></svg></div>';
+const chapters=[
+['folder','分步导入','音频、歌词与返回','选好一个文件，进入下一步','点底部「选择音频」，选 Riverbend_Live.wav，再选「晚风双语.lrc」。试试返回上一步，检查文件是否还在。',['顶栏显示进度。每步底部只有一个主操作，右侧箭头切换来源。音频、歌词分别记住上次成功的入口。','文件校验成功自动前进，临时授权只在名称下提醒。选错或取消保留当前内容。','返回只退一步，已选内容可继续用。点关闭并确认放弃才清空。曲库、语言包管理留在导入之外。'],
+['首次导入','其他应用','临时授权','取消选择','不支持的文件','系统回退','曲库入口','选择歌词','返回上一步','核对导入']],
+['split','核对导入','预览、语言与查重','核对结果，随时可以导入','切换拆分规则，查看原文和译文。点底部语言栏可以修改，确认后再导入。',['进度、原文语言与主操作固定。规则在预览上方，只有正文滚动。首次不拆分，保存成功后记住规则。','先拆分再识别语言。修改歌词、拆分规则或语言都要重新确认。错误行就近提示并提供修复入口。','相同录音遇到不同歌词，可添加版本或另存歌曲。未核实的文件不能自动合并。'],
+['单空格','同时间戳','无时间戳','自定义','制表符','连续空格','不拆分','错误行','相同歌曲','不同歌词','保存成功','语言确认','无法识别']],
+['book','逐句学习','译文显隐与原句播放','让译文随时可见，也能收起','点一句译文，再试试「译文」开关。切到「词条」查看实际进入学习的内容。',['原文 16 sp，译文 14 sp，时间 12 sp。只给原文分配播放区间，译文点击不触发音频。','全曲关闭后收起译文空间，行末保留「译」。全曲开启时单句隐藏显示「查看译文」。','按歌曲记忆总开关。全局切换、换版本或离开歌曲时清空单句例外。阅读区不显示版本信息。'],
+['默认显示','隐藏单句','全部隐藏','临时揭示','词条语境','原句练习']],
+['layers','歌词管理','导入、切换与删除','一个入口管理全部版本','在「本曲更多操作」里打开歌词管理。选中另一个版本，再检查旧版菜单。',['固定路径为歌曲详情 → ⋮ → 歌词管理。曲库菜单可跳入此处，阅读区不放快捷切换。','导入或重新解析创建并激活新版本。完整来源缺失时重新选 LRC。相同版本可直接复用。','选中版本保留整曲进度，停止旧的试听与精听。仅非当前版本能删除，片段和复习记录保留。'],
+['本曲菜单','版本列表','当前版本','重命名','重新解析','缺少源文件','完全重复','删除确认','切换成功','添加版本']],
+['phones','更换音频','失效、越界与恢复','更换录音，保留所有时间','试选较短的录音，确认后查看练习片段。换回原录音，原来的区间会恢复。',['音频失效只禁用播放。阅读、词条、笔记、复习、片段管理和更换仍可使用。','普通更换验证后直接完成；若新增越界，展示时长及受影响的原句和片段数。','更换成功停止旧播放并刷新波形。不平移、不裁剪保存时间，每个不可用区间单独解释。'],
+['音频失效','选择录音','不可播放','短录音确认','越界片段','恢复原音频','正常更换']],
+['backup','学习记录','片段、复习与备份','换回旧版，学习成果仍在','检查原文快照、复习提示与历史数据。模拟写入失败时，原来的版本应仍可用。',['片段归歌曲，保留创建时的文字和绝对区间。旧版或已删版本不提供当前版逐词时间。','先判断再揭晓。只显示当前版本语境，无语境的词条仍按原计划复习。','完整备份包含所有版本、当前选择、译文偏好和片段。取消或失败不改变已保存的数据。'],
+['历史片段','编辑笔记','回忆页','无当前语境','写入失败','取消导入','备份恢复','恢复完成']]
+];
+const notes=[
+['选一首音频，校验通过会直接进入第 2 步。下方箭头切换来源。按键盘 ← / → 可对照 B 版与未来批量队列。','点「其他应用」使用 Android 分发。样例展示 MT，真机上只列已安装且支持的应用。','文件名下只提示一次。继续选歌词，不弹出复制或权限确认。','取消选择后仍在第 2 步。原来的音频和提示保留。','只标记失败的选择。底部可直接重选音频。','未安装兼容应用时回到系统选择，不清空草稿。','点「导入歌曲」进入全屏分步流程。曲库不显示版本名。','音频压缩为一行摘要。点击下方「选择 LRC 歌词」，读取后直接预览。','已退回第 1 步。「继续」逐步返回预览，文件都保留。可点「更换」换音频。','上下滑动预览，底部操作不动。点语言栏可切换语种或勾选混合语言。确认后导入。'],
+['“Hold me close” 保留内部空格，译文“抱紧我”单独显示。第 5 句无译文。','同时间戳两行配成一句。切为不拆分，预览应从 6 句变成 11 句。','译文紧跟上一行。换成不拆分时，显示第 2 行的错误并禁止保存。','可以输入 / 或其他字面分隔符。清空输入时提示必填并禁用保存。','只按制表符拆分，不应把英文词间空格当成边界。','两个及以上连续空格为分界。未匹配行保留完整原文。','默认保留整行。换规则后语言确认失效，需再次确认。','展示原始行号。重新选择文件即可恢复，不提供行内编辑。','确认同一录音、同一歌词，打开已有歌曲，不写入第二份。','不同歌词可以添加版本或独立导入，不能自动覆盖旧歌词。','打开新增歌曲或继续导入。记录上次保存的规则。','在底部面板核对语言和混合标志。确认后改变规则，按钮应回到待确认。','未能确定原文语言。点底部「选择原文语言」，明确选择语种后才可确认并保存。'],
+['译文默认可见。点中文只隐藏这一句，点原文进入该句练习。','第二句收起后显示「查看译文」，其他行和播放进度不变。','已隐藏的译文不再占行高。无译文的第 5 句不显示「译」。','仅第 2 句揭示，整曲开关保持关闭。再次点译文恢复隐藏。','切至词条，学习内容来自原文。编辑 river 的笔记后切换版本检查保留情况。','单句区间为 00:12–00:17。只使用原文对应的时间，译文不另占一段。'],
+['点「歌词管理」进入列表。主阅读页不显示版本名、数量或下拉框。','点整行启用，点 ⋮ 管理该版。选中项同时用勾选、轮廓和「当前」标识。','当前版本的删除操作禁用。切换到其他版本后才能删除。','清空名称不能保存。重命名只改显示名，原文件名及内容不变。','从已保存的原文重新解析。更改后保存为独立版本，原版仍可用。','旧数据缺少完整来源时要求重选文件，不根据已清理的原文重建。','检测到拆分结果相同，提供使用已有版本，点击后版本数不增长。','取消不写入。确认后只删此版与专属标注，绝对片段和词条进度保留。','返回逐句，查看校订后的第二句。整曲位置保持在 00:12。','从管理页添加歌词，不出现音频选择。确认后自动启用新版本。'],
+['播放键和进度条禁用。仍可进入词条编辑笔记，或直接重新关联。','选原录音、较短的剪辑，或损坏的文件。切换入口不会改动歌曲。','拒绝失败候选，保留之前的关联。允许立即重试。','确认前保持旧录音。仅在新增越界时展示此弹窗，显示所有版本合计。','第二个区间仍然是 00:34–00:38。只有超出 00:29 的片段不能播放。','恢复到 00:40 后两个片段均可试听。无需重新创建或人工调整。','验证通过且没有新增越界时直接成功。停止旧播放并刷新时长及波形。'],
+['来源版本已删除，仍可按原时间播放。保留原文快照，不再参与当前歌词的逐词定位。','保存后笔记归词条 river，其他版本遇到该词也可见。','作答前只显示词头和评定操作，不显示语境、译文或音频提示。','旧版含 remember，当前版本改为 recall。保留复习资格，允许没有原句。','重试可以创建新版本。中断时版本数与当前选择未变。','已回到管理页，原有三个版本完整，不生成临时版本。','确认恢复读回全部版本、标注、片段和译文偏好。模拟操作不写入磁盘。','校订版仍被选中，译文偏好为关闭。返回逐句验证，再切换到旧版。']
+];
+const rules=['不拆分','制表符','连续空格','自定义分隔符','单空格 · 语言边界','相同时间戳','相邻无时间戳'];
+const orig=['The rain has left the avenue','Hold me close','Let the streetlights lead us home','I remember every turn','We follow the river','Until the morning comes'];
+const cn=['雨已离开长街','抱紧我','让街灯带我们回家','每个转弯我都记得','','直到清晨来临'];
+const times=[6,12,17,22,28,34], files=['原文.lrc','制表符.lrc','双空格.lrc','斜线分隔.lrc','晚风双语.lrc','同时间戳.lrc','相邻译文.lrc','缺失时间.lrc','校订版.lrc'];
+const stamp=v=>'0'+Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0');
+function source(k){
+ if(k===8)return source(5).map(l=>({...l,o:l.o.replace("抱紧我","把我抱紧").replace("I remember","I recall")}));if(k===7)return [{t:6,o:orig[0]},{o:'没有时间的原句'},{o:'第二条无时间文本'}];
+ return orig.flatMap((o,i)=>{let t=times[i],z=cn[i];if(!z||!k)return [{t,o}];if(k>4)return [{t,o},{t:k===5?t:null,o:z}];return [{t,o:o+['','\t','   ',' / ',' '][k]+z}]})
+}
+function parse(k,r,sep){
+ let rows=[],err='';
+ if(r===3&&!sep)return {rows,err:'请输入分隔符。'};
+ for(let [i,line] of source(k).entries()){
+   let {o,t}=line,last=rows.at(-1),z='';
+   if(t==null){if(r===6&&last&&!last.z){last.z=o;continue}err='第 '+(i+1)+' 行缺少时间戳。请检查拆分规则或修正 LRC。';break}
+   if(r===5&&last&&last.t===t){last.z=o;continue}
+   let cut=r===1?o.indexOf('\t'):r===2?o.search(/  +/):r===3?o.indexOf(sep):r===4?o.search(/(?<=[a-zA-Z]) (?=[\u3400-\u9fff])/):-1;
+   if(cut>0){let tail=o.slice(cut+(r===3?sep.length:1)).trim();if(tail){z=tail;o=o.slice(0,cut).trim()}}
+   rows.push({t,o,z});
+ }
+ return {rows,err}
+}
+const vers=(id,name,k,r=k,extra={})=>({id,name,k,r,lan:'英语',sep:'/',date:'12 月 15 日',rows:parse(k,r,'/').rows,...extra});
+function initial(){
+ let alt=vers(2,'晚风 · 校订版',8,5,{date:'12 月 14 日',timed:true});
+ return {page:'read',modal:'',audio:'原录音',pos:12,play:false,loop:false,show:true,except:[],pick:0,file:4,rule:4,sep:'/',confirmed:false,lang:'英语',mixed:false,
+ audioRoute:0,lyricRoute:0,lastRule:0,lastSep:'/',draft:'',mode:'new',target:1,active:1,versions:[vers(1,'晚风双语.lrc',4,4),alt,vers(3,'原有歌词',0,0,{legacy:true,date:'12 月 10 日'})],
+ name:'Riverbend',note:'river 在这里指沿途的河流。',notice:'',err:'',event:'已载入示例歌曲',clipSource:1,revision:0,saved:1}
+}
+const active=()=>s.versions.find(v=>v.id===s.active), target=()=>s.versions.find(v=>v.id===s.target);
+function preset(n,f){
+ let a=initial(),o={};
+ if(n===0)o={page:f===6?'library':'import',file:null,rule:0,modal:f===1?'route':'',pick:0,err:f===4?'文件中没有可播放的音频，请重新选择。':'',notice:f===3?'':f===5?'没有可用的其他应用，请使用系统选择器。':'',event:f===3?'已取消选歌词，保留音频':'等待选择文件',...([2,3].includes(f)?{draft:'临时录音',audioRoute:1}:{})};
+ if(n===0&&f>=7)Object.assign(o,{draft:'新录音',step:f===7?1:f===8?0:2,file:f===7?null:4,rule:4,event:'已保留上一步的选择'});
+ if(n===1)o={page:f===10?'saved':'import',draft:'原录音',file:[4,5,6,3,1,2,0,7,4,1,2,4][f],rule:[4,5,6,3,1,2,0,6,4,1,2,4][f],confirmed:f>=8&&f<=10,modal:f===8?'sameSong':f===9?'otherSong':'',event:'预览会根据规则即时刷新'};
+ if(n===1&&f===11)Object.assign(o,{modal:'language',choice:'英语',mixChoice:false});if(n===1&&f===12)Object.assign(o,{lang:'',file:0,rule:0,uncertain:true});
+ if(n===2)o={show:![2,3].includes(f),except:[1,3].includes(f)?[1]:[],page:f===4?'words':'read',modal:f===5?'practice':'',event:'进入逐句学习'};
+ if(n===3)o={page:f===0?'read':f===4||f===6||f===9?'import':'manage',modal:['menu','','version','rename','','legacy','sameVersion','delete',''][f],target:[0,1,1,2,1,3,1,2,1][f],active:f===8?2:1,mode:f===9?'add':'reparse',file:f===9?2:4,rule:f===4?0:f===9?2:4,confirmed:f===6,notice:f===8?'已切换到「晚风 · 校订版」':'',event:f===8?'播放位置保持 00:12，旧试听已停止':'从歌曲详情管理版本'};
+ if(n===4)o={page:f===4||f===5?'clips':'read',audio:f===4?'短录音':f===5?'原录音':f===6?'新录音':'失效',modal:f===1?'picker':f===3?'short':'',pick:2,err:f===2?'无法播放此文件。原音频关联未变。':'',revision:f>=4?1:0,notice:f===5?'原音频已恢复，两个片段均可播放。':f===6?'已更换音频，歌词和学习记录已保留。':'',event:'原始片段时间不变'};
+ if(n===5)o={page:['clips','words','recall','answer','import','manage','backup','manage'][f],modal:f===1?'note':'',active:2,mode:'add',file:2,rule:2,confirmed:f===4,err:f===4?'写入中断，已保留原来的 3 个版本。请重试。':'',notice:f===7?'已恢复 3 个版本、2 个片段及复习记录。':'',event:f===5?'已放弃导入，无新增版本':'词条历史与歌曲版本独立',show:f!==7,versions:f===0?a.versions.slice(1):a.versions,rating:'模糊'};
+ if(n===1&&f===10)Object.assign(o,{versions:[vers(4,'双空格.lrc',2)],active:4,clipSource:null,lastRule:2});return Object.assign(a,o)
+}
+
+const query=new URLSearchParams(location.search);
+let n=+(query.get('scene')||'S1').replace('S','')-1,f=Number(query.get('frame')||1)-1,v=query.get('variant')||'A',s,day=false,big=false,w=384;
+if(!chapters[n])n=2;if(!chapters[n][6][f])f=0;if(!['A','B','C'].includes(v))v='A';
+const btn=(act,label,cls='',attr='')=>'<button data-act="'+act+'" class="'+cls+'" '+attr+'>'+label+'</button>';
+const ib=(act,k,text,cls='',dis=false)=>btn(act,ic(k),'icon '+cls,'aria-label="'+text+'" title="'+text+'" '+(dis?'disabled':''));
+const press=x=>'aria-pressed="'+!!x+'"';
+const wrap=(cls,x)=>'<div class="'+cls+'">'+x+'</div>';
+const sub=t=>wrap('small',t),row=x=>wrap('row',x),between=x=>wrap('between',x),stack=x=>wrap('stack',x),card=x=>wrap('card stack',x),grow=x=>wrap('grow',x),warn=t=>wrap('warn compact',t),title=t=>'<h3>'+t+'</h3>',foot=x=>wrap('foot actions',x);
+function opt(a,i,t,detail='',cls='',attr=''){return btn(a,ic(i)+'<span class="grow">'+t+(detail?'<span class="small" style="display:block;font-weight:400">'+detail+'</span>':'')+'</span>','listItem '+cls,attr)}
+const toolbar=(label,back='',extra='')=>wrap('titlebar row',(back?ib(back,'back','返回'):'')+'<h2 class="grow">'+label+'</h2>'+extra);
+const navBar=()=>wrap('bottom',btn('library',ic('music')+'学歌','',press(s.page!=='recall'))+btn('recall',ic('book')+'背词','',press(s.page==='recall')));
+const screen=(header,body,bottom='')=>header+wrap('scroll',stack((s.err?wrap('notice error',esc(s.err)):'')+(s.notice?wrap('notice',esc(s.notice)):'')+body))+bottom;
+const dur=()=>s.audio==='短录音'?29:40,missing=()=>s.audio==='失效',isTemp=x=>x==='临时录音',audioFile=x=>({'原录音':'Riverbend.flac','临时录音':'Riverbend.mp3','短录音':'Riverbend_Edit.m4a','新录音':'Riverbend_Live.wav','失效':'Riverbend.flac'})[x];
+const unavailable=()=>card(row(ic('alert')+title('音频不可用'))+sub('仍可浏览歌词、编辑笔记和管理练习片段。')+btn('pick:2','重新关联音频','outline wide text'));
+function fileButton(k,name,info){
+ const route=k===1?s.lyricRoute:s.audioRoute;
+ return wrap('choose row',wrap('fileicon',ic(k===1?'file':'music'))+btn('pick:'+k,'<span class="grow">'+esc(name)+'<span class="small" style="display:block;font-weight:400">'+esc(info|| (route?'其他应用':'系统选择器'))+'</span></span>','grow','aria-label="'+esc(name)+'，'+(route?'其他应用':'系统选择器')+'"')+ib('routes:'+k,'down','切换'+(k===1?'歌词':'音频')+'选择方式'))
+}
+function library(){
+ return screen(toolbar('本机曲库','',ib('backup','backup','数据与备份')),btn('new',ic('plus')+'导入歌曲','primary wide')+card(between(row(cover+grow(title(s.name)+sub('Lin Yue · '+stamp(dur())+' · '+active().lan)))+ib('libmenu','menu','歌曲更多操作'))+(missing()?warn('音频不可用')+btn('pick:2','重新关联音频','outline'):'')+btn('read','逐句浏览'+ic('next'),'wide outline')),navBar())
+}
+const step=()=>s.step??(s.file!==null?2:s.draft?1:0);
+const importCompare=()=>n<2&&v==='B';
+const rail=(tabs,now)=>wrap('rail',tabs.map((t,i)=>'<span class="'+(i===now?'now':i<now?'past':'')+'" '+(i===now?'aria-current="step"':'')+'><b>'+(i<now?ic('check'):i+1)+'</b>'+t+'</span>').join(''));
+function album(lyric=false){
+ let grooves=[36,41,46,51,56].map(r=>'<circle cx="170" cy="79" r="'+r+'" fill="none" stroke="#607660" stroke-width=".7"/>').join('');
+ let graphic='<circle cx="170" cy="79" r="62" fill="#212b24" stroke="#61745b"/>'+grooves+'<circle cx="170" cy="79" r="24" fill="#d4fb63"/><circle cx="170" cy="79" r="5" fill="#283425"/>'+
+ '<g transform="rotate(-7 110 83)"><rect x="38" y="18" width="124" height="124" rx="12" fill="#9cb8a9"/><circle cx="125" cy="52" r="19" fill="#fff1bf"/><path d="M38 90L79 53 110 86 130 73 162 86V124H38Z" fill="#628577"/><path d="M38 80Q110 114 162 81V130Q162 142 150 142H50Q38 142 38 130Z" fill="#304e41"/><path d="M38 100Q82 87 162 105V130Q162 142 150 142H50Q38 142 38 130Z" fill="#1e392e"/><path d="M128 91Q62 107 101 110T86 141" stroke="#f5f0c1" fill="none" stroke-width="2"/><path d="M51 37v8m5-14v20m5-16v12m5-9v6" stroke="#244338" stroke-width="3"/></g>';
+ if(lyric)graphic+='<g transform="rotate(7 170 94)"><rect x="122" y="35" width="96" height="117" rx="10" fill="#e4f6c0"/><path d="M140 57h38m-38 43h56m-56 15h42m-42 15h50" stroke="#41604a" stroke-width="5"/><path d="M140 78h57" stroke="#88a453" stroke-width="9"/></g>';
+ return wrap('albumArt'+(lyric?' lyrArt':''),'<svg aria-hidden="true" viewBox="0 0 268 160">'+graphic+'</svg>')
+}
+function selectedFile(k){
+ let audio=k===0,val=audio?audioFile(s.draft):files[s.file];
+ return wrap('card focusFiles',row((audio?cover:wrap('fileicon',ic('file')))+grow(wrap('longfile','<b>'+esc(val)+'</b>')+sub(audio?('Lin Yue · '+(s.draft==='短录音'?'00:29':'00:40')):'LRC 歌词'))+btn('pick:'+k,'更换','text','aria-label="更换'+(audio?'音频':'歌词')+'"'))+(audio&&isTemp(s.draft)?warn('仅临时可读，失效后可重新关联'):''))
+}
+function pickerDock(k){
+ let route=k?s.lyricRoute:s.audioRoute;
+ return wrap('foot dock',wrap('sourceHint','通过'+(route?'其他应用':'系统选择器')+'打开')+wrap('row splitpick',btn('pick:'+k,ic(k?'file':'music')+(k?'选择 LRC 歌词':'选择音频'),'grow primary')+ib('routes:'+k,'down','切换'+(k?'歌词':'音频')+'选择方式','primary')))
+}
+function ImportA(){
+ let j=step(),has=j?s.file!==null:!!s.draft;
+ let head=toolbar('导入歌曲',j?'previous':'quit',j?ib('quit','close','放弃导入'):'')+rail(['音频','歌词','核对'],j);
+ if(j===2)return checkLyrics(head);
+ let t=j?'为这首歌配上歌词':'先选一首歌',hint=j?'选择带时间戳的 .lrc 文件。<br>下一步可以预览原文和译文。':'支持 MP3、FLAC 等常见格式。<br>音频留在原位置，不会复制文件。';
+ let body=(j?selectedFile(0):'')+wrap('purpose',(has?'':album(!!j))+'<h2>'+(has?'已选好'+(j?'歌词':'音频'):t)+'</h2>'+wrap('quiet',has?'可以更换文件，或继续下一步。':hint))+(has?selectedFile(j):'');
+ return screen(head,body,has?wrap('foot dock',btn('forward',(j?'继续核对':'继续选择歌词')+ic('next'),'primary wide full')):pickerDock(j))
+}
+function ImportB(){
+ let head=toolbar('导入歌曲',step()===2?'previous':'quit')+rail(['文件配对','核对导入'],step()===2?1:0);
+ if(step()===2)return checkLyrics(head);
+ return screen(head,title('选好一对文件')+sub('音频保留在原位置。歌词需包含时间戳。')+fileButton(0,s.draft?audioFile(s.draft):'选择音频',s.draft?'点击更换':'')+(isTemp(s.draft)?warn('仅临时可读，失效后可重新关联'):'')+(s.draft?fileButton(1,s.file===null?'选择 LRC':files[s.file],s.file===null?'':'点击更换'):wrap('box quiet',row(ic('file')+'请先选择音频'))),wrap('foot dock',btn('check','核对导入'+ic('next'),'primary wide full',s.draft&&s.file!==null?'':'disabled')))
+}
+function checkLyrics(head){
+ let first=s.mode==='new',result=parse(s.file,s.rule,s.sep),ready=s.file!==null&&!result.err;
+ let body=between(grow((first?sub(esc(audioFile(s.draft))):sub('歌曲 · '+s.name+'　保存后启用'))+'<b>'+esc(files[s.file])+'</b>')+btn('pick:1','换歌词','text'));
+ body+='<label><span class="fieldlabel">双语拆分规则</span><select id="rule">'+rules.map((x,i)=>'<option value="'+i+'" '+(s.rule===i?'selected':'')+'>'+x+'</option>').join('')+'</select></label>';
+ if(s.rule===3)body+='<label><span class="fieldlabel">自定义分隔符</span><input id="sep" value="'+esc(s.sep)+'" placeholder="输入分隔符"></label>';
+ let lines=result.rows.map(l=>wrap('linepreview','<time>'+stamp(l.t)+'</time>'+grow('<b>'+esc(l.o)+'</b>'+(l.z?wrap('quiet',esc(l.z)):'')))).join('');
+ body+=result.err?wrap('notice error',result.err):'';
+ body+=between(title('歌词预览')+sub(result.rows.length+' 句 · '+result.rows.filter(l=>l.z).length+' 句有译文'))+wrap('lines',lines);
+ let language=s.lang+(s.mixed?' · 混合':'');
+ let bottom=ready&&!s.lang?sub('无法确定原文语言，请手动选择。')+btn('language','选择原文语言','primary wide full'):ready?btn('language',grow('原文语言')+'<b>'+language+'</b>'+ic('down'),'langs wide')+btn(s.confirmed?'save':'confirm',s.confirmed?(first?'确认导入':'保存并启用'):'确认语言 · '+language,'primary wide full'):btn(s.rule===3&&!s.sep?'focusSep':'pick:1',s.rule===3&&!s.sep?'填写分隔符':'重新选择歌词','primary wide full');
+ return screen(head,body,wrap('foot dock',bottom))
+}
+function importer(){
+ if(s.mode==='new')return importCompare()?ImportB():ImportA();
+ let head=toolbar(s.mode==='reparse'?'重新解析':'导入歌词','quit');
+ return s.file===null?screen(head,title('为 '+s.name+' 添加歌词')+sub('保留当前版本，保存后启用新版本。'),pickerDock(1)):checkLyrics(head)
+}
+function player(){
+ return wrap('card player',row(cover+grow(wrap('name','Lin Yue')+sub(missing()?'录音已失效':isTemp(s.audio)?'仅临时可读':s.play?'正在播放':'整曲播放'))+ib('play',s.play?'pause':'play',s.play?'暂停':'播放整曲','primary',missing()))+wrap('seek row','<span id="clock">'+stamp(s.pos)+'</span><input type="range" min="0" max="'+dur()+'" value="'+s.pos+'" id="seek" aria-label="播放进度" '+(missing()?'disabled':'')+'><span>'+stamp(dur())+'</span>'))
+}
+const visible=i=>s.except.includes(i)!==s.show;
+const current=()=>Math.max(0,active().rows.findLastIndex(l=>l.t<=s.pos));
+function verse(l,i){
+ let shown=visible(i),end=active().rows[i+1]?.t??40,out=end>dur();
+ return '<div class="verse '+(current()===i?'cur':'')+'" id="v'+i+'"><time>'+stamp(l.t)+'</time>'+grow(btn('line:'+i,esc(l.o),'lyric')+(l.z?(shown?btn('trans:'+i,esc(l.z),'trans','aria-label="隐藏译文，'+esc(l.z)+'"'):s.show?btn('trans:'+i,'查看译文','trans text'):''):'')+(out?warn('区间超出当前录音'):'')
+ )+(l.z&&!shown&&!s.show?btn('trans:'+i,'译','reveal','aria-label="查看第 '+(i+1)+' 句译文"'):'')+'</div>'
+}
+function VariantA(){return wrap('lyrics',active().rows.map(verse).join(''))}
+function VariantB(){return wrap('parallel',active().rows.map(verse).join(''))}
+function VariantC(){
+ const i=current(),l=active().rows[i];
+ return wrap('focusline card',sub((i+1)+' / '+active().rows.length)+'<h2>'+esc(l.o)+'</h2>'+(l.z?btn('trans:'+i,visible(i)?esc(l.z):'查看译文','trans'):'')+between(ib('step:-1','prev','上一句')+btn('line:'+i,'精听','text')+ib('step:1','next','下一句')))
+}
+function reader(){
+ let words=s.page==='words',ver=active(),has=ver.rows.some(l=>l.z);
+ let main=player()+(missing()?unavailable():isTemp(s.audio)?warn('仅临时可读，失效后可重新关联'):'')+wrap('segments',btn('read','逐句','',press(!words))+btn('words','词条','',press(words)));
+ if(words)main+=card(between(title('river')+sub('名词 · 已学习'))+wrap('quiet','河流；江河')+wrap('hr',ver.rows.find(l=>l.o.includes('river'))?.o||'暂无当前语境')+btn('note',ic('edit')+'编辑笔记','outline')+sub(esc(s.note)))+opt('recall','book','进入背词');
+ else main+=between(sub('共 '+ver.rows.length+' 句')+(has?btn('toggle','译文 <span class="toggle"></span>','tog',press(s.show)):''))+({A:VariantA,B:VariantB,C:VariantC}[n===2?v:'A']());
+ return screen(toolbar(s.name,'library',ib('menu','menu','本曲更多操作')),main)
+}
+function manage(){
+ return screen(toolbar('歌词管理','read'),between(title(s.name)+sub(s.versions.length+' 个版本'))+s.versions.map(x=>{
+ let selected=x.id===s.active;return wrap('card version row '+(selected?'selected':''),btn('switch:'+x.id,ic(selected?'chosen':'radio')+'<span class="grow">'+esc(x.name)+(selected?'　<span class="text">当前</span>':'')+'<span class="small">'+x.lan+' · '+x.rows.length+' 句 · '+x.rows.filter(l=>l.z).length+' 句有译文'+(x.timed?' · 逐词时间':'')+'</span><span class="small">'+x.date+' 导入</span></span>','selectrow grow',press(selected))+ib('version:'+x.id,'menu',esc(x.name)+' 的更多操作'))
+ }).join('')+sub('切换歌词保留播放进度，正在进行的单句练习会停止。'),foot(btn('add',ic('plus')+'导入歌词','primary')))
+}
+function clips(){
+ return screen(toolbar('练习片段','read',ib('menu','menu','本曲更多操作')),between(title(s.name)+sub(s.clipSource?'2 个片段':'暂无练习片段'))+(missing()?unavailable():'')+(s.clipSource?[1,2]:[]).map((j)=>{
+ let out=j===2&&dur()<38,from=s.versions.find(x=>x.id===s.clipSource);
+ return card(between(title(j===1?'轻声起句':'最后一句')+ib('clip:'+j,s.loop===j?'pause':'play','试听片段','primary',missing()||out))+sub(j===1?'00:12.00 – 00:15.50':'00:34.00 – 00:38.00')+wrap('box',j===1?'Hold me close':'Until the morning comes')+sub('原文快照 · '+(from?esc(from.name):'来源版本已删除'))+(out?warn('结束时间 00:38 超出录音 00:29，区间已保留。'):''))
+ }).join('')+btn('pick:2','更换音频','outline wide'))
+}
+function review(){
+ const recall=s.page==='recall',line=active().rows.find(x=>x.o.includes('remember'));
+ return screen(toolbar('背词','read'),sub('英语 · 1 / 1')+wrap('card focusline','<h2>remember</h2>'+(recall?sub('先回想含义，再选择熟悉程度。'):sub('动词 · 记得，想起')))+(recall?wrap('actions',['忘记','模糊','记得'].map(t=>btn('rate:'+t,t,'outline')).join('')):card(between(title('歌词语境')+sub('本次 · '+s.rating))+(line?'<b>'+line.o+'</b>'+sub(line.z)+btn('read','回到歌曲','outline'):sub('当前语言暂无歌词语境。'))+btn('recall','改判','text'))),recall?'':foot(btn('done','下一词','primary')))
+}
+function backup(){return screen(toolbar('数据与备份','library'),title('恢复本机曲库')+card(row(ic('backup')+title('Riverbend · 完整备份'))+sub('1 首歌曲 · 3 个歌词版本 · 2 个片段')+wrap('hr','当前版本　晚风 · 校订版')+sub('包含所有歌词来源、标注、译文偏好与复习记录。恢复后重新检查录音访问权限。')+btn('restore','确认恢复','primary wide')+btn('library','取消','text')))}
+const batchView=()=>n<2&&v==='C';
+const queueData=()=>['Coastline','Daybreak','Moonlit','After Rain'].map((name,i)=>({name,file:i<2?name+'.lrc':'',reason:i===2?'缺少歌词':i===3?'有两份候选歌词':'',status:'',rule:4,lang:'英语'}));
+const queued=()=>s.queue.filter(x=>x.file&&x.status!=='saved');
+const waiting=()=>s.queue.filter(x=>!x.file);
+const savedCount=()=>s.queue.filter(x=>x.status==='saved').length;
+const batchSamples=[['Stay by the water','留在水边'],['Morning finds us here','清晨在这里遇见我们'],['Follow the moonlight','循着月光'],['After the rain','雨过之后']];
+function batch(){
+ let count=queued().length,done=savedCount(),missing=waiting().length;
+ let head=toolbar('批量导入','exitBatch')+rail(['选文件','配对','结果'],s.batchStep);
+ if(s.batchStep===0)return screen(head,wrap('purpose',album(true)+'<h2>一次选择多首歌</h2>'+wrap('quiet','分别多选音频和 LRC。<br>同名文件优先配对，有疑问的留给你选。'))+(s.picked?selectedBatch():''),
+ wrap('foot dock',btn('batchPicker',s.picked?'多选 LRC 歌词':'多选音频','primary wide full')));
+ let pending=s.queue.filter(x=>x.status==='retry').length;
+ let stats=wrap('between statbar',[[count,'可导入'],[missing,'待配对'],[done,'已导入']].map(([value,label])=>wrap('grow','<b>'+value+'</b>'+sub(label))).join(''));
+ let items=s.queue.map((x,i)=>{
+ let ok=x.status==='saved',retry=x.status==='retry';
+ return wrap('qrow',btn('pair:'+i,wrap('fileicon',ic(ok?'check':x.file?'music':'alert'))+grow('<b>'+x.name+'</b>'+sub(esc(x.file||x.reason))+(retry?wrap('danger','写入失败，可重试'):''))+wrap(x.file?'text':'skip',ok?'已导入':x.file?'核对':i===2?'补选':'选一份')+(ok?'':ic('next')),'bucket',ok?'disabled':''))}).join('');
+ return screen(head,stats+(s.batchStep===2?title(done===4?'全部导入完成':('已导入 '+done+' 首'))+sub(pending?'暂未保存的歌曲可重试，成功项不会重复写入。':'已保存结果保留，未配对的歌曲可继续处理。'):sub('同名仅用于建议配对。点歌曲检查歌词和语言。'))+items,
+ wrap('foot dock',(count?sub('仅处理已配对歌曲'+(missing?'，'+missing+' 首待配对的保留在此处':''))+btn('batchReview',pending?'核对并重试 '+count+' 首':'核对 '+count+' 首','primary wide full'):btn('exitBatch','完成','primary wide full'))))
+}
+function selectedBatch(){return card(between(row(ic('music')+title('已选 4 首音频'))+btn('replaceGroup','重选','text')))}
+function pairSheet(){
+ let x=s.temp,i=s.index;
+ if(!x.file)return sub(i===2?'为 Moonlit.flac 补选一份歌词。':'同名文件来自两个文件夹，请手动指定。')+(i===2?opt('match:0','file','Moonlit.lrc','系统选择器 · 补选'):['双语版','原文版'].map((name,id)=>opt('match:'+id,'file',x.name+'.lrc',name+' / '+x.name+'.lrc')).join(''));
+ let d=batchSamples[i];
+ return stack(sub(x.file)+card(title('00:06')+(x.rule===4&&!x.original?'<b>'+d[0]+'</b>'+sub(d[1]):'<b>'+d[0]+(x.original?'':' '+d[1])+'</b>'))+
+ sub('整份歌词的拆分规则')+wrap('actions',[0,4].map(r=>btn('batchRule:'+r,r===4?'单空格':'不拆分',x.rule===r?'secondary':'outline')).join(''))+
+ sub('原文语言')+wrap('actions',['英语','日语'].map(l=>btn('batchLang:'+l,l,x.lang===l?'secondary':'outline')).join(''))+btn('acceptPair','保留设置','primary wide')+(i>1?btn('rematch','重新配对','text'):''))
+}
+function renderPage(){if(s.page==='batch')return batch();
+ return ({library,import:importer,read:reader,words:reader,manage,clips,recall:review,answer:review,backup,saved:()=>screen(toolbar('导入完成','library'),card(row(ic('chosen')+title('已保存到本机曲库'))+sub(s.name+' · '+active().lan)+btn('read','打开歌曲','primary')+btn('new','继续导入','outline')))})[s.page]()
+}
+
+function modal(){
+ if(!s.modal)return '';
+ let heading='',body='',type='',x=target(),route=s.pending??(s.pick===1?s.lyricRoute:s.audioRoute);
+ const popup=(t,items)=>{heading=t;body=items;type='popup'},dialog=(t,info,yes,act,red=false,no='取消')=>{heading=t;type='dialog';body=stack(info+wrap('actions',btn('close',no,'outline')+btn(act,yes,red?'danger':'primary')))};
+ switch(s.modal){
+ case 'language':heading='原文语言';body=stack(sub(s.uncertain?'无法确定语言，请根据原文选择。':'仅根据原文识别。译文不参与学习。')+['英语','日语'].map(t=>opt('lang:'+t,s.choice===t?'chosen':'radio',t,!s.uncertain&&t==='英语'?'根据原文建议':'')).join('')+btn('mixed','混合语言 <span class="toggle"></span>','left',press(s.mixChoice))+btn('doneLang','完成','primary wide',s.choice?'':'disabled'));break;
+ case 'batchPick':heading=s.picked?'多选歌词':'多选音频';body=stack(sub('模拟系统多选')+s.queue.flatMap((x,i)=>s.picked?(i===2?[]:i===3?['双语版 / '+x.name+'.lrc','原文版 / '+x.name+'.lrc']:[x.file]):[x.name+'.flac']).map(name=>row(ic('chosen')+name)).join('')+btn('groupSelected','选择 4 个文件','primary wide'));break;
+ case 'pair':heading=s.queue[s.index].name;body=pairSheet();break;
+ case 'batchReview':heading='确认原文语言与导入';body=stack(sub('仅导入以下 '+queued().length+' 首。关闭可返回队列逐首修改。')+queued().map(x=>row(ic('check')+grow('<b>'+x.name+'</b>'+sub(x.lang+' · '+rules[x.rule])))).join('')+btn('saveBatch','确认语言并导入 '+queued().length+' 首','primary wide')+btn('close','返回配对','outline'));break;
+ case 'exitBatch':dialog('结束本次批量导入？',sub('已成功的歌曲会保留。其余未导入的选择将清空。'),'结束','leaveBatch',true,'继续处理');break;
+ case 'libmenu':case 'menu':popup('本曲更多操作',opt('pick:2','phones','更换音频')+opt('manage','layers','歌词管理')+opt('clips','note','练习片段')+(s.modal==='menu'?['精听设置','移转本曲用户内容','导出语法请求','导出 Anki/CSV'].map(t=>btn('old',t,'listItem quiet')).join(''):''));break;
+ case 'route':heading='选择'+(s.pick===1?'歌词':'音频')+'的方式';body=opt('via:0',route?'radio':'chosen','系统选择器','Android 文件')+opt('via:1',route?'chosen':'radio','其他应用','选择可用的文件管理器');break;
+ case 'picker':heading=s.pick===1?'选择歌词':s.pick===2?'更换音频':'选择音频';body=sub('模拟文件选择 · '+(route?'其他应用 / MT 管理器':'系统选择器'))+(s.pick===1?[4,5,6,1,2,3,0,7].map(i=>opt('file:'+i,'file',files[i],i===7?'含未配对的行':rules[i])).join('')+opt('bad','file','无法读取.lrc'):opt('audio:0','music',route?'Riverbend.mp3':'Riverbend.flac','00:40 · '+(route?'临时可读':'可持久读取'))+opt('audio:1','music','Riverbend_Edit.m4a','00:29 · 较短的录音')+opt('audio:2','music','Riverbend_Live.wav','00:40 · 可持久读取')+opt('bad','file','损坏的录音.mp3'))+btn('routes:'+s.pick,'切换选择方式','wide text')+btn('close','取消选择','wide');break;
+ case 'version':heading=esc(x.name);body=opt('rename','edit','重命名')+opt('reparse','reset','重新解析',x.legacy?'需重新选择原始 LRC':'将创建新版本')+opt('delete','trash','删除版本',s.active===x.id?'当前版本受保护，请先切换':'','danger',s.active===x.id?'disabled':'');break;
+ case 'legacy':dialog('需要原始歌词',sub('旧版没有完整的源文件。请选择原 LRC，保存后创建新版本。'),'选择 LRC','add');break;
+ case 'rename':dialog('重命名歌词版本','<input id="name" aria-label="歌词版本名称" maxlength="60" value="'+esc(x.name)+'">','保存','renameOK');break;
+ case 'delete':dialog('删除歌词版本？','<b>'+esc(x.name)+'</b>'+sub('该版本的歌词和专属标注将被删除。练习片段、原文快照与词条学习记录会保留。'),'删除','deleteOK',true);break;
+ case 'quit':dialog('放弃本次导入？',sub('将清除本次选择，已经保存的歌曲不受影响。'),'放弃导入','discard',true,'继续编辑');break;
+ case 'sameSong':dialog('歌曲已在曲库中',sub('录音和歌词均与 Riverbend 相同，没有重复导入。'),'打开已有歌曲','read');break;
+ case 'otherSong':heading='已有相同录音';body=stack(sub('Riverbend 使用不同的歌词。请选择保存方式。')+btn('append','添加歌词版本','primary')+btn('independent','另存为独立歌曲','outline')+btn('read','打开已有歌曲','text')+btn('close','取消'));break;
+ case 'sameVersion':dialog('已有相同歌词',sub('原文、译文和拆分结果与「'+esc(x.name)+'」一致。'),'使用已有版本','switch:'+x.id);break;
+ case 'short':dialog('更换为较短的录音？',row(cover+grow(title('Riverbend_Edit.m4a')+sub(stamp(dur())+' → 00:29')))+warn(s.versions.reduce((sum,item)=>sum+item.rows.filter((l,i)=>(item.rows[i+1]?.t??40)>29).length,0)+' 句歌词（全部版本）和 '+(s.clipSource?1:0)+' 个片段将超出录音范围。')+sub('保留原有时间，不自动调整同步。换回原录音后可恢复播放。'),'确认更换','shortOK');break;
+ case 'note':dialog('词条笔记 · river','<textarea id="memo" aria-label="笔记内容">'+esc(s.note)+'</textarea>','保存','noteOK');break;
+ case 'practice':{let l=active().rows[s.idx??current()],end=active().rows[(s.idx??current())+1]?.t??40,off=missing()||end>dur();heading='原句练习';body=stack(title(esc(l.o))+sub(stamp(l.t)+' – '+stamp(end))+(off?warn(missing()?'音频不可用，仍可浏览原句。':'原句超出当前录音。'):wrap('ruler',Array.from({length:54},(_,i)=>'<i style="height:'+Math.round(5+Math.abs(Math.cos(i*3.2)*Math.sin(i*.6))*25)+'px"></i>').join('')))+btn('audition',ic(s.loop?'pause':'play')+(s.loop?'停止试听':'播放原句'),'primary',off?'disabled':'')+btn('clips','练习片段','outline'));break}
+ }
+ return '<div class="overlay '+type+'" data-act="close"><section class="sheet" role="dialog" aria-modal="true" aria-label="'+heading+'">'+(type==='popup'?'':between('<h2>'+heading+'</h2>'+ib('close','close','关闭')))+body+'</section></div>'
+}
+function controls(){
+ $('tools').innerHTML='<select aria-label="屏幕宽度" id="width">'+[384,360,320].map(z=>'<option '+(z===w?'selected':'')+' value="'+z+'">'+z+' dp</option>').join('')+'</select>'+btn('big',ic('text')+'1.3×','',press(big))+btn('day',ic(day?'moon':'sun')+(day?'深色':'浅色'))+btn('reset',ic('reset')+'重置','', 'title="重置当前分镜"');
+ $('nav').innerHTML=chapters.map((c,i)=>btn('scene:'+i,wrap('ni',ic(c[0]))+grow('<strong>'+c[1]+'</strong><small>'+c[2]+'</small>')+wrap('num','S'+(i+1)),'','aria-current="'+(i===n)+'"')).join('');
+ let variants=n===2?{A:'上下双语 · 实施基准',B:'双栏对照 · 仅比较',C:'单句聚焦 · 仅比较'}:{A:'分步导入 · 推荐',B:'文件配对 · 对照',C:'批量导入 · 未来'};
+ $('switcher').innerHTML=n<=2?wrap('variants',ib('variant:-1','prev','上一种布局')+'<span><b>'+v+'</b>　'+variants[v]+'</span>'+ib('variant:1','next','下一种布局')):btn('nextScene','下一场 · '+chapters[(n+1)%6][1]+ic('next'),'mini');
+}
+function guide(){
+ let c=chapters[n],compare=n<=2&&v!=='A',old=$('guide').querySelector('details')?.open;
+ let titleText=batchView()?'批量配对，集中核对':importCompare()?'同一页配齐两个文件':c[3];
+ let help=batchView()?'试选 4 首歌曲。先导入同名配对，再补选缺失的歌词、解决重名并重试失败项。':importCompare()?'保留文件槽，点「核对导入」进入预览。对照 A 版，比较是否需要这次额外确认。':c[4];
+ let frames=batchView()?['多选文件','配对队列','重名候选','部分成功']:c[6];
+ let info=batchView()?['各选一次音频和歌词。批量入口只在这个未来方案里出现。','选择已配对歌曲可核对单首设置。支持先处理两首，未配对项留在队列。','两个文件夹都有同名 LRC，必须由用户选择。','模拟 Daybreak 写入失败。重试不重复写入已导入的 Coastline。'][f]:importCompare()?'B 版把两个文件放在同一屏。核对页与 A 版共用，文件验证与撤销规则相同。':notes[n][f];
+ let constraints=batchView()?['未来多选复用单曲校验、拆分与查重。示例仅展示两种拆分规则，按文件名建议配对，不能自动合并曲库记录。','统一列出每首歌的语言和规则，逐首可改，用户确认后只提交已配对的草稿。','按歌曲独立保存。保留未完成项，已成功的歌曲不重复提交。该队列不随 V1.2 交付。']:importCompare()?['B 版只用于比较操作次数。按左方向键回到 A 版。']:compare?['按左右方向键返回 A 版。B 为双栏对照，C 为单句聚焦，不在 App 内提供布局选择。']:c[5];
+ $('guide').innerHTML=between('<div class="kicker">S'+(n+1)+' / '+String(f+1).padStart(2,'0')+'</div>'+btn('copy',ic('link')+'分镜链接','mini','title="复制此分镜的初始状态链接"'))+'<h2>'+titleText+'</h2>'+wrap('sub',help)+(n<2?wrap('steps',['A 分步导入','B 同屏配对','C 批量预演'].map((t,i)=>btn('design:'+i,t,'',press(v==='ABC'[i]))).join('')):'')+wrap('steps',frames.map((t,i)=>btn('frame:'+i,t,'',press(i===f))).join(''))+wrap('instruction','<strong>'+frames[f]+'</strong>'+info)+
+ wrap('bound',title(ic('list')+(batchView()?'未来设计 · 本期不实现':compare?'仅布局对照 · 不交付':'实现约束'))+'<ol class="list">'+constraints.map(t=>'<li>'+t+'</li>').join('')+'</ol>')+
+ '<div class="state bound">'+title('当前状态')+'<dl id="facts"></dl><p id="event" aria-live="polite"></p></div>'+
+ '<details '+(old?'open':'')+'><summary>Android 尺寸与交互规范</summary><p>沿用 LyricAutopsyTheme。外边距 16 dp，卡片内距 12–16 dp，组间 12 dp，控件间 8 dp。圆角 8 / 12 / 16 dp。标题 22 sp，正文 16 / 14 sp，辅助文字 12 sp，触控范围至少 48 dp。支持 320 dp 与 1.3× 字体。</p><p>顶栏固定，正文滚动。返回先关闭浮层再退出页面。焦点返回原控件。底部操作避让键盘与系统栏。图标要有朗读名称，错误包含文字。仅复用既有音频、备份及精听功能，模拟文件名和演示数据不写入应用。</p></details>'+
+ '<details><summary>查看完整模拟状态</summary><pre class="more" id="raw"></pre></details>';
+ facts()
+}
+function facts(){
+ let data={'当前页面':({read:'逐句',library:'本机曲库',words:'词条',recall:'回忆',answer:'答案',manage:'歌词管理',clips:'练习片段',backup:'备份恢复',saved:'保存成功',import:'导入预览'})[s.page],'录音':s.audio+' · '+stamp(dur()),'歌词版本':active().name+' / 共 '+s.versions.length+' 版'};
+ if(s.page==='batch')data={'当前页面':['多选文件','配对队列','导入结果'][s.batchStep],'可导入':s.batchStep?queued().length:0,'待配对':s.batchStep?waiting().length:0,'已导入':savedCount()};
+ else if(s.page==='import'){data={'当前页面':s.mode==='new'?['选择音频','选择歌词','核对导入'][step()]:'歌词版本预览','音频':s.mode==='new'?audioFile(s.draft)||'未选择':s.name,'歌词':s.file===null?'未选择':files[s.file]};if(s.file!==null){data['规则']=rules[s.rule];data['语言']=s.confirmed?s.lang+' · 已确认':'待确认'}data['音频 / 歌词入口']=[s.audioRoute,s.lyricRoute].map(t=>t?'其他应用':'系统').join(' / ')}
+ else{data['译文']= (s.show?'全曲显示':'全曲隐藏')+(s.except.length?' · '+s.except.length+' 句例外':'');data['播放']=missing()?'不可用':(s.loop?'正在试听':s.play?'整曲播放':'已暂停')+' · '+stamp(s.pos);data['练习片段']=!s.clipSource?'暂无':dur()<38?'保留 2 个 · 1 个越界':'保留 2 个'}
+ $('facts').innerHTML=Object.entries(data).map(([k,val])=>'<dt>'+k+'</dt><dd>'+esc(val)+'</dd>').join('');$('event').textContent=s.event;
+ $('raw').textContent=JSON.stringify(s,null,2)
+}
+let opener='';
+function draw(keep=false){
+ const phone=$('phone'),scroll=keep?phone.querySelector('.scroll')?.scrollTop:0,prevFocus=document.activeElement?.dataset.act;
+ phone.parentElement.style.setProperty('--width',w+'px');phone.style.setProperty('--width',w+'px');phone.className='phone'+(day?' day':'')+(big?' big':'');
+ phone.innerHTML='<div class="device" '+(s.modal?'inert':'')+'>'+wrap('status between','<span>9:41</span>'+row(ic('signal')+ic('wifi')+ic('battery')))+renderPage()+wrap('handle','')+'</div>'+modal();
+ controls();guide();phone.querySelector('.scroll').scrollTop=scroll||0;
+ let focus=s.modal?phone.querySelector('.sheet input,.sheet textarea')||phone.querySelector('.sheet button:not(:disabled)'):Array.from(phone.querySelectorAll('[data-act]')).find(x=>x.dataset.act===(opener||prevFocus));
+ if(!s.modal)opener='';if(focus)focus.focus({preventScroll:true});
+}
+function link(){
+ let u=new URL(location.href);u.search='?scene=S'+(n+1)+'&frame='+(f+1)+'&variant='+v;return u.href
+}
+function setURL(){try{history.replaceState(null,'',link())}catch{}}
+function loadFrame(){
+ if(batchView()){
+  if(f>3)f=0;
+  s=Object.assign(initial(),{page:'batch',queue:queueData(),batchStep:f===3?2:f?1:0,picked:!!f,event:'批量导入预演 · 未连接真实文件'});
+  if(f===2){s.index=3;s.modal='pair';s.temp={...s.queue[3]}}
+  if(f===3){s.queue[0].status='saved';s.queue[1].status='retry'}
+ }else s=preset(n,f);
+ setURL();draw()
+}
+function changeVariant(i){v='ABC'[('ABC'.indexOf(v)+i+3)%3];if(n<2){f=0;loadFrame();return}s.page='read';s.modal='';s.loop=false;setURL();draw()}
+function go(page){s.page=page;s.modal='';s.loop=false;s.except=[];s.idx=null}
+function start(mode){go('import');delete s.step;s.mode=mode;s.uncertain=false;s.file=null;s.draft='';s.rule=s.lastRule;s.sep=s.lastSep;s.confirmed=false;s.mixed=false;s.lang='英语'}
+function record(audio){s.audio=audio;s.revision++;s.pos=0;s.play=false;s.loop=false;s.modal='';s.notice=audio==='短录音'?'已更换音频，部分区间超出录音范围。':'音频已更换，歌词和学习记录已保留。';s.event='已停止旧录音并更新波形 · 第 '+s.revision+' 次更换'}
+function commit(independent=false){
+ let x=vers(Math.max(...s.versions.map(x=>x.id))+1,files[s.file],s.file,s.rule,{lan:s.lang+(s.mixed?' · 混合':''),sep:s.sep,mixed:s.mixed});
+ s.lastRule=s.rule;s.lastSep=s.sep;
+ if(independent){s.name='Riverbend · 新导入';s.audio=s.draft;s.play=false;s.pos=0;s.versions=[];s.clipSource=null;s.show=true;s.saved++}
+ s.versions.unshift(x);s.active=x.id;go(s.mode==='new'&&independent?'saved':'manage');s.notice='已启用「'+x.name+'」';s.event='保存成功，已记住拆分规则'
+}
+
+function act(key,el){
+ const [a,b]=key.split(':'),i=+b,old=s.page,modalWas=s.modal;
+ if(a==='scene'||a==='nextScene'){n=a==='scene'?i:(n+1)%6;v='A';f=0;loadFrame();return}
+ if(a==='frame'){f=i;loadFrame();if(innerWidth<691)document.querySelector('.stage').scrollIntoView({block:'start'});return}
+ if(a==='reset'){loadFrame();return}
+ if(a==='variant'){changeVariant(i);return}
+ if(a==='design'){v='ABC'[i];f=0;loadFrame();return}
+ if(a==='focusSep'){$('sep').focus();return}
+ if(a==='copy'){navigator.clipboard?.writeText(link()).then(()=>el.textContent='已复制').catch(()=>prompt('分镜链接',link()));if(!navigator.clipboard)prompt('分镜链接',link());return}
+ if(a==='day'||a==='big'){if(a==='day')day=!day;else big=!big;draw(true);return}
+ s.notice='';s.err='';s.event=el?.innerText.trim()||el?.getAttribute('aria-label')||'返回';
+ switch(a){
+ case 'batchPicker':s.modal='batchPick';break;
+ case 'replaceGroup':s.picked=false;s.modal='batchPick';break;
+ case 'groupSelected':if(s.picked)s.batchStep=1;s.picked=true;s.modal='';break;
+ case 'pair':s.index=i;s.temp={...s.queue[i]};s.modal='pair';break;
+ case 'match':s.temp.file=(s.index===3?(i?'原文版 / ':'双语版 / '):'')+s.temp.name+'.lrc';s.temp.original=!!i;s.temp.rule=i?0:4;break;
+ case 'rematch':s.temp.file='';break;
+ case 'batchRule':s.temp.rule=i;break;
+ case 'batchLang':s.temp.lang=b;break;
+ case 'acceptPair':s.queue[s.index]={...s.temp};s.modal='';s.batchStep=1;break;
+ case 'batchReview':s.modal='batchReview';break;
+ case 'saveBatch':for(let item of queued())item.status=item.name==='Daybreak'&&!item.status?'retry':'saved';s.modal='';s.batchStep=2;break;
+ case 'exitBatch':if(s.picked&&savedCount()<4){s.modal='exitBatch';break}
+ case 'leaveBatch':v='A';n=0;f=6;loadFrame();return;
+ case 'language':s.modal='language';s.choice=s.lang;s.mixChoice=s.mixed;break;
+ case 'doneLang':if(s.lang!==s.choice||s.mixed!==s.mixChoice)s.confirmed=false;s.lang=s.choice;s.mixed=s.mixChoice;s.modal='';break;
+ case 'previous':s.step=Math.max(step()-1,0);break;
+ case 'forward':s.step=Math.min(step()+1,2);break;
+ case 'check':s.step=2;break;
+ case 'library':case 'words':case 'manage':case 'clips':case 'read':case 'backup':case 'recall':go(a);if(a==='recall')s.play=false;break;
+ case 'menu':case 'libmenu':case 'note':case 'rename':s.modal=a;break;
+ case 'old':s.modal='';s.notice='沿用已有功能，本分镜仅演示 V1.2 改动。';break;
+ case 'close':if(s.modal==='practice')s.loop=false;s.modal='';s.event='已返回，原有选择未变';break;
+ case 'new':start('new');break;
+ case 'quit':if(s.file!==null||s.draft)s.modal='quit';else go(s.mode==='new'?'library':'manage');break;
+ case 'discard':s.file=null;s.draft='';go(s.mode==='new'?'library':'manage');s.event='草稿已清空，未改动曲库';break;
+ case 'pick':case 'routes':s.pick=i;s.modal=a==='routes'?'route':'picker';break;
+ case 'via':s.pending=i;s.modal='picker';break;
+ case 'bad':s.err=s.pick===1?'无法读取 LRC，请重新选择。':'文件没有可播放的音频，请重新选择。';s.modal='';break;
+ case 'audio':{
+ let r=s.pending??s.audioRoute;s.audioRoute=r;s.modal='';let audio=i===1?'短录音':i===2?'新录音':r?'临时录音':'原录音';
+ if(s.pick===2){if(i===1&&dur()>29)s.modal='short';else record(audio)}
+ else{let before=step();if(s.draft!==audio)s.confirmed=false;s.draft=audio;s.step=Math.max(before,1);s.event='已选择 '+audioFile(audio)+'，未复制文件'}
+ break}
+ case 'file':if(s.mode==='new')s.step=importCompare()&&step()<2?1:2;s.uncertain=false;s.lang='英语';s.mixed=false;s.file=i;s.lyricRoute=s.pending??s.lyricRoute;s.modal='';s.confirmed=false;s.event='已读取 LRC，尚未保存';break;
+ case 'shortOK':record('短录音');go(s.clipSource?'clips':'read');break;
+ case 'mixed':s.mixChoice=!s.mixChoice;break;
+ case 'lang':s.choice=b;break;
+ case 'confirm':s.confirmed=true;s.event='已确认语言，核对后保存';break;
+ case 'save':{
+ let p=parse(s.file,s.rule,s.sep);
+ let match=s.versions.find(x=>x.k===s.file&&x.lan===s.lang+(s.mixed?' · 混合':'')&&JSON.stringify(x.rows)===JSON.stringify(p.rows));
+ if(s.mode==='new'&&(s.draft==='新录音'||s.draft==='短录音'||s.draft==='临时录音'))commit(true);
+ else if(match){s.target=match.id;s.modal=s.mode==='new'?'sameSong':'sameVersion'}
+ else if(s.mode==='new')s.modal='otherSong';else commit();break}
+ case 'independent':commit(true);break;
+ case 'append':commit();break;
+ case 'toggle':s.show=!s.show;s.except=[];s.event='已保存这首歌的译文偏好';break;
+ case 'trans':s.except=s.except.includes(i)?s.except.filter(z=>z!==i):s.except.concat(i);s.event='第 '+(i+1)+' 句已'+(visible(i)?'显示':'隐藏')+'，全曲偏好不变';break;
+ case 'play':s.loop=false;if(s.pos>=dur())s.pos=0;s.play=!s.play;break;
+ case 'step':s.pos=active().rows[Math.min(active().rows.length-1,Math.max(0,current()+i))].t;break;
+ case 'line':s.idx=i;s.modal='practice';break;
+ case 'audition':s.play=false;s.loop=!s.loop;break;
+ case 'clip':s.play=false;s.loop=s.loop===i?false:i;break;
+ case 'switch':{let had=s.modal==='sameVersion';s.active=i;s.except=[];s.loop=false;s.modal='';if(had)go('manage');s.notice='已启用「'+active().name+'」';s.event='整曲进度保留，旧版练习已停止';break}
+ case 'version':s.target=i;s.modal='version';break;
+ case 'renameOK':{let name=$('name').value.trim();if(!name){$('name').setCustomValidity('请输入版本名称');$('name').reportValidity();return}target().name=name;s.modal='';break}
+ case 'delete':if(s.active!==s.target)s.modal='delete';break;
+ case 'deleteOK':if(s.active!==s.target&&s.versions.length>1){s.versions=s.versions.filter(x=>x.id!==s.target);s.notice='已删除旧版本，练习片段与复习记录已保留。'}s.modal='';break;
+ case 'add':start('add');s.pick=1;s.modal='picker';break;
+ case 'reparse':{let x=target();if(x.legacy){s.modal='legacy';break}start('reparse');s.file=x.k;s.rule=x.r;s.sep=x.sep;s.lang=x.lan.split(' · ')[0];s.mixed=!!x.mixed;break}
+ case 'noteOK':s.note=$('memo').value;s.modal='';s.notice='笔记已保存';break;
+ case 'rate':s.rating=b;go('answer');break;
+ case 'done':go('library');s.notice='本轮已完成，评定已保存。';break;
+ case 'restore':s=preset(5,7);break;
+ }
+ if(s.modal!=='picker')delete s.pending;
+ if(!modalWas&&s.modal)opener=key;
+ draw(old===s.page&&!['previous','forward','file','audio','check','bad','saveBatch','groupSelected'].includes(a));
+}
+document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(!el||el.disabled||el.classList.contains('overlay')&&e.target!==el)return;act(el.dataset.act,el)});
+document.addEventListener('input',e=>{
+ if(e.target.id==='seek'){s.pos=+e.target.value;$('clock').textContent=stamp(s.pos);facts()}
+ if(e.target.id==='sep'){let cur=e.target.selectionStart;s.sep=e.target.value;s.lang=s.uncertain?'':'英语';s.mixed=false;s.confirmed=false;s.err='';draw(true);$('sep').focus({preventScroll:true});$('sep').setSelectionRange(cur,cur)}
+ if(e.target.id==='name')e.target.setCustomValidity('')
+});
+document.addEventListener('change',e=>{
+ if(e.target.id==='rule'){s.rule=+e.target.value;s.lang=s.uncertain?'':'英语';s.mixed=false;s.err='';s.confirmed=false;s.event='已重新预览，请再次确认原文语言';draw(true);$('rule').focus({preventScroll:true})}
+ if(e.target.id==='width'){w=+e.target.value;draw(true)}
+ if(e.target.id==='seek')draw(true)
+});
+document.addEventListener('keydown',e=>{
+ if(s.modal&&e.key==='Escape'){act('close');return}
+ if(s.modal&&e.key==='Tab'){let nodes=[...$('phone').querySelectorAll('.sheet button:not(:disabled),.sheet input,.sheet textarea')];if(e.shiftKey&&document.activeElement===nodes[0]){e.preventDefault();nodes.at(-1).focus()}else if(!e.shiftKey&&document.activeElement===nodes.at(-1)){e.preventDefault();nodes[0].focus()}}
+ if(e.target.matches('input,textarea,select,[contenteditable]'))return;
+ if(!s.modal&&n<=2&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();changeVariant(e.key==='ArrowRight'?1:-1)}
+ if(!s.modal&&e.key==='Escape'&&s.page==='import'){e.preventDefault();act(s.mode==='new'&&step()?'previous':'quit')}
+});
+setInterval(()=>{
+ if(!s.play)return;
+ let last=current();s.pos++;if(s.pos>=dur()){s.play=false;s.pos=dur();draw(true);return}
+ if($('clock')){$('clock').textContent=stamp(s.pos);$('seek').value=s.pos}
+ if(last!==current()&&s.page==='read'&&!s.modal){
+ if(n===2&&v==='C')draw(true);else{$('v'+last)?.classList.remove('cur');$('v'+current())?.classList.add('cur');$('v'+current())?.scrollIntoView({block:'nearest'})}}
+ facts()
+},1000);
+loadFrame();
+</script>
+</body></html>

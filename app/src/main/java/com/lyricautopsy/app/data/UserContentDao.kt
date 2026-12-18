@@ -77,10 +77,17 @@ interface UserContentDao {
     )
     fun observeOverride(lexemeId: Long, field: String): Flow<String?>
 
-    /** Hidden lexemes of one track; `DISTINCT` because a lexeme has many occurrences. */
+    /**
+     * Hidden lexemes of one Song's active lyric version; `DISTINCT` because a
+     * lexeme has many occurrences. Ticket 12: the active-state join runs before
+     * distinct/order, so an inactive version's hidden lexeme never appears in
+     * the current Song's reader.
+     */
     @Query(
         "SELECT DISTINCT o.lexemeId AS lexemeId FROM occurrences o " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
+            "JOIN track_lyric_state s " +
+            "ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid " +
             "JOIN user_lexeme_content c ON c.lexemeId = o.lexemeId " +
             "WHERE ll.trackId = :trackId AND c.hidden = 1 ORDER BY o.lexemeId ASC",
     )
@@ -101,7 +108,10 @@ interface UserContentDao {
             "(SELECT v.value FROM user_overrides v " +
             "WHERE v.lexemeId = t.lexemeId AND v.field = :field LIMIT 1) AS meaningOverride " +
             "FROM (SELECT DISTINCT o.lexemeId AS lexemeId FROM occurrences o " +
-            "JOIN lyric_lines ll ON ll.id = o.lyricLineId WHERE ll.trackId = :trackId) t " +
+            "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
+            "JOIN track_lyric_state s " +
+            "ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid " +
+            "WHERE ll.trackId = :trackId) t " +
             "LEFT JOIN user_lexeme_content c ON c.lexemeId = t.lexemeId " +
             "ORDER BY t.lexemeId ASC",
     )
@@ -115,6 +125,8 @@ interface UserContentDao {
             "JOIN tags t ON t.tagId = lt.tagId " +
             "JOIN occurrences o ON o.lexemeId = lt.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
+            "JOIN track_lyric_state s " +
+            "ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid " +
             "WHERE ll.trackId = :trackId ORDER BY t.name ASC",
     )
     fun observeTrackTagRows(trackId: Long): Flow<List<TrackLexemeTagRow>>
@@ -195,33 +207,69 @@ interface UserContentDao {
      * point keeps applying across a pack re-import — the import never writes this
      * table, and this read never touches the pack tables.
      */
-    @Query("SELECT pointKey FROM hidden_grammar_points WHERE trackExternalUuid = :trackExternalUuid")
+    @Query(
+        "SELECT s.activeVersionUuid FROM track_lyric_state s " +
+            "JOIN tracks t ON t.id = s.trackId " +
+            "WHERE t.externalUuid = :trackExternalUuid LIMIT 1",
+    )
+    suspend fun activeVersionUuidForTrackExternal(trackExternalUuid: String): String?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM tracks WHERE externalUuid = :externalUuid)")
+    suspend fun trackExistsByExternalUuid(externalUuid: String): Boolean
+
+    /** Verified ownership for a normal hidden-marker write (ticket 13). */
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM lyric_versions v " +
+            "JOIN tracks t ON t.id = v.trackId " +
+            "WHERE t.externalUuid = :trackExternalUuid AND v.versionUuid = :versionUuid)",
+    )
+    suspend fun versionOwnedByTrackUuid(trackExternalUuid: String, versionUuid: String): Boolean
+
+    /**
+     * The `pointKey`s of the active version's hidden hints (ticket 13).
+     *
+     * Exact owner match: the marker's `versionUuid` must equal the Song's
+     * active version UUID. There is no COALESCE fallback, so an unbound legacy
+     * marker (scoped to the Song UUID) stays invisible until a version with
+     * exactly that UUID is active.
+     */
+    @Query(
+        "SELECT h.pointKey FROM hidden_grammar_points h " +
+            "WHERE h.trackExternalUuid = :trackExternalUuid " +
+            "AND h.versionUuid = (SELECT s.activeVersionUuid FROM track_lyric_state s " +
+            "JOIN tracks t ON t.id = s.trackId WHERE t.externalUuid = :trackExternalUuid LIMIT 1)",
+    )
     fun observeHiddenGrammarPointKeys(trackExternalUuid: String): Flow<List<String>>
 
     @Query(
         "DELETE FROM hidden_grammar_points WHERE trackExternalUuid = :trackExternalUuid " +
+            "AND versionUuid = :versionUuid " +
             "AND lineKey = :lineKey AND pointKey = :pointKey",
     )
     suspend fun deleteHiddenGrammarPoint(
         trackExternalUuid: String,
+        versionUuid: String,
         lineKey: String,
         pointKey: String,
     )
 
     /**
-     * Drops every hidden marker of one song (T15).
+     * Drops every hidden marker of one exact `(Song, version)` pair (T13/T15).
      *
-     * Used when the learner deletes the song's whole Grammar Pack: the markers
-     * are a separate override table with no foreign key to the pack, so they
-     * would otherwise survive as orphans and a re-import of the same song would
-     * silently inherit the old hidden set.
+     * Used when the learner deletes one version's Grammar Pack: the markers are
+     * a separate override table with no foreign key to the pack, so they would
+     * otherwise survive as orphans and a re-import of the same version would
+     * silently inherit the old hidden set. Other versions are untouched.
      */
-    @Query("DELETE FROM hidden_grammar_points WHERE trackExternalUuid = :trackExternalUuid")
-    suspend fun deleteHiddenGrammarPointsForTrack(trackExternalUuid: String)
+    @Query(
+        "DELETE FROM hidden_grammar_points WHERE trackExternalUuid = :trackExternalUuid " +
+            "AND versionUuid = :versionUuid",
+    )
+    suspend fun deleteHiddenGrammarPointsForVersion(trackExternalUuid: String, versionUuid: String)
 
     @Query(
         "SELECT * FROM hidden_grammar_points ORDER BY trackExternalUuid ASC, " +
-            "lineKey ASC, pointKey ASC",
+            "versionUuid ASC, lineKey ASC, pointKey ASC",
     )
     suspend fun hiddenGrammarPoints(): List<HiddenGrammarPointEntity>
 
@@ -250,11 +298,22 @@ interface UserContentDao {
 
     @Query(
         "SELECT * FROM hidden_grammar_points ORDER BY trackExternalUuid ASC, " +
-            "lineKey ASC, pointKey ASC",
+            "versionUuid ASC, lineKey ASC, pointKey ASC",
     )
     suspend fun exportHiddenGrammarPoints(): List<HiddenGrammarPointEntity>
 
-    /** Lexemes owned by this song alone. Shared lexemes have globally shared user content. */
+    /**
+     * Lexemes owned by this Song alone. Shared lexemes have globally shared user
+     * content.
+     *
+     * Ticket 12: this and every destructive per-Song transfer query below read
+     * **all versions of every Song** (no `track_lyric_state` join). A Lexeme
+     * shared only through an inactive version is still shared and must never be
+     * treated as private, exported by a per-Song transfer, or overwritten by a
+     * per-Song restore; conversely a Lexeme that occurs only in this Song's own
+     * inactive version still belongs to this Song. Full backup DAOs likewise
+     * keep every version; only display/search/review/interop reads are active-only.
+     */
     @Query(
         "SELECT DISTINCT o.lexemeId FROM occurrences o " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +

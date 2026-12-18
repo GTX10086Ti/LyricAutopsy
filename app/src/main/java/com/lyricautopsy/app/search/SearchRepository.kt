@@ -95,7 +95,7 @@ class SearchRepositoryImpl @Inject constructor(
                                     trackId = hit.trackId,
                                     lyricLineId = hit.lyricLineId,
                                 ),
-                                listOf(hit.text, hit.rawText),
+                                listOf(hit.text),
                             ),
                         )
                     }
@@ -114,7 +114,8 @@ class SearchRepositoryImpl @Inject constructor(
                                     title = title,
                                     detail = detail,
                                     trackId = hit.trackId,
-                                    lyricLineId = hit.lyricLineId,
+                                    // 0 is the "no active occurrence" sentinel: no real line.
+                                    lyricLineId = hit.lyricLineId.takeIf { it > 0L },
                                     lexemeId = hit.lexemeId,
                                 ),
                                 listOfNotNull(
@@ -137,7 +138,8 @@ class SearchRepositoryImpl @Inject constructor(
                                     title = hit.content,
                                     detail = "${hit.lemma} · ${if (isTag) "标签" else "笔记"}",
                                     trackId = hit.trackId,
-                                    lyricLineId = hit.lyricLineId,
+                                    // 0 is the "no active occurrence" sentinel: no real line.
+                                    lyricLineId = hit.lyricLineId.takeIf { it > 0L },
                                     lexemeId = hit.lexemeId,
                                     tagId = hit.tagId,
                                 ),

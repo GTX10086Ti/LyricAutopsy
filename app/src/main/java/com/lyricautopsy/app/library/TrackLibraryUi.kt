@@ -1,11 +1,17 @@
 package com.lyricautopsy.app.library
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -13,16 +19,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.LibraryTrack
-import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.grammar.GrammarPackState
 import com.lyricautopsy.app.grammar.GrammarPackStateSource
 import com.lyricautopsy.app.language.LanguageGate
@@ -92,6 +101,8 @@ fun TrackImportPersistenceSection(
     onRelinkTrack: (Long) -> Unit = {},
     // Opens the per-line detail browser for a saved track.
     onOpenTrack: (LibraryTrack) -> Unit = {},
+    /** Ticket 18: library row overflow → 歌词管理 for that same Song. */
+    onOpenLyricManagement: (LibraryTrack) -> Unit = {},
     /**
      * T14.10: optional per-track grammar state source. Null (previews, tests that
      * predate the state) renders no badge, so the existing library layout and
@@ -302,6 +313,7 @@ fun TrackImportPersistenceSection(
                 isLoading = library == null,
                 onRelinkTrack = onRelinkTrack,
                 onOpenTrack = onOpenTrack,
+                onOpenLyricManagement = onOpenLyricManagement,
                 grammarStateSource = grammarStateSource,
                 interactionsEnabled = !isEditingBlocked,
             )
@@ -315,6 +327,8 @@ fun TrackLibrarySection(
     isLoading: Boolean = false,
     onRelinkTrack: (Long) -> Unit = {},
     onOpenTrack: (LibraryTrack) -> Unit = {},
+    /** Ticket 18: library row overflow links to 歌词管理 for that Song. */
+    onOpenLyricManagement: (LibraryTrack) -> Unit = {},
     /** T14.10 per-track state badge; null keeps the pre-state list unchanged. */
     grammarStateSource: GrammarPackStateSource? = null,
     interactionsEnabled: Boolean = true,
@@ -352,14 +366,51 @@ fun TrackLibrarySection(
                             .fillMaxWidth()
                             .testTag("library_track_${item.trackId}"),
                     ) {
+                        var overflowExpanded by remember(item.trackId) { mutableStateOf(false) }
                         Column(
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(
-                                text = SongDisplayName.title(item.title),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = SongDisplayName.title(item.title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                // Ticket 18/S1.07: rows stay free of version labels,
+                                // counts and switching controls. Only the overflow
+                                // menu links to the same 歌词管理 destination.
+                                Box {
+                                    IconButton(
+                                        onClick = { overflowExpanded = true },
+                                        enabled = interactionsEnabled,
+                                        modifier = Modifier
+                                            .testTag("library_overflow_${item.trackId}")
+                                            .semantics { contentDescription = "歌曲更多操作" },
+                                    ) {
+                                        Text("⋮", style = MaterialTheme.typography.titleLarge)
+                                    }
+                                    DropdownMenu(
+                                        expanded = overflowExpanded,
+                                        onDismissRequest = { overflowExpanded = false },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("歌词管理") },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                if (interactionsEnabled) onOpenLyricManagement(item)
+                                            },
+                                            modifier = Modifier.testTag(
+                                                "library_menu_lyric_management_${item.trackId}",
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = "歌手：${SongDisplayName.artist(item.artist)}",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -382,12 +433,27 @@ fun TrackLibrarySection(
                                     trackId = item.trackId,
                                 )
                             }
-                            if (!item.mediaHealthState.isHealthy()) {
+                            val healthDecision = remember(
+                                item.mediaHealthState,
+                                item.mediaPermissionState,
+                                item.mediaPermissionDetail,
+                                item.audioLocator,
+                            ) {
+                                evaluateMediaHealth(
+                                    locator = item.audioLocator,
+                                    healthState = item.mediaHealthState,
+                                    permissionState = item.mediaPermissionState,
+                                    permissionDetail = item.mediaPermissionDetail,
+                                )
+                            }
+                            if (healthDecision.isUnavailable) {
                                 Text(
-                                    text = "无法读取这首歌的音频。重新选择音频文件以恢复播放。",
+                                    text = MEDIA_UNAVAILABLE_TITLE,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.testTag("library_media_unavailable_${item.trackId}"),
+                                    modifier = Modifier
+                                        .testTag("library_media_unavailable_${item.trackId}")
+                                        .semantics { liveRegion = LiveRegionMode.Polite },
                                 )
                                 Button(
                                     onClick = {
@@ -396,10 +462,27 @@ fun TrackLibrarySection(
                                     enabled = interactionsEnabled,
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                         .testTag("relink_audio_${item.trackId}"),
                                 ) {
                                     Text("重新关联音频")
                                 }
+                            } else if (healthDecision.isTemporary) {
+                                Text(
+                                    text = healthDecision.warning ?: MEDIA_TEMPORARY_WARNING,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier
+                                        .testTag("library_media_temporary_${item.trackId}")
+                                        .semantics { liveRegion = LiveRegionMode.Polite },
+                                )
+                            }
+                            if (!healthDecision.isUnavailable) {
+                                TextButton(
+                                    onClick = { if (interactionsEnabled) onRelinkTrack(item.trackId) },
+                                    enabled = interactionsEnabled,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("replace_audio_${item.trackId}"),
+                                ) { Text("更换音频") }
                             }
                             TextButton(
                                 onClick = { if (interactionsEnabled) onOpenTrack(item) },
@@ -447,5 +530,3 @@ private fun String?.languageLabel(): String {
     val language = SupportedLanguage.fromTag(this)
     return if (language == null) this else "${language.displayName}（$this）"
 }
-
-private fun String?.isHealthy(): Boolean = this == MediaHealthState.HEALTHY.storageKey

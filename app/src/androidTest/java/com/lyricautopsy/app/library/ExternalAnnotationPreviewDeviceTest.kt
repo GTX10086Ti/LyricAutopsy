@@ -113,17 +113,30 @@ class ExternalAnnotationPreviewDeviceTest {
         assertEquals(PlaybackPurpose.PRACTICE, first.purpose)
         assertEquals(1L, first.lineId)
 
+        // Ticket 14a: the earlier valid "go" row shows its automatic effective
+        // occurrence; a lone repeat never looks pre-bound to the first match.
         composeRule.onNodeWithTag("external_row_2").performScrollTo()
+        composeRule.onNodeWithTag("external_row_effective_2").performScrollTo()
+            .assertTextContains("自动", substring = true)
+            .assertTextContains("本句第 1/2 处", substring = true)
         composeRule.onNodeWithTag("external_row_match_2_0").performScrollTo()
-            .assertIsNotSelected()
+            .assertIsSelected()
         composeRule.onNodeWithTag("external_row_match_2_1").performScrollTo()
+            .assertIsNotSelected()
+        composeRule.onNodeWithTag("external_row_match_line_2").performScrollTo()
             .assertIsNotSelected()
         composeRule.onNodeWithTag("external_row_match_line_2").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("external_row_match_line_2").assertIsSelected()
+        composeRule.onNodeWithTag("external_row_match_2_0").performScrollTo().assertIsNotSelected()
+        composeRule.onNodeWithTag("external_row_effective_2").performScrollTo()
+            .assertTextContains("整句", substring = true)
         composeRule.onNodeWithTag("external_row_match_2_1").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("external_row_match_2_1").assertIsSelected()
+        composeRule.onNodeWithTag("external_row_effective_2").performScrollTo()
+            .assertTextContains("已选择", substring = true)
+            .assertTextContains("本句第 2/2 处", substring = true)
 
         val stopsBeforeSwitch = controller.stopPreviewCalls
         composeRule.onNodeWithTag("external_row_audition_2").performScrollTo().performClick()

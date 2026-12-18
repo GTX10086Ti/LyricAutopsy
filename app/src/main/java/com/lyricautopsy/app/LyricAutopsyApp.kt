@@ -1,6 +1,9 @@
 package com.lyricautopsy.app
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,13 +25,17 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -37,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -47,9 +55,17 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
+import com.lyricautopsy.app.audioimport.AudioImportMimeTypes
+import com.lyricautopsy.app.audioimport.OpenAudioDocument
 import com.lyricautopsy.app.audioimport.SongLearningScreen
+import com.lyricautopsy.app.audioimport.UriGrantSnapshot
 import com.lyricautopsy.app.baseline.BaselineContentProvider
+import com.lyricautopsy.app.fileimport.ImportRoutePreferencesStore
+import com.lyricautopsy.app.lyricimport.LyricImportPreferencesStore
 import com.lyricautopsy.app.data.GrammarPackDao
 import com.lyricautopsy.app.grammar.GrammarPackState
 import com.lyricautopsy.app.grammar.GrammarPackStateSource
@@ -59,10 +75,12 @@ import com.lyricautopsy.app.data.GrammarPackEntity
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.data.LyricAutopsyDatabase
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.PracticeClipDao
 import com.lyricautopsy.app.data.TrackLibraryDataSource
+import com.lyricautopsy.app.data.TrackLyricStateDao
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserContentDao
 import com.lyricautopsy.app.lexicon.BackfillResult
@@ -71,18 +89,23 @@ import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
 import com.lyricautopsy.app.library.AndroidPracticeWaveformLoader
 import com.lyricautopsy.app.library.AndroidRecordingAccessProbe
 import com.lyricautopsy.app.library.GrammarHintView
+import com.lyricautopsy.app.library.LyricVersionManagementScreen
+import com.lyricautopsy.app.library.LyricVersionManagementSource
 import com.lyricautopsy.app.library.PracticeWaveformRepository
+import com.lyricautopsy.app.library.RoomExternalAnnotationApplyGuard
 import com.lyricautopsy.app.library.TrackDetailIdentity
 import com.lyricautopsy.app.library.TrackDetailScreen
 import com.lyricautopsy.app.library.fileWaveformEnvelopeStore
 import com.lyricautopsy.app.library.sharedPreferencesWaveformRevisionStore
 import com.lyricautopsy.app.library.TrackImportRepository
+import com.lyricautopsy.app.library.TrackRelinkResult
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.migration.MigrationExportControls
 import com.lyricautopsy.app.migration.MigrationExportUiController
 import com.lyricautopsy.app.migration.MigrationImportControls
 import com.lyricautopsy.app.migration.MigrationImportUiController
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.review.REVIEW_EVENT_WRITE_ERROR_TEST_TAG
 import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewFinalResult
@@ -93,7 +116,9 @@ import com.lyricautopsy.app.review.ReviewRepository
 import com.lyricautopsy.app.review.recordReviewEventOrNull
 import com.lyricautopsy.app.search.SearchRepository
 import com.lyricautopsy.app.search.SearchResult
-import com.lyricautopsy.app.search.SearchResultKind
+import com.lyricautopsy.app.search.SearchOpenTarget
+import com.lyricautopsy.app.search.SEARCH_NO_CURRENT_CONTEXT_MESSAGE
+import com.lyricautopsy.app.search.searchOpenTarget
 import com.lyricautopsy.app.search.SearchScreen
 import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.usercontent.UserContentRepository
@@ -103,6 +128,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -155,6 +181,23 @@ fun LyricAutopsyApp(
     grammarPackSink: ((String) -> Unit)? = null,
     /** Ticket 09: one clip store for song detail and revealed review answers. */
     practiceClipDao: PracticeClipDao? = null,
+    /** Ticket 03: last successful picker route per file kind (app-private prefs). */
+    importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
+    /** Ticket 06: last successfully saved lyric split rule and literal separator. */
+    lyricImportPreferencesStore: LyricImportPreferencesStore? = null,
+    /** Ticket 10: song-scoped translation visibility; null keeps previews visible. */
+    trackLyricStateDao: TrackLyricStateDao? = null,
+    /**
+     * Ticket 13: the same Room database behind the injected DAOs. Production
+     * passes it so one hint action's ownership check, pack delete and marker
+     * clear share a single transaction; null keeps previews/tests on fake DAOs.
+     */
+    database: LyricAutopsyDatabase? = null,
+    /**
+     * Ticket 18: read + rename source for 歌词管理. Null keeps previews/tests
+     * without a navigation destination; production injects the Room source.
+     */
+    lyricVersionManagementSource: LyricVersionManagementSource? = null,
 ) {
     // Ticket 22 / P17, P19: one preparation seam for the whole app. Song detail,
     // a lexeme context and a revealed review answer all prepare the same
@@ -180,10 +223,18 @@ fun LyricAutopsyApp(
     var openTrack by rememberSaveable(stateSaver = TrackDetailIdentitySaver) {
         mutableStateOf(TrackDetailIdentity(trackId = 0L))
     }
+    // Ticket 18: 歌词管理 is its own full-screen surface above Song details
+    // (or directly from a library row). trackId 0 = closed; closing returns to
+    // whichever surface opened it without touching the reader or playback.
+    var managedTrack by rememberSaveable(stateSaver = TrackDetailIdentitySaver) {
+        mutableStateOf(TrackDetailIdentity(trackId = 0L))
+    }
     var unavailableMessage by rememberSaveable { mutableStateOf<String?>(null) }
     // Search is a local overlay over both destinations; it hides any open detail
     // while it is on screen and closes first on system back.
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    // Explains a global search hit that has no active Song context to open.
+    var searchNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var dataSheetOpen by rememberSaveable { mutableStateOf(false) }
     var topBarMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -192,10 +243,132 @@ fun LyricAutopsyApp(
         mutableStateOf<Map<Long, List<MediaSourceEntity>>>(emptyMap())
     }
     var reviewSessionFocused by rememberSaveable { mutableStateOf(false) }
+    var importFlowFocused by rememberSaveable { mutableStateOf(false) }
     val destinationStateHolder = rememberSaveableStateHolder()
     val detailOpen = openTrack.trackId != 0L
-    val focusedDestination = searchOpen || reviewSessionFocused
+    val managementOpen = managedTrack.trackId != 0L
+    // Ticket 19: 歌词管理 opened over Song details stays an overlay while the
+    // reader below keeps its main player, playhead and pending work alive; a
+    // version switch then reaches the still-composed reader, which stops the
+    // old preview/practice/audition/annotation work and repositions from the
+    // current playback time. Opened from the library there is no reader below.
+    val managementSource = lyricVersionManagementSource
+    val managementVisible = managementOpen && managementSource != null
+    val focusedDestination = searchOpen || reviewSessionFocused || importFlowFocused
     val detailDataSource = lyricLineDataSource
+    val appScope = applicationScope ?: rememberCoroutineScope()
+    val latestOpenTrackId by rememberUpdatedState(openTrack.trackId)
+    val latestManagementOpen by rememberUpdatedState(managementOpen)
+    var detailRelinkTrackId by remember { mutableStateOf<Long?>(null) }
+    var pendingDetailRelink by remember { mutableStateOf<Pair<com.lyricautopsy.app.library.TrackRelinkPreview, com.lyricautopsy.app.audioimport.AudioImportDraft>?>(null) }
+
+    // Ticket 24: probe on reopen, foreground return and playback failure. The
+    // repository probes outside Room and only writes for the same media row,
+    // locator and recording revision, so a late result cannot replace a newer
+    // binding.
+    LaunchedEffect(trackImportRepository) {
+        runCatching { trackImportRepository.refreshLibraryMediaHealth() }
+    }
+    LaunchedEffect(openTrack.trackId, trackImportRepository) {
+        val trackId = openTrack.trackId
+        if (trackId != 0L) {
+            runCatching { trackImportRepository.refreshMediaHealth(trackId) }
+        }
+    }
+    val foregroundLifecycleOwner = LocalLifecycleOwner.current
+    var hasResumedOnce by remember { mutableStateOf(false) }
+    DisposableEffect(foregroundLifecycleOwner, trackImportRepository) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (!hasResumedOnce) {
+                    hasResumedOnce = true
+                } else {
+                    appScope.launch {
+                        val openId = latestOpenTrackId
+                        runCatching {
+                            if (openId != 0L && !latestManagementOpen) {
+                                trackImportRepository.refreshMediaHealth(openId)
+                            } else {
+                                trackImportRepository.refreshLibraryMediaHealth()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        foregroundLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { foregroundLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(playbackController, trackImportRepository) {
+        playbackController?.state?.collect { state ->
+            if (state is PlaybackState.Error && latestOpenTrackId == 0L) {
+                runCatching { trackImportRepository.refreshLibraryMediaHealth() }
+            }
+        }
+    }
+    val detailRelinkLauncher = rememberLauncherForActivityResult(OpenAudioDocument()) { result ->
+        val relinkTrackId = detailRelinkTrackId
+        detailRelinkTrackId = null
+        if (result == null || relinkTrackId == null) return@rememberLauncherForActivityResult
+        appScope.launch {
+            val candidateAttempt = withContext(Dispatchers.IO) {
+                runCatching {
+                    audioImportDraftFactory.createDraft(
+                        uriString = result.uriString,
+                        grant = UriGrantSnapshot(
+                            hasReadPermission =
+                                result.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0,
+                            canPersistReadPermission =
+                                result.intentFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0,
+                        ),
+                    )
+                }
+            }
+            val candidate = candidateAttempt.getOrElse { exception ->
+                unavailableMessage =
+                    "重新关联失败：${exception.message ?: "无法检查所选音频"}"
+                return@launch
+            }
+            val preview = runCatching { trackImportRepository.previewRelink(relinkTrackId, candidate) }.getOrElse { exception ->
+                unavailableMessage = "重新关联失败：${exception.message ?: "未知错误"}"
+                return@launch
+            }
+            if (preview == null) { unavailableMessage = "未找到需要更换音频的曲目。"; return@launch }
+            if (preview.impact.requiresWarning) { pendingDetailRelink = preview to candidate; return@launch }
+            val outcome = runCatching { trackImportRepository.confirmRelink(preview, candidate) }.getOrElse { exception ->
+                unavailableMessage = "重新关联失败：${exception.message ?: "未知错误"}"
+                return@launch
+            }
+            unavailableMessage = when (outcome) {
+                is TrackRelinkResult.Success -> "已重新关联音频；歌词与学习数据保持不变。"
+                is TrackRelinkResult.Rejected -> "重新关联失败：${outcome.reason}"
+                TrackRelinkResult.TrackNotFound -> "未找到需要重新关联的曲目。"
+            }
+            if (outcome is TrackRelinkResult.Success) {
+                playbackController?.pauseMain()
+                playbackController?.stopPreview()
+                practiceWaveformRepository.invalidate(candidate.uriString)
+            }
+        }
+    }
+    pendingDetailRelink?.let { (preview, candidate) ->
+        com.lyricautopsy.app.library.RelinkWarningDialog(preview, onCancel = { pendingDetailRelink = null }, onConfirm = { pendingDetailRelink = null; appScope.launch {
+                val outcome = runCatching { trackImportRepository.confirmRelink(preview, candidate) }.getOrElse {
+                    unavailableMessage = "重新关联失败：${it.message ?: "未知错误"}"
+                    return@launch
+                }
+                unavailableMessage = when (outcome) {
+                    is TrackRelinkResult.Success -> "已重新关联音频；歌词与学习数据保持不变。"
+                    is TrackRelinkResult.Rejected -> "重新关联失败：${outcome.reason}"
+                    TrackRelinkResult.TrackNotFound -> "未找到需要更换音频的曲目。"
+                }
+                if (outcome is TrackRelinkResult.Success) {
+                    playbackController?.pauseMain()
+                    playbackController?.stopPreview()
+                    practiceWaveformRepository.invalidate(candidate.uriString)
+                }
+            } })
+    }
     // Search and review results intentionally carry only a local track ID.
     // Resolve the persisted song identity before enabling its Grammar Pack
     // export. The effect is keyed by the complete deep link and canceled when
@@ -284,12 +457,37 @@ fun LyricAutopsyApp(
             }
         }
     }
+    // Ticket 10: one song-scoped read of track_lyric_state. The screen observes
+    // only the boolean and the active-version identity; every per-line
+    // exception stays in Compose memory inside the detail screen.
+    val lyricStateFlow = remember(openTrack.trackId, trackLyricStateDao) {
+        val dao = trackLyricStateDao
+        if (dao != null && openTrack.trackId != 0L) {
+            dao.observeState(openTrack.trackId)
+        } else {
+            flowOf<com.lyricautopsy.app.data.TrackLyricStateEntity?>(null)
+        }
+    }
+    val showTranslationsFlow: Flow<Boolean> = remember(lyricStateFlow) {
+        lyricStateFlow.map { it?.showTranslations ?: true }
+    }
+    val lyricState by lyricStateFlow.collectAsState(initial = null)
+    val translationWriteScope = rememberCoroutineScope()
+    val onSetShowTranslations: (Boolean) -> Unit = { show ->
+        val dao = trackLyricStateDao
+        val trackId = openTrack.trackId
+        if (dao != null && trackId != 0L) {
+            translationWriteScope.launch { dao.setShowTranslations(trackId, show) }
+        }
+    }
     // One controller for the song on screen; it writes only the override layer
     // (a hidden marker, through the repository's single writer) or, on an
-    // explicit delete, the pack row itself plus that song's markers.
-    val grammarHintActions = remember(grammarPackDao, userContentRepository) {
+    // explicit delete, the captured version's pack row plus that version's
+    // markers in one transaction. The version always comes from the screen
+    // that displayed the hint, never from a second active-version lookup.
+    val grammarHintActions = remember(grammarPackDao, userContentRepository, database) {
         if (grammarPackDao != null && userContentRepository != null) {
-            RoomGrammarHintControlActions(grammarPackDao, userContentRepository)
+            RoomGrammarHintControlActions(grammarPackDao, userContentRepository, database)
         } else {
             null
         }
@@ -297,13 +495,18 @@ fun LyricAutopsyApp(
     val grammarHintScope = rememberCoroutineScope()
     // A failure is stated instead of swallowed: a hint that looks hidden but is
     // not (or the reverse) would be worse than a visible one-line notice.
-    val onToggleGrammarHintHidden: (GrammarHintView) -> Unit = { hint ->
+    val onToggleGrammarHintHidden: (GrammarHintView, String?) -> Unit = { hint, versionUuid ->
         val actions = grammarHintActions
-        if (actions != null) {
-            grammarHintScope.launch {
+        val capturedVersion = versionUuid?.takeIf { it.isNotBlank() }
+        when {
+            actions == null -> Unit
+            capturedVersion == null -> unavailableMessage =
+                "无法保存语法提示状态：歌词版本尚未就绪"
+            else -> grammarHintScope.launch {
                 runCatching {
                     actions.setHidden(
                         trackId = openTrack.trackId,
+                        versionUuid = capturedVersion,
                         lineKey = hint.lineKey,
                         pointKey = hint.pointKey,
                         hidden = !hint.hidden,
@@ -315,12 +518,16 @@ fun LyricAutopsyApp(
             }
         }
     }
-    val onDeleteGrammarPack: () -> Unit = {
+    val onDeleteGrammarPack: (String?) -> Unit = { versionUuid ->
         val actions = grammarHintActions
-        if (actions != null) {
-            grammarHintScope.launch {
+        val capturedVersion = versionUuid?.takeIf { it.isNotBlank() }
+        when {
+            actions == null -> Unit
+            capturedVersion == null -> unavailableMessage =
+                "无法删除语法提示：歌词版本尚未就绪"
+            else -> grammarHintScope.launch {
                 runCatching {
-                    actions.deletePack(openTrack.trackId)
+                    actions.deletePack(openTrack.trackId, capturedVersion)
                 }.onFailure {
                     unavailableMessage =
                         "无法删除语法提示：${it.message ?: "本机数据不可用"}"
@@ -405,30 +612,51 @@ fun LyricAutopsyApp(
     }
 
     fun openSearchResult(result: SearchResult) {
-        searchOpen = false
-        if (detailDataSource == null) {
-            // Same explicit, user-facing reason as the library entry point.
-            unavailableMessage =
-                "无法打开逐句浏览：歌词数据层不可用，请重新导入该歌曲后重试。"
-            return
+        when (val target = searchOpenTarget(result)) {
+            SearchOpenTarget.NoCurrentContext -> {
+                // A global headword/note/tag can outlive its last active lyric
+                // example. There is no Song to land on, so stay in search and
+                // explain the safe no-op instead of opening Song id 0.
+                searchNotice = SEARCH_NO_CURRENT_CONTEXT_MESSAGE
+            }
+            is SearchOpenTarget.TrackContext -> {
+                searchNotice = null
+                searchOpen = false
+                if (detailDataSource == null) {
+                    // Same explicit, user-facing reason as the library entry point.
+                    unavailableMessage =
+                        "无法打开逐句浏览：歌词数据层不可用，请重新导入该歌曲后重试。"
+                    return
+                }
+                unavailableMessage = null
+                openTrack = TrackDetailIdentity(
+                    trackId = target.trackId,
+                    title = target.title,
+                    initialLineId = target.initialLineId,
+                    initialLexemeId = target.initialLexemeId,
+                )
+            }
         }
-        unavailableMessage = null
-        openTrack = TrackDetailIdentity(
-            trackId = result.trackId,
-            title = result.title.takeIf { result.kind == SearchResultKind.TRACK },
-            initialLineId = result.lyricLineId,
-            initialLexemeId = result.lexemeId,
-        )
     }
 
     BackHandler(enabled = dataSheetOpen) { dataSheetOpen = false }
-    BackHandler(enabled = searchOpen) { searchOpen = false }
+    BackHandler(enabled = searchOpen) {
+        searchNotice = null
+        searchOpen = false
+    }
     // System back leaves the detail screen instead of finishing the activity.
     BackHandler(enabled = detailOpen && !searchOpen) { closeDetail() }
+    // Ticket 18: system back closes 歌词管理 (a dialog inside handles its own
+    // Back first) and returns to Song details or the library.
+    BackHandler(enabled = managementOpen && !searchOpen) {
+        managedTrack = TrackDetailIdentity(trackId = 0L)
+    }
 
     Scaffold(
         topBar = {
-            if (!reviewSessionFocused && (!detailOpen || searchOpen)) {
+            if (!reviewSessionFocused && !importFlowFocused &&
+                ((!detailOpen && !managementOpen) || searchOpen)
+            ) {
                 TopAppBar(
                     title = {
                         Text(
@@ -447,7 +675,10 @@ fun LyricAutopsyApp(
                     actions = {
                         if (searchOpen) {
                             TextButton(
-                                onClick = { searchOpen = false },
+                                onClick = {
+                                    searchNotice = null
+                                    searchOpen = false
+                                },
                                 modifier = Modifier.testTag("search_back"),
                             ) { Text("返回") }
                         } else {
@@ -458,6 +689,7 @@ fun LyricAutopsyApp(
                                     } else {
                                         closeDetail()
                                         unavailableMessage = null
+                                        searchNotice = null
                                         searchOpen = true
                                     }
                                 },
@@ -481,7 +713,7 @@ fun LyricAutopsyApp(
             }
         },
         bottomBar = {
-            if (!focusedDestination) {
+            if (!focusedDestination && !managementOpen) {
                 NavigationBar(modifier = Modifier.testTag("primary_navigation")) {
                     PrimaryDestination.entries.forEach { destination ->
                         NavigationBarItem(
@@ -489,6 +721,7 @@ fun LyricAutopsyApp(
                             onClick = {
                                 // Switching a bottom tab leaves both overlay and detail.
                                 closeDetail()
+                                searchNotice = null
                                 searchOpen = false
                                 selectedDestination = destination
                             },
@@ -530,58 +763,167 @@ fun LyricAutopsyApp(
                     ),
             ) {
             val message = unavailableMessage
-            if (!searchOpen && !reviewSessionFocused && !detailOpen && message != null) {
+            if (!searchOpen && !reviewSessionFocused && !detailOpen && !managementOpen && message != null) {
                 StatusNotice(
                     message = message,
                     testTag = "track_detail_unavailable",
                     onDismiss = { unavailableMessage = null },
                 )
             }
-            if (!searchOpen && !reviewSessionFocused && !detailOpen) {
+            if (!searchOpen && !reviewSessionFocused && !detailOpen && !managementOpen) {
                 StatusNotice(backfillMessage, "lexeme_backfill_status")
                 StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
             }
             if (detailOpen && detailDataSource != null) {
-                TrackDetailScreen(
-                    track = openTrack,
-                    lyricLineDataSource = detailDataSource,
-                    onBack = { closeDetail() },
-                    mediaSourceDataSource = trackMediaSourceDataSource,
-                    playback = playbackController,
-                    practiceClipDao = practiceClipDao,
-                    // Ticket 10: the library row owns the validated SAF relink
-                    // flow. Returning there keeps every saved clip untouched.
-                    practiceWaveformRepository = practiceWaveformRepository,
-                    onRelinkAudio = {
-                        val title = openTrack.title
-                        openTrack = TrackDetailIdentity(trackId = 0L)
-                        unavailableMessage =
-                            "请在曲库为《$title》点「重新关联音频」；歌词与练习片段保持不变。"
-                    },
-                    lexemeDataSource = lexemeDataSource,
-                    lexemeExtraction = lexemeExtractionService,
-                    userContentRepository = userContentRepository,
-                    grammarPackFlow = grammarPackFlow,
-                    grammarStateFlow = grammarStateFlow,
-                    grammarHintsFlow = grammarHintsFlow,
-                    onToggleGrammarHintHidden = onToggleGrammarHintHidden,
-                    onDeleteGrammarPack = onDeleteGrammarPack,
-                    interopExportSource = interopExportSource,
-                    grammarPackSink = grammarPackSink,
-                    statusContent = {
-                        StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
-                        unavailableMessage?.let { message ->
-                            StatusNotice(
-                                message = message,
-                                testTag = "track_detail_unavailable",
-                                onDismiss = { unavailableMessage = null },
-                            )
+                // Ticket 19 · S4.09 · Stories 27–28, 43–44: the reader stays
+                // composed under 歌词管理. Its composables keep observing one
+                // active-version snapshot, so a committed switch clears stale
+                // selection, reveals, previews, practice, auditions and
+                // annotation work and repositions highlighting from the live
+                // playhead, while the main player is never released or rebuilt.
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (managementVisible) {
+                                    Modifier.clearAndSetSemantics {}
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        TrackDetailScreen(
+                            track = openTrack,
+                            lyricLineDataSource = detailDataSource,
+                            onBack = { closeDetail() },
+                            mediaSourceDataSource = trackMediaSourceDataSource,
+                            playback = playbackController,
+                            practiceClipDao = practiceClipDao,
+                            // Ticket 14: apply revalidates owner, active
+                            // version, live lines and recording revision in
+                            // one Room transaction.
+                            externalAnnotationApplyGuard = remember(database) {
+                                database?.let { RoomExternalAnnotationApplyGuard(it) }
+                            },
+                            // Ticket 10: only this Song's state row is read and written.
+                            showTranslationsFlow = showTranslationsFlow,
+                            onSetShowTranslations = onSetShowTranslations,
+                            activeVersionUuid = lyricState?.activeVersionUuid,
+                            // Ticket 18: reach 歌词管理 from Song details → ⋮.
+                            onOpenLyricManagement = {
+                                if (lyricVersionManagementSource == null) {
+                                    unavailableMessage = "无法打开歌词管理：歌词数据层不可用。"
+                                } else {
+                                    unavailableMessage = null
+                                    managedTrack = openTrack
+                                }
+                            },
+                            // Ticket 10/24: the unavailable state's direct recovery opens
+                            // the audio picker without leaving Song details. Every saved
+                            // clip and lyric version stays untouched.
+                            practiceWaveformRepository = practiceWaveformRepository,
+                            onRelinkAudio = {
+                                detailRelinkTrackId = openTrack.trackId
+                                detailRelinkLauncher.launch(AudioImportMimeTypes.ACCEPTED.toTypedArray())
+                            },
+                            onPlaybackFailure = {
+                                val failedTrackId = openTrack.trackId
+                                appScope.launch {
+                                    runCatching { trackImportRepository.refreshMediaHealth(failedTrackId) }
+                                }
+                            },
+                            lexemeDataSource = lexemeDataSource,
+                            lexemeExtraction = lexemeExtractionService,
+                            userContentRepository = userContentRepository,
+                            grammarPackFlow = grammarPackFlow,
+                            grammarStateFlow = grammarStateFlow,
+                            grammarHintsFlow = grammarHintsFlow,
+                            onToggleGrammarHintHidden = onToggleGrammarHintHidden,
+                            onDeleteGrammarPack = onDeleteGrammarPack,
+                            interopExportSource = interopExportSource,
+                            grammarPackSink = grammarPackSink,
+                            statusContent = {
+                                StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
+                                unavailableMessage?.let { message ->
+                                    StatusNotice(
+                                        message = message,
+                                        testTag = "track_detail_unavailable",
+                                        onDismiss = { unavailableMessage = null },
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                        )
+                    }
+                    if (managementVisible) {
+                        LyricVersionManagementScreen(
+                            source = managementSource,
+                            trackId = managedTrack.trackId,
+                            trackTitle = managedTrack.title,
+                            onBack = { managedTrack = TrackDetailIdentity(trackId = 0L) },
+                            lrcImportInteractor = lrcImportInteractor,
+                            importRoutePreferencesStore = importRoutePreferencesStore,
+                            lyricImportPreferencesStore = lyricImportPreferencesStore,
+                            onVersionActivated = { activatedTrackId, versionUuid ->
+                                // Ticket 20: version-specific extraction starts
+                                // only after the add/switch transaction commits.
+                                lexemeExtractionService?.let { extraction ->
+                                    appScope.launch {
+                                        runCatching {
+                                            extraction.extractTrack(activatedTrackId, versionUuid)
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                                .pointerInput(Unit) {
+                                    // Claim every touch over the covered reader
+                                    // so nothing behind the overlay can be tapped
+                                    // or scrolled while 歌词管理 is open.
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent()
+                                        }
+                                    }
+                                }
+                                .testTag("lyric_management_overlay"),
+                        )
+                    }
+                }
+            } else if (managementVisible) {
+                // Ticket 18/19/20 · S4.02–04, S4.07, S4.09–10: version list,
+                // rename, switch and add-version, opened from the library row
+                // overflow. Reader, title bar and library rows show no version
+                // labels.
+                LyricVersionManagementScreen(
+                    source = managementSource,
+                    trackId = managedTrack.trackId,
+                    trackTitle = managedTrack.title,
+                    onBack = { managedTrack = TrackDetailIdentity(trackId = 0L) },
+                    lrcImportInteractor = lrcImportInteractor,
+                    importRoutePreferencesStore = importRoutePreferencesStore,
+                    lyricImportPreferencesStore = lyricImportPreferencesStore,
+                    onVersionActivated = { activatedTrackId, versionUuid ->
+                        lexemeExtractionService?.let { extraction ->
+                            appScope.launch {
+                                runCatching {
+                                    extraction.extractTrack(activatedTrackId, versionUuid)
+                                }
+                            }
                         }
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxSize()
-                        .padding(24.dp),
+                        .fillMaxSize(),
                 )
             } else {
                 destinationStateHolder.SaveableStateProvider(
@@ -608,12 +950,17 @@ fun LyricAutopsyApp(
                         practiceWaveformRepository = practiceWaveformRepository,
                         // Ticket 22 / P20: a relink supersedes the decode that
                         // is still running for the old bytes.
-                        onAudioRelinked = { uri -> practiceWaveformRepository.invalidate(uri) },
+                        onAudioRelinked = { uri ->
+                            playbackController?.pauseMain()
+                            playbackController?.stopPreview()
+                            practiceWaveformRepository.invalidate(uri)
+                        },
                         onOpenReviewLyricLine = { context -> openReviewLine(context) },
                         onOpenReviewGrammarPack = {
                             unavailableMessage = "语法提示尚未生成：请稍后导入 Grammar Pack。"
                         },
                         onReviewSessionFocused = { reviewSessionFocused = it },
+                        onImportFlowFocusChanged = { importFlowFocused = it },
                         onOpenTrack = { track ->
                             if (detailDataSource == null) {
                                 // Never fail silently: say why the detail screen cannot open.
@@ -635,11 +982,28 @@ fun LyricAutopsyApp(
                                 )
                             }
                         },
+                        onOpenLyricManagement = { track ->
+                            if (lyricVersionManagementSource == null) {
+                                unavailableMessage = "无法打开歌词管理：歌词数据层不可用。"
+                            } else {
+                                unavailableMessage = null
+                                managedTrack = TrackDetailIdentity(
+                                    trackId = track.trackId,
+                                    title = track.title,
+                                    artist = track.artist,
+                                    trackDurationMs = track.durationMs,
+                                    externalUuid = track.externalUuid,
+                                    sourceFingerprint = track.sourceFingerprint,
+                                    primaryLanguage = track.primaryLanguage,
+                                )
+                            }
+                        },
                         grammarPackStateSource = grammarPackStateSource,
+                        importRoutePreferencesStore = importRoutePreferencesStore,
+                        lyricImportPreferencesStore = lyricImportPreferencesStore,
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxSize()
-                            .padding(24.dp),
+                            .fillMaxSize(),
                     )
                 }
             }
@@ -648,9 +1012,14 @@ fun LyricAutopsyApp(
                 SearchScreen(
                     repository = searchRepository,
                     onOpenResult = { result -> openSearchResult(result) },
-                    onBack = { searchOpen = false },
+                    onBack = {
+                        searchNotice = null
+                        searchOpen = false
+                    },
                     showHeader = false,
                     library = trackImportRepository.library,
+                    notice = searchNotice,
+                    onQueryChanged = { searchNotice = null },
                     modifier = Modifier
                         .fillMaxSize(),
                 )
@@ -808,13 +1177,22 @@ private fun DestinationScreen(
     onOpenReviewLyricLine: (ReviewLexemeContext) -> Unit = {},
     onOpenReviewGrammarPack: (ReviewLexemeContext) -> Unit = {},
     onReviewSessionFocused: (Boolean) -> Unit = {},
+    onImportFlowFocusChanged: (Boolean) -> Unit = {},
     onOpenTrack: (LibraryTrack) -> Unit = {},
+    /** Ticket 18: library overflow → 歌词管理 for that Song. */
+    onOpenLyricManagement: (LibraryTrack) -> Unit = {},
     /** T14.10: per-song grammar state badge source for the Song screen library. */
     grammarPackStateSource: GrammarPackStateSource? = null,
+    importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
+    lyricImportPreferencesStore: LyricImportPreferencesStore? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier,
+        modifier = if (destination == PrimaryDestination.SongLearning) {
+            modifier
+        } else {
+            modifier.padding(24.dp)
+        },
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (destination == PrimaryDestination.SongLearning) {
@@ -826,8 +1204,13 @@ private fun DestinationScreen(
                 trackImportRepository = trackImportRepository,
                 languagePackRepository = languagePackRepository,
                 onOpenTrack = onOpenTrack,
+                onOpenLyricManagement = onOpenLyricManagement,
                 grammarPackStateSource = grammarPackStateSource,
                 onAudioRelinked = onAudioRelinked,
+                onImportFlowFocusChanged = onImportFlowFocusChanged,
+                importRoutePreferencesStore = importRoutePreferencesStore,
+                lyricImportPreferencesStore = lyricImportPreferencesStore,
+                modifier = Modifier.fillMaxSize(),
             )
         } else {
             ReviewHomeScreen(

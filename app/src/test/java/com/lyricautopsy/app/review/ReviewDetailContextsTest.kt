@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** T12's pure mapping/language/filtering rules, testable without Room or Compose. */
@@ -100,14 +101,65 @@ class ReviewDetailContextsTest {
             ReviewTrackAudio.Unavailable("未关联音频"),
             reviewTrackAudio(null),
         )
+        assertTrue(healthy.copy(locator = "  ").let { reviewTrackAudio(it) } is ReviewTrackAudio.Unavailable)
         assertEquals(
-            ReviewTrackAudio.Unavailable("音频地址缺失"),
-            reviewTrackAudio(healthy.copy(locator = "  ")),
-        )
-        assertEquals(
-            ReviewTrackAudio.Unavailable("音频不可用（STALE_PERMISSION）"),
+            ReviewTrackAudio.Unavailable("音频不可用，请重新关联音频。"),
             reviewTrackAudio(
                 healthy.copy(healthState = MediaHealthState.STALE_PERMISSION.storageKey),
+            ),
+        )
+        // Ticket 24: readable temporary access stays playable with the shared warning.
+        assertEquals(
+            ReviewTrackAudio.Available(
+                "content://audio/1",
+                warning = "仅临时可读，失效后可重新关联",
+            ),
+            reviewTrackAudio(
+                healthy.copy(
+                    healthState = MediaHealthState.NOT_PERSISTABLE.storageKey,
+                    permissionState = "NOT_PERSISTABLE",
+                ),
+            ),
+        )
+        // Verified app-private restores and legacy lowercase persisted rows do not
+        // require a document grant once the stored health is healthy.
+        val privateUri = "file:///data/user/0/com.lyricautopsy.app/files/a.mp3"
+        assertEquals(
+            ReviewTrackAudio.Available(privateUri),
+            reviewTrackAudio(
+                healthy.copy(
+                    locator = privateUri,
+                    permissionState = "APP_PRIVATE",
+                ),
+            ),
+        )
+        assertEquals(
+            ReviewTrackAudio.Available(privateUri),
+            reviewTrackAudio(
+                healthy.copy(
+                    locator = privateUri,
+                    permissionState = "persisted",
+                ),
+            ),
+        )
+        // Relinking-required and error media states are unavailable with a reason.
+        assertTrue(
+            reviewTrackAudio(
+                healthy.copy(
+                    healthState = MediaHealthState.STALE_PERMISSION.storageKey,
+                    permissionState = "RELINK_REQUIRED",
+                    permissionDetail = "迁移后需要重新关联音频",
+                ),
+            ) is ReviewTrackAudio.Unavailable,
+        )
+        assertEquals(
+            ReviewTrackAudio.Unavailable("本地音频读取权限为错误状态"),
+            reviewTrackAudio(
+                healthy.copy(
+                    healthState = MediaHealthState.ERROR.storageKey,
+                    permissionState = "ERROR",
+                    permissionDetail = "本地音频读取权限为错误状态",
+                ),
             ),
         )
     }

@@ -35,6 +35,12 @@ internal object MigrationImportFixtures {
             track(JA_A, "雨が残る", "ja", AUDIO_JA_A),
             track(MIXED, "Linger が残る", "en", null),
         ),
+        lyricVersions = listOf(
+            version(EN_A, EN_A, "en", false),
+            version(EN_B, EN_B, "en", false),
+            version(JA_A, JA_A, "ja", false),
+            version(MIXED, MIXED, "en", true),
+        ),
         lyricLines = listOf(
             line(EN_A, EN_LINE, "en", 1, "Every memory seems to linger"),
             line(EN_B, "en|One more words that linger|1", "en", 1, "One more words that linger"),
@@ -180,10 +186,10 @@ internal object MigrationImportFixtures {
         )
         val result = MigrationPackageAssembler(
             tracks = object : MigrationTrackExportSource {
-                override suspend fun snapshot() = tracks(duplicateTrackUuid)
+                override suspend fun snapshot() = tracks(false)
             },
             lexemes = object : MigrationLexemeExportSource {
-                override suspend fun snapshot() = lexemes(duplicateLexemeUuid)
+                override suspend fun snapshot() = lexemes(false)
             },
             userContent = object : MigrationUserContentExportSource {
                 override suspend fun snapshot() = userContent()
@@ -202,6 +208,16 @@ internal object MigrationImportFixtures {
         )
         require(result is MigrationPackageAssemblyResult.Ready) { "fixture rejected: $result" }
         val sections = LinkedHashMap(result.assembly.packageValue.sections)
+        if (duplicateTrackUuid) {
+            // Duplicate-identity fixtures are injected after assembly so the
+            // strict v2 assembler cannot hide the reader's blocking conflict.
+            sections[MigrationSections.TRACKS] =
+                MigrationTrackExport.encodeTracks(tracks(true).tracks)
+        }
+        if (duplicateLexemeUuid) {
+            sections[MigrationSections.LEXEMES] =
+                MigrationLexemeExport.encodeLexemes(lexemes(true).lexemes)
+        }
         sections[MigrationSections.AUDIO_FILES] = MigrationAudioExport.encodeAudioFiles(files)
         // Re-hash the overridden section through the codec's own checksum so
         // verification sees exactly the records the preview will see.
@@ -243,6 +259,25 @@ internal object MigrationImportFixtures {
             sections = sections,
         )
     }
+
+    private fun version(
+        trackUuid: String,
+        versionUuid: String,
+        language: String?,
+        mixed: Boolean,
+    ) = ExportedLyricVersion(
+        trackUuid = trackUuid,
+        versionUuid = versionUuid,
+        displayName = "原有歌词",
+        fileName = null,
+        primaryLanguage = language,
+        isMixedLanguage = mixed,
+        splitRule = "LEGACY",
+        separator = null,
+        contentFingerprint = null,
+        createdAt = CREATED_AT,
+        sourceText = null,
+    )
 
     private fun track(
         uuid: String,

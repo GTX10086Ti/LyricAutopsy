@@ -35,7 +35,7 @@ import org.junit.runner.RunWith
  * T15 on a real Room database: the hint read, the hidden-marker write and the
  * pack delete.
  *
- * The pack is seeded through T14.8's own [GrammarPackDao.applyImport], so every
+ * The pack is seeded through ticket 14's own [GrammarPackDao.applyImportForVersion], so every
  * "before" snapshot is the shape production really stores. AC4 ("user overrides
  * do not mutate source packs") is proved by comparing full rows of all three
  * pack tables — ids included — before and after a hide and a restore, not by
@@ -65,6 +65,7 @@ class GrammarHintControlsTest {
         actions = RoomGrammarHintControlActions(
             packDao,
             UserContentRepositoryImpl(userContentDao, database.lexemeDao()),
+            database,
         )
         trackId = trackDao.insertTrack(track(TRACK_UUID, "Midnight Static"))
         otherTrackId = trackDao.insertTrack(track(OTHER_TRACK_UUID, "Other Song"))
@@ -122,7 +123,7 @@ class GrammarHintControlsTest {
         val before = snapshot()
         val target = packDao.observeHintsForTrack(trackId).first().first()
 
-        actions.setHidden(trackId, target.lineKey, target.pointKey, hidden = true)
+        actions.setHidden(trackId, TRACK_UUID, target.lineKey, target.pointKey, hidden = true)
 
         // AC4: the source layer is untouched, the override layer gained one row.
         assertEquals("AC4: hiding must not rewrite the pack", before, snapshot())
@@ -138,7 +139,7 @@ class GrammarHintControlsTest {
             packDao.observeHintsForTrack(trackId).first().size,
         )
 
-        actions.setHidden(trackId, target.lineKey, target.pointKey, hidden = false)
+        actions.setHidden(trackId, TRACK_UUID, target.lineKey, target.pointKey, hidden = false)
 
         assertEquals("AC4: restoring must not rewrite the pack", before, snapshot())
         assertEquals(
@@ -153,7 +154,7 @@ class GrammarHintControlsTest {
         importPack(trackId, TRACK_UUID)
         val target = packDao.observeHintsForTrack(trackId).first().first()
 
-        actions.setHidden(trackId, target.lineKey, target.pointKey, hidden = true)
+        actions.setHidden(trackId, TRACK_UUID, target.lineKey, target.pointKey, hidden = true)
 
         // A second song with the same structure must not inherit the marker: the
         // key is the track's external UUID, which no other song shares.
@@ -172,11 +173,11 @@ class GrammarHintControlsTest {
     fun deletingThePackEmptiesItsThreeTablesTheHintListAndTheHiddenMarkers() = runBlocking {
         importPack(trackId, TRACK_UUID)
         val target = packDao.observeHintsForTrack(trackId).first().first()
-        actions.setHidden(trackId, target.lineKey, target.pointKey, hidden = true)
+        actions.setHidden(trackId, TRACK_UUID, target.lineKey, target.pointKey, hidden = true)
         assertTrue(packDao.observeHintsForTrack(trackId).first().isNotEmpty())
         assertEquals(1, count("hidden_grammar_points"))
 
-        actions.deletePack(trackId)
+        actions.deletePack(trackId, TRACK_UUID)
 
         // One statement plus the existing cascade: no orphan line or point.
         assertEquals(0, count("grammar_packs"))
@@ -189,6 +190,33 @@ class GrammarHintControlsTest {
         assertEquals(0, count("hidden_grammar_points"))
         assertEquals(
             emptyList<String>(),
+            userContentDao.observeHiddenGrammarPointKeys(TRACK_UUID).first(),
+        )
+    }
+
+    @Test
+    fun aStaleTargetVersionIsRejectedWithoutTouchingPackOrMarkers() = runBlocking {
+        importPack(trackId, TRACK_UUID)
+        val target = packDao.observeHintsForTrack(trackId).first().first()
+        actions.setHidden(trackId, TRACK_UUID, target.lineKey, target.pointKey, hidden = true)
+        val before = snapshot()
+        val foreignVersion = "eeeeeeee-1111-2222-3333-444444444444"
+
+        // A version the Song does not own is refused before any write, and the
+        // real transaction path leaves the pack and its marker untouched.
+        assertTrue(
+            runCatching {
+                actions.setHidden(trackId, foreignVersion, target.lineKey, target.pointKey, hidden = false)
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching { actions.deletePack(trackId, foreignVersion) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+        assertEquals(before, snapshot())
+        assertEquals(1, count("hidden_grammar_points"))
+        assertEquals(
+            listOf(target.pointKey),
             userContentDao.observeHiddenGrammarPointKeys(TRACK_UUID).first(),
         )
     }
@@ -250,8 +278,9 @@ class GrammarHintControlsTest {
             packLine(lines[1], listOf(point(order = 1, type = "modal", quote = "Sing it"))),
             packLine(lines[2], listOf(point(order = 1, type = "article", quote = "Fade"))),
         )
-        packDao.applyImport(
+        packDao.applyImportForVersion(
             trackExternalUuid = trackExternalUuid,
+            versionUuid = trackExternalUuid,
             metadata = metadata,
             importedAt = IMPORTED_AT,
             lines = imported,

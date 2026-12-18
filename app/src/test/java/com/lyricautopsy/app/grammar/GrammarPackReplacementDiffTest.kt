@@ -266,9 +266,12 @@ class GrammarPackReplacementDiffTest {
 
     private fun expectationFor(lines: List<LyricLineEntity>) = GrammarPackExpectation(
         trackExternalUuid = TRACK_UUID,
+        versionUuid = VERSION,
         trackFingerprint = TRACK_FINGERPRINT,
         lyricsFingerprint = lyricsFingerprintOf(lines),
         primaryLanguage = "en",
+        targetIsActive = true,
+        matchingVersionUuids = setOf(VERSION),
     )
 
     /** A pack echoing [expectation] the way an export would. */
@@ -278,6 +281,7 @@ class GrammarPackReplacementDiffTest {
             trackExternalUuid = expectation.trackExternalUuid,
             trackFingerprint = expectation.trackFingerprint,
             lyricsFingerprint = expectation.lyricsFingerprint,
+            versionUuid = expectation.versionUuid,
             primaryLanguage = expectation.primaryLanguage,
             promptVersion = null,
             model = null,
@@ -340,6 +344,7 @@ class GrammarPackReplacementDiffTest {
 
     private companion object {
         const val TRACK_UUID = "55555555-1111-2222-3333-444444444444"
+        const val VERSION = "abab0001-2222-3333-4444-555555555555"
         const val TRACK_FINGERPRINT = "fingerprint-of-replacement-track"
 
         /** The wording one line keeps between the old and the new pack. */

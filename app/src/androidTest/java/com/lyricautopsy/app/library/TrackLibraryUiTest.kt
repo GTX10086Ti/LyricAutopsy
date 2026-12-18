@@ -11,11 +11,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -45,6 +49,41 @@ import java.util.UUID
 class TrackLibraryUiTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun libraryRowOverflowLinksToLyricManagementWithoutVersionLabels() {
+        var opened: LibraryTrack? = null
+        composeRule.setContent {
+            MaterialTheme {
+                TrackLibrarySection(
+                    items = listOf(libraryTrack(6L, MediaHealthState.HEALTHY)),
+                    onOpenLyricManagement = { opened = it },
+                )
+            }
+        }
+
+        // Rows stay free of version labels, counts, 当前 or direct switching.
+        composeRule.onAllNodesWithText("版本", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("歌词管理", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("当前", substring = true).assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("歌曲更多操作").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("library_overflow_6").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("歌词管理").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("library_menu_lyric_management_6")
+            .assertIsDisplayed()
+            .assertTextEquals("歌词管理")
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(6L, opened?.trackId)
+        assertEquals("Midnight Static", opened?.title)
+        composeRule.onNodeWithTag("library_menu_lyric_management_6").assertDoesNotExist()
+        composeRule.onAllNodesWithText("版本", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("当前", substring = true).assertCountEquals(0)
+    }
 
     @Test
     fun legacyTitleUsesResolvedAudioDisplayName() {
@@ -112,10 +151,39 @@ class TrackLibraryUiTest {
 
         composeRule.onNodeWithTag("library_media_unavailable_1").assertDoesNotExist()
         composeRule.onNodeWithTag("relink_audio_1").assertIsNotDisplayed()
-        composeRule.onNodeWithText("无法读取这首歌的音频。重新选择音频文件以恢复播放。").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_media_unavailable_2")
+            .assertIsDisplayed()
+            .assertTextEquals("音频不可用")
         composeRule.onNodeWithTag("relink_audio_2").assertIsDisplayed().performClick()
 
         assertEquals(2L, relinkedTrackId)
+    }
+
+    @Test
+    fun libraryShowsTemporaryWarningWithoutOfferingRelinkAndKeepsTheRowPlayable() {
+        composeRule.setContent {
+            MaterialTheme {
+                TrackLibrarySection(
+                    items = listOf(
+                        libraryTrack(3L, MediaHealthState.NOT_PERSISTABLE).copy(
+                            mediaPermissionState = "NOT_PERSISTABLE",
+                        ),
+                        libraryTrack(5L, MediaHealthState.HEALTHY).copy(
+                            mediaPermissionState = "APP_PRIVATE",
+                        ),
+                    ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("library_media_temporary_3")
+            .assertIsDisplayed()
+            .assertTextEquals("仅临时可读，失效后可重新关联")
+        composeRule.onNodeWithTag("library_media_unavailable_3").assertDoesNotExist()
+        composeRule.onNodeWithTag("relink_audio_3").assertDoesNotExist()
+        composeRule.onNodeWithTag("open_track_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_media_unavailable_5").assertDoesNotExist()
+        composeRule.onNodeWithTag("library_media_temporary_5").assertDoesNotExist()
     }
 
     @Test

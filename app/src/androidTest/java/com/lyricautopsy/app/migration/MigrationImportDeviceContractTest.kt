@@ -94,6 +94,7 @@ class MigrationImportDeviceContractTest {
                 externalUuid = TRACK_A, title = "Every memory lingers", artist = "Artist",
                 durationMs = 120_000L, primaryLanguage = "en", isMixedLanguage = false,
                 sourceFingerprint = "fp-$TRACK_A", createdAt = 1L,
+                activeVersionUuid = TRACK_A, showTranslations = true,
                 mediaSources = listOf(
                     ExportedMediaSource(
                         sourceKind = MediaSourceKind.LOCAL_FILE.storageKey,
@@ -106,8 +107,17 @@ class MigrationImportDeviceContractTest {
                 externalUuid = TRACK_B, title = "Linger Again", artist = "Artist",
                 durationMs = 120_000L, primaryLanguage = "en", isMixedLanguage = false,
                 sourceFingerprint = "fp-$TRACK_B", createdAt = 1L, mediaSources = emptyList(),
+                activeVersionUuid = TRACK_B, showTranslations = true,
             ),
         )
+        val versions = listOf(TRACK_A, TRACK_B).map { uuid ->
+            ExportedLyricVersion(
+                trackUuid = uuid, versionUuid = uuid, displayName = "原有歌词",
+                fileName = null, primaryLanguage = "en", isMixedLanguage = false,
+                splitRule = "LEGACY", separator = null, contentFingerprint = null,
+                createdAt = 1L, sourceText = null,
+            )
+        }
         val lines = listOf(
             audioLine(TRACK_A, LINE_A, "Every memory seems to linger"),
             audioLine(TRACK_B, LINE_B, "Linger again"),
@@ -119,6 +129,7 @@ class MigrationImportDeviceContractTest {
         )
         val occurrence = ExportedOccurrence(
             lexemeUuid = LEXEME, trackUuid = TRACK_A, lineKey = LINE_A, language = "en",
+            versionUuid = TRACK_A,
             surface = "linger", utf16Start = 24, utf16End = 30,
             contextualMeaning = null, provenance = null, createdAt = 1L,
         )
@@ -128,6 +139,8 @@ class MigrationImportDeviceContractTest {
         )
         val sections = linkedMapOf<String, String>()
         sections[MigrationSections.TRACKS] = MigrationTrackExport.encodeTracks(tracks)
+        sections[MigrationSections.LYRIC_VERSIONS] =
+            MigrationTrackExport.encodeLyricVersions(versions)
         sections[MigrationSections.LYRIC_LINES] = MigrationTrackExport.encodeLyricLines(lines)
         sections[MigrationSections.LEXEMES] = MigrationLexemeExport.encodeLexemes(listOf(lexeme))
         sections[MigrationSections.OCCURRENCES] = MigrationLexemeExport.encodeOccurrences(listOf(occurrence))
@@ -142,7 +155,8 @@ class MigrationImportDeviceContractTest {
             listOf(
                 ExportedGrammarPack(
                     metadata = ExportedGrammarPackMetadata(
-                        trackExternalUuid = TRACK_A, schemaVersion = GRAMMAR_PACK_SCHEMA_VERSION,
+                        trackExternalUuid = TRACK_A, versionUuid = TRACK_A,
+                        schemaVersion = GRAMMAR_PACK_SCHEMA_VERSION,
                         source = "external-llm-request", model = null, promptVersion = null,
                         explanationLanguage = "zh", lyricsFingerprint = "lyrics-a",
                         trackFingerprint = "fp-$TRACK_A", primaryLanguage = "en",
@@ -155,6 +169,10 @@ class MigrationImportDeviceContractTest {
                 ),
             ),
         )
+        sections[MigrationSections.UNBOUND_GRAMMAR_MARKERS] =
+            MigrationGrammarExport.encodeUnboundGrammarMarkers(emptyList())
+        sections[MigrationSections.PRACTICE_CLIPS] =
+            MigrationPracticeClipExport.encodePracticeClips(emptyList())
         sections[MigrationSections.USER_CONTENT] = MigrationUserContentExport.encodeUserContent(
             listOf(ExportedUserContent(LEXEME, "note", Familiarity.LEARNING.storageKey, false,
                 emptyList(), emptyList(), 2L)),
@@ -186,6 +204,7 @@ class MigrationImportDeviceContractTest {
 
     private fun audioLine(trackUuid: String, lineKey: String, text: String) = ExportedLyricLine(
         trackUuid = trackUuid, lineKey = lineKey, language = "en", lineOrder = 1,
+        versionUuid = trackUuid,
         rawText = text, rawStartTimeMs = 0L, rawEndTimeMs = null, rawLineNumber = 1,
         normalizedText = text, startTimeMs = 0L, endTimeMs = 1_000L,
         timingSource = "RAW", validityState = "VALID", inlineTimingMs = null,

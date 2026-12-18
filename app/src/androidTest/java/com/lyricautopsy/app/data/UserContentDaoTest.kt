@@ -63,7 +63,7 @@ class UserContentDaoTest {
         repository.setHidden(lexemeId, true)
         repository.addTag(lexemeId, "  副歌  Chorus ")
         repository.setOverride(lexemeId, UserOverrideField.MEANING, "（此处）久久不散")
-        repository.setGrammarPointHidden("track-uuid", "en|line|1", "participle", true)
+        repository.setGrammarPointHidden("track-uuid", "track-uuid", "en|line|1", "participle", true)
 
         // Source/generated layers are untouched, field for field.
         assertEquals(beforeLexemes, lexemeDao.lexemes())
@@ -230,12 +230,12 @@ class UserContentDaoTest {
 
     @Test
     fun hiddenGrammarPointsAreOneMarkerPerStableKey() = runBlocking {
-        repository.setGrammarPointHidden("track-uuid", "ja|昨日|1", "te-form", true)
-        repository.setGrammarPointHidden("track-uuid", "ja|昨日|1", "te-form", true)
+        repository.setGrammarPointHidden("track-uuid", "track-uuid", "ja|昨日|1", "te-form", true)
+        repository.setGrammarPointHidden("track-uuid", "track-uuid", "ja|昨日|1", "te-form", true)
 
         assertEquals(1, userContentDao.hiddenGrammarPoints().size)
 
-        repository.setGrammarPointHidden("track-uuid", "ja|昨日|1", "te-form", false)
+        repository.setGrammarPointHidden("track-uuid", "track-uuid", "ja|昨日|1", "te-form", false)
         assertTrue(userContentDao.hiddenGrammarPoints().isEmpty())
     }
 
@@ -317,14 +317,32 @@ class UserContentDaoTest {
     }
 
     private suspend fun seedLexeme(line: LyricLineEntity): Long {
-        lexemeDao.upsertLexemesForTrack(
+        lexemeDao.upsertLexemesForVersion(
+            line.trackId,
+            line.versionUuid,
             listOf(write("linger", listOf(line.lyricLineId))),
         )
         return lexemeDao.findByExternalUuid(LEXEME_UUID)!!.lexemeId
     }
 
     private suspend fun seedLexeme(write: LexemeWrite): Long {
-        lexemeDao.upsertLexemesForTrack(listOf(write))
+        val lineId = write.occurrences.first().lyricLineId
+        var trackId = 0L
+        var versionUuid = ""
+        database.openHelper.readableDatabase.query(
+            "SELECT trackId, versionUuid FROM lyric_lines WHERE id = ?",
+            arrayOf(lineId),
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                trackId = cursor.getLong(0)
+                versionUuid = cursor.getString(1)
+            }
+        }
+        lexemeDao.upsertLexemesForVersion(
+            trackId,
+            versionUuid,
+            listOf(write),
+        )
         return lexemeDao.findByExternalUuid(write.lexeme.externalUuid)!!.lexemeId
     }
 

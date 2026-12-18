@@ -133,6 +133,7 @@ class SearchGrammarExportEntryTest {
             track: TrackEntity,
             mediaSource: MediaSourceEntity,
             lyricLines: List<LyricLineEntity>,
+            version: com.lyricautopsy.app.data.LyricVersionEntity?,
         ): TrackPersistOutcome = error("Not used by this navigation test")
         override suspend fun insertTrackWithMediaSource(
             track: TrackEntity,
@@ -149,6 +150,7 @@ class SearchGrammarExportEntryTest {
         private val line = LyricLineEntity(
             lyricLineId = LINE_ID,
             trackId = TRACK_ID,
+            versionUuid = TRACK_UUID,
             lineOrder = 1,
             rawStartTimeMs = 0L,
             rawEndTimeMs = null,

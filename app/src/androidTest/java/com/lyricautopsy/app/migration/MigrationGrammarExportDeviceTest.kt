@@ -65,7 +65,7 @@ class MigrationGrammarExportDeviceTest {
         val dao = database.migrationGrammarExportDao()
         val packDao = database.grammarPackDao()
         val userContentDao = database.userContentDao()
-        val packId = packDao.packIdFor(TRACK_UUID)!!
+        val packId = packDao.packIdForVersion(TRACK_UUID, TRACK_UUID)!!
         val beforePack = packDao.observePack(TRACK_UUID).first()
         val beforeLines = packDao.observeLines(packId).first()
         val beforePoints = beforeLines.map { packDao.observePoints(it.id).first() }
@@ -211,6 +211,7 @@ class MigrationGrammarExportDeviceTest {
                 lineKey = LINE_1,
                 pointKey = hiddenPointKey(),
                 createdAt = IMPORTED_AT,
+                versionUuid = "track-that-does-not-exist",
             ),
         )
         assertEquals(1, dao.orphanRowCount())
@@ -252,8 +253,9 @@ class MigrationGrammarExportDeviceTest {
     private suspend fun seedPack(): List<LyricLineEntity> {
         val trackId = database.trackDao().findByExternalUuid(TRACK_UUID)!!.trackId
         val lines = database.trackDao().observeLyricLines(trackId).first()
-        database.grammarPackDao().applyImport(
+        database.grammarPackDao().applyImportForVersion(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = TRACK_UUID,
             metadata = GrammarPackMetadata(
                 schemaVersion = GRAMMAR_PACK_SCHEMA_VERSION,
                 source = GRAMMAR_PACK_SOURCE_EXTERNAL_LLM,
@@ -298,6 +300,7 @@ class MigrationGrammarExportDeviceTest {
                 lineKey = LINE_2,
                 pointKey = hiddenPointKey(),
                 createdAt = IMPORTED_AT,
+                versionUuid = TRACK_UUID,
             ),
         )
         return lines

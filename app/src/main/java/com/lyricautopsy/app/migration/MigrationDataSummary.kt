@@ -3,15 +3,15 @@ package com.lyricautopsy.app.migration
 import com.lyricautopsy.app.usercontent.Json
 import com.lyricautopsy.app.usercontent.JsonException
 import com.lyricautopsy.app.usercontent.JsonValue
+import com.lyricautopsy.app.usercontent.MAX_JSON_CHARS
 import com.lyricautopsy.app.usercontent.describeForError
 
 /**
  * Counts declared by the exporter for every canonical data section.
  *
- * [userContent] is counted from day one even though T16.1 writes no such data:
- * the T09 user-content format can then be absorbed by T16.4/T17 without
- * changing the Manifest schema. [languagePacks] likewise reserves the
- * language-pack version information the interoperability spec requires.
+ * v2 (Ticket 16) adds [lyricVersions], [unboundGrammarMarkers] and
+ * [practiceClips]. The three new fields default to zero so v1 manifests, which
+ * never carried them, still decode into the same value object.
  */
 data class MigrationDataSummary(
     val tracks: Int = 0,
@@ -24,6 +24,9 @@ data class MigrationDataSummary(
     val audioFiles: Int = 0,
     val userContent: Int = 0,
     val languagePacks: Int = 0,
+    val lyricVersions: Int = 0,
+    val unboundGrammarMarkers: Int = 0,
+    val practiceClips: Int = 0,
 ) {
     /** True only when every section is declared to have no entries. */
     fun isEmpty(): Boolean = allCounts().all { it == 0 }
@@ -31,41 +34,75 @@ data class MigrationDataSummary(
     /** Declared count for a canonical section, or null for an unrecognised one. */
     fun countFor(section: String): Int? = when (section) {
         MigrationSections.TRACKS -> tracks
+        MigrationSections.LYRIC_VERSIONS -> lyricVersions
         MigrationSections.LYRIC_LINES -> lyricLines
         MigrationSections.LEXEMES -> lexemes
         MigrationSections.OCCURRENCES -> occurrences
         MigrationSections.REVIEW_STATES -> reviewStates
         MigrationSections.REVIEW_EVENTS -> reviewEvents
         MigrationSections.GRAMMAR_PACKS -> grammarPacks
+        MigrationSections.UNBOUND_GRAMMAR_MARKERS -> unboundGrammarMarkers
+        MigrationSections.PRACTICE_CLIPS -> practiceClips
         MigrationSections.AUDIO_FILES -> audioFiles
         MigrationSections.USER_CONTENT -> userContent
         MigrationSections.LANGUAGE_PACKS -> languagePacks
         else -> null
     }
 
-    /** Fixed-order counts, also used for the stable JSON key order. */
+    /** Fixed-order v2 counts, also used for the stable JSON key order. */
     fun allCounts(): List<Int> = listOf(
         tracks,
+        lyricVersions,
         lyricLines,
         lexemes,
         occurrences,
         reviewStates,
         reviewEvents,
         grammarPacks,
+        unboundGrammarMarkers,
+        practiceClips,
         audioFiles,
         userContent,
         languagePacks,
     )
+
+    /** Fixed-order counts for [schemaVersion]; v1 keeps its original ten keys. */
+    fun countsFor(schemaVersion: Int): List<Int> = when (schemaVersion) {
+        MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION -> listOf(
+            tracks,
+            lyricLines,
+            lexemes,
+            occurrences,
+            reviewStates,
+            reviewEvents,
+            grammarPacks,
+            audioFiles,
+            userContent,
+            languagePacks,
+        )
+        else -> allCounts()
+    }
 
     /**
      * Rejects a Manifest whose counts disagree with the sections, naming the
      * offending section in Chinese. A declared non-zero count with no section is
      * just as inconsistent as a section with the wrong number of entries.
      */
-    fun validateAgainst(sections: Map<String, String>): String? {
+    fun validateAgainst(
+        sections: Map<String, String>,
+        schemaVersion: Int = MIGRATION_PACKAGE_SCHEMA_VERSION,
+    ): String? {
+        val allowed = MigrationSections.forSchemaVersion(schemaVersion)
+            ?: return "不支持的迁移包 schemaVersion：$schemaVersion"
         for ((section, text) in sections.toSortedMap()) {
             val expected = countFor(section)
-                ?: return "迁移包包含未知数据段 '$section'，schemaVersion $MIGRATION_PACKAGE_SCHEMA_VERSION 无法识别"
+                ?: return "迁移包包含未知数据段 '$section'，schemaVersion $schemaVersion 无法识别"
+            if (section !in allowed) {
+                return "迁移包包含 schemaVersion $schemaVersion 不支持的数据段 '$section'"
+            }
+            if (text.length > MAX_JSON_CHARS) {
+                return "数据段 '$section' 超过大小上限（$MAX_JSON_CHARS 字符），无法读取"
+            }
             val node = try {
                 Json.parse(text)
             } catch (exception: JsonException) {
@@ -79,7 +116,7 @@ data class MigrationDataSummary(
                 return "数据段 '$section' 的摘要计数为 $expected，实际条目数为 $actual"
             }
         }
-        for (section in MigrationSections.ALL) {
+        for (section in allowed) {
             val expected = countFor(section) ?: continue
             if (expected > 0 && !sections.containsKey(section)) {
                 return "数据段 '$section' 的摘要计数为 $expected，但包中缺少该段"
@@ -94,10 +131,15 @@ data class MigrationDataSummary(
          * a JSON array, so callers can reject instead of exporting a self-
          * inconsistent package. Missing sections count as zero.
          */
-        fun fromSections(sections: Map<String, String>): MigrationDataSummary? {
+        fun fromSections(
+            sections: Map<String, String>,
+            schemaVersion: Int = MIGRATION_PACKAGE_SCHEMA_VERSION,
+        ): MigrationDataSummary? {
+            val allowed = MigrationSections.forSchemaVersion(schemaVersion) ?: return null
             val counts = mutableMapOf<String, Int>()
-            for (section in MigrationSections.ALL) {
+            for (section in allowed) {
                 val text = sections[section] ?: continue
+                if (text.length > MAX_JSON_CHARS) return null
                 val node = try {
                     Json.parse(text)
                 } catch (exception: JsonException) {
@@ -117,6 +159,9 @@ data class MigrationDataSummary(
                 audioFiles = counts[MigrationSections.AUDIO_FILES] ?: 0,
                 userContent = counts[MigrationSections.USER_CONTENT] ?: 0,
                 languagePacks = counts[MigrationSections.LANGUAGE_PACKS] ?: 0,
+                lyricVersions = counts[MigrationSections.LYRIC_VERSIONS] ?: 0,
+                unboundGrammarMarkers = counts[MigrationSections.UNBOUND_GRAMMAR_MARKERS] ?: 0,
+                practiceClips = counts[MigrationSections.PRACTICE_CLIPS] ?: 0,
             )
         }
     }

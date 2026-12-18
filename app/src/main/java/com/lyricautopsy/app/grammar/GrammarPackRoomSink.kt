@@ -5,6 +5,7 @@ import com.lyricautopsy.app.data.GrammarLinePersistence
 import com.lyricautopsy.app.data.GrammarPackDao
 import com.lyricautopsy.app.data.GrammarPackMetadata
 import com.lyricautopsy.app.data.GrammarPointPersistence
+import com.lyricautopsy.app.data.LyricVersionNotActiveException
 
 /**
  * Room-backed [GrammarPackSink].
@@ -21,11 +22,30 @@ import com.lyricautopsy.app.data.GrammarPointPersistence
  * The track's local id is resolved to its external UUID and checked against the
  * manifest, so a pack exported for one song cannot be attached to another.
  * [replaceLinePoints] keeps T14.7's per-line write contract; [commitAll] is the
- * T14.9 whole-import path used by the coordinator.
+ * T14.9 whole-import path used by the coordinator. Both write through a single
+ * DAO transaction that re-checks the target lyric version is still the Song's
+ * live active version, so a switch between the pre-check and the write can
+ * never land a pack on a newly selected version.
  */
+/**
+ * Raised when the captured target version can no longer receive a pack write:
+ * blank, not owned, no longer active, a v2 pack that names another version, or
+ * a write transaction that finds the version is no longer the live active one.
+ * The coordinators catch it before their generic failure branch so a stale
+ * target is reported as a rejection, never as a database error.
+ *
+ * Other failures — a missing/foreign track row, a unique-index violation, or
+ * any other database error — surface as their own exceptions (for example
+ * [IllegalArgumentException] or SQLite constraint errors) and are reported as
+ * failures rather than target rejections.
+ */
+class GrammarPackTargetRejectedException(message: String) : IllegalStateException(message)
+
 class GrammarPackRoomSink(
     private val dao: GrammarPackDao,
     private val pack: GrammarPack,
+    /** Target lyric version captured before preview; required, never resolved lazily. */
+    private val versionUuid: String,
     private val source: String = GRAMMAR_PACK_SOURCE_EXTERNAL_LLM,
     private val importedAt: Long = System.currentTimeMillis(),
 ) : GrammarPackSink {
@@ -48,11 +68,8 @@ class GrammarPackRoomSink(
         packGeneratedAt = pack.manifest.generatedAt,
     )
 
-    /** Cached after the first write so a repeated confirm never creates a second pack. */
-    private var packId: Long? = null
-
     override suspend fun pointsFor(trackId: Long): Map<String, List<StoredGrammarPoint>> =
-        dao.pointsForTrack(trackId)
+        dao.pointsForTrackVersion(trackId, versionUuid)
             .groupBy { it.lineKey }
             .mapValues { (_, rows) ->
                 rows.map { row ->
@@ -67,17 +84,25 @@ class GrammarPackRoomSink(
             }
 
     /**
-     * Writes a whole accepted batch through [GrammarPackDao.applyImport].
+     * Writes a whole accepted batch through [GrammarPackDao.applyImportForVersion].
      *
      * This is deliberately an extra method rather than a change to
      * [GrammarPackSink]: T14.7's session keeps its per-line contract and tests.
-     * The DAO transaction covers provenance and every line together, so a
-     * failure here leaves the old pack untouched; the cached id is only updated
-     * after the transaction succeeds.
+     * The DAO transaction covers active-target validation, provenance and every
+     * line together, so a failure here leaves the old pack untouched. A data
+     * layer target rejection is rethrown as [GrammarPackTargetRejectedException]
+     * so the coordinator reports Rejected instead of Failed.
      */
     suspend fun commitAll(trackId: Long, lines: List<GrammarLinePersistence>): Long {
         val uuid = requireTrackUuid(trackId)
-        return dao.applyImport(uuid, metadata, importedAt, lines).also { packId = it }
+        val targetVersion = requireVersionUuid(trackId)
+        return try {
+            dao.applyImportForVersion(uuid, targetVersion, metadata, importedAt, lines)
+        } catch (rejection: LyricVersionNotActiveException) {
+            throw targetRejected(rejection)
+        } catch (rejection: IllegalArgumentException) {
+            throw targetRejected(rejection)
+        }
     }
 
     override suspend fun replaceLinePoints(
@@ -86,25 +111,12 @@ class GrammarPackRoomSink(
         points: List<StoredGrammarPoint>,
     ) {
         val uuid = requireTrackUuid(trackId)
-        // Refresh provenance on the first write of this session, but never
-        // delete children: accepted lines are overwritten below, skipped lines
-        // keep the hints a previous import left there. A repeated confirm
-        // reuses the cached row without stamping a new import time.
-        val liveId = dao.packIdFor(uuid)
-        val cachedId = packId
-        val id = when {
-            cachedId == null || liveId == null ->
-                dao.upsertPackMetadata(uuid, metadata, importedAt).also { packId = it }
-            cachedId != liveId -> {
-                // Another sink swapped the pack row under us. Follow the live
-                // row so the line insert does not fail on a stale FK, without
-                // overwriting that session's provenance.
-                packId = liveId
-                liveId
-            }
-            else -> cachedId
-        }
-
+        val targetVersion = requireVersionUuid(trackId)
+        // Provenance refresh and the one-line replacement share a single
+        // transaction (and the same in-transaction active check). The write
+        // never deletes children, so skipped lines keep the hints a previous
+        // import left there. A repeated confirm reuses the pack row and stamps
+        // the sink's fixed import time rather than a new one.
         val storedLine = linesByKey[lineKey]
         val persistence = GrammarLinePersistence(
             lineKey = lineKey,
@@ -121,7 +133,20 @@ class GrammarPackRoomSink(
                 )
             },
         )
-        dao.replaceLinePointsInPack(id, persistence, persistence.points)
+        try {
+            dao.replaceLinePointsForVersion(
+                trackExternalUuid = uuid,
+                versionUuid = targetVersion,
+                metadata = metadata,
+                importedAt = importedAt,
+                line = persistence,
+                points = persistence.points,
+            )
+        } catch (rejection: LyricVersionNotActiveException) {
+            throw targetRejected(rejection)
+        } catch (rejection: IllegalArgumentException) {
+            throw targetRejected(rejection)
+        }
     }
 
     /**
@@ -130,7 +155,8 @@ class GrammarPackRoomSink(
      * Both write paths guard the same invariant, so a pack exported for one song
      * cannot be attached to another. A missing track and a wrong UUID share one
      * message on purpose: the caller only learns that this pack is not for this
-     * track.
+     * track. These checks run before the try block that maps target rejections,
+     * so a broken identity still fails loudly as [IllegalArgumentException].
      */
     private suspend fun requireTrackUuid(trackId: Long): String {
         val externalUuid = requireNotNull(dao.externalUuidForTrack(trackId)) {
@@ -141,4 +167,50 @@ class GrammarPackRoomSink(
         }
         return externalUuid
     }
+
+    /**
+     * Revalidates the captured target at apply time: the version must be
+     * non-blank, still owned by the Song, still the Song's active version and —
+     * for a v2 pack — exactly the version the manifest names. Every failure in
+     * this pre-check is a [GrammarPackTargetRejectedException] raised before
+     * any write. The DAO write transaction then re-checks ownership and the
+     * active version again, so a switch between this read and the write is
+     * still rejected atomically.
+     */
+    private suspend fun requireVersionUuid(trackId: Long): String {
+        val explicit = versionUuid
+        if (explicit.isBlank()) {
+            throw GrammarPackTargetRejectedException("Grammar Pack 目标歌词版本未确认")
+        }
+        if (!dao.versionExistsForTrack(trackId, explicit)) {
+            throw GrammarPackTargetRejectedException(
+                "Grammar Pack 目标歌词版本不属于当前歌曲",
+            )
+        }
+        val active = dao.activeVersionUuidForTrack(trackId)
+            ?: throw GrammarPackTargetRejectedException(
+                "目标歌词版本状态缺失，请重新打开歌曲后再导入",
+            )
+        if (active != explicit) {
+            throw GrammarPackTargetRejectedException(
+                "目标歌词版本已切换，请重新预览后再导入",
+            )
+        }
+        val packVersion = pack.manifest.versionUuid
+        if (pack.schemaVersion >= GRAMMAR_PACK_SCHEMA_VERSION && packVersion.isNullOrBlank()) {
+            throw GrammarPackTargetRejectedException("Grammar Pack 缺少 versionUuid")
+        }
+        if (packVersion != null && packVersion != explicit) {
+            throw GrammarPackTargetRejectedException(
+                "Grammar Pack 属于另一个歌词版本，不能写入当前目标版本",
+            )
+        }
+        return explicit
+    }
+
+    /** Maps a data-layer target rejection to the sink's rejection contract. */
+    private fun targetRejected(rejection: Exception): GrammarPackTargetRejectedException =
+        GrammarPackTargetRejectedException(
+            rejection.message ?: "目标歌词版本已切换，请重新预览后再导入",
+        )
 }

@@ -138,6 +138,7 @@ class GrammarPackMatchIntegrationTest {
             schemaVersion = GRAMMAR_PACK_SCHEMA_VERSION,
             manifest = GrammarPackManifest(
                 trackExternalUuid = track.externalUuid,
+                versionUuid = TRACK_UUID,
                 trackFingerprint = track.sourceFingerprint,
                 lyricsFingerprint = lyricsFingerprintOf(lines),
                 primaryLanguage = track.primaryLanguage,
@@ -156,9 +157,12 @@ class GrammarPackMatchIntegrationTest {
         val track = track()
         return GrammarPackExpectation(
             trackExternalUuid = track.externalUuid,
+            versionUuid = TRACK_UUID,
             trackFingerprint = track.sourceFingerprint,
             lyricsFingerprint = lyricsFingerprintOf(lines),
             primaryLanguage = track.primaryLanguage,
+            targetIsActive = true,
+            matchingVersionUuids = setOf(TRACK_UUID),
         )
     }
 

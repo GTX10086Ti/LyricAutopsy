@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.test.core.app.ApplicationProvider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -16,8 +17,14 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.performScrollTo
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -29,6 +36,10 @@ import com.lyricautopsy.app.library.MediaHealthSnapshot
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportResult
 import com.lyricautopsy.app.library.TrackRelinkResult
+import com.lyricautopsy.app.library.TrackRelinkPreview
+import com.lyricautopsy.app.library.RelinkImpact
+import com.lyricautopsy.app.library.ReviewedImportCandidate
+import com.lyricautopsy.app.library.ReviewedImportRequest
 import com.lyricautopsy.app.lyricimport.LrcImportEnvironment
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
 import com.lyricautopsy.app.lyricimport.LrcParseResult
@@ -74,6 +85,58 @@ class AudioImportUiTest {
             lyricsIntent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES),
         )
         assertFalse("*/*" in lyricsIntent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES).orEmpty())
+    }
+
+    @Test
+    fun getContentChooserContractsWrapOpenableGetContentIntents() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val audioChooser = GetContentAudioDocument().createIntent(
+            context,
+            AudioImportMimeTypes.ACCEPTED.toTypedArray(),
+        )
+        val lrcChooser = com.lyricautopsy.app.lyricimport.GetContentLrcDocument()
+            .createIntent(context, Unit)
+
+        assertEquals(Intent.ACTION_CHOOSER, audioChooser.action)
+        assertEquals(Intent.ACTION_CHOOSER, lrcChooser.action)
+        @Suppress("DEPRECATION")
+        val audioTarget = audioChooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        @Suppress("DEPRECATION")
+        val lrcTarget = lrcChooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals(Intent.ACTION_GET_CONTENT, audioTarget.action)
+        assertEquals(Intent.ACTION_GET_CONTENT, lrcTarget.action)
+        assertTrue(audioTarget.hasCategory(Intent.CATEGORY_OPENABLE))
+        assertTrue(lrcTarget.hasCategory(Intent.CATEGORY_OPENABLE))
+        assertEquals("audio/*", audioTarget.type)
+        assertEquals("text/*", lrcTarget.type)
+        assertTrue(audioTarget.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertTrue(lrcTarget.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertArrayEquals(
+            AudioImportMimeTypes.ACCEPTED.toTypedArray(),
+            audioTarget.getStringArrayExtra(Intent.EXTRA_MIME_TYPES),
+        )
+        val lrcMimes = lrcTarget.getStringArrayExtra(Intent.EXTRA_MIME_TYPES).orEmpty()
+        assertTrue("text/plain" in lrcMimes)
+        assertTrue("application/octet-stream" in lrcMimes)
+
+        val returned = Intent().setData(Uri.parse("content://helper/audio/1")).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val parsedAudio = GetContentAudioDocument().parseResult(
+            android.app.Activity.RESULT_OK,
+            returned,
+        )
+        val parsedLrc = com.lyricautopsy.app.lyricimport.GetContentLrcDocument().parseResult(
+            android.app.Activity.RESULT_OK,
+            returned,
+        )
+        assertEquals("content://helper/audio/1", parsedAudio?.uriString)
+        assertTrue(parsedAudio!!.intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertEquals("content://helper/audio/1", parsedLrc?.uriString)
+        assertEquals(
+            null,
+            GetContentAudioDocument().parseResult(android.app.Activity.RESULT_CANCELED, returned),
+        )
     }
 
     @Test
@@ -240,11 +303,11 @@ class AudioImportUiTest {
 
     @Test
     fun rejectedRelinkShowsFailureReasonInsteadOfSuccessMessage() {
-        val reason = "所选音频无法持久保存读取权限，仅本次会话可读。"
+        val reason = "所选文件没有可播放的音频内容，请重新选择音频文件。"
         val repository = RelinkFakeRepository(
             relinkResult = TrackRelinkResult.Rejected(
                 trackId = 2L,
-                healthState = MediaHealthState.NOT_PERSISTABLE,
+                healthState = MediaHealthState.ERROR,
                 reason = reason,
             ),
         )
@@ -263,7 +326,7 @@ class AudioImportUiTest {
                             override fun summary(destination: PrimaryDestination) =
                                 destination.name
                         },
-                        audioImportDraftFactory = AudioImportDraftFactory(RejectedPermissionEnvironment),
+                        audioImportDraftFactory = AudioImportDraftFactory(UnplayableAudioEnvironment),
                         lrcImportInteractor = LrcImportInteractor(NoopLrcImportEnvironment),
                         trackImporter = NoopTrackImporter,
                         trackImportRepository = repository,
@@ -279,7 +342,7 @@ class AudioImportUiTest {
         composeRule.waitUntil(timeoutMillis = 5_000) { repository.relinkCalls == 1 }
 
         assertEquals(1, repository.relinkCalls)
-        assertEquals(AudioUriPermissionState.NotPersistable, repository.lastDraft?.permissionState)
+        assertTrue(repository.lastDraft?.permissionState is AudioUriPermissionState.Error)
         composeRule.onNodeWithTag("relink_status")
             .assertIsDisplayed()
             .assertTextContains(reason, substring = true)
@@ -287,6 +350,153 @@ class AudioImportUiTest {
         composeRule.onNodeWithTag("track_import_status").assertDoesNotExist()
         composeRule.onNodeWithText("已重新关联音频；歌词与学习数据保持不变。")
             .assertIsNotDisplayed()
+    }
+
+    @Test
+    fun guidedFlowEmptyStepShowsIllustrationProgressAndReachablePickerAction() {
+        val registry = ControlledResultRegistry()
+        val focus = mutableListOf<Boolean>()
+        setGuidedScreen(composeRule, registry, onFlowFocus = { focus += it })
+
+        composeRule.onNodeWithTag("open_import_song").assertIsDisplayed().performClick()
+        composeRule.waitForTag("import_toolbar_title")
+        composeRule.onNodeWithTag("import_toolbar_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_progress_rail").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_step_audio").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_illustration_audio").assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_step_heading").assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_import_hint").assertIsDisplayed()
+        composeRule.onNodeWithTag("select_audio").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("picker_source_hint").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_scroll_body").assertExists()
+        composeRule.onNodeWithTag("track_library_section").assertDoesNotExist()
+        composeRule.onNodeWithTag("language_pack_section").assertDoesNotExist()
+        composeRule.onNodeWithTag("import_toolbar_close").assertDoesNotExist()
+        composeRule.assertMinTouchTarget("select_audio")
+        composeRule.assertMinTouchTarget("import_toolbar_back")
+        assertEquals(true, focus.last())
+    }
+
+    @Test
+    fun guidedFlowTemporaryAudioWarningShowsDurationAndChangeAction() {
+        val registry = ControlledResultRegistry()
+        setGuidedScreen(
+            composeRule,
+            registry,
+            audioEnvironment = NotPersistableEnvironment(durationMs = 200_000L),
+        )
+        composeRule.openGuidedImport()
+        registry.audioResults.add(audioSelection(flags = READ_ONLY_GRANT))
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+
+        composeRule.onNodeWithTag("audio_file_name").assertTextContains("loose.flac")
+        composeRule.onNodeWithTag("audio_file_duration").assertIsDisplayed()
+        composeRule.onNodeWithText("时长：3:20").assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_temp_warning")
+            .assertIsDisplayed()
+            .assertTextContains("仅临时可读，失效后可重新关联")
+        composeRule.onNodeWithContentDescription("更换音频").assertIsDisplayed()
+        composeRule.assertMinTouchTarget("change_audio")
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertIsDisplayed().assertIsEnabled()
+        composeRule.assertMinTouchTarget("select_lrc_lyrics")
+    }
+
+    @Test
+    fun reviewPreviewScrollsContinuouslyWhileLanguageAndPrimaryActionStayVisible() {
+        val registry = ControlledResultRegistry()
+        setGuidedScreen(
+            composeRule,
+            registry,
+            lrcEnvironment = FakeLrcEnvironment(),
+        )
+        registry.audioResults.add(audioSelection())
+        registry.lrcResults.add(lrcSelection("content://fixture/lrc/long"))
+        composeRule.openGuidedImport()
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("check_lrc_name")
+
+        composeRule.onNodeWithTag("check_lrc_name").assertTextContains("long.lrc")
+        composeRule.onNodeWithTag("change_lyrics").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(80)
+        composeRule.onNodeWithTag("source_language_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("import_scroll_body").performSemanticsAction(
+            SemanticsActions.ScrollBy,
+        ) { action -> action(0f, 5_000f) }
+        composeRule.waitForIdle()
+
+        // The fixed footer remains visible while the preview scrolls inside the middle region.
+        composeRule.onNodeWithTag("source_language_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_toolbar_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("lrc_preview_list").assertExists()
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(80)
+    }
+
+    @Test
+    fun duplicateReviewShowsChoicesAndOpensSelectedSong() {
+        verifyDuplicateChoices(exactLyrics = true)
+    }
+
+    @Test
+    fun differentLyricsOfferAlignedActionsAndAllowAddingVersion() {
+        verifyDuplicateChoices(exactLyrics = false)
+    }
+
+    private fun verifyDuplicateChoices(exactLyrics: Boolean) {
+        val repository = FakeImportRepository(initialItems = listOf(libraryFixture(2L)))
+        repository.decisionRequestNext = ReviewedImportRequest(
+            token = "fixture-token",
+            externalUuid = "retry-stable-song-uuid",
+            sourceFingerprint = "fingerprint",
+            expectedCandidates = emptyList(),
+            candidates = listOf(
+                ReviewedImportCandidate(2L, "existing-2", "Existing song", exactLyrics = exactLyrics),
+            ),
+            evidenceUncertain = false,
+        )
+        val registry = ControlledResultRegistry()
+        var openedTrack: LibraryTrack? = null
+        registry.audioResults.add(audioSelection())
+        registry.lrcResults.add(lrcSelection())
+        setGuidedScreen(composeRule, registry, repository = repository, onOpenTrack = { openedTrack = it })
+        composeRule.openGuidedImport()
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("check_lrc_name")
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("duplicate_decision_dialog")
+
+        composeRule.onNodeWithTag("duplicate_target_2").assertIsDisplayed()
+        val addVersion = composeRule.onNodeWithTag("duplicate_add_version")
+        if (exactLyrics) addVersion.assertIsNotEnabled() else addVersion.assertIsEnabled()
+        val actions = listOf(
+            "duplicate_open_existing", "duplicate_add_version", "duplicate_save_independent", "duplicate_cancel",
+        ).map { composeRule.onNodeWithTag(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+        actions.zipWithNext().forEach { (above, below) ->
+            assertTrue("Expected aligned duplicate actions: $actions",
+                above.left == below.left && above.right == below.right && above.bottom <= below.top)
+        }
+        // Capture the observable decision surface as a screenshot artifact in the test result.
+        val screenshot = composeRule.onNodeWithTag("duplicate_decision_dialog").captureToImage()
+        assertTrue(screenshot.width > 0 && screenshot.height > 0)
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        context.cacheDir.resolve("ticket23-duplicate-decision.png").outputStream().use { stream ->
+            screenshot.asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
+        }
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand("screencap -p /sdcard/Download/ticket23-duplicate-decision.png")
+            .close()
+
+        composeRule.onNodeWithTag("duplicate_open_existing").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { openedTrack != null }
+        assertEquals(2L, openedTrack?.trackId)
     }
 
     private fun setDraft(draft: AudioImportDraft?) {
@@ -322,9 +532,10 @@ class AudioImportUiTest {
         override val activityResultRegistry: ActivityResultRegistry,
     ) : ActivityResultRegistryOwner
 
-    private object RejectedPermissionEnvironment : AudioImportEnvironment {
+    private object UnplayableAudioEnvironment : AudioImportEnvironment {
         override fun resolveDisplayName(uriString: String) = "unusable.flac"
-        override fun persistReadPermission(uriString: String) = throw SecurityException("权限不可持久保存")
+        override fun containsAudioTrack(uriString: String) = false
+        override fun persistReadPermission(uriString: String) = Unit
         override fun hasPersistedReadPermission(uriString: String) = false
     }
 
@@ -379,6 +590,18 @@ class AudioImportUiTest {
         override suspend fun refreshMediaHealth(trackId: Long): MediaHealthSnapshot? = null
 
         override suspend fun refreshLibraryMediaHealth(): List<MediaHealthSnapshot> = emptyList()
+
+        override suspend fun previewRelink(trackId: Long, draft: AudioImportDraft): TrackRelinkPreview? =
+            items.value.firstOrNull { it.trackId == trackId }?.let { track ->
+                TrackRelinkPreview(
+                    trackId = trackId,
+                    expectedPrimary = null,
+                    oldDurationMs = track.durationMs,
+                    proposedDurationMs = draft.durationMs,
+                    proposedLocator = draft.uriString,
+                    impact = RelinkImpact(0, 0, false),
+                )
+            }
 
         override suspend fun relinkMedia(
             trackId: Long,

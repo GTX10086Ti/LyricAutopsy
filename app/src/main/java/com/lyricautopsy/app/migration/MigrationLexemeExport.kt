@@ -60,6 +60,8 @@ data class ExportedOccurrence(
     val contextualMeaning: String?,
     val provenance: String?,
     val createdAt: Long,
+    /** Owning lyric version; v1 fixtures default to the legacy Song-UUID scope. */
+    val versionUuid: String = trackUuid,
 )
 
 /**
@@ -169,17 +171,23 @@ object MigrationLexemeExport {
                     "contextualMeaning" to occurrence.contextualMeaning.asJson(),
                     "provenance" to occurrence.provenance.asJson(),
                     "createdAt" to JsonValue.Num(occurrence.createdAt),
+                    "versionUuid" to JsonValue.Str(occurrence.versionUuid),
                 ),
             )
         }),
     )
 
-    fun decodeOccurrences(text: String): List<ExportedOccurrence> =
-        Json.parse(text).asArray("occurrences").map { node ->
+    fun decodeOccurrences(
+        text: String,
+        schemaVersion: Int = MIGRATION_PACKAGE_SCHEMA_VERSION,
+    ): List<ExportedOccurrence> =
+        Json.parse(text).asArray(MigrationSections.OCCURRENCES).map { node ->
             val occurrence = node.asObject("occurrence")
+            val trackUuid = occurrence.string("trackUuid")
+            val legacy = schemaVersion == MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION
             ExportedOccurrence(
                 lexemeUuid = occurrence.string("lexemeUuid"),
-                trackUuid = occurrence.string("trackUuid"),
+                trackUuid = trackUuid,
                 lineKey = occurrence.string("lineKey"),
                 language = occurrence.string("language"),
                 surface = occurrence.string("surface"),
@@ -188,6 +196,7 @@ object MigrationLexemeExport {
                 contextualMeaning = occurrence.nullableString("contextualMeaning"),
                 provenance = occurrence.nullableString("provenance"),
                 createdAt = occurrence.long("createdAt"),
+                versionUuid = if (legacy) trackUuid else occurrence.string("versionUuid"),
             )
         }
 
@@ -229,12 +238,18 @@ object MigrationLexemeExport {
      * language than its lexeme — live here and are shared with the export guard
      * via [rejectionReason].
      */
-    fun decodeSnapshot(sections: Map<String, String>): MigrationLexemeExportSnapshot {
+    fun decodeSnapshot(
+        sections: Map<String, String>,
+        schemaVersion: Int = MIGRATION_PACKAGE_SCHEMA_VERSION,
+    ): MigrationLexemeExportSnapshot {
         fun section(name: String): String =
             sections[name] ?: throw JsonException("迁移包缺少数据段 '$name'，无法还原词条与出现位置")
         val snapshot = MigrationLexemeExportSnapshot(
             lexemes = decodeLexemes(section(MigrationSections.LEXEMES)),
-            occurrences = decodeOccurrences(section(MigrationSections.OCCURRENCES)),
+            occurrences = decodeOccurrences(
+                section(MigrationSections.OCCURRENCES),
+                schemaVersion,
+            ),
             languagePacks = decodeLanguagePacks(section(MigrationSections.LANGUAGE_PACKS)),
         )
         rejectionReason(snapshot)
@@ -293,6 +308,10 @@ object MigrationLexemeExport {
                 return "出现位置（词条 ${occurrence.lexemeUuid}，歌曲 ${occurrence.trackUuid}）" +
                     "缺少非空 lineKey，无法指向具体歌词行"
             }
+            if (occurrence.versionUuid.isBlank()) {
+                return "出现位置（词条 ${occurrence.lexemeUuid}，歌曲 ${occurrence.trackUuid}）" +
+                    "缺少非空 versionUuid，无法指向具体歌词版本"
+            }
             if (occurrence.language.isBlank()) {
                 return "出现位置（词条 ${occurrence.lexemeUuid}）缺少非空 language"
             }
@@ -310,12 +329,14 @@ object MigrationLexemeExport {
             val identity = listOf<Any>(
                 occurrence.lexemeUuid,
                 occurrence.trackUuid,
+                occurrence.versionUuid,
                 occurrence.lineKey,
                 occurrence.utf16Start,
             )
             if (!seenIdentities.add(identity)) {
                 return "同一歌词行中的出现位置重复：词条 ${occurrence.lexemeUuid}，" +
-                    "lineKey=${occurrence.lineKey}，utf16Start=${occurrence.utf16Start}"
+                    "versionUuid=${occurrence.versionUuid}，lineKey=${occurrence.lineKey}，" +
+                    "utf16Start=${occurrence.utf16Start}"
             }
         }
 

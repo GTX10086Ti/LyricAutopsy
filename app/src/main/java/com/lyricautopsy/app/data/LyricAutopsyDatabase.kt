@@ -51,8 +51,11 @@ import com.lyricautopsy.app.search.SearchDao
         GrammarPackLineEntity::class,
         GrammarPackPointEntity::class,
         PracticeClipEntity::class,
+        LyricVersionEntity::class,
+        LyricVersionSourceEntity::class,
+        TrackLyricStateEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {
@@ -78,6 +81,15 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
     /** Listening-practice Ticket 09: saved passages for one song. */
     abstract fun practiceClipDao(): PracticeClipDao
 
+    /** V1.2: lyric versions owned by a Song. */
+    abstract fun lyricVersionDao(): LyricVersionDao
+
+    /** V1.2: exact decoded source text per version, off list queries. */
+    abstract fun lyricVersionSourceDao(): LyricVersionSourceDao
+
+    /** V1.2: one active version and visibility preference per Song. */
+    abstract fun trackLyricStateDao(): TrackLyricStateDao
+
     /** T18 read-only whole-library snapshot for Anki/CSV interop export. */
     abstract fun interopExportDao(): InteropExportDao
 
@@ -95,6 +107,9 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** T16.6 read-only snapshot of Grammar Packs, their hints and hidden markers. */
     abstract fun migrationGrammarExportDao(): MigrationGrammarExportDao
+
+    /** Ticket 16 read-only snapshot of saved practice clips resolved to stable identities. */
+    abstract fun migrationPracticeClipExportDao(): MigrationPracticeClipExportDao
 
     /** T16.7 read-only list of media sources and their locators for audio packing. */
     abstract fun migrationAudioExportDao(): MigrationAudioExportDao

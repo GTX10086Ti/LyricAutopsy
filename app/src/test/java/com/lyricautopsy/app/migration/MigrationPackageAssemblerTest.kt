@@ -154,7 +154,12 @@ class MigrationPackageAssemblerTest {
             source = FakeAudioSource(listOf(candidate())),
             reader = FakeAudioReader(files = mapOf(LOCATOR to bytes)),
         )
-        val assembly = ready(assembler(audio = packager).assemble(MigrationMediaPolicy.WITH_AUDIO))
+        val assembly = ready(
+            assembler(
+                tracks = trackSnapshotWithLexeme(),
+                audio = packager,
+            ).assemble(MigrationMediaPolicy.WITH_AUDIO),
+        )
 
         assertEquals(MigrationMediaPolicy.WITH_AUDIO, assembly.packageValue.manifest.mediaPolicy)
         assertEquals(1, assembly.packageValue.manifest.dataSummary.audioFiles)
@@ -196,12 +201,13 @@ class MigrationPackageAssemblerTest {
 
     private fun assembler(
         lexemes: MigrationLexemeExportSnapshot = snapshotWithLexeme(),
+        tracks: MigrationTrackExportSnapshot = MigrationTrackExportSnapshot(emptyList(), emptyList()),
         audio: MigrationAudioPackager = MigrationAudioPackager(
             source = FakeAudioSource(emptyList()),
             reader = ThrowingAudioReader,
         ),
     ): MigrationPackageAssembler = MigrationPackageAssembler(
-        tracks = FakeTrackSource(MigrationTrackExportSnapshot(emptyList(), emptyList())),
+        tracks = FakeTrackSource(tracks),
         lexemes = FakeLexemeSource(lexemes),
         userContent = FakeUserContentSource(MigrationUserContentExportSnapshot(emptyList())),
         review = FakeReviewSource(MigrationReviewExportSnapshot(emptyList(), emptyList())),
@@ -234,6 +240,41 @@ class MigrationPackageAssemblerTest {
     private fun ready(result: MigrationPackageAssemblyResult): MigrationPackageAssembly =
         (result as? MigrationPackageAssemblyResult.Ready
             ?: throw AssertionError("expected Ready, got $result")).assembly
+
+    private fun trackSnapshotWithLexeme(): MigrationTrackExportSnapshot =
+        MigrationTrackExportSnapshot(
+            tracks = listOf(
+                ExportedTrack(
+                    externalUuid = LEXEME_UUID,
+                    title = "Audio fixture",
+                    artist = null,
+                    durationMs = 60_000L,
+                    primaryLanguage = "en",
+                    isMixedLanguage = false,
+                    sourceFingerprint = "fingerprint-audio",
+                    createdAt = 1_700_000_000_000L,
+                    mediaSources = emptyList(),
+                    activeVersionUuid = LEXEME_UUID,
+                    showTranslations = true,
+                ),
+            ),
+            lyricLines = emptyList(),
+            lyricVersions = listOf(
+                ExportedLyricVersion(
+                    trackUuid = LEXEME_UUID,
+                    versionUuid = LEXEME_UUID,
+                    displayName = "原有歌词",
+                    fileName = null,
+                    primaryLanguage = "en",
+                    isMixedLanguage = false,
+                    splitRule = "LEGACY",
+                    separator = null,
+                    contentFingerprint = null,
+                    createdAt = 1_700_000_000_000L,
+                    sourceText = null,
+                ),
+            ),
+        )
 
     private fun candidate() = ExportedAudioCandidate(
         trackExternalUuid = LEXEME_UUID,

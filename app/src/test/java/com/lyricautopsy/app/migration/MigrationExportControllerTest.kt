@@ -204,6 +204,21 @@ class MigrationExportControllerTest {
                     inlineTimingMs = null,
                 ),
             ),
+            lyricVersions = listOf(
+                ExportedLyricVersion(
+                    trackUuid = "track-uuid",
+                    versionUuid = "track-uuid",
+                    displayName = "原有歌词",
+                    fileName = null,
+                    primaryLanguage = "en",
+                    isMixedLanguage = false,
+                    splitRule = "LEGACY",
+                    separator = null,
+                    contentFingerprint = null,
+                    createdAt = 1_700_000_000_000L,
+                    sourceText = null,
+                ),
+            ),
         )
     }
 

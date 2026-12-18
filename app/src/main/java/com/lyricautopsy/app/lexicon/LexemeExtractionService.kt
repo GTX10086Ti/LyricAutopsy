@@ -6,6 +6,8 @@ import com.lyricautopsy.app.data.LexemeDao
 import com.lyricautopsy.app.data.LexemeEntity
 import com.lyricautopsy.app.data.LexemeProvenance
 import com.lyricautopsy.app.data.LexemeWrite
+import com.lyricautopsy.app.data.LexemeWriteOutcome
+import com.lyricautopsy.app.data.LexemeWriteRejectionReason
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.OccurrenceEntity
 import com.lyricautopsy.app.model.SupportedLanguage
@@ -35,6 +37,16 @@ sealed interface LexemeExtractionResult {
      * "0 lexemes" so a missing pack is never silently ignored.
      */
     data class LanguagePackNotInstalled(val language: SupportedLanguage) : LexemeExtractionResult
+
+    /**
+     * Ticket 11: the targeted (track, version) pair was inactive, deleted or
+     * foreign before any write committed. Nothing was written; a later open or
+     * switch will trigger a fresh extraction for the then-active version.
+     */
+    data class VersionNotActive(
+        val trackId: Long,
+        val versionUuid: String,
+    ) : LexemeExtractionResult
 }
 
 /**
@@ -43,7 +55,12 @@ sealed interface LexemeExtractionResult {
  * this surface", which keeps the UI testable without a database.
  */
 interface LexemeExtraction {
-    suspend fun extractTrack(trackId: Long): LexemeExtractionResult
+    /**
+     * Extracts learning records for exactly one lyric version of one Song.
+     * Callers capture the active version first (detail open/commit/backfill)
+     * and pass it explicitly; a superseded or deleted target is rejected.
+     */
+    suspend fun extractTrack(trackId: Long, versionUuid: String): LexemeExtractionResult
 }
 
 /**
@@ -69,18 +86,26 @@ class LexemeExtractionService @Inject constructor(
     private val languagePackRepository: LanguagePackRepository,
     private val registry: LanguagePackRegistry,
 ) : LexemeExtraction {
-    override suspend fun extractTrack(trackId: Long): LexemeExtractionResult =
-        extractTrack(trackId, System.currentTimeMillis())
+    override suspend fun extractTrack(
+        trackId: Long,
+        versionUuid: String,
+    ): LexemeExtractionResult = extractTrack(trackId, versionUuid, System.currentTimeMillis())
 
     suspend fun extractTrack(
         trackId: Long,
+        versionUuid: String,
         now: Long,
     ): LexemeExtractionResult {
-        val lines = lexemeDao.lyricLinesForTrack(trackId)
-        return extractLines(lines, now)
+        if (versionUuid.isBlank() || !lexemeDao.isVersionActive(trackId, versionUuid)) {
+            return LexemeExtractionResult.VersionNotActive(trackId, versionUuid)
+        }
+        val lines = lexemeDao.lyricLinesForVersion(trackId, versionUuid)
+        return extractLines(trackId, versionUuid, lines, now)
     }
 
     private suspend fun extractLines(
+        trackId: Long,
+        versionUuid: String,
         lines: List<LyricLineEntity>,
         now: Long,
     ): LexemeExtractionResult {
@@ -175,14 +200,25 @@ class LexemeExtractionService @Inject constructor(
             return LexemeExtractionResult.Extracted(processedLines, 0, 0, skippedLanguages)
         }
 
-        val occurrences = lexemeDao.upsertLexemesForTrack(writes)
-        return LexemeExtractionResult.Extracted(
-            lineCount = processedLines,
-            // Distinct head forms: the same word in two lines is one lexeme.
-            lexemeCount = writes.map { it.lexeme.normalizedForm }.distinct().size,
-            occurrenceCount = occurrences,
-            skippedLanguages = skippedLanguages,
-        )
+        return when (val outcome = lexemeDao.upsertLexemesForVersion(trackId, versionUuid, writes)) {
+            is LexemeWriteOutcome.Written -> LexemeExtractionResult.Extracted(
+                lineCount = processedLines,
+                // Distinct head forms: the same word in two lines is one lexeme.
+                lexemeCount = writes.map { it.lexeme.normalizedForm }.distinct().size,
+                occurrenceCount = outcome.newOccurrences,
+                skippedLanguages = skippedLanguages,
+            )
+            is LexemeWriteOutcome.Rejected -> when (outcome.reason) {
+                LexemeWriteRejectionReason.VERSION_NOT_ACTIVE ->
+                    LexemeExtractionResult.VersionNotActive(trackId, versionUuid)
+                // Defensive branch: a line outside the active target version is
+                // refused without writing anything. The UI triggers extraction
+                // from a LaunchedEffect without try/catch, so this must return a
+                // result instead of throwing.
+                LexemeWriteRejectionReason.LINE_NOT_IN_VERSION ->
+                    LexemeExtractionResult.VersionNotActive(trackId, versionUuid)
+            }
+        }
     }
 
     /**

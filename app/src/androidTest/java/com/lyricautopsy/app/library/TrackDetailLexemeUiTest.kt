@@ -71,6 +71,7 @@ class TrackDetailLexemeUiTest {
         composeRule.waitForIdle()
 
         assertEquals(listOf(7L), extraction.calls)
+        assertEquals(listOf(7L to "version-A"), extraction.versionCalls)
     }
 
     @Test
@@ -176,6 +177,7 @@ class TrackDetailLexemeUiTest {
                     onBack = {},
                     lexemeDataSource = FakeLexemeDataSource(lexemes),
                     lexemeExtraction = extraction,
+                    activeVersionUuid = "version-A",
                 )
             }
         }
@@ -188,6 +190,7 @@ class TrackDetailLexemeUiTest {
     ) = LyricLineEntity(
         lyricLineId = order.toLong(),
         trackId = 7L,
+        versionUuid = "version-A",
         lineOrder = order,
         rawStartTimeMs = 1_000L,
         rawEndTimeMs = null,
@@ -231,15 +234,21 @@ class TrackDetailLexemeUiTest {
         meaningSource = "DICTIONARY",
         contextualMeaning = null,
         provenance = null,
+        versionUuid = "version-A",
     )
 
     private class FakeExtraction(
         val result: LexemeExtractionResult = LexemeExtractionResult.Extracted(1, 3, 3),
     ) : LexemeExtraction {
         val calls = mutableListOf<Long>()
+        val versionCalls = mutableListOf<Pair<Long, String>>()
 
-        override suspend fun extractTrack(trackId: Long): LexemeExtractionResult {
+        override suspend fun extractTrack(
+            trackId: Long,
+            versionUuid: String,
+        ): LexemeExtractionResult {
             calls += trackId
+            versionCalls += trackId to versionUuid
             return result
         }
     }

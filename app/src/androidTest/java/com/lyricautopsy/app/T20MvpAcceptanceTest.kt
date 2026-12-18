@@ -83,7 +83,11 @@ class T20MvpAcceptanceTest {
     fun theFourApprovedSongsCompleteTheEnglishAndJapaneseCoreLoop() = runBlocking {
         val songs = seedApprovedSongs()
         songs.trackIds.values.forEach { trackId ->
-            extraction.extractTrack(trackId, now = NOW)
+            extraction.extractTrack(
+                trackId,
+                requireNotNull(database.trackLyricStateDao().activeVersionUuid(trackId)),
+                now = NOW,
+            )
         }
 
         // "linger" is one review unit shared by two English songs and the mixed
@@ -174,7 +178,11 @@ class T20MvpAcceptanceTest {
     fun theThreeRatingFlowRecordsExactlyOneEventAndStatePerLexeme() = runBlocking {
         val songs = seedApprovedSongs()
         songs.trackIds.values.forEach { trackId ->
-            extraction.extractTrack(trackId, now = NOW)
+            extraction.extractTrack(
+                trackId,
+                requireNotNull(database.trackLyricStateDao().activeVersionUuid(trackId)),
+                now = NOW,
+            )
         }
 
         // Extraction and preview only build the vocabulary: nothing is reviewed

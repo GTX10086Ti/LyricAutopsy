@@ -295,6 +295,27 @@ class ReviewDetailContextsUiTest {
     }
 
     @Test
+    fun notesAndTagsRemainEditableWhenRecordingIsUnavailable() {
+        setHome(mapOf(1L to null, 2L to null))
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+
+        // Lyrics and review stay readable; only playback is disabled with a reason.
+        composeRule.onNodeWithTag("review_detail_answer").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("review_context_play").assertCountEquals(2)
+        composeRule.onAllNodesWithTag("review_context_play")[0].assertIsNotEnabled()
+        composeRule.onAllNodesWithTag("review_context_play_unavailable").assertCountEquals(2)
+
+        composeRule.onNodeWithTag("lexeme_note_field").performTextInput("离线也能记")
+        composeRule.onNodeWithTag("lexeme_note_save")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            userContent.content.value?.note == "离线也能记"
+        }
+        assertEquals("离线也能记", userContent.content.value?.note)
+    }
+
+    @Test
     fun recallNeverShowsAnswerContentEvenWhenContextsAreLoaded() {
         setHome()
         composeRule.onNodeWithTag("review_start_en").performClick()
@@ -326,27 +347,26 @@ class ReviewDetailContextsUiTest {
         assertEquals(1, playback.retryPreviewCalls)
     }
 
-    private fun setHome() {
+    private fun setHome(sourcesOverride: Map<Long, MediaSourceEntity?>? = null) {
+        val sources = sourcesOverride ?: mapOf(
+            1L to MediaSourceEntity(
+                trackId = 1L,
+                sourceKind = "LOCAL_FILE",
+                locator = "content://audio/1",
+                healthState = MediaHealthState.HEALTHY.storageKey,
+                permissionState = "GRANTED",
+                permissionDetail = null,
+                createdAt = 0L,
+            ),
+            // Track 2 has no media source: explicit disabled state.
+            2L to null,
+        )
         composeRule.setContent {
             MaterialTheme {
                 ReviewHomeScreen(
                     repository = repository,
                     userContentRepository = userContent,
-                    mediaSourceDataSource = FakeMediaSourceDataSource(
-                        mapOf(
-                            1L to MediaSourceEntity(
-                                trackId = 1L,
-                                sourceKind = "LOCAL_FILE",
-                                locator = "content://audio/1",
-                                healthState = MediaHealthState.HEALTHY.storageKey,
-                                permissionState = "GRANTED",
-                                permissionDetail = null,
-                                createdAt = 0L,
-                            ),
-                            // Track 2 has no media source: explicit disabled state.
-                            2L to null,
-                        ),
-                    ),
+                    mediaSourceDataSource = FakeMediaSourceDataSource(sources),
                     playback = playback,
                     onOpenReviewLyricLine = { backToLyricsCalls++ },
                     onOpenReviewGrammarPack = { grammarCalls++ },
@@ -354,6 +374,32 @@ class ReviewDetailContextsUiTest {
             }
         }
         composeRule.waitForIdle()
+    }
+
+    @Test
+    fun temporaryAudioKeepsReviewPlaybackAvailableWithTheSharedWarning() {
+        setHome(
+            mapOf(
+                1L to MediaSourceEntity(
+                    trackId = 1L,
+                    sourceKind = "LOCAL_FILE",
+                    locator = "content://audio/1",
+                    healthState = MediaHealthState.NOT_PERSISTABLE.storageKey,
+                    permissionState = "NOT_PERSISTABLE",
+                    permissionDetail = null,
+                    createdAt = 0L,
+                ),
+                2L to null,
+            ),
+        )
+        composeRule.onNodeWithTag("review_start_en").performClick()
+        composeRule.onNodeWithTag("review_rating_fuzzy").performClick()
+
+        composeRule.onAllNodesWithTag("review_context_audio_warning").assertCountEquals(1)
+        composeRule.onNodeWithTag("review_context_audio_warning")
+            .assertTextEquals("仅临时可读，失效后可重新关联")
+        composeRule.onAllNodesWithTag("review_context_play")[0].assertIsEnabled()
+        composeRule.onAllNodesWithTag("review_context_play")[1].assertIsNotEnabled()
     }
 }
 
@@ -426,11 +472,12 @@ private class FakeReviewUserContentRepository : UserContentRepository {
     override suspend fun clearOverride(lexemeId: Long, field: UserOverrideField) = Unit
     override suspend fun setGrammarPointHidden(
         trackExternalUuid: String,
+        versionUuid: String,
         lineKey: String,
         pointKey: String,
         hidden: Boolean,
     ) = Unit
-    override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String) = Unit
+    override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String, versionUuid: String) = Unit
     override suspend fun hiddenGrammarPoints() = emptyList<com.lyricautopsy.app.usercontent.ExportedHiddenGrammarPoint>()
     override suspend fun exportJson(exportedAt: Long): String = ""
     override suspend fun restoreJson(text: String): UserContentRestoreResult =

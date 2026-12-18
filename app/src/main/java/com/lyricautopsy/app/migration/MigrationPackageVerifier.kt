@@ -210,7 +210,7 @@ object MigrationPackageVerifier {
      * a section existed simply has fewer entries; nothing is invented for it.
      */
     private fun sectionReports(packageValue: MigrationPackage): List<VerifiedSection> =
-        MigrationSections.ALL.mapNotNull { section ->
+        MigrationSections.orderFor(packageValue.manifest.schemaVersion).mapNotNull { section ->
             val text = packageValue.sections[section] ?: return@mapNotNull null
             VerifiedSection(
                 name = section,

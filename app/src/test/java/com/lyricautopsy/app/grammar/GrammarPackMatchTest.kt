@@ -251,6 +251,7 @@ class GrammarPackMatchTest {
 
         val request = buildRequest(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = VERSION,
             trackTitle = "Midnight Static",
             primaryLanguage = "en",
             trackFingerprint = TRACK_FINGERPRINT,
@@ -267,10 +268,34 @@ class GrammarPackMatchTest {
         assertTrue(request.batches.single().lines.any { it.language == "" })
     }
 
+    @Test
+    fun `matching versions are computed from every version's original fingerprint`() {
+        val versions = mapOf(
+            "version-a" to LYRICS_FINGERPRINT,
+            "version-b" to OTHER_LYRICS_FINGERPRINT,
+            "version-c" to LYRICS_FINGERPRINT,
+        )
+
+        // Two versions share identical originals: both are candidates, so a
+        // legacy v1 pack can never be treated as unambiguous for this Song.
+        assertEquals(
+            setOf("version-a", "version-c"),
+            matchingVersionsFor(LYRICS_FINGERPRINT, versions),
+        )
+        assertEquals(
+            setOf("version-b"),
+            matchingVersionsFor(OTHER_LYRICS_FINGERPRINT, versions),
+        )
+        // A fingerprint no version has (or a blank one) matches nothing.
+        assertTrue(matchingVersionsFor("f".repeat(64), versions).isEmpty())
+        assertTrue(matchingVersionsFor("   ", mapOf("version-a" to "   ")).isEmpty())
+    }
+
     private fun manifest(
         trackExternalUuid: String = TRACK_UUID,
         trackFingerprint: String = TRACK_FINGERPRINT,
         lyricsFingerprint: String = LYRICS_FINGERPRINT,
+        versionUuid: String? = VERSION,
         primaryLanguage: String? = "en",
         promptVersion: String? = "grammar-request-v1",
         model: String? = "model-x",
@@ -281,6 +306,7 @@ class GrammarPackMatchTest {
         trackExternalUuid = trackExternalUuid,
         trackFingerprint = trackFingerprint,
         lyricsFingerprint = lyricsFingerprint,
+        versionUuid = versionUuid,
         primaryLanguage = primaryLanguage,
         promptVersion = promptVersion,
         model = model,
@@ -295,11 +321,17 @@ class GrammarPackMatchTest {
         trackFingerprint: String = TRACK_FINGERPRINT,
         lyricsFingerprint: String = LYRICS_FINGERPRINT,
         primaryLanguage: String? = "en",
+        versionUuid: String = VERSION,
+        targetIsActive: Boolean = true,
+        matchingVersionUuids: Set<String> = setOf(versionUuid),
     ): GrammarPackExpectation = GrammarPackExpectation(
         trackExternalUuid = trackExternalUuid,
+        versionUuid = versionUuid,
         trackFingerprint = trackFingerprint,
         lyricsFingerprint = lyricsFingerprint,
         primaryLanguage = primaryLanguage,
+        targetIsActive = targetIsActive,
+        matchingVersionUuids = matchingVersionUuids,
     )
 
     private fun lyricLine(
@@ -326,6 +358,7 @@ class GrammarPackMatchTest {
 
     private companion object {
         const val TRACK_UUID = "11111111-1111-1111-1111-111111111111"
+        const val VERSION = "dddd0001-2222-3333-4444-555555555555"
 
         /** A source fingerprint: opaque to the match, so any string is valid. */
         const val TRACK_FINGERPRINT = "fingerprint-of-source-audio"

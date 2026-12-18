@@ -325,6 +325,7 @@ class MigrationUserContentExportDeviceTest {
                 lineKey = "en|I took a sip of sake|1",
                 pointKey = "present-perfect",
                 createdAt = 1_700_000_030_000L,
+                versionUuid = TRACK_UUID,
             ),
         )
     }

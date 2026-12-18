@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -94,6 +96,20 @@ class ExternalAnnotationApplyDeviceTest {
         assertTrue(clips.all.all { it.source == PRACTICE_CLIP_SOURCE_EXTERNAL })
         assertEquals(setOf("home", "name", "go"), clips.all.map { it.name }.toSet())
         assertTrue(clips.all.single { it.name == "name" }.estimated)
+        // Ticket 14: the saved rows carry the full snapshot provenance.
+        assertTrue(clips.all.all { it.sourceVersionUuid == "v-A" })
+        assertTrue(clips.all.all { it.externalUuid.isNotBlank() })
+        assertTrue(clips.all.all { it.trackId == 7L })
+        val home = clips.all.single { it.name == "home" }
+        assertEquals(1L, home.lyricLineId)
+        assertEquals("en|go go home|1", home.lineKey)
+        assertEquals(1, home.lineOrder)
+        assertEquals("go go home", home.contextText)
+        assertEquals(6, home.utf16Start)
+        assertEquals(10, home.utf16End)
+        assertEquals("home", home.selectedText)
+        assertEquals(2_600L, home.startMs)
+        assertEquals(3_000L, home.endMs)
     }
 
     @Test
@@ -376,6 +392,11 @@ class ExternalAnnotationApplyDeviceTest {
             .assertTextContains("新增 1 · 跳过 1 · 重复 0 · 无效 0", substring = true)
         composeRule.onNodeWithTag("external_row_decision_2")
             .assertTextContains("不同时间", substring = true)
+        // Ticket 14a: an alternative never claims its occurrence will be written.
+        composeRule.onNodeWithTag("external_row_effective_2").performScrollTo()
+            .assertTextContains("已选择", substring = true)
+            .assertTextContains("备选时间", substring = true)
+            .assertTextContains("显式加入前不写入", substring = true)
         composeRule.onNodeWithTag("external_row_include_2").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("external_apply_preview_counts")
@@ -390,6 +411,207 @@ class ExternalAnnotationApplyDeviceTest {
         assertEquals(2, clips.all.size)
         assertEquals(setOf(0, 3), clips.all.map { it.utf16Start }.toSet())
     }
+
+    /**
+     * Ticket 14a / AC1–AC3: a lone valid "go" in "go go home" is previewed as
+     * unresolved (line-level), never as the first match, and confirming writes
+     * a line-level snapshot with no UTF-16 offsets.
+     */
+    @Test
+    fun loneValidGoPreviewShowsUnresolvedAndConfirmWritesLineLevel() {
+        nextRead = ExternalAnnotationFileRead.Text(singleGoJson())
+        setContent()
+        openImport()
+        composeRule.onNodeWithTag("external_row_effective_1").performScrollTo()
+            .assertTextContains("未绑定", substring = true)
+            .assertTextContains("整句", substring = true)
+        composeRule.onNodeWithTag("external_row_match_1_0").performScrollTo().assertIsNotSelected()
+        composeRule.onNodeWithTag("external_row_match_1_1").performScrollTo().assertIsNotSelected()
+        composeRule.onNodeWithTag("external_row_match_line_1").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 1 · 跳过 0 · 重复 0 · 无效 0", substring = true)
+
+        composeRule.onNodeWithTag("external_apply").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val clip = clips.all.single()
+        assertEquals(12_000L, clip.startMs)
+        assertEquals(12_350L, clip.endMs)
+        assertNull("must never silently bind the first match", clip.utf16Start)
+        assertNull(clip.utf16End)
+    }
+
+    /** Ticket 14a / AC2: an explicit choice updates the preview and writes
+     * exactly that occurrence. */
+    @Test
+    fun explicitOccurrenceOnLoneValidGoUpdatesPreviewAndWritesThatOccurrence() {
+        nextRead = ExternalAnnotationFileRead.Text(singleGoJson())
+        setContent()
+        openImport()
+        composeRule.onNodeWithTag("external_row_1").performScrollTo()
+        composeRule.onNodeWithTag("external_row_match_1_1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("external_row_match_1_1").assertIsSelected()
+        composeRule.onNodeWithTag("external_row_match_line_1").performScrollTo().assertIsNotSelected()
+        composeRule.onNodeWithTag("external_row_effective_1").performScrollTo()
+            .assertTextContains("已选择", substring = true)
+            .assertTextContains("本句第 2/2 处", substring = true)
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 1 · 跳过 0 · 重复 0 · 无效 0", substring = true)
+
+        composeRule.onNodeWithTag("external_apply").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val clip = clips.all.single()
+        assertEquals(3, clip.utf16Start)
+        assertEquals(5, clip.utf16End)
+        assertEquals("go", clip.selectedText)
+        assertEquals(12_000L, clip.startMs)
+    }
+
+    /**
+     * Ticket 14a / AC1–AC3: an invalid-duration "go" is rejected in either file
+     * order, never takes an occurrence and never makes the lone valid "go"
+     * look bound to the first match.
+     */
+    @Test
+    fun invalidDurationGoInEitherOrderNeverBindsTheValidGoToFirstMatch() {
+        nextRead = ExternalAnnotationFileRead.Text(goWithInvalidJson(invalidFirst = false))
+        setContent()
+        openImport()
+        assertMixedInvalidGoPreview(validRow = 1, rejectedRow = 2)
+
+        nextRead = ExternalAnnotationFileRead.Text(goWithInvalidJson(invalidFirst = true))
+        composeRule.onNodeWithTag("external_pick_file").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertMixedInvalidGoPreview(validRow = 2, rejectedRow = 1)
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 1 · 跳过 0 · 重复 0 · 无效 1", substring = true)
+
+        composeRule.onNodeWithTag("external_apply").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val clip = clips.all.single()
+        assertEquals(12_000L, clip.startMs)
+        assertEquals(12_350L, clip.endMs)
+        assertNull(clip.utf16Start)
+        assertNull(clip.utf16End)
+    }
+
+    /**
+     * Ticket 14a / AC2: two valid "go" rows preview their automatic effective
+     * occurrences, an explicit override updates the preview and confirmed
+     * counts, and switching back restores the same mapping that gets written.
+     */
+    @Test
+    fun previewShowsAutomaticOccurrencesAndExplicitOverrideMatchesConfirmedWrite() {
+        nextRead = ExternalAnnotationFileRead.Text(goJson(false))
+        setContent()
+        openImport()
+        composeRule.onNodeWithTag("external_row_effective_1").performScrollTo()
+            .assertTextContains("自动", substring = true)
+            .assertTextContains("本句第 1/2 处", substring = true)
+        composeRule.onNodeWithTag("external_row_effective_2").performScrollTo()
+            .assertTextContains("自动", substring = true)
+            .assertTextContains("本句第 2/2 处", substring = true)
+        composeRule.onNodeWithTag("external_row_match_1_0").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("external_row_match_2_1").performScrollTo().assertIsSelected()
+
+        // Explicitly keep the early row on occurrence 1. Since explicit rows
+        // do not consume automatic ordinals, the late row also maps to 1 and
+        // is an alternative with a different time.
+        composeRule.onNodeWithTag("external_row_match_1_0").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("external_row_effective_1").performScrollTo()
+            .assertTextContains("已选择", substring = true)
+            .assertTextContains("本句第 1/2 处", substring = true)
+        composeRule.onNodeWithTag("external_row_match_1_0").assertIsSelected()
+        composeRule.onNodeWithTag("external_row_match_1_1").performScrollTo().assertIsNotSelected()
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 1 · 跳过 1 · 重复 0 · 无效 0", substring = true)
+
+        // Choosing occurrence 2 for the early row leaves occurrence 1 for
+        // the late automatic row, so both annotations are distinct additions.
+        composeRule.onNodeWithTag("external_row_match_1_1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("external_row_effective_1").performScrollTo()
+            .assertTextContains("已选择", substring = true)
+            .assertTextContains("本句第 2/2 处", substring = true)
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 2 · 跳过 0 · 重复 0 · 无效 0", substring = true)
+
+        composeRule.onNodeWithTag("external_apply").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, clips.all.size)
+        val earlyClip = clips.all.single { it.startMs == 12_000L }
+        val lateClip = clips.all.single { it.startMs == 12_350L }
+        assertEquals(3, earlyClip.utf16Start)
+        assertEquals(5, earlyClip.utf16End)
+        assertEquals(0, lateClip.utf16Start)
+        assertEquals(2, lateClip.utf16End)
+    }
+
+    /**
+     * Ticket 14a / AC1: a rejected "go" with an earlier audio time cannot take
+     * ordinal 0 or shift the two valid "go" timings off their occurrences.
+     */
+    @Test
+    fun rejectedGoRowCannotShiftTwoValidGoTimingsInPreviewOrConfirmedWrites() {
+        nextRead = ExternalAnnotationFileRead.Text(goWithEarlyInvalidJson())
+        setContent()
+        openImport()
+        composeRule.onNodeWithTag("external_apply_preview_counts")
+            .assertTextContains("新增 2 · 跳过 0 · 重复 0 · 无效 1", substring = true)
+        composeRule.onNodeWithTag("external_row_effective_1").performScrollTo()
+            .assertTextContains("无效行", substring = true)
+            .assertTextContains("不会写入", substring = true)
+        composeRule.onNodeWithTag("external_row_effective_2").performScrollTo()
+            .assertTextContains("自动", substring = true)
+            .assertTextContains("本句第 1/2 处", substring = true)
+        composeRule.onNodeWithTag("external_row_effective_3").performScrollTo()
+            .assertTextContains("自动", substring = true)
+            .assertTextContains("本句第 2/2 处", substring = true)
+
+        composeRule.onNodeWithTag("external_apply").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, clips.all.size)
+        val earlyClip = clips.all.single { it.startMs == 12_000L }
+        val lateClip = clips.all.single { it.startMs == 12_350L }
+        assertEquals(0, earlyClip.utf16Start)
+        assertEquals(2, earlyClip.utf16End)
+        assertEquals(3, lateClip.utf16Start)
+        assertEquals(5, lateClip.utf16End)
+    }
+
+    private fun assertMixedInvalidGoPreview(validRow: Int, rejectedRow: Int) {
+        composeRule.onNodeWithTag("external_row_effective_$validRow").performScrollTo()
+            .assertTextContains("未绑定", substring = true)
+            .assertTextContains("整句", substring = true)
+        composeRule.onNodeWithTag("external_row_match_${validRow}_0").performScrollTo()
+            .assertIsNotSelected()
+        composeRule.onNodeWithTag("external_row_match_${validRow}_1").performScrollTo()
+            .assertIsNotSelected()
+        composeRule.onNodeWithTag("external_row_match_line_$validRow").performScrollTo()
+            .assertIsSelected()
+        composeRule.onNodeWithTag("external_row_effective_$rejectedRow").performScrollTo()
+            .assertTextContains("无效行", substring = true)
+            .assertTextContains("不会写入", substring = true)
+        composeRule.onNodeWithTag("external_row_match_${rejectedRow}_0").performScrollTo()
+            .assertIsNotSelected()
+    }
+
+    private fun singleGoJson(): String =
+        """{"version":1,"segments":[{"line":1,"text":"go","startMs":12000,"endMs":12350}]}"""
+
+    private fun goWithInvalidJson(invalidFirst: Boolean): String {
+        val valid = """{"line":1,"text":"go","startMs":12000,"endMs":12350}"""
+        val invalid = """{"line":1,"text":"go","startMs":12500,"endMs":12510}"""
+        val segments = if (invalidFirst) "$invalid,$valid" else "$valid,$invalid"
+        return """{"version":1,"segments":[$segments]}"""
+    }
+
+    private fun goWithEarlyInvalidJson(): String = """{"version":1,"segments":[
+        {"line":1,"text":"go","startMs":1000,"endMs":1010},
+        {"line":1,"text":"go","startMs":12000,"endMs":12350},
+        {"line":1,"text":"go","startMs":12350,"endMs":12800}
+    ]}"""
 
     private fun goJson(
         reversed: Boolean,
@@ -450,7 +672,7 @@ class ExternalAnnotationApplyDeviceTest {
     ]}"""
 
     private fun applyLine(order: Int, text: String, start: Long, end: Long) = LyricLineEntity(
-        lyricLineId = order.toLong(), trackId = 7L, lineOrder = order,
+        lyricLineId = order.toLong(), trackId = 7L, versionUuid = "v-A", lineOrder = order,
         rawStartTimeMs = start, rawEndTimeMs = end, rawLineNumber = order + 40,
         rawText = "[raw]$text", startTimeMs = start, endTimeMs = end,
         timingSource = LyricTimingSource.DERIVED.storageKey, normalizedText = text,

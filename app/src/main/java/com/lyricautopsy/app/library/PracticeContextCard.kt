@@ -74,9 +74,18 @@ internal fun practiceLineOf(
     rawEndTimeMs: Long? = null,
     inlineTimingMs: String? = null,
     timingSource: String = com.lyricautopsy.app.data.LyricTimingSource.DERIVED.storageKey,
+    /**
+     * Ticket 14: owning lyric version of the live line projection. Clip saves
+     * snapshot it as sourceVersionUuid and word timing only trusts clips
+     * attached to this exact version and live line.
+     */
+    versionUuid: String = "",
+    /** Ticket 14: exact live line key when known; blank falls back to derivation. */
+    lineKey: String? = null,
 ): LyricLineEntity = LyricLineEntity(
     lyricLineId = lyricLineId,
     trackId = trackId,
+    versionUuid = versionUuid,
     lineOrder = lineOrder,
     rawStartTimeMs = rawStartTimeMs,
     rawEndTimeMs = rawEndTimeMs,
@@ -89,7 +98,8 @@ internal fun practiceLineOf(
     language = language,
     inlineTimingMs = inlineTimingMs,
     validityState = com.lyricautopsy.app.data.LyricLineValidityState.VALID.storageKey,
-    lineKey = LineKey.of(language.orEmpty(), lineText, 1),
+    lineKey = lineKey?.takeIf { it.isNotBlank() }
+        ?: LineKey.of(language.orEmpty(), lineText, 1),
 )
 
 /**
@@ -296,6 +306,7 @@ internal fun PracticeContextCard(
     }
     val currentOwner by rememberUpdatedState(activePracticeKey)
     val currentPlaybackClaim by rememberUpdatedState(playbackClaim)
+    val ownsPractice = activePracticeKey == contextKey
 
     // Ticket 12: the text selection travels with the draft, not with a layout.
     var wordGesture by rememberSaveable(contextKey, stateSaver = practiceWordGestureSaver) {
@@ -317,8 +328,12 @@ internal fun PracticeContextCard(
     // observed by line.trackId above, so a revealed answer with two songs uses
     // each recording's own confirmed timings. Unresolved line-level clips carry
     // no occurrence span and are excluded by annotationClipWordTimingSource.
-    val effectiveWordTimingSource = remember(clips, wordTimingSource) {
-        annotationClipWordTimingSource(clips, wordTimingSource)
+    // Ticket 14: the card's live line already belongs to the active displayed
+    // version, so its own versionUuid is the explicit active version; a blank
+    // projection fails closed instead of trusting any clip.
+    val activeVersionUuid = line.versionUuid
+    val effectiveWordTimingSource = remember(clips, wordTimingSource, activeVersionUuid) {
+        annotationClipWordTimingSource(clips, wordTimingSource, activeVersionUuid)
     }
     val tokenization = remember(line.normalizedText, wordOccurrences, effectiveWordTimingSource) {
         tokenizePracticeWords(
@@ -516,11 +531,13 @@ internal fun PracticeContextCard(
     }
 
     LaunchedEffect(activePracticeKey) {
-        if (expanded && activePracticeKey != contextKey) {
+        if (activePracticeKey != contextKey) {
             // One card owns practice audio: switching to another context drops
             // this card's queue and its open editor without a late restart.
-            stopAudio()
-            expanded = false
+            if (expanded) {
+                stopAudio()
+                expanded = false
+            }
         }
     }
     LaunchedEffect(preferences.autoAudition) {
@@ -735,14 +752,14 @@ internal fun PracticeContextCard(
         ) {
             TextButton(
                 onClick = { if (previewingThisLine) stopAudio() else playLine(false) },
-                enabled = previewingThisLine || (canPlayAudio && isPreviewable(line)),
+                enabled = previewingThisLine || (canPlayAudio && isPreviewable(line) && isLyricRangeAvailable(line, duration)),
                 modifier = Modifier.testTag(originalTag),
             ) {
                 Text(if (previewingThisLine) "停止试听" else "原句")
             }
             TextButton(
                 onClick = { playLine(true) },
-                enabled = canPlayAudio && isPreviewable(line),
+                enabled = canPlayAudio && isPreviewable(line) && isLyricRangeAvailable(line, duration),
                 modifier = Modifier.testTag("${tagPrefix}_practice_loop_line"),
             ) {
                 Text("单句循环")
@@ -758,7 +775,15 @@ internal fun PracticeContextCard(
                 Text("精听")
             }
         }
-        if (expanded) {
+        lyricRangeUnavailableReason(line, duration)?.let { reason ->
+            Text(
+                text = reason,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("${tagPrefix}_line_out_of_range"),
+            )
+        }
+        if (expanded && ownsPractice) {
             // Ticket 32: the same two labels as the song's lyric editor, but
             // driven by this card's recording. With no known duration the
             // local scale is the only scale; editing stays available.

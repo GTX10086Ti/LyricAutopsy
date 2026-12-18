@@ -45,6 +45,20 @@ enum class MigrationImportConflictKind {
     GRAMMAR_PACK_EXISTS,
     /** Learner content for this lexeme already exists locally. */
     USER_CONTENT_EXISTS,
+    /** A practice clip with this stable UUID already exists locally. */
+    PRACTICE_CLIP_EXISTS,
+    /** A lyric version with this UUID already exists locally (identical content). */
+    LYRIC_VERSION_EXISTS,
+    /** This version UUID is already owned by a different local Song. */
+    LYRIC_VERSION_FOREIGN_OWNER,
+    /** Same version UUID locally, but the immutable source/lines differ. */
+    LYRIC_VERSION_CONTENT_CONFLICT,
+    /** Same content fingerprint but different stored immutable content. */
+    LYRIC_VERSION_FINGERPRINT_COLLISION,
+    /** Same lexeme UUID locally, but a different (language, form) identity. */
+    LEXEME_IDENTITY_CONFLICT,
+    /** Same practice clip UUID locally, but different snapshot/live content. */
+    PRACTICE_CLIP_CONTENT_CONFLICT,
 }
 
 /**
@@ -91,18 +105,31 @@ data class MigrationImportSnapshot(
     val grammarPacks: List<ExportedGrammarPack>,
     val userContent: List<ExportedUserContent>,
     val audioFiles: List<ExportedAudioFile>,
+    val lyricVersions: List<ExportedLyricVersion> = emptyList(),
+    val unboundGrammarMarkers: List<ExportedUnboundGrammarMarker> = emptyList(),
+    val practiceClips: List<ExportedPracticeClip> = emptyList(),
 )
 
 /** A flat, read-only view of local identities, assembled by the data layer. */
 data class MigrationImportLibrarySnapshot(
     val trackUuids: Set<String> = emptySet(),
+    val activeVersionUuids: Map<String, String?> = emptyMap(),
     val trackFingerprints: Map<String, String> = emptyMap(),
     val lexemeUuids: Set<String> = emptySet(),
     val lexemeHeadForms: Set<Pair<String, String>> = emptySet(),
     val reviewStateLexemeUuids: Set<String> = emptySet(),
     val reviewEventUuids: Set<String> = emptySet(),
     val grammarPackTrackUuids: Set<String> = emptySet(),
+    /** Version-scoped pack identities encoded as `trackUuid|versionUuid`. */
+    val grammarPackScopes: Set<String> = emptySet(),
     val userContentLexemeUuids: Set<String> = emptySet(),
+    val practiceClipUuids: Set<String> = emptySet(),
+    /** Local clip content by stable UUID; compared directly with incoming clips. */
+    val practiceClipContents: Map<String, ExportedPracticeClip> = emptyMap(),
+    /** Identity `(language, normalizedForm)` for each locally known lexeme UUID. */
+    val lexemeIdentities: Map<String, MigrationLexemeIdentity> = emptyMap(),
+    /** Immutable content for each locally known lyric version UUID. */
+    val lyricVersions: Map<String, LocalLyricVersionContent> = emptyMap(),
 )
 
 /**
@@ -140,6 +167,8 @@ sealed interface MigrationImportRead {
     data class Ready(
         val preview: MigrationImportPreview,
         val snapshot: MigrationImportSnapshot,
+        /** Active choices observed when this preview was built; null means no local state row. */
+        val expectedActiveVersions: Map<String, String?> = emptyMap(),
     ) : MigrationImportRead
 
     data class Rejected(val reason: String) : MigrationImportRead

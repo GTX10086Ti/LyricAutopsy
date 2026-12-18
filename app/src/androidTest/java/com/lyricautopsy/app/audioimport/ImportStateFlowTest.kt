@@ -1,642 +1,1233 @@
 package com.lyricautopsy.app.audioimport
 
-import android.content.Intent
-import androidx.activity.compose.LocalActivityResultRegistryOwner
-import androidx.activity.result.ActivityResultRegistry
-import androidx.activity.result.ActivityResultRegistryOwner
-import androidx.activity.result.contract.ActivityResultContract
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
-import androidx.core.app.ActivityOptionsCompat
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.lyricautopsy.app.PrimaryDestination
-import com.lyricautopsy.app.baseline.BaselineContentProvider
 import com.lyricautopsy.app.data.LibraryTrack
-import com.lyricautopsy.app.data.MediaHealthState
-import com.lyricautopsy.app.library.MediaHealthSnapshot
-import com.lyricautopsy.app.library.TrackImportRepository
-import com.lyricautopsy.app.library.TrackImportResult
-import com.lyricautopsy.app.library.TrackRelinkResult
-import com.lyricautopsy.app.lyricimport.LrcImportEnvironment
-import com.lyricautopsy.app.lyricimport.LrcImportInteractor
-import com.lyricautopsy.app.lyricimport.LrcParseResult
-import com.lyricautopsy.app.lyricimport.LrcSelectionResult
-import com.lyricautopsy.app.lyricimport.OpenLrcDocument
-import com.lyricautopsy.app.trackbundle.AudioMetadata
-import com.lyricautopsy.app.trackbundle.TrackBundle
-import com.lyricautopsy.app.trackbundle.TrackBundleFingerprint
-import com.lyricautopsy.app.trackbundle.TrackImporter
-import com.lyricautopsy.app.trackbundle.TrackLyrics
-import com.lyricautopsy.app.trackbundle.TrackMediaLocator
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flowOf
+import com.lyricautopsy.app.fileimport.InMemoryImportRoutePreferencesStore
+import com.lyricautopsy.app.fileimport.PickerRoute
+import com.lyricautopsy.app.lyricimport.LyricsContentFingerprint
+import com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
- * T02.8 end-to-end import fixtures driven through the real SongLearningScreen:
- * valid, malformed and interrupted imports all produce observable states.
+ * Guided single-Song import flow tests through the real [SongLearningScreen]:
+ * library entry, three fixed steps, sheets/back, replacement/cancel/late
+ * callbacks, rotation restoration, interruption/retry and success actions.
  */
 @RunWith(AndroidJUnit4::class)
 class ImportStateFlowTest {
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun importPermissionFailureShowsLocalRecoveryAndCanRetry() {
-        val environment = RecoverablePermissionEnvironment()
-        setScreen(
-            ArrayDeque(listOf(audioSelection(), audioSelection())),
-            ScriptedRepository(),
-            CountingTrackImporter(),
-            CountingLrcEnvironment(VALID_LRC),
-            audioEnvironment = environment,
+    fun libraryEntryOpensGuidedFlowAndBackStepsReuseSelectionsWithoutRelaunch() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        val importer = CountingTrackImporter()
+        val focus = mutableListOf<Boolean>()
+        setGuidedScreen(
+            composeRule = composeRule,
+            registry = registry,
+            repository = repository,
+            importer = importer,
+            onFlowFocus = { focus += it },
         )
 
+        // Library entry stays outside the flow: rows and language packs remain.
+        composeRule.onNodeWithTag("open_import_song").assertIsDisplayed()
+        composeRule.onNodeWithTag("track_library_section").assertExists()
+        composeRule.onNodeWithTag("language_pack_section").assertExists()
+        composeRule.onNodeWithTag("import_toolbar_title").assertDoesNotExist()
+
+        composeRule.openGuidedImport()
+        composeRule.waitForIdle()
+        assertEquals(true, focus.last())
+        composeRule.onNodeWithTag("import_toolbar_title").assertTextEquals("导入歌曲")
+        composeRule.onNodeWithTag("import_progress_rail").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_step_audio").assertIsSelected()
+        composeRule.onNodeWithTag("import_step_lyrics").assert(hasText("歌词", substring = true))
+        composeRule.onNodeWithTag("import_step_review").assert(hasText("核对", substring = true))
+        composeRule.onNodeWithTag("import_illustration_audio").assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_step_heading").assertTextEquals("先选一首歌")
+        composeRule.onNodeWithTag("audio_import_hint").assert(hasText("音频留在原位置", substring = true))
+        composeRule.onNodeWithTag("select_audio").assertIsDisplayed().assertIsEnabled()
+        composeRule.assertMinTouchTarget("select_audio")
+        composeRule.assertMinTouchTarget("import_toolbar_back")
+        composeRule.onNodeWithTag("import_toolbar_back").assertContentDescriptionEquals("返回")
+        composeRule.onNodeWithTag("picker_source_hint").assert(hasText("通过系统选择器打开"))
+        composeRule.onNodeWithTag("track_library_section").assertDoesNotExist()
+        composeRule.onNodeWithTag("language_pack_section").assertDoesNotExist()
+
+        // Valid audio advances directly to the lyrics step with name, duration and 更换.
+        registry.audioResults.add(audioSelection())
         composeRule.onNodeWithTag("select_audio").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("import_state_failure").fetchSemanticsNodes().isNotEmpty()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("import_toolbar_close").assertContentDescriptionEquals("放弃导入")
+        composeRule.onNodeWithTag("import_step_lyrics").assertIsSelected()
+        composeRule.onNodeWithTag("audio_file_name").assertTextEquals("fixture.flac")
+        composeRule.onNodeWithTag("audio_file_duration").assertTextEquals("时长：3:45")
+        composeRule.onNodeWithTag("change_audio")
+            .assertIsDisplayed()
+            .assert(hasText("更换"))
+        composeRule.onNodeWithContentDescription("更换音频").assertIsDisplayed()
+        composeRule.assertMinTouchTarget("change_audio")
+        composeRule.onNodeWithTag("lyrics_step_heading").assertTextEquals("为这首歌配上歌词")
+        composeRule.onNodeWithTag("import_illustration_lyrics").assertIsDisplayed()
+        composeRule.onNodeWithTag("lrc_selected_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertIsDisplayed().assertIsEnabled()
+        composeRule.assertMinTouchTarget("select_lrc_lyrics")
+
+        // Valid LRC advances directly to review with both names, preview, language and confirmation.
+        registry.lrcResults.add(lrcSelection())
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("check_lrc_name")
+        composeRule.onNodeWithTag("import_step_review").assertIsSelected()
+        composeRule.onNodeWithTag("check_audio_name").assertTextEquals("fixture.flac")
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("fixture.lrc")
+        composeRule.onNodeWithTag("change_lyrics").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("lrc_preview_summary").assertTextEquals("2 句 · 0 句有译文")
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(2)
+        composeRule.onNodeWithTag("source_language_row")
+            .assertIsDisplayed()
+            .assert(hasText("原文语言"))
+            .assert(hasText("英语", substring = true))
+        composeRule.assertMinTouchTarget("source_language_row")
+        composeRule.onNodeWithTag("confirm_language")
+            .assertIsDisplayed()
+            .assert(hasText("确认语言 · 英语", substring = true))
+        composeRule.assertMinTouchTarget("confirm_language")
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        composeRule.onNodeWithTag("import_illustration_audio").assertDoesNotExist()
+        composeRule.onNodeWithTag("import_illustration_lyrics").assertDoesNotExist()
+
+        // Back from review moves one step to lyrics, where 继续核对 reuses valid files.
+        composeRule.onNodeWithTag("import_toolbar_back").performClick()
+        composeRule.waitForTag("continue_to_review")
+        composeRule.onNodeWithTag("lyrics_step_heading").assertTextEquals("已选好歌词")
+        composeRule.onNodeWithTag("lrc_file_name").assertTextEquals("fixture.lrc")
+        composeRule.onNodeWithTag("continue_to_review").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("更换歌词").assertIsDisplayed()
+        assertEquals(1, registry.lrcLaunchCount)
+        composeRule.onNodeWithTag("continue_to_review").performClick()
+        composeRule.waitForTag("check_lrc_name")
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("fixture.lrc")
+
+        // Back to audio keeps the audio selection and offers 继续选择歌词.
+        composeRule.onNodeWithTag("import_toolbar_back").performClick()
+        composeRule.waitForTag("continue_to_review")
+        composeRule.onNodeWithTag("import_toolbar_back").performClick()
+        composeRule.waitForTag("continue_to_lyrics")
+        composeRule.onNodeWithTag("import_step_audio").assertIsSelected()
+        composeRule.onNodeWithTag("audio_selected_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_file_name").assertTextEquals("fixture.flac")
+        composeRule.onNodeWithTag("continue_to_lyrics").assert(hasText("继续选择歌词"))
+        composeRule.onNodeWithTag("select_audio").assertDoesNotExist()
+        assertEquals(1, registry.audioLaunchCount)
+        composeRule.onNodeWithTag("continue_to_lyrics").performClick()
+        composeRule.waitForTag("continue_to_review")
+        composeRule.onNodeWithTag("lrc_file_name").assertTextEquals("fixture.lrc")
+        composeRule.onNodeWithTag("continue_to_review").performClick()
+        composeRule.waitForTag("check_lrc_name")
+
+        // System Back follows the same one-step rule.
+        pressSystemBack()
+        composeRule.waitForTag("continue_to_review")
+        pressSystemBack()
+        composeRule.waitForTag("continue_to_lyrics")
+        assertEquals(0, repository.persistCalls)
+    }
+
+    @Test
+    fun emptyDraftExitsDirectlyWhileNonEmptyFirstStepBackConfirmsDiscard() {
+        val registry = ControlledResultRegistry()
+        val focus = mutableListOf<Boolean>()
+        setGuidedScreen(
+            composeRule = composeRule,
+            registry = registry,
+            onFlowFocus = { focus += it },
+        )
+
+        composeRule.openGuidedImport()
+        composeRule.waitForIdle()
+        // Empty draft: Back exits directly with no discard dialog.
+        pressSystemBack()
+        composeRule.waitUntilGone("import_toolbar_title")
+        composeRule.onNodeWithTag("open_import_song").assertIsDisplayed()
+        composeRule.onNodeWithTag("discard_dialog").assertDoesNotExist()
+        assertEquals(false, focus.last())
+
+        // Nonempty draft: X/Back opens discard confirmation and cancel keeps the draft.
+        registry.audioResults.add(audioSelection())
+        composeRule.openGuidedImport()
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("import_toolbar_close").performClick()
+        composeRule.waitForTag("discard_dialog")
+        composeRule.onNodeWithText("放弃本次导入？").assertIsDisplayed()
+        composeRule.onNodeWithText("将清除本次选择，已经保存的歌曲不受影响。").assertIsDisplayed()
+        composeRule.assertMinTouchTarget("discard_cancel")
+        composeRule.assertMinTouchTarget("discard_confirm")
+        composeRule.onNodeWithTag("discard_cancel").performClick()
+        composeRule.waitUntilGone("discard_dialog")
+        composeRule.onNodeWithTag("audio_file_name").assertTextEquals("fixture.flac")
+
+        // System Back closes the dialog first and keeps the draft at this step.
+        composeRule.onNodeWithTag("import_toolbar_close").performClick()
+        composeRule.waitForTag("discard_dialog")
+        pressSystemBack()
+        composeRule.waitUntilGone("discard_dialog")
+        composeRule.onNodeWithTag("audio_file_name").assertTextEquals("fixture.flac")
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertIsDisplayed()
+
+        // Back then moves one step to audio; Back on the first step asks to discard.
+        pressSystemBack()
+        composeRule.waitForTag("continue_to_lyrics")
+        composeRule.onNodeWithTag("audio_selected_card").assertIsDisplayed()
+        pressSystemBack()
+        composeRule.waitForTag("discard_dialog")
+        composeRule.onNodeWithTag("discard_confirm").performClick()
+        composeRule.waitUntilGone("import_toolbar_title")
+        composeRule.onNodeWithTag("open_import_song").assertIsDisplayed()
+        composeRule.onNodeWithTag("track_library_section").assertExists()
+        composeRule.onNodeWithTag("language_pack_section").assertExists()
+
+        // A fresh entry is empty again.
+        composeRule.openGuidedImport()
+        composeRule.onNodeWithTag("import_illustration_audio").assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_selected_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("select_audio").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("lrc_preview_line").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun languageSheetBackClosesSheetFirstReturnsFocusAndChangedLanguageReconfirms() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        setGuidedScreen(composeRule, registry, repository = repository)
+        composeRule.enterReviewFromLibrary(registry)
+        // Semantics-only test clicks never bring the Activity view into focus;
+        // do it explicitly so focus restoration can be asserted.
+        composeRule.runOnUiThread { composeRule.activity.window.decorView.requestFocus() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("source_language_row").performClick()
+        composeRule.waitForTag("language_sheet_title")
+        composeRule.onNodeWithTag("language_sheet_title").assertTextEquals("原文语言")
+        composeRule.onNodeWithTag("language_sheet_hint")
+            .assert(hasText("仅根据原文识别。译文不参与学习。"))
+        composeRule.assertMinTouchTarget("sheet_language_en")
+        composeRule.assertMinTouchTarget("sheet_language_ja")
+        composeRule.assertMinTouchTarget("sheet_mixed_toggle")
+        composeRule.assertMinTouchTarget("sheet_language_done")
+        composeRule.assertMinTouchTarget("language_sheet_close")
+        composeRule.onNodeWithTag("language_sheet_close").assertContentDescriptionEquals("关闭")
+
+        // Back dismisses the sheet first and drops staged choices.
+        composeRule.onNodeWithTag("sheet_language_ja").performClick()
+        composeRule.onNodeWithTag("sheet_mixed_toggle").performClick()
+        pressSystemBack()
+        composeRule.waitUntilGone("language_sheet_title")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("check_lrc_name").assertIsDisplayed()
+        composeRule.onNodeWithTag("source_language_row")
+            .assert(hasText("英语", substring = true))
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("source_language_row")
+                .fetchSemanticsNodes().any { node ->
+                    node.config.getOrNull(SemanticsProperties.Focused) == true
+                }
         }
-        composeRule.onNodeWithTag("import_state_failure")
-            .assert(hasText("请从「内部存储」中的 Download 文件夹重新选择歌曲音频", substring = true))
+        composeRule.onNodeWithTag("source_language_row").assertIsFocused()
+        composeRule.onNodeWithTag("confirm_language")
+            .assert(hasText("确认语言 · 英语", substring = true))
+
+        // Applying a changed language/mixed choice invalidates confirmation.
+        composeRule.onNodeWithTag("source_language_row").performClick()
+        composeRule.waitForTag("language_sheet_title")
+        composeRule.onNodeWithTag("sheet_language_ja").performClick()
+        composeRule.onNodeWithTag("sheet_mixed_toggle").performClick()
+        composeRule.onNodeWithTag("sheet_language_done").performClick()
+        composeRule.waitUntilGone("language_sheet_title")
+        composeRule.onNodeWithTag("source_language_row")
+            .assert(hasText("日语", substring = true))
+            .assert(hasText("混合", substring = true))
+        composeRule.onNodeWithTag("confirm_language")
+            .assert(hasText("确认语言 · 日语 · 混合", substring = true))
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        composeRule.onNodeWithTag("confirm_import")
+            .assertIsDisplayed()
+            .assert(hasText("确认导入"))
+            .assertIsEnabled()
+        composeRule.assertMinTouchTarget("confirm_import")
+        assertEquals(0, repository.persistCalls)
+
+        // Changing language again returns to 确认语言 instead of allowing a save.
+        composeRule.onNodeWithTag("source_language_row").performClick()
+        composeRule.waitForTag("language_sheet_title")
+        composeRule.onNodeWithTag("sheet_language_en").performClick()
+        composeRule.onNodeWithTag("sheet_mixed_toggle").performClick()
+        pressSystemBack()
+        composeRule.waitUntilGone("language_sheet_title")
+        composeRule.onNodeWithTag("source_language_row")
+            .assert(hasText("日语", substring = true))
+        composeRule.onNodeWithTag("confirm_import").assertIsDisplayed()
+    }
+
+    @Test
+    fun cancelledAndRejectedReplacementsAndLateCallbacksPreserveAcceptedReview() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        val audioEnv = FakeAudioEnvironment(invalidUris = setOf("content://fixture/audio/bad"))
+        setGuidedScreen(
+            composeRule,
+            registry,
+            audioEnvironment = audioEnv,
+            repository = repository,
+        )
+        composeRule.enterReviewFromLibrary(registry)
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+
+        // Cancelled LRC picker: no busy, same preview and confirmation.
+        composeRule.onNodeWithTag("change_lyrics").performClick()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { registry.deliverPendingLrc(null) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("fixture.lrc")
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(2)
+        composeRule.onNodeWithTag("confirm_import").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_error_notice").assertDoesNotExist()
+        composeRule.onNodeWithTag("change_lyrics").assertIsEnabled()
+
+        // Rejected LRC replacement: actionable error, old preview/confirmation preserved.
+        composeRule.onNodeWithTag("change_lyrics").performClick()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { registry.deliverPendingLrc(lrcSelection("content://fixture/lrc/bad")) }
+        composeRule.waitForTag("retry_select_lyrics")
+        composeRule.onNodeWithTag("import_error_message")
+            .assert(hasText("broken.lrc", substring = true))
+            .assert(hasText("时间戳", substring = true))
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("fixture.lrc")
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(2)
+        composeRule.onNodeWithTag("confirm_import").assertIsDisplayed()
+        composeRule.onNodeWithTag("source_language_row").assertIsDisplayed()
+
+        // Retry selects a valid replacement: preview updates and reconfirms language.
+        composeRule.onNodeWithTag("retry_select_lyrics").performClick()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { registry.deliverPendingLrc(lrcSelection("content://fixture/lrc/2")) }
+        composeRule.waitUntil(10_000) { nodeHasText("check_lrc_name", "alternate.lrc") }
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("alternate.lrc")
+        composeRule.onNodeWithTag("lrc_preview_summary").assertTextEquals("1 句 · 0 句有译文")
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(1)
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        composeRule.onNodeWithTag("import_error_notice").assertDoesNotExist()
+
+        // Late callback after completion is ignored and cannot replace the preview.
+        composeRule.runOnIdle { registry.deliverLateLrc(lrcSelection("content://fixture/lrc/1")) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("alternate.lrc")
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(1)
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+
+        // Back to lyrics; cancelled and rejected audio replacements keep both files.
+        composeRule.onNodeWithTag("import_toolbar_back").performClick()
+        composeRule.waitForTag("continue_to_review")
+        composeRule.onNodeWithTag("lrc_file_name").assertTextEquals("alternate.lrc")
+        composeRule.onNodeWithTag("change_audio").performClick()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { registry.deliverPendingAudio(null) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("audio_file_name").assertTextEquals("fixture.flac")
+        composeRule.onNodeWithTag("lrc_file_name").assertTextEquals("alternate.lrc")
+        composeRule.onNodeWithTag("continue_to_review").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("change_audio").performClick()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            registry.deliverPendingAudio(audioSelection("content://fixture/audio/bad"))
+        }
+        composeRule.waitForTag("retry_select_audio")
+        composeRule.onNodeWithTag("import_error_message")
+            .assert(hasText("不是可识别的音频文件", substring = true))
+        composeRule.onNodeWithTag("audio_file_name").assertTextEquals("fixture.flac")
+        composeRule.onNodeWithTag("lrc_file_name").assertTextEquals("alternate.lrc")
+        composeRule.onNodeWithTag("continue_to_review").assertIsDisplayed()
+        composeRule.onNodeWithTag("check_lrc_name").assertDoesNotExist()
+
+        // Late audio callback is ignored.
+        composeRule.runOnIdle { registry.deliverLateAudio(audioSelection("content://fixture/audio/2")) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("audio_file_name").assertTextEquals("fixture.flac")
+
+        // Accepted replacement keeps the lyrics step, updates the card, and reuses the LRC.
+        composeRule.onNodeWithTag("change_audio").performClick()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { registry.deliverPendingAudio(audioSelection("content://fixture/audio/2")) }
+        composeRule.waitUntil(10_000) { nodeHasText("audio_file_name", "new.flac") }
+        composeRule.onNodeWithTag("audio_file_name").assertTextEquals("new.flac")
+        composeRule.onNodeWithTag("audio_file_duration").assertTextEquals("时长：3:20")
+        composeRule.onNodeWithTag("lrc_file_name").assertTextEquals("alternate.lrc")
+        composeRule.onNodeWithTag("continue_to_review").performClick()
+        composeRule.waitForTag("check_lrc_name")
+        composeRule.onNodeWithTag("check_audio_name").assertTextEquals("new.flac")
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("alternate.lrc")
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        assertEquals(0, repository.persistCalls)
+    }
+
+    @Test
+    fun saveSuccessShowsOneSaveAndOpensTheSavedSong() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        val importer = CountingTrackImporter()
+        var opened: LibraryTrack? = null
+        val gate = CompletableDeferred<Unit>()
+        repository.persistGate = gate
+        setGuidedScreen(
+            composeRule,
+            registry,
+            repository = repository,
+            importer = importer,
+            onOpenTrack = { opened = it },
+        )
+        composeRule.enterReviewFromLibrary(registry)
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitUntil(5_000) { repository.persistStarted == 1 }
+        composeRule.waitForTag("import_busy_progress")
+        composeRule.onNodeWithTag("import_busy_label").assert(hasText("正在写入本机曲库..."))
+        composeRule.onNodeWithTag("confirm_import").assertIsNotEnabled()
+        composeRule.onNodeWithTag("change_lyrics").assertIsNotEnabled()
+        composeRule.onNodeWithTag("source_language_row").assertIsNotEnabled()
+        composeRule.onNodeWithTag("import_toolbar_back").assertIsNotEnabled()
+        composeRule.onNodeWithTag("import_toolbar_close").assertIsNotEnabled()
+        // A second click while busy cannot start another save.
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        assertEquals(1, repository.persistCalls)
+        composeRule.runOnIdle { gate.complete(Unit) }
+
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("import_toolbar_title").assertTextEquals("导入完成")
+        composeRule.onNodeWithTag("import_progress_rail").assertDoesNotExist()
+        composeRule.onNodeWithTag("import_success_confirmation").assertTextEquals("已保存到本机曲库")
+        composeRule.onNodeWithTag("import_success_song")
+            .assert(hasText("Fixture Song", substring = true))
+            .assert(hasText("英语", substring = true))
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("open_saved_track").assertIsDisplayed().assertIsEnabled()
+            .assert(hasText("打开歌曲"))
+        composeRule.assertMinTouchTarget("open_saved_track")
+        composeRule.onNodeWithTag("continue_import").assertIsDisplayed().assertIsEnabled()
+            .assert(hasText("继续导入"))
+        composeRule.assertMinTouchTarget("continue_import")
+        assertEquals(1, repository.persistCalls)
+        assertEquals(1, repository.persistCompleted)
+        assertEquals(1, repository.items.size)
+
+        composeRule.onNodeWithTag("open_saved_track").performClick()
+        composeRule.waitUntilGone("import_toolbar_title")
+        composeRule.waitForIdle()
+        assertEquals(1L, opened?.trackId)
+        assertEquals("Fixture Song", opened?.title)
+        composeRule.onNodeWithTag("open_import_song").assertIsDisplayed()
+        composeRule.onNodeWithTag("track_library_section").assertExists()
+        assertEquals(1, repository.persistCalls)
+        assertEquals(1, repository.items.size)
+    }
+
+    @Test
+    fun continueImportStartsFreshFlowWithoutWritingAgain() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        setGuidedScreen(composeRule, registry, repository = repository)
+        composeRule.enterReviewFromLibrary(registry)
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) { composeRule.onAllNodesWithTag("open_saved_track").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, repository.persistCalls)
+
+        composeRule.onNodeWithTag("continue_import").performClick()
+        composeRule.waitForTag("select_audio")
+        composeRule.onNodeWithTag("import_toolbar_title").assertTextEquals("导入歌曲")
+        composeRule.onNodeWithTag("import_step_audio").assertIsSelected()
+        composeRule.onNodeWithTag("import_illustration_audio").assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_selected_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("open_saved_track").assertDoesNotExist()
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertDoesNotExist()
+        assertEquals(1, repository.persistCalls)
+        assertEquals(1, repository.items.size)
+    }
+
+    @Test
+    fun validationFailureShowsActionableRetryAndSuccessfulRetryAdvances() {
+        val registry = ControlledResultRegistry()
+        val env = RecoverablePermissionEnvironment()
+        setGuidedScreen(
+            composeRule,
+            registry,
+            audioEnvironment = env,
+            repository = FakeImportRepository(),
+        )
+        composeRule.openGuidedImport()
+        registry.audioResults.add(audioSelection())
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("retry_select_audio")
+        composeRule.onNodeWithTag("import_error_message")
+            .assert(hasText("无法读取所选音频", substring = true))
+            .assert(hasText("重新选择", substring = true))
+        composeRule.onNodeWithTag("import_illustration_audio").assertIsDisplayed()
+        composeRule.onNodeWithTag("select_audio").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertDoesNotExist()
+        composeRule.onNodeWithTag("audio_file_name").assertDoesNotExist()
         composeRule.onAllNodesWithText("No persistable permission grants found", substring = true)
             .assertCountEquals(0)
         composeRule.onAllNodesWithText("UID 10148", substring = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("content://fixture/audio/1", substring = true)
             .assertCountEquals(0)
 
-        composeRule.onNodeWithTag("reselect_files_after_failure")
-            .performScrollTo()
-            .performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("import_state_audio_chosen").fetchSemanticsNodes().isNotEmpty()
+        registry.audioResults.add(audioSelection())
+        composeRule.onNodeWithTag("retry_select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("audio_file_name").assertTextEquals("fixture.flac")
+        composeRule.onNodeWithTag("import_error_notice").assertDoesNotExist()
+        composeRule.onNodeWithTag("picker_source_hint").assertIsDisplayed()
+    }
+
+    @Test
+    fun lrcPickerLaunchExceptionClearsBusyAndRetrySucceeds() {
+        val registry = ControlledResultRegistry().apply { throwOnLrcLaunch = true }
+        setGuidedScreen(composeRule, registry)
+        composeRule.openGuidedImport()
+        registry.audioResults.add(audioSelection())
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("import_error_message")
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertIsEnabled()
+
+        registry.throwOnLrcLaunch = false
+        registry.lrcResults.add(lrcSelection("content://fixture/lrc/retry"))
+        composeRule.onNodeWithTag("retry_select_lyrics").performClick()
+        composeRule.waitForTag("confirm_language")
+    }
+
+    @Test
+    fun missingRegistryInGuidedLyricsStepKeepsRouteAndOffersRetry() {
+        val registry = ControlledResultRegistry()
+        var registryAvailable = true
+        val routeStore = InMemoryImportRoutePreferencesStore()
+        setGuidedScreen(
+            composeRule, registry, routeStore = routeStore,
+            lrcRegistryProvider = { if (registryAvailable) registry else null },
+        )
+        composeRule.openGuidedImport()
+        registry.audioResults.add(audioSelection())
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        registryAvailable = false
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("import_error_message")
+        assertEquals(PickerRoute.SYSTEM, routeStore.preferences.value.lyrics)
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertIsEnabled()
+        registryAvailable = true
+        registry.lrcResults.add(lrcSelection("content://fixture/lrc/retry"))
+        composeRule.onNodeWithTag("retry_select_lyrics").performClick()
+        composeRule.waitForTag("confirm_language")
+        assertEquals(PickerRoute.SYSTEM, routeStore.preferences.value.lyrics)
+    }
+
+    @Test
+    fun failedPersistGrantWithReadableAudioShowsTemporaryWarningAndContinues() {
+        val registry = ControlledResultRegistry()
+        val env = TemporaryPersistFailureEnvironment()
+        setGuidedScreen(composeRule, registry, audioEnvironment = env)
+        composeRule.openGuidedImport()
+        registry.audioResults.add(audioSelection())
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithText("仅临时可读，失效后可重新关联", substring = false)
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_file_name").assertTextEquals("temporary.flac")
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertIsEnabled()
+    }
+
+    @Test
+    fun busyValidationAndParsingPreventRepeatedLaunches() {
+        val audioLatch = CountDownLatch(1)
+        val lrcLatch = CountDownLatch(1)
+        val registry = ControlledResultRegistry()
+        val audioEnv = FakeAudioEnvironment(persistLatch = audioLatch)
+        val lrcEnv = FakeLrcEnvironment(readLatch = lrcLatch)
+        try {
+            setGuidedScreen(
+                composeRule,
+                registry,
+                audioEnvironment = audioEnv,
+                lrcEnvironment = lrcEnv,
+            )
+            composeRule.openGuidedImport()
+            registry.audioResults.add(audioSelection())
+            composeRule.onNodeWithTag("select_audio").performClick()
+            composeRule.waitForTag("import_busy_progress")
+            composeRule.onNodeWithTag("import_busy_label").assert(hasText("正在检查所选音频..."))
+            composeRule.onNodeWithTag("select_audio").assertIsNotEnabled()
+            composeRule.onNodeWithTag("import_toolbar_back").assertIsNotEnabled()
+            composeRule.onNodeWithTag("select_audio").performClick()
+            assertEquals(1, registry.audioLaunchCount)
+            audioLatch.countDown()
+            composeRule.waitForTag("select_lrc_lyrics")
+            composeRule.onNodeWithTag("audio_file_name").assertTextEquals("fixture.flac")
+
+            registry.lrcResults.add(lrcSelection())
+            composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+            composeRule.waitForTag("import_busy_progress")
+            composeRule.onNodeWithTag("import_busy_label").assert(hasText("正在解析歌词..."))
+            composeRule.onNodeWithTag("select_lrc_lyrics").assertIsNotEnabled()
+            composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+            assertEquals(1, registry.lrcLaunchCount)
+            lrcLatch.countDown()
+            composeRule.waitForTag("check_lrc_name")
+            composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("fixture.lrc")
+        } finally {
+            audioLatch.countDown()
+            lrcLatch.countDown()
         }
-
-        composeRule.onNodeWithTag("audio_uri_status").assertExists()
-        composeRule.onNodeWithTag("next_import_step").assertIsEnabled()
     }
 
     @Test
-    fun validFixtureShowsWaitingParsingWritingAndSuccessStates() {
-        val repository = ScriptedRepository()
-        val importer = CountingTrackImporter()
-        val lrc = CountingLrcEnvironment(VALID_LRC)
-        var openedTrackId: Long? = null
-        setScreen(
-            ArrayDeque(listOf(audioSelection())), repository, importer, lrc,
-            onOpenTrack = { openedTrackId = it.trackId },
+    fun rotationRestoresReviewAndInterruptedSaveRetriesSafelyOnce() {
+        val restorationTester = StateRestorationTester(composeRule)
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        setGuidedScreen(
+            composeRule,
+            registry,
+            repository = repository,
+            restorationTester = restorationTester,
         )
+        composeRule.enterReviewFromLibrary(registry)
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
 
-        composeRule.onNodeWithTag("import_state_waiting").assertExists()
-        composeRule.onNodeWithTag("select_audio").performClick()
+        // Rotation / recreation keeps the accepted review and confirmation.
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForTag("check_lrc_name")
+        composeRule.onNodeWithTag("check_audio_name").assertTextEquals("fixture.flac")
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("fixture.lrc")
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(2)
+        composeRule.onNodeWithTag("confirm_import").assertIsDisplayed()
+        assertNotNull(composeRule.onAllNodesWithTag("source_language_row").fetchSemanticsNodes().firstOrNull())
+
+        // Interrupted write: recreate while persist is in flight.
+        repository.hangNext = true
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitUntil(5_000) { repository.persistStarted == 1 }
+        composeRule.waitForTag("import_busy_progress")
+        composeRule.onNodeWithTag("confirm_import").assertIsNotEnabled()
+        composeRule.onNodeWithTag("import_toolbar_back").assertIsNotEnabled()
+        pressSystemBack()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("audio_file_name").assertExists()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("import_state_audio_chosen").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithTag("import_state_audio_chosen").assertExists()
+        composeRule.onNodeWithTag("check_lrc_name").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("next_import_step").assertIsEnabled().performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000) {
-            lrc.readCalls == 1 && importer.createBundleCalls == 1
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("track_bundle_summary").assertExists()
-        composeRule.onNodeWithTag("import_state_lyrics_parsed").assertExists()
-
-        // The detected language is only a suggestion; saving stays blocked until
-        // the user confirms it explicitly.
-        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().assertIsNotEnabled()
-        composeRule.onAllNodesWithText("请先确认语言后再保存到曲库。")
-            .assertCountEquals(1)
-        composeRule.onNodeWithTag("confirm_language").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("import_state_language_confirmed").assertExists()
-
-        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000) { repository.persistCompleted == 1 }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("import_state_success").assertExists()
-        composeRule.onNodeWithText("歌曲已保存到本机曲库。", substring = true).assertExists()
-        composeRule.onNodeWithTag("save_track_to_library").assertDoesNotExist()
-        composeRule.onNodeWithTag("select_audio").assertDoesNotExist()
-        composeRule.onNodeWithTag("next_import_step").assertDoesNotExist()
-        composeRule.onNodeWithTag("open_saved_track").assertIsEnabled().performClick()
-        assertEquals(1L, openedTrackId)
-        composeRule.onNodeWithTag("import_another_song").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("import_state_success").assertDoesNotExist()
-        composeRule.onNodeWithTag("audio_import_hint").assertExists()
-        composeRule.onNodeWithTag("track_bundle_summary").assertDoesNotExist()
-        composeRule.onNodeWithTag("cancel_import").assertExists()
-        assertEquals(1, repository.items.size)
-    }
-
-    @Test
-    fun relinkingLibraryTrackKeepsConfirmedImportSaveableAfterSuccess() {
-        val repository = ScriptedRepository(
-            relinkResult = TrackRelinkResult.Success(
-                trackId = 2L,
-                healthState = MediaHealthState.HEALTHY,
-            ),
-            initialItems = listOf(existingTrack(2L)),
-        )
-        val importer = CountingTrackImporter()
-        setScreen(
-            ArrayDeque(listOf(audioSelection(), audioSelection())),
-            repository,
-            importer,
-            CountingLrcEnvironment(VALID_LRC),
-        )
-
-        composeRule.onNodeWithTag("select_audio").performClick()
-        composeRule.onNodeWithTag("next_import_step").performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000) { importer.createBundleCalls == 1 }
-        composeRule.onNodeWithTag("confirm_language").performScrollTo().performClick()
-        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().assertIsEnabled()
-
-        composeRule.onNodeWithTag("relink_audio_2").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) { repository.relinkCalls == 1 }
-        composeRule.onNodeWithText("已重新关联音频；歌词与学习数据保持不变。")
-            .performScrollTo()
-            .assertExists()
-        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().assertIsEnabled()
-        composeRule.onNodeWithTag("save_track_to_library").performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000) { repository.persistCompleted == 1 }
-
-        assertEquals(1, repository.persistCompleted)
-    }
-
-    @Test
-    fun failedRelinkingLibraryTrackKeepsConfirmedImportSaveable() {
-        val repository = ScriptedRepository(
-            relinkResult = TrackRelinkResult.Rejected(
-                trackId = 2L,
-                healthState = MediaHealthState.NOT_PERSISTABLE,
-                reason = "无法持久保存读取权限，请从内部存储重新选择。",
-            ),
-            initialItems = listOf(existingTrack(2L)),
-        )
-        val importer = CountingTrackImporter()
-        setScreen(
-            ArrayDeque(listOf(audioSelection(), audioSelection())),
-            repository,
-            importer,
-            CountingLrcEnvironment(VALID_LRC),
-        )
-
-        composeRule.onNodeWithTag("select_audio").performClick()
-        composeRule.onNodeWithTag("next_import_step").performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000) { importer.createBundleCalls == 1 }
-        composeRule.onNodeWithTag("confirm_language").performScrollTo().performClick()
-
-        composeRule.onNodeWithTag("relink_audio_2").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) { repository.relinkCalls == 1 }
-        composeRule.onNodeWithText("导入失败（阶段：写入曲库）", substring = true)
-            .performScrollTo()
-            .assertExists()
-        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().assertIsEnabled()
-        composeRule.onNodeWithTag("save_track_to_library").performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000) { repository.persistCompleted == 1 }
-
-        assertEquals(1, repository.persistCompleted)
-    }
-
-    @Test
-    fun languageGateReasonIsShownOnceWhileImportWaitsForConfirmation() {
-        val repository = ScriptedRepository()
-        val importer = CountingTrackImporter()
-        setScreen(
-            ArrayDeque(listOf(audioSelection())),
-            repository,
-            importer,
-            CountingLrcEnvironment(VALID_LRC),
-        )
-
-        composeRule.onNodeWithTag("select_audio").performClick()
-        composeRule.onNodeWithTag("next_import_step").performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000) { importer.createBundleCalls == 1 }
-
-        composeRule.onAllNodesWithText("请先确认语言后再保存到曲库。")
-            .assertCountEquals(1)
-        composeRule.onNodeWithTag("track_import_status").assertDoesNotExist()
-    }
-
-    @Test
-    fun invalidAudioIsRejectedNearItsCardAndCanBeReselected() {
-        val repository = ScriptedRepository()
-        setScreen(
-            ArrayDeque(listOf(audioSelection())),
-            repository,
-            CountingTrackImporter(),
-            CountingLrcEnvironment(VALID_LRC),
-            audioEnvironment = TextFileAudioEnvironment,
-        )
-
-        composeRule.onNodeWithTag("select_audio").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("import_state_failure").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("audio_file_name").assertExists()
-        composeRule.onNodeWithTag("audio_uri_status")
-            .assert(hasText("所选文件不是可识别的音频文件", substring = true))
-        composeRule.onNodeWithTag("next_import_step").assertIsNotEnabled()
-        composeRule.onNodeWithTag("select_audio").assertExists()
-        assertEquals(0, repository.persistStarted)
-    }
-
-    @Test
-    fun replacingAudioClearsConfirmedLyricsBeforeTheNewFileCanBeSaved() {
-        val repository = ScriptedRepository()
-        val importer = CountingTrackImporter()
-        val lrc = CountingLrcEnvironment(VALID_LRC)
-        setScreen(
-            ArrayDeque(listOf(audioSelection(), audioSelection())),
-            repository,
-            importer,
-            lrc,
-        )
-
-        composeRule.onNodeWithTag("select_audio").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("import_state_audio_chosen").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithTag("next_import_step").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) { importer.createBundleCalls == 1 }
-        composeRule.onNodeWithTag("confirm_language").performScrollTo().performClick()
-        composeRule.onNodeWithTag("select_audio").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("import_state_audio_chosen").fetchSemanticsNodes().isNotEmpty()
-        }
-
-        composeRule.onNodeWithTag("track_bundle_summary").assertDoesNotExist()
-        composeRule.onNodeWithTag("language_confirmation_section").assertDoesNotExist()
-        composeRule.onNodeWithTag("save_track_to_library").assertIsNotEnabled()
-        assertEquals(0, repository.persistStarted)
-    }
-
-    @Test
-    fun malformedFixtureFailsAtParsingStageWithNextActionAndNoWrites() {
-        val repository = ScriptedRepository()
-        val importer = CountingTrackImporter()
-        val lrc = CountingLrcEnvironment(MALFORMED_LRC)
-        setScreen(ArrayDeque(listOf(audioSelection())), repository, importer, lrc)
-
-        composeRule.onNodeWithTag("select_audio").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("next_import_step").performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000) { lrc.readCalls == 1 }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("import_state_failure").assertExists()
-        composeRule.onNodeWithText("导入失败（阶段：解析歌词）", substring = true).assertExists()
-        composeRule.onNodeWithTag("import_failure_next_action")
-            .assert(hasText("重新选择文件", substring = true))
-        composeRule.onNodeWithTag("reselect_files_after_failure").assertExists()
-        composeRule.onNodeWithTag("track_bundle_summary").assertDoesNotExist()
-        composeRule.onNodeWithTag("track_library_empty").assertExists()
-        assertEquals(0, importer.createBundleCalls)
-        assertEquals(0, repository.persistStarted)
-        assertTrue(repository.items.isEmpty())
-    }
-
-    @Test
-    fun interruptedFixtureCancelsWithoutWritingAndCanRestartSuccessfully() {
-        val repository = ScriptedRepository().apply { hangNext = true }
-        val importer = CountingTrackImporter()
-        val lrc = CountingLrcEnvironment(VALID_LRC)
-        setScreen(
-            ArrayDeque(listOf(audioSelection(), audioSelection())),
-            repository,
-            importer,
-            lrc,
-        )
-
-        composeRule.onNodeWithTag("select_audio").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("next_import_step").performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000) { importer.createBundleCalls == 1 }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("confirm_language").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().performClick()
-        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000) { repository.persistStarted == 1 }
-        composeRule.waitForIdle()
-        assertEquals(1, repository.persistStarted)
-        composeRule.onNodeWithTag("import_state_writing").assertExists()
-        composeRule.onNodeWithTag("select_audio").performScrollTo().assertIsNotEnabled()
-        composeRule.onNodeWithTag("next_import_step").performScrollTo().assertIsNotEnabled()
-        composeRule.onNodeWithTag("select_language_ja").performScrollTo().assertIsNotEnabled()
-        composeRule.onNodeWithTag("mixed_language_toggle").performScrollTo().assertIsNotEnabled()
-        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().assertIsNotEnabled()
-
-        composeRule.onNodeWithTag("cancel_import").performScrollTo().performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("import_state_waiting").assertExists()
-        composeRule.onNodeWithTag("audio_import_hint").assertExists()
-        composeRule.onNodeWithTag("audio_uri_status").assertDoesNotExist()
-        composeRule.onNodeWithTag("lrc_preview_line").assertDoesNotExist()
-        composeRule.onNodeWithTag("track_bundle_summary").assertDoesNotExist()
-        composeRule.onNodeWithTag("track_import_status").assertDoesNotExist()
-        composeRule.onNodeWithTag("track_library_empty").assertExists()
-        assertEquals(0, repository.persistCompleted)
-        assertTrue(repository.items.isEmpty())
-        composeRule.waitForIdle()
+        restorationTester.emulateSavedInstanceStateRestore()
+        composeRule.waitForTag("import_error_notice")
+        composeRule.onNodeWithTag("import_error_message")
+            .assert(hasText("上次保存已中断", substring = true))
+            .assert(hasText("重试导入", substring = true))
+        composeRule.onNodeWithTag("confirm_import")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assert(hasText("重试导入"))
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("fixture.lrc")
         assertEquals(0, repository.persistCompleted)
 
-        // A cancelled run must not keep writing; a fresh run starts clean.
-        composeRule.onNodeWithTag("select_audio").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("next_import_step").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000) { importer.createBundleCalls == 2 }
-        composeRule.waitForIdle()
-        // A fresh run starts unconfirmed again, so the user must confirm once more.
-        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().assertIsNotEnabled()
-        composeRule.onNodeWithTag("confirm_language").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("save_track_to_library").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000) { repository.persistCompleted == 1 }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("import_state_success").assertExists()
+        // Retry completes exactly once and opens the success state.
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(2, repository.persistCalls)
+        assertEquals(1, repository.persistCompleted)
         assertEquals(1, repository.items.size)
+        composeRule.onNodeWithTag("import_success_confirmation").assertIsDisplayed()
     }
 
     @Test
-    fun reselectAfterFailureClearsAudioWarningAndEveryDraft() {
-        val repository = ScriptedRepository()
-        val importer = CountingTrackImporter()
-        val lrc = CountingLrcEnvironment(MALFORMED_LRC)
-        // The second audio picker result is null: the user backs out of SAF.
-        // No stale audio warning or draft may survive that restart.
-        setScreen(
-            ArrayDeque(listOf(audioSelection(flags = READ_ONLY_GRANT), null)),
-            repository,
-            importer,
-            lrc,
-            audioEnvironment = NotPersistableEnvironment,
-        )
+    fun rotationDuringAudioValidationDiscardsPendingCandidateAndAllowsRetry() {
+        val restorationTester = StateRestorationTester(composeRule)
+        val audioLatch = CountDownLatch(1)
+        val registry = ControlledResultRegistry()
+        val audioEnv = FakeAudioEnvironment(persistLatch = audioLatch)
+        try {
+            setGuidedScreen(
+                composeRule,
+                registry,
+                audioEnvironment = audioEnv,
+                repository = FakeImportRepository(),
+                restorationTester = restorationTester,
+            )
+            composeRule.openGuidedImport()
+            registry.audioResults.add(audioSelection())
+            composeRule.onNodeWithTag("select_audio").performClick()
+            composeRule.waitForTag("import_busy_progress")
+            composeRule.onNodeWithTag("select_audio").assertIsNotEnabled()
 
+            restorationTester.emulateSavedInstanceStateRestore()
+            composeRule.waitForTag("select_audio")
+            composeRule.onNodeWithTag("import_illustration_audio").assertIsDisplayed()
+            composeRule.onNodeWithTag("audio_selected_card").assertDoesNotExist()
+            composeRule.onNodeWithTag("select_audio").assertIsEnabled()
+            composeRule.onNodeWithTag("import_busy_progress").assertDoesNotExist()
+
+            // Late completion from the discarded run cannot publish into the restored draft.
+            audioLatch.countDown()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("audio_selected_card").assertDoesNotExist()
+            composeRule.onNodeWithTag("select_audio").assertIsDisplayed()
+
+            registry.audioResults.add(audioSelection())
+            composeRule.onNodeWithTag("select_audio").performClick()
+            composeRule.waitForTag("select_lrc_lyrics")
+            composeRule.onNodeWithTag("audio_file_name").assertTextEquals("fixture.flac")
+        } finally {
+            audioLatch.countDown()
+        }
+    }
+
+
+    @Test
+    fun noneReviewShowsPreservedSourceCountsRuleAndSavesExactlyTheReviewedResult() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        setGuidedScreen(composeRule, registry, repository = repository)
+        registry.audioResults.add(audioSelection())
+        registry.lrcResults.add(lrcSelection("content://fixture/lrc/structured"))
+        composeRule.openGuidedImport()
         composeRule.onNodeWithTag("select_audio").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("仅本次会话可读", substring = true).assertExists()
-        composeRule.onNodeWithTag("next_import_step").performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000) { lrc.readCalls == 1 }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("import_state_failure").assertExists()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("check_lrc_name")
 
-        composeRule.onNodeWithTag("reselect_files_after_failure").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("check_audio_name").assertTextEquals("fixture.flac")
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("structured.lrc")
+        composeRule.onNodeWithTag("split_rule_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("不拆分")
+        composeRule.onNodeWithTag("lrc_preview_summary").assertTextEquals("3 句 · 0 句有译文")
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(3)
+        composeRule.onNodeWithTag("source_language_row")
+            .assertIsDisplayed()
+            .assert(hasText("英语", substring = true))
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        assertEquals(0, repository.persistCalls)
 
-        composeRule.onNodeWithTag("import_state_waiting").assertExists()
-        composeRule.onNodeWithTag("audio_import_hint").assertExists()
-        composeRule.onNodeWithTag("audio_uri_status").assertDoesNotExist()
-        composeRule.onNodeWithText("仅本次会话可读", substring = true)
-            .assertDoesNotExist()
-        composeRule.onNodeWithTag("lrc_parse_error").assertDoesNotExist()
-        composeRule.onNodeWithTag("track_bundle_summary").assertDoesNotExist()
-        composeRule.onNodeWithTag("reselect_files_after_failure").assertDoesNotExist()
-        composeRule.onNodeWithTag("cancel_import").assertExists()
-        assertEquals(0, repository.persistStarted)
-    }
-
-    private fun setScreen(
-        audioResults: ArrayDeque<AudioSelectionResult?>,
-        repository: ScriptedRepository,
-        importer: CountingTrackImporter,
-        lrcEnvironment: CountingLrcEnvironment,
-        audioEnvironment: AudioImportEnvironment = PersistedEnvironment,
-        onOpenTrack: (LibraryTrack) -> Unit = {},
-    ) {
-        val registry = ScriptedResultRegistry(audioResults, lrcSelection())
-        composeRule.setContent {
-            CompositionLocalProvider(
-                LocalActivityResultRegistryOwner provides RegistryOwner(registry),
-            ) {
-                MaterialTheme {
-                    SongLearningScreen(
-                        contentProvider = object : BaselineContentProvider {
-                            override fun summary(destination: PrimaryDestination) = destination.name
-                        },
-                        audioImportDraftFactory = AudioImportDraftFactory(audioEnvironment),
-                        lrcImportInteractor = LrcImportInteractor(lrcEnvironment),
-                        trackImporter = importer,
-                        trackImportRepository = repository,
-                        onOpenTrack = onOpenTrack,
-                    )
-                }
-            }
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        assertEquals(0, repository.persistCalls)
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
         }
-    }
 
-    private fun audioSelection(flags: Int = FULL_GRANT): AudioSelectionResult =
-        AudioSelectionResult("content://fixture/audio/1", flags)
-
-    private fun lrcSelection(): LrcSelectionResult =
-        LrcSelectionResult(
-            "content://fixture/lrc/1",
-            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        assertEquals(1, repository.persistCalls)
+        val reviewed = repository.lastReviewed!!
+        assertEquals(STRUCTURED_LRC, reviewed.sourceText)
+        assertEquals("fixture.flac", reviewed.audioFileName)
+        assertEquals("structured.lrc", reviewed.lyricsFileName)
+        assertEquals("NONE", reviewed.splitRule)
+        assertEquals(3, reviewed.rows.size)
+        assertEquals(listOf(2, 3, 3), reviewed.rows.map { it.rawLineNumber })
+        assertEquals("[00:01.00]Hello", reviewed.rows[0].rawSourceRow)
+        assertEquals("[00:04.00][00:05.00]Repeat", reviewed.rows[1].rawSourceRow)
+        assertEquals(listOf("en", "en", "en"), reviewed.lineLanguages)
+        assertEquals("en", reviewed.primaryLanguage)
+        assertFalse(reviewed.isMixedLanguage)
+        assertEquals(
+            LyricsContentFingerprint.calculate(STRUCTURED_LRC, reviewed.rows.map { it.toDigestRow() }),
+            reviewed.contentFingerprint,
         )
+        assertEquals(reviewed.contentFingerprint, repository.lastReviewed!!.contentFingerprint)
+        assertTrue(repository.reviewedBundles.single().sourceFingerprint != reviewed.contentFingerprint)
+        assertEquals(listOf("en", "en", "en"), repository.lastLineLanguages)
+    }
 
-    private class ScriptedResultRegistry(
-        private val audioResults: ArrayDeque<AudioSelectionResult?>,
-        private val lrcResult: LrcSelectionResult?,
-    ) : ActivityResultRegistry() {
-        override fun <I, O> onLaunch(
-            requestCode: Int,
-            contract: ActivityResultContract<I, O>,
-            input: I,
-            options: ActivityOptionsCompat?,
-        ) {
-            @Suppress("UNCHECKED_CAST")
-            when (contract) {
-                is OpenAudioDocument ->
-                    dispatchResult(requestCode, audioResults.removeFirstOrNull() as O)
-                is OpenLrcDocument -> dispatchResult(requestCode, lrcResult as O)
+    @Test
+    fun confirmLanguageAloneNeverSavesAndSheetDismissOrChangeKeepsOrInvalidatesConfirmation() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        setGuidedScreen(composeRule, registry, repository = repository)
+        composeRule.enterReviewFromLibrary(registry)
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        assertEquals(0, repository.persistCalls)
+
+        // Dismissing the sheet after choosing other values keeps prior language and confirmation.
+        composeRule.onNodeWithTag("source_language_row").performClick()
+        composeRule.waitForTag("language_sheet_title")
+        composeRule.onNodeWithTag("sheet_language_ja").performClick()
+        composeRule.onNodeWithTag("sheet_mixed_toggle").performClick()
+        pressSystemBack()
+        composeRule.waitUntilGone("language_sheet_title")
+        composeRule.onNodeWithTag("source_language_row").assert(hasText("英语", substring = true))
+        composeRule.onNodeWithTag("confirm_import").assertIsDisplayed()
+        assertEquals(0, repository.persistCalls)
+
+        // Applying a changed language/mixed choice invalidates confirmation; still no save.
+        composeRule.onNodeWithTag("source_language_row").performClick()
+        composeRule.waitForTag("language_sheet_title")
+        composeRule.onNodeWithTag("sheet_language_ja").performClick()
+        composeRule.onNodeWithTag("sheet_mixed_toggle").performClick()
+        composeRule.onNodeWithTag("sheet_language_done").performClick()
+        composeRule.waitUntilGone("language_sheet_title")
+        composeRule.onNodeWithTag("source_language_row")
+            .assert(hasText("日语", substring = true))
+            .assert(hasText("混合", substring = true))
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirm_language")
+            .assertIsDisplayed()
+            .assert(hasText("日语", substring = true))
+        assertEquals(0, repository.persistCalls)
+
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        assertEquals(0, repository.persistCalls)
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertEquals(1, repository.persistCalls)
+        val reviewed = repository.lastReviewed!!
+        assertEquals("ja", reviewed.primaryLanguage)
+        assertTrue(reviewed.isMixedLanguage)
+        // Confirming another primary language never rewrites per-line languages.
+        assertEquals(listOf("en", "en"), reviewed.lineLanguages)
+        assertEquals(listOf("en", "en"), repository.lastLineLanguages)
+        assertEquals(VALID_LRC, reviewed.sourceText)
+        assertEquals(
+            ReviewedLyricsBuilder.build(VALID_LRC, "fixture.flac", "fixture.lrc")
+                .withLanguageConfirmation("ja", true)
+                .contentFingerprint,
+            reviewed.contentFingerprint,
+        )
+    }
+
+    @Test
+    fun inconclusiveDetectionRequiresChoosingSourceLanguageBeforeConfirming() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        setGuidedScreen(composeRule, registry, repository = repository)
+        registry.audioResults.add(audioSelection())
+        registry.lrcResults.add(lrcSelection("content://fixture/lrc/digits"))
+        composeRule.openGuidedImport()
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("check_lrc_name")
+
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("numbers.lrc")
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("不拆分")
+        composeRule.onNodeWithTag("lrc_preview_summary").assertTextEquals("2 句 · 0 句有译文")
+        composeRule.onNodeWithTag("language_unknown_reason").assertIsDisplayed()
+        composeRule.onNodeWithTag("choose_source_language").assertIsDisplayed().assertIsEnabled()
+        composeRule.assertMinTouchTarget("choose_source_language")
+        composeRule.onNodeWithTag("confirm_language").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        assertEquals(0, repository.persistCalls)
+
+        composeRule.onNodeWithTag("choose_source_language").performClick()
+        composeRule.waitForTag("language_sheet_title")
+        composeRule.onNodeWithTag("language_sheet_hint")
+            .assert(hasText("无法确定语言，请根据原文选择。"))
+        composeRule.onNodeWithTag("sheet_language_done").assertIsNotEnabled()
+        composeRule.onNodeWithTag("sheet_language_en").performClick()
+        composeRule.onNodeWithTag("sheet_language_done").assertIsEnabled().performClick()
+        composeRule.waitUntilGone("language_sheet_title")
+
+        composeRule.onNodeWithTag("source_language_row")
+            .assertIsDisplayed()
+            .assert(hasText("英语", substring = true))
+        composeRule.onNodeWithTag("confirm_language")
+            .assertIsDisplayed()
+            .assert(hasText("确认语言 · 英语", substring = true))
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        assertEquals(0, repository.persistCalls)
+
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertEquals(1, repository.persistCalls)
+        val reviewed = repository.lastReviewed!!
+        assertEquals("en", reviewed.primaryLanguage)
+        assertFalse(reviewed.isMixedLanguage)
+        // Lines with no decisive script stay null instead of copying the primary language.
+        assertEquals(listOf(null, null), reviewed.lineLanguages)
+        assertEquals(listOf(null, null), repository.lastLineLanguages)
+        assertEquals(INCONCLUSIVE_LRC, reviewed.sourceText)
+    }
+
+    @Test
+    fun saveFailureKeepsPreferencesAndRetryReusesTheSameImmutableReviewedResult() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        val store = com.lyricautopsy.app.fileimport.InMemoryImportRoutePreferencesStore()
+        setGuidedScreen(composeRule, registry, repository = repository, routeStore = store)
+        composeRule.enterReviewFromLibrary(registry)
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        val preferencesBefore = store.preferences.value
+        assertEquals(0, repository.persistCalls)
+
+        repository.nextError = RuntimeException("磁盘已满，写入失败。")
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_error_notice")
+        composeRule.onNodeWithTag("import_error_message")
+            .assert(hasText("磁盘已满，写入失败。"))
+        composeRule.onNodeWithTag("confirm_import")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assert(hasText("重试导入"))
+        composeRule.onNodeWithTag("import_success_confirmation").assertDoesNotExist()
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("fixture.lrc")
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(2)
+        composeRule.onNodeWithTag("source_language_row").assertIsDisplayed()
+        assertEquals(1, repository.persistCalls)
+        assertEquals(0, repository.persistCompleted)
+        assertTrue(repository.items.isEmpty())
+        assertEquals(1, repository.reviewedCalls.size)
+        assertEquals(preferencesBefore, store.preferences.value)
+
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertEquals(2, repository.persistCalls)
+        assertEquals(1, repository.persistCompleted)
+        assertEquals(1, repository.items.size)
+        assertEquals(2, repository.reviewedCalls.size)
+        assertSame(repository.reviewedCalls[0], repository.reviewedCalls[1])
+        assertSame(repository.reviewedBundles[0], repository.reviewedBundles[1])
+        assertEquals(preferencesBefore, store.preferences.value)
+        assertEquals(VALID_LRC, repository.lastReviewed!!.sourceText)
+        assertEquals(
+            ReviewedLyricsBuilder.build(VALID_LRC, "fixture.flac", "fixture.lrc").contentFingerprint,
+            repository.lastReviewed!!.contentFingerprint,
+        )
+    }
+
+    @Test
+    fun replacingLyricsOrAudioRebuildsReviewedResultAndInvalidatesConfirmation() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        setGuidedScreen(composeRule, registry, repository = repository)
+        composeRule.enterReviewFromLibrary(registry)
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+
+        // Replacing lyrics rebuilds the preview and requires confirmation again.
+        composeRule.onNodeWithTag("change_lyrics").performClick()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { registry.deliverPendingLrc(lrcSelection("content://fixture/lrc/2")) }
+        composeRule.waitUntil(10_000) { nodeHasText("check_lrc_name", "alternate.lrc") }
+        composeRule.onNodeWithTag("lrc_preview_summary").assertTextEquals("1 句 · 0 句有译文")
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+
+        // Replacing audio also invalidates confirmation while keeping the lyrics.
+        composeRule.onNodeWithTag("import_toolbar_back").performClick()
+        composeRule.waitForTag("continue_to_review")
+        composeRule.onNodeWithTag("change_audio").performClick()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { registry.deliverPendingAudio(audioSelection("content://fixture/audio/2")) }
+        composeRule.waitUntil(10_000) { nodeHasText("audio_file_name", "new.flac") }
+        composeRule.onNodeWithTag("continue_to_review").performClick()
+        composeRule.waitForTag("check_lrc_name")
+        composeRule.onNodeWithTag("check_audio_name").assertTextEquals("new.flac")
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("alternate.lrc")
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertEquals(1, repository.persistCalls)
+        val reviewed = repository.lastReviewed!!
+        assertEquals(ALTERNATE_LRC, reviewed.sourceText)
+        assertEquals("new.flac", reviewed.audioFileName)
+        assertEquals("alternate.lrc", reviewed.lyricsFileName)
+        assertEquals(
+            ReviewedLyricsBuilder.build(ALTERNATE_LRC, "new.flac", "alternate.lrc").contentFingerprint,
+            reviewed.contentFingerprint,
+        )
+    }
+
+    @Test
+    fun splitRulesRebuildPreviewCountsRequireReconfirmationAndRememberCustomSeparator() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        val ruleStore = com.lyricautopsy.app.lyricimport.InMemoryLyricImportPreferencesStore()
+        setGuidedScreen(
+            composeRule,
+            registry,
+            repository = repository,
+            lyricRuleStore = ruleStore,
+        )
+        enterBilingualReview(registry)
+
+        // Default NONE keeps the bilingual lines whole with zero translations.
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("不拆分")
+        composeRule.onNodeWithTag("split_rule_NONE").assertIsSelected()
+        composeRule.onAllNodesWithTag("split_rule_TAB").assertCountEquals(1)
+        composeRule.onAllNodesWithTag("split_rule_SPACES").assertCountEquals(1)
+        composeRule.onAllNodesWithTag("split_rule_CUSTOM").assertCountEquals(1)
+        composeRule.onNodeWithTag("lrc_preview_summary").assertTextEquals("5 句 · 0 句有译文")
+        composeRule.onAllNodesWithTag("lrc_preview_line").assertCountEquals(5)
+        composeRule.onAllNodesWithTag("lrc_preview_translation").assertCountEquals(0)
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        assertEquals(0, repository.persistCalls)
+
+        // TAB splits only the tab line, updates both counts and invalidates confirmation.
+        composeRule.onNodeWithTag("split_rule_TAB").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("split_rule_TAB").assertIsSelected()
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("制表符")
+        composeRule.waitUntil(5_000) { nodeHasText("lrc_preview_summary", "5 句 · 1 句有译文") }
+        composeRule.onAllNodesWithTag("lrc_preview_translation").assertCountEquals(1)
+        composeRule.onNodeWithText("抱紧我").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        assertEquals(0, repository.persistCalls)
+
+        // A second rule change mid-confirmation requires confirmation again.
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        composeRule.onNodeWithTag("split_rule_SPACES").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("连续空格")
+        composeRule.waitUntil(5_000) { nodeHasText("lrc_preview_summary", "5 句 · 0 句有译文") }
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+
+        // CUSTOM without a separator is a recoverable error; 填写分隔符 focuses input.
+        composeRule.onNodeWithTag("split_rule_CUSTOM").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("自定义分隔符")
+        composeRule.onNodeWithTag("custom_separator_input").assertIsDisplayed()
+        composeRule.waitForTag("import_error_notice")
+        composeRule.onNodeWithTag("import_error_message")
+            .assert(hasText("请输入分隔符。"))
+        composeRule.onNodeWithTag("fill_separator").assertIsDisplayed()
+        composeRule.assertMinTouchTarget("fill_separator")
+        composeRule.onNodeWithTag("focus_separator")
+            .assertIsDisplayed()
+            .assert(hasText("填写分隔符"))
+        composeRule.assertMinTouchTarget("focus_separator")
+        composeRule.onNodeWithTag("confirm_language").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+        assertEquals(0, repository.persistCalls)
+
+        composeRule.onNodeWithTag("fill_separator").performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("custom_separator_input").fetchSemanticsNodes().any { node ->
+                node.config.getOrNull(SemanticsProperties.Focused) == true
             }
         }
-    }
+        // Back closes the keyboard/focus first instead of leaving the review step.
+        pressSystemBack()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("check_lrc_name").assertIsDisplayed()
+        composeRule.onNodeWithTag("split_rule_row").assertIsDisplayed()
 
-    private class RegistryOwner(
-        override val activityResultRegistry: ActivityResultRegistry,
-    ) : ActivityResultRegistryOwner
+        // Literal punctuation separator splits only the matching line.
+        composeRule.onNodeWithTag("custom_separator_input").performClick()
+        composeRule.onNodeWithTag("custom_separator_input").performTextInput("|")
+        composeRule.waitUntil(5_000) { nodeHasText("lrc_preview_summary", "5 句 · 1 句有译文") }
+        composeRule.onAllNodesWithTag("lrc_preview_translation").assertCountEquals(1)
+        composeRule.onNodeWithText("我记得每个转弯").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_error_notice").assertDoesNotExist()
+        composeRule.onNodeWithTag("custom_separator_input").performImeAction()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
 
-    private class CountingLrcEnvironment(private val text: String) : LrcImportEnvironment {
-        @Volatile
-        var readCalls = 0
-
-        override fun resolveDisplayName(uriString: String): String = "fixture.lrc"
-
-        override fun readText(uriString: String): String {
-            readCalls += 1
-            return text
-        }
-    }
-
-    private class CountingTrackImporter : TrackImporter {
-        @Volatile
-        var createBundleCalls = 0
-
-        override fun createBundle(
-            audioDraft: AudioImportDraft,
-            lrcFileName: String?,
-            lrcResult: LrcParseResult,
-        ): TrackBundle {
-            createBundleCalls += 1
-            val rawLines = lrcResult.lines.map { it.rawLine }
-            return TrackBundle(
-                draftId = "fixture-bundle",
-                metadata = AudioMetadata("Fixture Song", "Fixture Artist", 225_000L),
-                mediaLocator = TrackMediaLocator.from(audioDraft),
-                lyrics = TrackLyrics(lrcFileName, lrcResult, rawLines),
-                sourceFingerprint = TrackBundleFingerprint.calculate(
-                    audioDraft.uriString,
-                    rawLines,
-                ),
-            )
-        }
-    }
-
-    private class ScriptedRepository(
-        private val relinkResult: TrackRelinkResult = TrackRelinkResult.TrackNotFound,
-        initialItems: List<LibraryTrack> = emptyList(),
-    ) : TrackImportRepository {
-        private val itemsFlow = MutableStateFlow(initialItems)
-        override val library: Flow<List<LibraryTrack>> = itemsFlow.asStateFlow()
-        val items: List<LibraryTrack> get() = itemsFlow.value
-
-        @Volatile
-        var hangNext = false
-
-        @Volatile
-        var persistStarted = 0
-
-        @Volatile
-        var persistCompleted = 0
-
-        override fun observeMediaHealth(trackId: Long): Flow<MediaHealthSnapshot?> = flowOf(null)
-
-        override suspend fun refreshMediaHealth(trackId: Long): MediaHealthSnapshot? = null
-
-        override suspend fun refreshLibraryMediaHealth(): List<MediaHealthSnapshot> = emptyList()
-
-        override suspend fun relinkMedia(
-            trackId: Long,
-            draft: AudioImportDraft,
-        ): TrackRelinkResult {
-            relinkCalls += 1
-            return relinkResult
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
         }
 
-        var relinkCalls = 0
-            private set
+        assertEquals(1, repository.persistCalls)
+        val reviewed = repository.lastReviewed!!
+        assertEquals("CUSTOM", reviewed.splitRule)
+        assertEquals("|", reviewed.separator)
+        assertEquals(5, reviewed.rows.size)
+        assertEquals(1, reviewed.rows.count { it.translationText != null })
+        val splitRow = reviewed.rows.single { it.translationText != null }
+        assertEquals("I remember every turn", splitRow.normalizedOriginal)
+        assertEquals("我记得每个转弯", splitRow.translationText)
+        assertEquals(5, splitRow.translationRow)
+        assertEquals(5, splitRow.rawLineNumber)
+        // Only a successful save remembers the rule and its exact separator.
+        assertEquals("CUSTOM", ruleStore.preferences.value.splitRule)
+        assertEquals("|", ruleStore.preferences.value.separator)
 
-        override suspend fun persist(
-            bundle: TrackBundle,
-            externalUuid: String?,
-            primaryLanguage: String?,
-            isMixedLanguage: Boolean,
-            lineLanguages: List<String?>?,
-        ): TrackImportResult {
-            persistStarted += 1
-            if (hangNext) {
-                hangNext = false
-                // Simulates a write in flight: cancelling the import job ends
-                // this call with CancellationException and writes no library row.
-                awaitCancellation()
-            }
-            persistCompleted += 1
-            val trackId = itemsFlow.value.size + 1L
-            val uuid = externalUuid ?: "fixture-uuid-$trackId"
-            itemsFlow.value = itemsFlow.value + LibraryTrack(
-                trackId = trackId,
-                externalUuid = uuid,
-                title = bundle.title,
-                artist = bundle.artist,
-                durationMs = bundle.durationMs,
-                primaryLanguage = null,
-                sourceFingerprint = bundle.sourceFingerprint,
-                mediaHealthState = MediaHealthState.HEALTHY.storageKey,
-            )
-            return TrackImportResult.Saved(trackId, uuid)
+        // A fresh flow after 继续导入 starts with the remembered valid rule/separator.
+        composeRule.onNodeWithTag("continue_import").performClick()
+        composeRule.waitForTag("select_audio")
+        enterBilingualReviewAfterFreshFlow(registry)
+        composeRule.onNodeWithTag("split_rule_value").assertTextEquals("自定义分隔符")
+        composeRule.onNodeWithTag("custom_separator_input").assert(hasText("|"))
+        composeRule.waitUntil(5_000) { nodeHasText("lrc_preview_summary", "5 句 · 1 句有译文") }
+        composeRule.onNodeWithTag("confirm_language").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_import").assertDoesNotExist()
+    }
+
+    @Test
+    fun failedSaveLeavesRememberedSplitRulePreferencesUntouched() {
+        val registry = ControlledResultRegistry()
+        val repository = FakeImportRepository()
+        val ruleStore = com.lyricautopsy.app.lyricimport.InMemoryLyricImportPreferencesStore()
+        setGuidedScreen(
+            composeRule,
+            registry,
+            repository = repository,
+            lyricRuleStore = ruleStore,
+        )
+        enterBilingualReview(registry)
+
+        composeRule.onNodeWithTag("split_rule_TAB").performClick()
+        composeRule.waitForTag("confirm_language")
+        assertEquals("NONE", ruleStore.preferences.value.splitRule)
+        assertNull(ruleStore.preferences.value.separator)
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("confirm_import")
+        repository.nextError = RuntimeException("磁盘已满，写入失败。")
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_error_notice")
+        composeRule.onNodeWithTag("import_error_message")
+            .assert(hasText("磁盘已满，写入失败。"))
+        assertEquals(1, repository.persistCalls)
+        assertEquals("NONE", ruleStore.preferences.value.splitRule)
+        assertNull(ruleStore.preferences.value.separator)
+        // Retry still uses the selected rule and remembers it only after the commit.
+        composeRule.onNodeWithTag("confirm_import").performClick()
+        composeRule.waitForTag("import_success_confirmation")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("open_saved_track") and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
         }
+        assertEquals("TAB", ruleStore.preferences.value.splitRule)
+        assertNull(ruleStore.preferences.value.separator)
+        assertEquals("TAB", repository.lastReviewed!!.splitRule)
     }
 
-    private fun existingTrack(trackId: Long) = LibraryTrack(
-        trackId = trackId,
-        externalUuid = "existing-$trackId",
-        title = "Existing song",
-        artist = "Existing artist",
-        durationMs = 180_000L,
-        primaryLanguage = "en",
-        sourceFingerprint = "existing-fingerprint-$trackId",
-        mediaHealthState = MediaHealthState.STALE_PERMISSION.storageKey,
-    )
-
-    private object PersistedEnvironment : AudioImportEnvironment {
-        override fun resolveDisplayName(uriString: String): String = "fixture.flac"
-        override fun persistReadPermission(uriString: String) = Unit
-        override fun hasPersistedReadPermission(uriString: String): Boolean = true
+    private fun enterBilingualReview(registry: ControlledResultRegistry) {
+        registry.audioResults.add(audioSelection())
+        registry.lrcResults.add(lrcSelection("content://fixture/lrc/bilingual"))
+        composeRule.openGuidedImport()
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("check_lrc_name")
     }
 
-    private class RecoverablePermissionEnvironment : AudioImportEnvironment {
-        private var persistCalls = 0
+    private fun enterBilingualReviewAfterFreshFlow(registry: ControlledResultRegistry) {
+        registry.audioResults.add(audioSelection())
+        registry.lrcResults.add(lrcSelection("content://fixture/lrc/bilingual"))
+        composeRule.onNodeWithTag("select_audio").performClick()
+        composeRule.waitForTag("select_lrc_lyrics")
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("check_lrc_name")
+    }
 
-        override fun resolveDisplayName(uriString: String): String = "fixture.flac"
-        override fun persistReadPermission(uriString: String) {
-            persistCalls += 1
-            if (persistCalls == 1) {
-                throw SecurityException(
-                    "No persistable permission grants found for UID 10148 and Uri content://fixture/audio/1",
-                )
-            }
+    private fun pressSystemBack() {
+        composeRule.runOnUiThread {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
         }
-        override fun hasPersistedReadPermission(uriString: String): Boolean = persistCalls > 1
+        composeRule.waitForIdle()
     }
 
-    private object NotPersistableEnvironment : AudioImportEnvironment {
-        override fun resolveDisplayName(uriString: String): String = "loose.flac"
-        override fun persistReadPermission(uriString: String) =
-            throw SecurityException("权限不可持久保存")
-        override fun hasPersistedReadPermission(uriString: String): Boolean = false
-    }
-
-    private object TextFileAudioEnvironment : AudioImportEnvironment {
-        override fun resolveDisplayName(uriString: String) = "notes.txt"
-        override fun resolveMimeType(uriString: String) = "text/plain"
-        override fun persistReadPermission(uriString: String) = Unit
-        override fun hasPersistedReadPermission(uriString: String) = true
-    }
-
-    private companion object {
-        const val VALID_LRC = "[00:03.00]Hello\n[00:05.00]World\n"
-        const val MALFORMED_LRC = "[00:xy]Bad bracket\n"
-        val READ_ONLY_GRANT = Intent.FLAG_GRANT_READ_URI_PERMISSION
-        val FULL_GRANT =
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-    }
+    private fun nodeHasText(tag: String, text: String): Boolean =
+        composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().any { node ->
+            node.config.getOrNull(SemanticsProperties.Text)
+                ?.any { it.text == text } == true
+        }
 }

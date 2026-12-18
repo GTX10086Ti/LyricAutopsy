@@ -206,8 +206,9 @@ class GrammarPackStateSourceTest {
 
     private suspend fun importPack(persistedLines: List<GrammarLinePersistence>) {
         val lines = trackDao.observeLyricLines(trackId).first()
-        database.grammarPackDao().applyImport(
+        database.grammarPackDao().applyImportForVersion(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = TRACK_UUID,
             metadata = GrammarPackMetadata(
                 schemaVersion = GRAMMAR_PACK_SCHEMA_VERSION,
                 source = GRAMMAR_PACK_SOURCE_EXTERNAL_LLM,

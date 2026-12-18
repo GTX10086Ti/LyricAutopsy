@@ -202,9 +202,12 @@ class GrammarPackBatchImportCoordinatorTest {
             trackId = TRACK_ID,
             expectation = GrammarPackExpectation(
                 trackExternalUuid = TRACK_UUID,
+                versionUuid = VERSION,
                 trackFingerprint = TRACK_FINGERPRINT,
                 lyricsFingerprint = lyricsFingerprintOf(lines),
                 primaryLanguage = "en",
+                targetIsActive = true,
+                matchingVersionUuids = setOf(VERSION),
             ),
             currentLines = lines,
         )
@@ -222,6 +225,7 @@ class GrammarPackBatchImportCoordinatorTest {
                 trackExternalUuid = trackExternalUuid,
                 trackFingerprint = TRACK_FINGERPRINT,
                 lyricsFingerprint = lyricsFingerprintOf(lines),
+                versionUuid = VERSION,
                 primaryLanguage = "en",
                 promptVersion = "prompt-v1",
                 model = "model-a",
@@ -270,6 +274,7 @@ class GrammarPackBatchImportCoordinatorTest {
           "schemaVersion": ${pack.schemaVersion},
           "manifest": {
             "trackExternalUuid": "${manifest.trackExternalUuid}",
+            "versionUuid": "${manifest.versionUuid.orEmpty()}",
             "trackFingerprint": "${manifest.trackFingerprint}",
             "lyricsFingerprint": "${manifest.lyricsFingerprint}",
             "primaryLanguage": "${manifest.primaryLanguage.orEmpty()}",
@@ -337,6 +342,7 @@ class GrammarPackBatchImportCoordinatorTest {
 
     private companion object {
         const val TRACK_ID = 7L
+        const val VERSION = "88888888-2222-3333-4444-444444444444"
         const val TRACK_UUID = "88888888-1111-2222-3333-444444444444"
         const val OTHER_TRACK_UUID = "99999999-aaaa-bbbb-cccc-dddddddddddd"
         const val TRACK_FINGERPRINT = "fingerprint-of-batch-track"

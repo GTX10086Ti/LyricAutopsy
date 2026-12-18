@@ -3,6 +3,7 @@ package com.lyricautopsy.app.migration
 import com.lyricautopsy.app.data.GrammarPackEntity
 import com.lyricautopsy.app.data.grammarPointKey
 import com.lyricautopsy.app.grammar.ENGLISH_GRAMMAR_TYPES
+import com.lyricautopsy.app.grammar.GRAMMAR_PACK_LEGACY_SCHEMA_VERSION
 import com.lyricautopsy.app.grammar.GRAMMAR_PACK_SCHEMA_VERSION
 import com.lyricautopsy.app.grammar.GrammarPackState
 import com.lyricautopsy.app.grammar.GrammarPackStateInput
@@ -43,6 +44,8 @@ data class ExportedGrammarPackMetadata(
     val batchTotal: Int?,
     val packGeneratedAt: Long?,
     val importedAt: Long,
+    /** Owning lyric version UUID; v1 packs map to the deterministic legacy scope. */
+    val versionUuid: String = trackExternalUuid,
 )
 
 /**
@@ -115,6 +118,8 @@ data class ExportedGrammarLine(
 data class ExportedHiddenGrammarPoint(
     val lineKey: String,
     val pointKey: String,
+    /** Marker timestamp; 0 for legacy v1 normalization (restored from pack metadata). */
+    val createdAt: Long = 0L,
 )
 
 /**
@@ -142,9 +147,24 @@ data class ExportedGrammarPack(
     val stateAtExport: String,
 )
 
-/** The one data section T16.6 fills: one aggregated row per stored pack. */
+/**
+ * One hidden marker whose `(trackExternalUuid, versionUuid)` pair owns no
+ * Grammar Pack row. v2 exports it exactly once in `unboundGrammarMarkers` with
+ * its own timestamp, instead of attaching it to an unrelated pack or dropping
+ * it.
+ */
+data class ExportedUnboundGrammarMarker(
+    val trackExternalUuid: String,
+    val versionUuid: String,
+    val lineKey: String,
+    val pointKey: String,
+    val createdAt: Long,
+)
+
+/** The data sections T16.6/Ticket 16 fill: version-scoped packs and unbound markers. */
 data class MigrationGrammarExportSnapshot(
     val packs: List<ExportedGrammarPack>,
+    val unboundMarkers: List<ExportedUnboundGrammarMarker> = emptyList(),
 )
 
 /**
@@ -179,23 +199,30 @@ data class MigrationGrammarExportSnapshot(
  * that could drift from the rows beside it.
  */
 object MigrationGrammarExport {
-    /** The only section T16.6 owns; other tickets merge it with their own. */
+    /** The sections T16.6/Ticket 16 own, in canonical order. */
     fun sectionsOf(
         snapshot: MigrationGrammarExportSnapshot,
     ): LinkedHashMap<String, String> = linkedMapOf(
         MigrationSections.GRAMMAR_PACKS to encodeGrammarPacks(snapshot.packs),
+        MigrationSections.UNBOUND_GRAMMAR_MARKERS to
+            encodeUnboundGrammarMarkers(snapshot.unboundMarkers),
     )
 
     fun encodeGrammarPacks(packs: List<ExportedGrammarPack>): String = Json.write(
         JsonValue.Arr(packs.map(::packJson)),
     )
 
-    fun decodeGrammarPacks(text: String): List<ExportedGrammarPack> =
+    fun decodeGrammarPacks(
+        text: String,
+        schemaVersion: Int = MIGRATION_PACKAGE_SCHEMA_VERSION,
+    ): List<ExportedGrammarPack> =
         Json.parse(text).asArray(MigrationSections.GRAMMAR_PACKS).map { node ->
             val pack = node.asObject("Grammar Pack 条目")
+            val trackUuid = pack.string("trackExternalUuid")
+            val legacy = schemaVersion == MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION
             ExportedGrammarPack(
                 metadata = ExportedGrammarPackMetadata(
-                    trackExternalUuid = pack.string("trackExternalUuid"),
+                    trackExternalUuid = trackUuid,
                     schemaVersion = pack.int("schemaVersion"),
                     source = pack.string("source"),
                     model = pack.nullableString("model"),
@@ -208,6 +235,7 @@ object MigrationGrammarExport {
                     batchTotal = pack.nullableInt("batchTotal"),
                     packGeneratedAt = pack.nullableLong("packGeneratedAt"),
                     importedAt = pack.long("importedAt"),
+                    versionUuid = if (legacy) trackUuid else pack.string("versionUuid"),
                 ),
                 // Read as an opaque string on purpose: it is an observation, so
                 // an unknown or stale value must never fail a restore.
@@ -237,6 +265,7 @@ object MigrationGrammarExport {
                     ExportedHiddenGrammarPoint(
                         lineKey = hidden.string("lineKey"),
                         pointKey = hidden.string("pointKey"),
+                        createdAt = if (legacy) 0L else hidden.long("createdAt"),
                     )
                 },
             )
@@ -252,12 +281,53 @@ object MigrationGrammarExport {
      * [rejectionReason], which the export guard shares so export and import
      * cannot disagree.
      */
-    fun decodeSnapshot(sections: Map<String, String>): MigrationGrammarExportSnapshot {
+    fun encodeUnboundGrammarMarkers(
+        markers: List<ExportedUnboundGrammarMarker>,
+    ): String = Json.write(
+        JsonValue.Arr(markers.map { marker ->
+            JsonValue.Obj(
+                linkedMapOf(
+                    "trackExternalUuid" to JsonValue.Str(marker.trackExternalUuid),
+                    "versionUuid" to JsonValue.Str(marker.versionUuid),
+                    "lineKey" to JsonValue.Str(marker.lineKey),
+                    "pointKey" to JsonValue.Str(marker.pointKey),
+                    "createdAt" to JsonValue.Num(marker.createdAt),
+                ),
+            )
+        }),
+    )
+
+    fun decodeUnboundGrammarMarkers(text: String): List<ExportedUnboundGrammarMarker> =
+        Json.parse(text).asArray(MigrationSections.UNBOUND_GRAMMAR_MARKERS).map { node ->
+            val marker = node.asObject("未绑定隐藏语法点条目")
+            ExportedUnboundGrammarMarker(
+                trackExternalUuid = marker.string("trackExternalUuid"),
+                versionUuid = marker.string("versionUuid"),
+                lineKey = marker.string("lineKey"),
+                pointKey = marker.string("pointKey"),
+                createdAt = marker.long("createdAt"),
+            )
+        }
+
+    fun decodeSnapshot(
+        sections: Map<String, String>,
+        schemaVersion: Int = MIGRATION_PACKAGE_SCHEMA_VERSION,
+    ): MigrationGrammarExportSnapshot {
         val text = sections[MigrationSections.GRAMMAR_PACKS]
             ?: throw JsonException(
                 "迁移包缺少数据段 '${MigrationSections.GRAMMAR_PACKS}'，无法还原语法提示",
             )
-        val snapshot = MigrationGrammarExportSnapshot(decodeGrammarPacks(text))
+        val unboundText = sections[MigrationSections.UNBOUND_GRAMMAR_MARKERS]
+        val snapshot = MigrationGrammarExportSnapshot(
+            packs = decodeGrammarPacks(text, schemaVersion),
+            unboundMarkers = if (schemaVersion == MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION ||
+                unboundText == null
+            ) {
+                emptyList()
+            } else {
+                decodeUnboundGrammarMarkers(unboundText)
+            },
+        )
         rejectionReason(snapshot)?.let { throw JsonException(it) }
         return snapshot
     }
@@ -278,7 +348,11 @@ object MigrationGrammarExport {
      *    [ExportedGrammarPackMetadata.source], `lyricsFingerprint` and
      *    `trackFingerprint` (without them a restore could never re-validate it),
      *    and a positive `importedAt` — the app's own clock, unlike the
-     *    producer-supplied timestamp and batch counters noted below;
+     *    producer-supplied timestamp and batch counters noted below. This v1
+     *    section stores no `versionUuid` and therefore allows one pack per
+     *    Song only: a Song with several lyric versions' packs is necessarily
+     *    refused here, and backing up every version's pack belongs to Ticket
+     *    16's v2 backup package;
      * 2. every line must have a non-blank, unique `lineKey` and a non-negative
      *    `lineOrder` (the document position the sink assigned);
      * 3. every point must have a non-blank `pointKey`, `type`, `quote` and
@@ -317,19 +391,30 @@ object MigrationGrammarExport {
      * an observation of a derived value, so it can never make a package invalid.
      */
     fun rejectionReason(snapshot: MigrationGrammarExportSnapshot): String? {
-        val seenTracks = HashSet<String>()
+        val seenPackScopes = HashSet<Pair<String, String>>()
         for (pack in snapshot.packs) {
             val metadata = pack.metadata
             if (metadata.trackExternalUuid.isBlank()) {
                 return "Grammar Pack 缺少非空 trackExternalUuid：本地 row id 不能替代稳定身份导出"
             }
-            if (!seenTracks.add(metadata.trackExternalUuid)) {
-                return "Grammar Pack trackExternalUuid 重复：${metadata.trackExternalUuid}" +
-                    "（一首歌最多一个 pack，合并会丢失其中一个的行与点）"
+            if (metadata.versionUuid.isBlank()) {
+                return "Grammar Pack ${metadata.trackExternalUuid} 缺少非空 versionUuid：" +
+                    "本地 row id 不能替代歌词版本身份"
             }
-            if (metadata.schemaVersion != GRAMMAR_PACK_SCHEMA_VERSION) {
+            if (!seenPackScopes.add(metadata.trackExternalUuid to metadata.versionUuid)) {
+                return "Grammar Pack 重复：trackExternalUuid=${metadata.trackExternalUuid}，" +
+                    "versionUuid=${metadata.versionUuid}" +
+                    "（每个歌曲版本至多一个 Grammar Pack，合并会丢失其中一个版本的行与点）"
+            }
+            // Ticket 13: legacy stored packs keep their actual v1 schema value;
+            // a v2 pack is also accepted. Anything else cannot be restored.
+            if (metadata.schemaVersion != GRAMMAR_PACK_SCHEMA_VERSION &&
+                metadata.schemaVersion != GRAMMAR_PACK_LEGACY_SCHEMA_VERSION
+            ) {
                 return "Grammar Pack ${metadata.trackExternalUuid} 的 schemaVersion 必须是 " +
-                    "$GRAMMAR_PACK_SCHEMA_VERSION，收到 ${metadata.schemaVersion}" +
+                    "$GRAMMAR_PACK_SCHEMA_VERSION" +
+                    "（兼容旧版 $GRAMMAR_PACK_LEGACY_SCHEMA_VERSION），" +
+                    "收到 ${metadata.schemaVersion}" +
                     "（无法识别的 pack 版本不能恢复）"
             }
             if (metadata.source.isBlank()) {
@@ -420,6 +505,37 @@ object MigrationGrammarExport {
                 }
             }
         }
+
+        val seenUnbound = HashSet<List<String>>()
+        for (marker in snapshot.unboundMarkers) {
+            if (marker.trackExternalUuid.isBlank() || marker.versionUuid.isBlank()) {
+                return "未绑定隐藏语法点标记缺少非空 trackExternalUuid / versionUuid：" +
+                    "标记必须归属于明确的歌曲版本"
+            }
+            if (marker.lineKey.isBlank() || marker.pointKey.isBlank()) {
+                return "未绑定隐藏语法点标记 ${marker.trackExternalUuid}/${marker.versionUuid} " +
+                    "缺少非空 lineKey / pointKey"
+            }
+            if (marker.createdAt <= 0L) {
+                return "未绑定隐藏语法点标记 ${marker.trackExternalUuid}/${marker.versionUuid} 的 " +
+                    "createdAt 必须是正数（epoch 毫秒），收到 ${marker.createdAt}"
+            }
+            if (seenPackScopes.contains(marker.trackExternalUuid to marker.versionUuid)) {
+                return "隐藏语法点标记 ${marker.trackExternalUuid}/${marker.versionUuid}/" +
+                    "${marker.lineKey}/${marker.pointKey} 所属版本已有 Grammar Pack，" +
+                    "该标记必须随 pack 导出一次，不能重复出现在未绑定标记中"
+            }
+            val identity = listOf(
+                marker.trackExternalUuid,
+                marker.versionUuid,
+                marker.lineKey,
+                marker.pointKey,
+            )
+            if (!seenUnbound.add(identity)) {
+                return "未绑定隐藏语法点标记重复：${marker.trackExternalUuid}/" +
+                    "${marker.versionUuid}/${marker.lineKey}/${marker.pointKey}"
+            }
+        }
         return null
     }
 
@@ -458,6 +574,9 @@ object MigrationGrammarExport {
             batchTotal = metadata.batchTotal,
             packGeneratedAt = metadata.packGeneratedAt,
             importedAt = metadata.importedAt,
+            // Read-only projection for state derivation; the owning version is
+            // the pack's own version scope.
+            versionUuid = metadata.versionUuid,
         )
 
     /**
@@ -489,6 +608,7 @@ object MigrationGrammarExport {
         return JsonValue.Obj(
             linkedMapOf(
                 "trackExternalUuid" to JsonValue.Str(metadata.trackExternalUuid),
+                "versionUuid" to JsonValue.Str(metadata.versionUuid),
                 "schemaVersion" to JsonValue.Num(metadata.schemaVersion.toLong()),
                 "source" to JsonValue.Str(metadata.source),
                 "model" to metadata.model.asJson(),
@@ -509,6 +629,7 @@ object MigrationGrammarExport {
                             linkedMapOf(
                                 "lineKey" to JsonValue.Str(hidden.lineKey),
                                 "pointKey" to JsonValue.Str(hidden.pointKey),
+                                "createdAt" to JsonValue.Num(hidden.createdAt),
                             ),
                         )
                     },

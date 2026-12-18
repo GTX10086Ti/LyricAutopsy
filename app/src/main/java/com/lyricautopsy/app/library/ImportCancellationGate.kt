@@ -18,6 +18,20 @@ import kotlinx.coroutines.ensureActive
  * keeps holding a cancelled gate and can never report success for a discarded
  * run.
  */
+/** Outcome of a guarded import write, keeping pre-write cancellation distinct from a late one. */
+sealed interface ImportWriteOutcome<out T> {
+    data class Committed<T>(val value: T) : ImportWriteOutcome<T>
+
+    /** Cancelled before the write started; no rows were touched. */
+    data object CancelledBeforeWrite : ImportWriteOutcome<Nothing>
+
+    /**
+     * The write had already committed when cancellation arrived. The committed
+     * rows must not be reported or cleaned up as a rollback.
+     */
+    data class CancelledAfterCommit<T>(val value: T) : ImportWriteOutcome<T>
+}
+
 class ImportCancellationGate {
     @Volatile
     private var cancelled = false
@@ -40,5 +54,21 @@ class ImportCancellationGate {
         currentCoroutineContext().ensureActive()
         val value = block()
         return if (cancelled) null else value
+    }
+
+    /**
+     * Like [runIfActive] but reports whether a cancelled attempt never wrote
+     * ([ImportWriteOutcome.CancelledBeforeWrite]) or committed before the
+     * cancellation arrived ([ImportWriteOutcome.CancelledAfterCommit]).
+     */
+    suspend fun <T> runTracked(block: suspend () -> T): ImportWriteOutcome<T> {
+        if (cancelled) return ImportWriteOutcome.CancelledBeforeWrite
+        currentCoroutineContext().ensureActive()
+        val value = block()
+        return if (cancelled) {
+            ImportWriteOutcome.CancelledAfterCommit(value)
+        } else {
+            ImportWriteOutcome.Committed(value)
+        }
     }
 }

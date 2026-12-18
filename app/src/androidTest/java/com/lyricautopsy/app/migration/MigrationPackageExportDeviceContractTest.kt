@@ -112,7 +112,7 @@ class MigrationPackageExportDeviceContractTest {
 
         val assembly = ready(assembler(input).assemble(MigrationMediaPolicy.METADATA_ONLY))
         val incompatible = MigrationPackageVerifier.verify(
-            assembly.packageText.replaceFirst("\"schemaVersion\":1", "\"schemaVersion\":99"),
+            assembly.packageText.replaceFirst("\"schemaVersion\":2", "\"schemaVersion\":99"),
         ) as? MigrationPackageVerification.Rejected
             ?: throw AssertionError("incompatible schema was accepted on device")
         assertTrue("real reason: ${incompatible.reason}", incompatible.reason.contains("schemaVersion"))
@@ -219,7 +219,25 @@ class MigrationPackageExportDeviceContractTest {
             pointKey = grammarPointKey(lineKey, "tense", "linger", 1),
         )
         return Fixture(
-            tracks = MigrationTrackExportSnapshot(tracks, listOf(line)),
+            tracks = MigrationTrackExportSnapshot(
+                tracks,
+                listOf(line),
+                listOf(TRACK_A, TRACK_B).map { uuid ->
+                    ExportedLyricVersion(
+                        trackUuid = uuid,
+                        versionUuid = uuid,
+                        displayName = "原有歌词",
+                        fileName = null,
+                        primaryLanguage = "en",
+                        isMixedLanguage = false,
+                        splitRule = "LEGACY",
+                        separator = null,
+                        contentFingerprint = null,
+                        createdAt = NOW,
+                        sourceText = null,
+                    )
+                },
+            ),
             lexemes = MigrationLexemeExportSnapshot(
                 listOf(lexeme),
                 listOf(

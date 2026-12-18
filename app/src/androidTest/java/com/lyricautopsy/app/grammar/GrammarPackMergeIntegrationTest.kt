@@ -78,7 +78,7 @@ class GrammarPackMergeIntegrationTest {
     fun twoBatchesMergeIntoOneSongLevelPackAndWriteOnce() = runBlocking {
         seedOldPack()
 
-        val result = batchCoordinator(RoomGrammarPackAtomicWriter(dao, importedAt = NEW_IMPORTED_AT)).import(
+        val result = batchCoordinator(RoomGrammarPackAtomicWriter(dao, versionUuid = TRACK_UUID, importedAt = NEW_IMPORTED_AT)).import(
             listOf(
                 documentFor(batchIndex = 1, packLines = listOf(line0Batch())),
                 documentFor(batchIndex = 2, packLines = listOf(line1Batch())),
@@ -134,7 +134,7 @@ class GrammarPackMergeIntegrationTest {
 
     @Test
     fun aMissingBatchLeavesTheUncoveredLinePartial() = runBlocking {
-        val result = batchCoordinator(RoomGrammarPackAtomicWriter(dao, importedAt = NEW_IMPORTED_AT)).import(
+        val result = batchCoordinator(RoomGrammarPackAtomicWriter(dao, versionUuid = TRACK_UUID, importedAt = NEW_IMPORTED_AT)).import(
             listOf(documentFor(batchIndex = 1, packLines = listOf(line0Batch()))),
         )
 
@@ -148,7 +148,7 @@ class GrammarPackMergeIntegrationTest {
 
     private suspend fun seedOldPack() {
         val result = GrammarPackImportCoordinator(
-            writer = RoomGrammarPackAtomicWriter(dao, importedAt = OLD_IMPORTED_AT),
+            writer = RoomGrammarPackAtomicWriter(dao, versionUuid = TRACK_UUID, importedAt = OLD_IMPORTED_AT),
             trackId = trackId,
             expectation = expectation(),
             currentLines = lines,
@@ -165,14 +165,18 @@ class GrammarPackMergeIntegrationTest {
 
     private fun expectation() = GrammarPackExpectation(
         trackExternalUuid = TRACK_UUID,
+        versionUuid = TRACK_UUID,
         trackFingerprint = TRACK_FINGERPRINT,
         lyricsFingerprint = lyricsFingerprintOf(lines),
         primaryLanguage = "en",
+        targetIsActive = true,
+        matchingVersionUuids = setOf(TRACK_UUID),
     )
 
     private fun manifest(model: String, generatedAt: Long, batchIndex: Int?, batchTotal: Int?) =
         GrammarPackManifest(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = TRACK_UUID,
             trackFingerprint = TRACK_FINGERPRINT,
             lyricsFingerprint = lyricsFingerprintOf(lines),
             primaryLanguage = "en",
@@ -267,6 +271,7 @@ class GrammarPackMergeIntegrationTest {
           "schemaVersion": ${pack.schemaVersion},
           "manifest": {
             "trackExternalUuid": "${manifest.trackExternalUuid}",
+            "versionUuid": "${manifest.versionUuid.orEmpty()}",
             "trackFingerprint": "${manifest.trackFingerprint}",
             "lyricsFingerprint": "${manifest.lyricsFingerprint}",
             "primaryLanguage": "${manifest.primaryLanguage.orEmpty()}",
@@ -342,7 +347,7 @@ class GrammarPackMergeIntegrationTest {
                     line
                 }
             }
-            return GrammarPackRoomSink(dao, pack, importedAt = importedAt).commitAll(trackId, poisoned)
+            return GrammarPackRoomSink(dao, pack, versionUuid = TRACK_UUID, importedAt = importedAt).commitAll(trackId, poisoned)
         }
     }
 

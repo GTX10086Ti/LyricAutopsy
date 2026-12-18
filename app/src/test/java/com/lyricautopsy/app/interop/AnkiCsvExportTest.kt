@@ -275,6 +275,54 @@ class AnkiCsvExportTest {
     }
 
     @Test
+    fun `a lexeme with no active context still exports stable identity state and events`() {
+        val state = ReviewStateEntity(
+            lexemeId = lexeme.lexemeId,
+            lastRating = ReviewRating.KNOW.storageKey,
+            lastReviewedAt = 3_000L,
+            dueAt = 9_000L,
+            reviewCount = 2,
+            updatedAt = 3_100L,
+        )
+        val event = ReviewEventEntity(
+            eventId = 1L,
+            externalUuid = "event-blank-context",
+            lexemeId = lexeme.lexemeId,
+            initialRating = ReviewRating.KNOW.storageKey,
+            finalRating = ReviewRating.KNOW.storageKey,
+            wasRerated = false,
+            detailOpened = true,
+            occurredAt = 3_000L,
+            responseTimeMs = 250L,
+            schedulerVersion = "simple-fixed-v1",
+        )
+
+        val row = buildAnkiCsvRows(
+            InteropExportSnapshot(
+                lexemes = listOf(lexeme),
+                contexts = emptyList(),
+                states = listOf(state),
+                events = listOf(event),
+            ),
+        ).single()
+        val exported = parseCsv(encodeAnkiCsv(listOf(row))).single()
+
+        assertEquals(lexeme.externalUuid, exported["stableId"])
+        assertEquals("linger", exported["lemma"])
+        assertEquals("", exported["surface"])
+        assertEquals("", exported["lyricLine"])
+        assertEquals("", exported["trackTitle"])
+        assertEquals("0", exported["lineOrder"])
+        assertEquals("0", exported["utf16Start"])
+        assertEquals("0", exported["utf16End"])
+        assertEquals("KNOW", exported["lastRating"])
+        assertEquals("9000", exported["dueAt"])
+        assertEquals("2", exported["reviewCount"])
+        val events = decodeReviewEvents(exported["reviewEvents"]!!)
+        assertEquals(listOf("event-blank-context"), events.map { it.externalUuid })
+    }
+
+    @Test
     fun `a lexeme without review rows exports empty state fields`() {
         val row = buildAnkiCsvRows(
             InteropExportSnapshot(

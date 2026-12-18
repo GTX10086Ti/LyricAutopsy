@@ -640,6 +640,12 @@ class ReviewPracticeUiTest {
     @Test
     fun chosenRecordingBoundsTheContextEditorWithoutTouchingTheParkedSong() {
         val clipDao = FakePracticeClipDao()
+        // This test drives playback.mainPosition/state by hand to verify that
+        // marking and full-scale editing use the chosen song (20) rather than
+        // the parked song (10). Boundary auto-auditions would asynchronously
+        // replace PlayingMain with Previewing and hide the marker controls, so
+        // keep them off; audition timing is not under test here.
+        store.setAutoAudition(false)
         playback.mainPosition = 4_000L
         playback.mainDuration = 8_000L
         playback.state.value = PlaybackState.PlayingMain(10L, 4_000L)
@@ -994,11 +1000,12 @@ private class CountingUserContentRepository : UserContentRepository {
     override suspend fun clearOverride(lexemeId: Long, field: UserOverrideField) = Unit
     override suspend fun setGrammarPointHidden(
         trackExternalUuid: String,
+        versionUuid: String,
         lineKey: String,
         pointKey: String,
         hidden: Boolean,
     ) = Unit
-    override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String) = Unit
+    override suspend fun clearHiddenGrammarPoints(trackExternalUuid: String, versionUuid: String) = Unit
     override suspend fun hiddenGrammarPoints() = emptyList<com.lyricautopsy.app.usercontent.ExportedHiddenGrammarPoint>()
     override suspend fun exportJson(exportedAt: Long): String = ""
     override suspend fun restoreJson(text: String): UserContentRestoreResult =

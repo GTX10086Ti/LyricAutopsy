@@ -135,6 +135,7 @@ class ImportFixtureContractTest {
             track: TrackEntity,
             mediaSource: MediaSourceEntity,
             lyricLines: List<LyricLineEntity>,
+            version: com.lyricautopsy.app.data.LyricVersionEntity?,
         ): TrackPersistOutcome {
             persistIfAbsentCalls += 1
             // Simulate an import interrupted before it commits: throw before

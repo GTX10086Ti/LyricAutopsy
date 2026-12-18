@@ -46,6 +46,11 @@ data class ExternalAnnotationRow(
     val estimated: Boolean?,
     val issues: List<String>,
     val matches: List<ExternalTextMatch> = emptyList(),
+    /**
+     * Ticket 14a: index of the first otherwise-valid row with the same line
+     * and excerpt. Rows rejected for any other issue neither set nor take
+     * part in this repeat flag.
+     */
     val repeatedInFileWith: Int? = null,
     val selectedMatch: Int? = null,
 ) {
@@ -222,7 +227,15 @@ internal object ExternalAnnotationFileParser {
             issues += "estimated 必须是布尔值，收到 ${estimatedNode.describeForError()}。"
         }
 
-        val repeatedKey = if (lineNumber != null && !text.isNullOrBlank()) lineNumber to text else null
+        // Ticket 14a: only a row with no other issue takes part in in-file
+        // repeat detection. A rejected row (bad duration, missing line/excerpt,
+        // ...) stays rejected for its own reasons and never makes a valid row
+        // look like a repeat of it, in either file order.
+        val repeatedKey = if (issues.isEmpty() && lineNumber != null && !text.isNullOrBlank()) {
+            lineNumber to text
+        } else {
+            null
+        }
         val repeatedInFileWith = repeatedKey?.let { key ->
             val previous = seen.putIfAbsent(key, index)
             if (previous == null) {

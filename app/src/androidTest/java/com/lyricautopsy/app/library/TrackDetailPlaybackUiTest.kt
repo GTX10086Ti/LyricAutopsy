@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -1116,9 +1118,55 @@ class TrackDetailPlaybackUiTest {
 
         composeRule.onNodeWithTag("main_play_pause").assertIsNotEnabled()
         composeRule.onNodeWithTag("main_play_unavailable", useUnmergedTree = true)
+            .assertTextContains("音频不可用")
+        composeRule.onNodeWithTag("main_play_unavailable_detail", useUnmergedTree = true)
+            .assertTextContains("仍可浏览歌词、编辑笔记和管理练习片段。")
+        composeRule.onNodeWithTag("main_play_unavailable_reason", useUnmergedTree = true)
             .assertTextContains("重新关联音频", substring = true)
         composeRule.onNodeWithTag("track_media_health")
             .assertTextContains("权限失效", substring = true)
+    }
+
+    @Test
+    fun readableTemporaryAudioStaysPlayableWithTheExactWarning() {
+        mediaSource.value = healthySource(MediaHealthState.NOT_PERSISTABLE).copy(
+            permissionState = "NOT_PERSISTABLE",
+        )
+        setDetailContent()
+
+        composeRule.onNodeWithTag("track_media_temporary_warning", useUnmergedTree = true)
+            .assertTextEquals("仅临时可读，失效后可重新关联")
+        composeRule.onNodeWithTag("main_play_unavailable").assertDoesNotExist()
+        composeRule.onNodeWithTag("track_media_health")
+            .assertTextContains("仅临时可读", substring = true)
+        composeRule.onNodeWithTag("main_play_pause").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, controller.playTrackCalls)
+    }
+
+    @Test
+    fun playbackFailureTriggersTheAccessProbeCallback() {
+        var failures = 0
+        setDetailContent(onPlaybackFailure = { failures += 1 })
+
+        controller.state.value = PlaybackState.Error(PlaybackStage.PREVIEW, "解码失败")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { failures == 1 }
+        assertEquals(1, failures)
+    }
+
+    @Test
+    fun unavailableAudioKeepsLyricsAndLyricManagementReachable() {
+        mediaSource.value = healthySource(MediaHealthState.STALE_PERMISSION)
+        var manageCalls = 0
+        setDetailContent(onOpenLyricManagement = { manageCalls += 1 })
+
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
+        composeRule.onNodeWithTag("main_play_pause").assertIsNotEnabled()
+        composeRule.onNodeWithTag("track_detail_overflow").performClick()
+        composeRule.onNodeWithTag("menu_lyric_management")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(1, manageCalls)
     }
 
     @Test
@@ -2309,6 +2357,52 @@ class TrackDetailPlaybackUiTest {
         assertEquals(14_500L, controller.previewCalls.last().endMs)
     }
 
+    // ---- Ticket 09: stored reliable spans drive the exact audio request ----
+
+    private fun storedSpanEmojiLines(
+        text: String = "Hold me close 😀 go go home",
+        spans: String = "[{\"utf16Start\":0,\"utf16End\":19,\"timeMs\":12000}," +
+            "{\"utf16Start\":20,\"utf16End\":22,\"timeMs\":12350}," +
+            "{\"utf16Start\":23,\"utf16End\":27,\"timeMs\":12800}]",
+    ) = listOf(
+        line(order = 1, text = "First line", start = 1_000L, end = 3_000L),
+        line(order = 2, text = "Neighbor line", start = 3_000L, end = 5_000L),
+        line(order = 3, text = text, start = 12_000L, end = 14_000L).copy(
+            rawText = "[00:12.00]<00:12.00>Hold me close 😀 go <00:12.35>go <00:12.80>home",
+            rawStartTimeMs = 12_000L,
+            inlineTimingMs = "12000,12350,12800",
+            inlineRangesJson = spans,
+        ),
+    )
+
+    @Test
+    fun storedSpansRequestTheSecondRepeatedGoAfterTheEmoji() {
+        setDetailContentWithRecoveredLrc(storedSpanEmojiLines())
+        openRecoveredWords()
+        // Chips: Hold(0) me(1) close(2) 😀(3) go(4) go(5) home(6).
+        composeRule.onNodeWithTag("practice_word_5").assertTextContains("go", substring = true)
+
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_5").performClick()
+        composeRule.waitForIdle()
+        assertEquals(12_350L, controller.previewCalls.last().startMs)
+        assertEquals(12_800L, controller.previewCalls.last().endMs)
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+    }
+
+    @Test
+    fun unreliableStoredSpanFallsBackToManualSelectionAfterReopen() {
+        // Adjusted original no longer agrees with the stored spans: no fabricated time.
+        val tampered = storedSpanEmojiLines(text = "Hold me close 😀 go GO home")
+        setDetailContentWithRecoveredLrc(tampered)
+        openRecoveredWords()
+        controller.resetCalls()
+        composeRule.onNodeWithTag("practice_word_5").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, controller.previewCalls.size)
+        composeRule.onNodeWithTag("practice_words_manual_notice").assertIsDisplayed()
+    }
+
     /**
      * Ticket 29: the lexeme card uses the chosen occurrence's original lyric
      * data, so the second "go" recovered from a stored file offset requests the
@@ -2349,24 +2443,32 @@ class TrackDetailPlaybackUiTest {
      */
     @Test
     fun lexemeCardUsesMatchedAnnotationTimingAndOmitsAnAmbiguousClip() {
-        // Plain line: no recovered LRC timing competes with the annotation.
-        val stored = line(order = 3, text = "go go home", start = 12_500L, end = 14_500L)
+        // Ticket 14: annotation timing only binds to a clip that carries the
+        // live line's exact version/key/order and UTF-16 span. Give the fixture
+        // a real active version and matching snapshot fields; the ambiguous
+        // line-level clip keeps no occurrence span and must still be ignored.
+        val stored = line(
+            order = 3, text = "go go home", start = 12_500L, end = 14_500L,
+        ).copy(versionUuid = "v-t14-match", lineKey = "en|go go home|1")
         val clips = FakePracticeClipDao()
         kotlinx.coroutines.runBlocking {
             clips.insert(externalGoClip(
                 uuid = "matched", trackId = stored.trackId, lyricLineId = stored.lyricLineId,
                 start = 12_900L, end = 13_250L, estimated = true, utf16Start = 3,
+                sourceVersionUuid = stored.versionUuid, lineKey = stored.lineKey,
             ))
             // No occurrence span: a line-level excerpt must never bind a word.
             clips.insert(externalGoClip(
                 uuid = "ambiguous", trackId = stored.trackId, lyricLineId = stored.lyricLineId,
                 start = 12_950L, end = 13_200L, estimated = false, utf16Start = null,
+                sourceVersionUuid = stored.versionUuid, lineKey = stored.lineKey,
             ))
         }
         setLexemeWordsContent(
             lines = listOf(stored),
             lexemes = listOf(goLexemeRow(line = stored)),
             clipDao = clips,
+            activeVersionUuid = stored.versionUuid,
         )
 
         composeRule.onNodeWithTag("lexeme11_practice_expand").performClick()
@@ -2389,9 +2491,12 @@ class TrackDetailPlaybackUiTest {
         end: Long,
         estimated: Boolean,
         utf16Start: Int?,
+        sourceVersionUuid: String? = null,
+        lineKey: String = "en|go go home|1",
     ) = PracticeClipEntity(
         externalUuid = uuid, trackId = trackId, lyricLineId = lyricLineId,
-        lineKey = "en|go go home|1", lineOrder = 3, contextText = "go go home",
+        sourceVersionUuid = sourceVersionUuid,
+        lineKey = lineKey, lineOrder = 3, contextText = "go go home",
         occurrenceId = null, utf16Start = utf16Start,
         utf16End = utf16Start?.plus(2), selectedText = "go", name = "go",
         startMs = start, endMs = end, source = PRACTICE_CLIP_SOURCE_EXTERNAL,
@@ -2410,12 +2515,14 @@ class TrackDetailPlaybackUiTest {
         lineRawText = line.rawText, lineRawStartMs = line.rawStartTimeMs,
         lineRawEndMs = line.rawEndTimeMs, lineInlineTimingMs = line.inlineTimingMs,
         lineTimingSource = line.timingSource,
+        versionUuid = line.versionUuid, lineKey = line.lineKey,
     )
 
     private fun setLexemeWordsContent(
         lines: List<LyricLineEntity>,
         lexemes: List<LineLexeme>,
         clipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
+        activeVersionUuid: String? = null,
     ) {
         practicePrefsStore.setLayout(PracticeLayout.WORDS)
         composeRule.setContent {
@@ -2431,6 +2538,7 @@ class TrackDetailPlaybackUiTest {
                     practicePreferencesStore = practicePrefsStore,
                     practiceClipDao = clipDao,
                     practiceWaveformLoader = defaultWaveformLoader,
+                    activeVersionUuid = activeVersionUuid,
                 )
             }
         }
@@ -3121,6 +3229,8 @@ class TrackDetailPlaybackUiTest {
         store: PracticePreferencesStore = practicePrefsStore,
         audition: BoundaryAuditionScheduler? = null,
         onRelinkAudio: (() -> Unit)? = null,
+        onPlaybackFailure: () -> Unit = {},
+        onOpenLyricManagement: () -> Unit = {},
         loader: PracticeWaveformLoader? = null,
         lexemes: List<LineLexeme> = emptyList(),
         wordTimings: List<PracticeWordTiming> = emptyList(),
@@ -3137,6 +3247,8 @@ class TrackDetailPlaybackUiTest {
                     practicePreferencesStore = store,
                     boundaryAuditionScheduler = audition,
                     onRelinkAudio = onRelinkAudio,
+                    onPlaybackFailure = onPlaybackFailure,
+                    onOpenLyricManagement = onOpenLyricManagement,
                     practiceWaveformLoader = loader ?: defaultWaveformLoader,
                     lexemeDataSource = FakeLexemeDataSource(lexemes),
                     practiceWordTimingSource = PracticeWordTimingSource { wordTimings },
@@ -3217,6 +3329,84 @@ class TrackDetailPlaybackUiTest {
         }
     }
 
+    @Test
+    fun translationsRenderBelowOriginalsWithoutOwningIntervalsOrPracticeTargets() {
+        setDetailContent(
+            lines = listOf(
+                line(
+                    order = 1,
+                    text = "Hold me close",
+                    start = 1_000L,
+                    end = 3_000L,
+                    translationText = "抱紧我",
+                    translationRow = 1,
+                ),
+                line(
+                    order = 2,
+                    text = "Second line",
+                    start = 3_000L,
+                    end = 5_500L,
+                    translationText = "第二句",
+                    translationRow = 2,
+                ),
+                line(
+                    order = 3,
+                    text = "Third line",
+                    start = 5_500L,
+                    end = 8_000L,
+                    translationText = "第三句",
+                    translationRow = 3,
+                ),
+            ),
+        )
+
+        // 16 sp original, 14 sp secondary translation, 12 sp time.
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Hold me close")
+        composeRule.onNodeWithTag("current_lyric_translation").assertTextEquals("抱紧我")
+        assertEquals(16f, fontSizeSp("lyric_line_text_1"), 0.1f)
+        assertEquals(14f, fontSizeSp("lyric_line_translation_1"), 0.1f)
+        assertEquals(12f, fontSizeSp("lyric_line_time_1"), 0.1f)
+        scrollToLyricAction("lyric_line_2")
+        composeRule.onNodeWithTag("lyric_line_text_2").assertTextEquals("Second line")
+        composeRule.onNodeWithTag("lyric_line_translation_2").assertTextEquals("第二句")
+        assertEquals(16f, fontSizeSp("lyric_line_text_2"), 0.1f)
+        assertEquals(14f, fontSizeSp("lyric_line_translation_2"), 0.1f)
+        assertEquals(12f, fontSizeSp("lyric_line_time_2"), 0.1f)
+
+        // Ticket 10: tapping a visible translation hides only that line and
+        // neither changes selection nor starts audio.
+        controller.resetCalls()
+        composeRule.onNodeWithTag("translation_tap_line_2")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(0, controller.previewCalls.size)
+        composeRule.onNodeWithTag("translation_view_line_2").assertExists()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Hold me close")
+        composeRule.onNodeWithTag("lyric_line_1").assertIsSelected()
+        composeRule.onNodeWithTag("translation_view_line_2")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        // Only the original owns the interval and opens practice for this line.
+        composeRule.onNodeWithTag("lyric_line_2").performClick()
+        composeRule.onNodeWithTag("translation_tap_line_2")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(0, controller.previewCalls.size)
+        composeRule.onNodeWithTag("original_line_2").performClick()
+        composeRule.waitForIdle()
+        val preview = controller.previewCalls.last()
+        assertEquals(2L, preview.lineId)
+        assertEquals(3_000L, preview.startMs)
+        assertEquals(5_500L, preview.endMs)
+        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, preview.purpose)
+
+        // Reader stays free of version labels and switchers.
+        composeRule.onAllNodesWithText("当前版本", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("歌词管理", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("版本", substring = true).assertCountEquals(0)
+    }
+
     private fun scrollToLyricAction(tag: String) {
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag(tag))
@@ -3234,6 +3424,13 @@ class TrackDetailPlaybackUiTest {
         line(order = 3, text = "Third line", start = 5_500L, end = 8_000L),
     )
 
+    private fun fontSizeSp(tag: String): Float {
+        val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        composeRule.onNodeWithTag(tag, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        return results.single().layoutInput.style.fontSize.value
+    }
+
     private fun line(
         order: Int,
         text: String,
@@ -3241,6 +3438,8 @@ class TrackDetailPlaybackUiTest {
         end: Long,
         invalid: Boolean = false,
         rawStart: Long = start,
+        translationText: String? = null,
+        translationRow: Int? = null,
     ) = LyricLineEntity(
         lyricLineId = order.toLong(),
         trackId = 7L,
@@ -3260,6 +3459,8 @@ class TrackDetailPlaybackUiTest {
         } else {
             LyricLineValidityState.VALID.storageKey
         },
+        translationText = translationText,
+        translationRow = translationRow,
     )
 
     private fun healthySource(

@@ -1,6 +1,9 @@
 package com.lyricautopsy.app.search
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -129,6 +132,55 @@ class SearchUiTest {
         composeRule.onNodeWithContentDescription("清空搜索").assertIsDisplayed().performClick()
 
         composeRule.onNodeWithTag("search_query").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_hint").assertIsDisplayed()
+    }
+
+    @Test
+    fun noticeForGlobalHitWithoutActiveContextIsVisible() {
+        composeRule.setContent {
+            MaterialTheme {
+                SearchScreen(
+                    repository = FakeSearchRepository(results()),
+                    onOpenResult = {},
+                    notice = SEARCH_NO_CURRENT_CONTEXT_MESSAGE,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("search_notice")
+            .assertIsDisplayed()
+            .assertTextEquals(SEARCH_NO_CURRENT_CONTEXT_MESSAGE)
+        composeRule.onNodeWithTag("search_hint").assertIsDisplayed()
+    }
+
+    @Test
+    fun editingOrClearingTheQueryDismissesTheNotice() {
+        var notice by mutableStateOf<String?>(SEARCH_NO_CURRENT_CONTEXT_MESSAGE)
+        composeRule.setContent {
+            MaterialTheme {
+                SearchScreen(
+                    repository = FakeSearchRepository(results()),
+                    onOpenResult = {},
+                    notice = notice,
+                    onQueryChanged = { notice = null },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("search_notice")
+            .assertIsDisplayed()
+            .assertTextEquals(SEARCH_NO_CURRENT_CONTEXT_MESSAGE)
+
+        composeRule.onNodeWithTag("search_query").performTextInput("linger")
+        composeRule.waitUntil {
+            composeRule.onAllNodesWithTag("search_results").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("search_notice").assertDoesNotExist()
+
+        composeRule.runOnIdle { notice = SEARCH_NO_CURRENT_CONTEXT_MESSAGE }
+        composeRule.onNodeWithTag("search_notice").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("清空搜索").performClick()
+        composeRule.onNodeWithTag("search_notice").assertDoesNotExist()
         composeRule.onNodeWithTag("search_hint").assertIsDisplayed()
     }
 

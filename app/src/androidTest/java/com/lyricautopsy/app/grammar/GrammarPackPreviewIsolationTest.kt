@@ -226,6 +226,7 @@ class GrammarPackPreviewIsolationTest {
             schemaVersion = GRAMMAR_PACK_SCHEMA_VERSION,
             manifest = GrammarPackManifest(
                 trackExternalUuid = track.externalUuid,
+                versionUuid = TRACK_UUID,
                 trackFingerprint = track.sourceFingerprint,
                 lyricsFingerprint = expectation.lyricsFingerprint,
                 primaryLanguage = track.primaryLanguage,
@@ -248,9 +249,12 @@ class GrammarPackPreviewIsolationTest {
         val track = requireNotNull(trackDao.findByExternalUuid(TRACK_UUID))
         return GrammarPackExpectation(
             trackExternalUuid = track.externalUuid,
+            versionUuid = TRACK_UUID,
             trackFingerprint = track.sourceFingerprint,
             lyricsFingerprint = lyricsFingerprintOf(lines),
             primaryLanguage = track.primaryLanguage,
+            targetIsActive = true,
+            matchingVersionUuids = setOf(TRACK_UUID),
         )
     }
 

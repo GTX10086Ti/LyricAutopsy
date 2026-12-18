@@ -11,10 +11,11 @@ import kotlinx.coroutines.CancellationException
  * The single write seam a whole-import coordinator needs (T14.9).
  *
  * Production hands this to [RoomGrammarPackAtomicWriter], which reaches
- * [GrammarPackDao.applyImport] through [GrammarPackRoomSink.commitAll]. Tests use
- * a fake writer that records calls and can simulate transaction rollback. The
- * old [GrammarPackSink.replaceLinePoints] path is intentionally unchanged: the
- * coordinator never goes through [GrammarPackImportSession].
+ * [GrammarPackDao.applyImportForVersion] through [GrammarPackRoomSink.commitAll].
+ * Tests use a fake writer that records calls and can simulate transaction
+ * rollback. The old [GrammarPackSink.replaceLinePoints] path is intentionally
+ * kept: the coordinator never goes through [GrammarPackImportSession], and the
+ * Room sink's per-line path now shares the same active-version write checks.
  */
 interface GrammarPackAtomicWriter {
     /** Applies one already-planned batch and returns the persisted pack id. */
@@ -28,6 +29,8 @@ interface GrammarPackAtomicWriter {
 /** Room-backed [GrammarPackAtomicWriter], with one fixed provenance stamp. */
 class RoomGrammarPackAtomicWriter(
     private val dao: GrammarPackDao,
+    /** Target lyric version captured before preview; required, never resolved lazily. */
+    private val versionUuid: String,
     private val source: String = GRAMMAR_PACK_SOURCE_EXTERNAL_LLM,
     private val importedAt: Long = System.currentTimeMillis(),
 ) : GrammarPackAtomicWriter {
@@ -35,7 +38,8 @@ class RoomGrammarPackAtomicWriter(
         trackId: Long,
         pack: GrammarPack,
         lines: List<GrammarLinePersistence>,
-    ): Long = GrammarPackRoomSink(dao, pack, source, importedAt).commitAll(trackId, lines)
+    ): Long = GrammarPackRoomSink(dao, pack, versionUuid, source, importedAt)
+        .commitAll(trackId, lines)
 }
 
 /**
@@ -141,6 +145,14 @@ class GrammarPackImportCoordinator(
             )
         } catch (cancellation: CancellationException) {
             throw cancellation
+        } catch (rejected: GrammarPackTargetRejectedException) {
+            // Stale/blank/mismatched target at apply time: nothing was written,
+            // so report a package rejection rather than a write failure.
+            GrammarPackAtomicImportResult.Rejected(
+                reason = rejected.message ?: "目标歌词版本已切换，请重新预览后再导入",
+                plan = plan,
+                preview = preview,
+            )
         } catch (exception: Exception) {
             GrammarPackAtomicImportResult.Failed(
                 reason = exception.message ?: "Grammar Pack 写入失败",

@@ -69,7 +69,7 @@ class UserContentExportRestoreTest {
         repository.setFamiliarity(lingerId, Familiarity.LEARNING)
         repository.setOverride(lingerId, UserOverrideField.MEANING, "（此处）久久不散")
         repository.setHidden(memoryId, true)
-        repository.setGrammarPointHidden("track-1", "en|line|1", "participle", true)
+        repository.setGrammarPointHidden("track-1", "track-1", "en|line|1", "participle", true)
 
         val beforeLexemes = lexemeDao.lexemes()
         val beforeOccurrences = lexemeDao.occurrences()
@@ -337,7 +337,9 @@ class UserContentExportRestoreTest {
         line: LyricLineEntity,
         start: Int = 0,
     ): Long {
-        lexemeDao.upsertLexemesForTrack(
+        lexemeDao.upsertLexemesForVersion(
+            line.trackId,
+            line.versionUuid,
             listOf(
                 LexemeWrite(
                     lexeme = LexemeEntity(

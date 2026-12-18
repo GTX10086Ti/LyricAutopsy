@@ -32,6 +32,12 @@ interface MigrationImportService {
 /** Copies one verified archive entry into app-private storage and returns its locator. */
 interface MigrationImportAudioStore {
     suspend fun save(entryName: String, open: () -> InputStream): String
+
+    /**
+     * Removes one file created by [save] belonging to a failed restore
+     * attempt. Implementations must never touch unrelated files.
+     */
+    suspend fun discard(locator: String) {}
 }
 
 /** The default service: no database handle escapes into the UI or the pure reader. */
@@ -55,8 +61,30 @@ class DefaultMigrationImportService @Inject constructor(
         val ready = prepared.read
         check(!ready.preview.isBlocked) { "迁移包存在冲突，不能导入" }
 
-        val (locators, relinkReasons) = restoreAudio(ready.snapshot, prepared.openStream)
-        return dao.applyImport(ready.snapshot, mode, locators, relinkReasons)
+        val locators = LinkedHashMap<String, String>()
+        val relinkReasons = LinkedHashMap<String, String>()
+        try {
+            restoreAudio(ready.snapshot, prepared.openStream, locators, relinkReasons)
+            return dao.applyImport(
+                ready.snapshot,
+                mode,
+                locators,
+                relinkReasons,
+                ready.expectedActiveVersions,
+            )
+        } catch (failure: Throwable) {
+            // The Room transaction has rolled back. Discard only the audio
+            // files this attempt staged, never files from earlier restores or
+            // unrelated app storage.
+            for (locator in locators.values) {
+                try {
+                    audioStore.discard(locator)
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                }
+            }
+            throw failure
+        }
     }
 
     /**
@@ -67,9 +95,9 @@ class DefaultMigrationImportService @Inject constructor(
     private suspend fun restoreAudio(
         snapshot: MigrationImportSnapshot,
         openStream: () -> InputStream,
-    ): Pair<Map<String, String>, Map<String, String>> {
-        val locators = LinkedHashMap<String, String>()
-        val reasons = LinkedHashMap<String, String>()
+        locators: MutableMap<String, String>,
+        reasons: MutableMap<String, String>,
+    ) {
         val packed = snapshot.audioFiles
             .filter { it.status == MigrationAudioExport.INCLUDED }
             .mapNotNull { file -> file.entryName?.let { it to file.trackUuid } }
@@ -101,7 +129,6 @@ class DefaultMigrationImportService @Inject constructor(
                     file.reason ?: "音频未包含在包中，导入后需要重新关联",
                 )
             }
-        return locators to reasons
     }
 
     /** Reads one entry from a reopened document; a missing entry returns null. */
@@ -137,13 +164,41 @@ class FileMigrationImportAudioStore(
         // directory separator keeps the resulting local file name predictable.
         val fileName = entryName.replace('/', '_')
         require(fileName.isNotBlank() && !fileName.contains("..")) { "不安全的音频条目名：$entryName" }
-        val target = java.io.File(directory, fileName)
-        open().use { input ->
-            java.io.FileOutputStream(target).use { output: OutputStream -> input.copyTo(output) }
+        // One fresh directory per staged file lets a failed attempt discard
+        // exactly the bytes it wrote without touching earlier restores.
+        val attemptDirectory = java.io.File(directory, "attempt-" + java.util.UUID.randomUUID())
+        check(attemptDirectory.mkdirs() || attemptDirectory.isDirectory) {
+            "无法创建迁移音频暂存目录：${attemptDirectory.absolutePath}"
+        }
+        val target = java.io.File(attemptDirectory, fileName)
+        try {
+            open().use { input ->
+                java.io.FileOutputStream(target).use { output: OutputStream -> input.copyTo(output) }
+            }
+        } catch (failure: Throwable) {
+            runCatching { target.delete() }
+            runCatching { attemptDirectory.delete() }
+            throw failure
         }
         // Locators are classified by their "file://" prefix elsewhere, so build
         // the URL by hand: File.toURI() yields the "file:/data/..." single-slash
         // form, which would not be recognised as a local file later.
         return "file://" + target.absolutePath
+    }
+
+    override suspend fun discard(locator: String) {
+        if (!locator.startsWith("file://")) return
+        val root = directory.canonicalFile
+        val target = java.io.File(locator.removePrefix("file://")).canonicalFile
+        require(target.path.startsWith(root.path + java.io.File.separator)) {
+            "拒绝删除迁移音频目录之外的文件：$locator"
+        }
+        if (target.exists() && !target.delete()) return
+        val attemptDirectory = target.parentFile
+        if (attemptDirectory != null && attemptDirectory.parentFile?.canonicalFile == root) {
+            if (attemptDirectory.listFiles()?.isEmpty() == true) {
+                attemptDirectory.delete()
+            }
+        }
     }
 }

@@ -63,6 +63,14 @@ data class LineLexeme(
     @ColumnInfo(name = "lineRawEndMs") val lineRawEndMs: Long? = null,
     @ColumnInfo(name = "lineInlineTimingMs") val lineInlineTimingMs: String? = null,
     @ColumnInfo(name = "lineTimingSource") val lineTimingSource: String? = null,
+    /**
+     * Ticket 11: owning lyric version of the joined line. Consumers only combine
+     * a projection with lines and highlights carrying the same active version,
+     * so two versions can never mix in one snapshot.
+     */
+    @ColumnInfo(name = "versionUuid") val versionUuid: String = "",
+    /** Ticket 14: stable key of the live line, used by version-safe clip checks. */
+    @ColumnInfo(name = "lineKey") val lineKey: String = "",
 )
 
 /** A lexeme to persist together with every occurrence found for it in one run. */
@@ -70,6 +78,22 @@ data class LexemeWrite(
     val lexeme: LexemeEntity,
     val occurrences: List<OccurrenceEntity>,
 )
+
+/** Why a version-targeted extraction write was refused; nothing was written. */
+enum class LexemeWriteRejectionReason {
+    /** The target is no longer the Song's active version (superseded or deleted). */
+    VERSION_NOT_ACTIVE,
+
+    /** An occurrence tried to point at a line outside the target version. */
+    LINE_NOT_IN_VERSION,
+}
+
+/** Outcome of an atomic, version-guarded lexeme/occurrence upsert. */
+sealed interface LexemeWriteOutcome {
+    data class Written(val newOccurrences: Int) : LexemeWriteOutcome
+
+    data class Rejected(val reason: LexemeWriteRejectionReason) : LexemeWriteOutcome
+}
 
 /** Read seam for the detail screen; projections are flat and offset ordered. */
 interface LexemeDataSource {
@@ -90,7 +114,8 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             "ll.normalizedText AS lineText, ll.startTimeMs AS lineStartMs, " +
             "ll.endTimeMs AS lineEndMs, ll.rawText AS lineRawText, " +
             "ll.rawStartTimeMs AS lineRawStartMs, ll.rawEndTimeMs AS lineRawEndMs, " +
-            "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource " +
+            "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource, " +
+            "ll.versionUuid AS versionUuid, ll.lineKey AS lineKey " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
@@ -98,6 +123,11 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
     )
     override fun observeLineLexemes(lyricLineId: Long): Flow<List<LineLexeme>>
 
+    /**
+     * Ticket 11: only occurrences whose line belongs to the Song's active
+     * version. The state join happens before ordering, so the projection never
+     * mixes two versions and follows a switch in the same emission.
+     */
     @Query(
         "SELECT o.id AS occurrenceId, o.lexemeId AS lexemeId, o.lyricLineId AS lyricLineId, " +
             "ll.lineOrder AS lineOrder, o.language AS language, o.surface AS surface, " +
@@ -109,22 +139,32 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             "ll.normalizedText AS lineText, ll.startTimeMs AS lineStartMs, " +
             "ll.endTimeMs AS lineEndMs, ll.rawText AS lineRawText, " +
             "ll.rawStartTimeMs AS lineRawStartMs, ll.rawEndTimeMs AS lineRawEndMs, " +
-            "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource " +
+            "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource, " +
+            "ll.versionUuid AS versionUuid, ll.lineKey AS lineKey " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
+            "JOIN track_lyric_state s ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid " +
             "WHERE ll.trackId = :trackId ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC",
     )
     override fun observeTrackLexemes(trackId: Long): Flow<List<LineLexeme>>
 
     /**
-     * T12: every occurrence of one Lexeme across all songs, for one language.
+     * One Lexeme's occurrences across Songs, for one language, restricted to
+     * each Song's active version only (Ticket 11): occurrences of inactive
+     * versions are excluded by the same `track_lyric_state` join used by
+     * `observeTrackLexemes`.
      *
      * The occurrence's own language (not the track's primary language) is the
      * partition key: a mixed-language song can hold lines of both, and the
      * review detail must not silently mix them. The flat projection joins the
      * track only for its title and id (playback / return-to-lyrics), and the
      * order is stable by track, line and text offset.
+     *
+     * Ticket 12 completes the read-path audit: search first-hit queries, track
+     * user-content projections and context-based interop exports use the same
+     * active join, while global review counts/queue stay Lexeme-based and full
+     * backups / per-Song transfer ownership keep all versions.
      */
     @Query(
         "SELECT o.id AS occurrenceId, o.lexemeId AS lexemeId, " +
@@ -139,11 +179,13 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             "ll.endTimeMs AS lineEndMs, ll.rawText AS lineRawText, " +
             "ll.rawStartTimeMs AS lineRawStartMs, ll.rawEndTimeMs AS lineRawEndMs, " +
             "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource, " +
-            "t.id AS trackId, t.title AS trackTitle " +
+            "t.id AS trackId, t.title AS trackTitle, ll.versionUuid AS versionUuid, " +
+            "ll.lineKey AS lineKey " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
             "JOIN tracks t ON t.id = ll.trackId " +
+            "JOIN track_lyric_state s ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid " +
             "WHERE o.lexemeId = :lexemeId AND o.language = :languageTag " +
             "ORDER BY t.id ASC, ll.lineOrder ASC, o.utf16Start ASC, o.id ASC",
     )
@@ -238,8 +280,33 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
     @Query("SELECT * FROM occurrences ORDER BY id ASC")
     suspend fun occurrences(): List<OccurrenceEntity>
 
-    @Query("SELECT * FROM lyric_lines WHERE trackId = :trackId ORDER BY lineOrder ASC, id ASC")
-    suspend fun lyricLinesForTrack(trackId: Long): List<LyricLineEntity>
+    /**
+     * Ticket 11: extraction reads exactly one explicit version of one Song.
+     * There is deliberately no unversioned or "active/newest" fallback read.
+     */
+    @Query(
+        "SELECT * FROM lyric_lines WHERE trackId = :trackId AND versionUuid = :versionUuid " +
+            "ORDER BY lineOrder ASC, id ASC",
+    )
+    suspend fun lyricLinesForVersion(trackId: Long, versionUuid: String): List<LyricLineEntity>
+
+    /** True only while [versionUuid] is the Song's active version (owned by its state row). */
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM track_lyric_state " +
+            "WHERE trackId = :trackId AND activeVersionUuid = :versionUuid)",
+    )
+    suspend fun isVersionActive(trackId: Long, versionUuid: String): Boolean
+
+    /** Counts how many of [lyricLineIds] really belong to the target Song version. */
+    @Query(
+        "SELECT COUNT(*) FROM lyric_lines WHERE trackId = :trackId " +
+            "AND versionUuid = :versionUuid AND id IN (:lyricLineIds)",
+    )
+    suspend fun countLyricLinesInVersion(
+        trackId: Long,
+        versionUuid: String,
+        lyricLineIds: List<Long>,
+    ): Int
 
     /**
      * IGNORE (not ABORT) so a concurrent extraction that already inserted the
@@ -274,17 +341,37 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
     suspend fun insertOccurrences(occurrences: List<OccurrenceEntity>): List<Long>
 
     /**
-     * Persists one extraction run in a single Room transaction: an existing
-     * `(language, normalizedForm)` lexeme is reused (with its dictionary fields
-     * refreshed), a new one is inserted, and duplicate occurrences are ignored.
-     * Returns how many occurrences were new.
+     * Persists one extraction run for exactly one Song version in a single Room
+     * transaction: an existing `(language, normalizedForm)` lexeme is reused
+     * (with its dictionary fields refreshed), a new one is inserted, and
+     * duplicate occurrences are ignored.
      *
-     * Robust against a duplicate run: both the lexeme insert and the occurrence
-     * insert use `OnConflictStrategy.IGNORE`, and the entity id is read back by
-     * the unique head-form key, so re-extraction never throws.
+     * Ticket 11 guard: inside the same transaction the target must still be the
+     * Song's active version and every occurrence must point at a line of that
+     * exact version. A superseded, deleted or foreign target is rejected before
+     * any lexeme or occurrence is written, so a late extraction can never leak
+     * study work into another version. Returns how many occurrences were new.
      */
     @Transaction
-    suspend fun upsertLexemesForTrack(writes: List<LexemeWrite>): Int {
+    suspend fun upsertLexemesForVersion(
+        trackId: Long,
+        versionUuid: String,
+        writes: List<LexemeWrite>,
+    ): LexemeWriteOutcome {
+        if (versionUuid.isBlank() || !isVersionActive(trackId, versionUuid)) {
+            return LexemeWriteOutcome.Rejected(
+                LexemeWriteRejectionReason.VERSION_NOT_ACTIVE,
+            )
+        }
+        val lineIds = writes.flatMap { it.occurrences }.map { it.lyricLineId }.distinct()
+        if (lineIds.isNotEmpty() &&
+            countLyricLinesInVersion(trackId, versionUuid, lineIds) != lineIds.size
+        ) {
+            return LexemeWriteOutcome.Rejected(
+                LexemeWriteRejectionReason.LINE_NOT_IN_VERSION,
+            )
+        }
+
         // A local helper keeps the conflict handling next to its only caller.
         // A reused row gets its dictionary fields refreshed, so a pack upgrade is
         // visible without re-importing songs; when the insert hits the unique
@@ -320,6 +407,6 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             )
             inserted += rowIds.count { it != -1L }
         }
-        return inserted
+        return LexemeWriteOutcome.Written(inserted)
     }
 }

@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -191,6 +192,25 @@ private data class PendingAudition(
     val lineId: Long,
 )
 
+/**
+ * Ticket 10: screen-only translation visibility. Only [showGlobally] is durable
+ * (it mirrors `track_lyric_state.showTranslations`); the two per-line sets live
+ * in Compose memory and are cleared on a global toggle, a version-identity
+ * change or leaving the Song. They are never saved to Room or preferences.
+ *
+ * In visible mode a line in [hiddenLineIds] is collapsed to 查看译文. In hidden
+ * mode only [temporaryRevealLineId] is shown; every other translated row keeps
+ * its compact 译 affordance and no translation height.
+ */
+private data class TranslationUiState(
+    val showGlobally: Boolean = true,
+    val hiddenLineIds: Set<Long> = emptySet(),
+    val temporaryRevealLineId: Long? = null,
+) {
+    fun shows(lineId: Long): Boolean =
+        if (showGlobally) lineId !in hiddenLineIds else lineId == temporaryRevealLineId
+}
+
 // Compose 2024.10.00 has no SemanticsProperties.Expanded yet; this matching
 // key lets the 精听 control expose its expanded state through semantics.
 private val ExpandedStateKey = SemanticsPropertyKey<Boolean>("Expanded") { _, newer -> newer }
@@ -309,13 +329,14 @@ fun TrackDetailScreen(
      */
     grammarHintsFlow: Flow<List<GrammarHintView>> = flowOf(emptyList()),
     /**
-     * T15 hide/restore. The screen only reports the tapped hint; the override
-     * write belongs to the app-level controller, which is the only writer of the
-     * hidden-marker table.
+     * T15 hide/restore. The screen reports the tapped hint together with the
+     * lyric version it is currently displaying (`displayedVersion`), so the
+     * app-level controller writes the marker for that exact version instead of
+     * re-resolving the active version.
      */
-    onToggleGrammarHintHidden: (GrammarHintView) -> Unit = {},
-    /** T15: explicit removal of the song's whole pack (hints disappear). */
-    onDeleteGrammarPack: () -> Unit = {},
+    onToggleGrammarHintHidden: (GrammarHintView, String?) -> Unit = { _, _ -> },
+    /** T15: explicit removal of the displayed version's pack (hints disappear). */
+    onDeleteGrammarPack: (String?) -> Unit = {},
     /** Ticket 04 seam: injected by tests; production uses the app's SharedPreferences store. */
     practicePreferencesStore: PracticePreferencesStore? = null,
     /**
@@ -345,6 +366,13 @@ fun TrackDetailScreen(
     externalPromptClipboard: ExternalPromptClipboard? = null,
     /** Ticket 15 seam: tests supply a local JSON fixture; null opens the SAF picker. */
     externalDocumentSource: ExternalAnnotationDocumentSource? = null,
+    /**
+     * Ticket 14 seam: production injects the Room-backed apply guard that
+     * revalidates the captured target version, live lines and recording
+     * revision in one transaction; null keeps fake-DAO previews writable with
+     * the captured-snapshot check only.
+     */
+    externalAnnotationApplyGuard: ExternalAnnotationApplyGuard? = null,
     /** Ticket 17 seam: tests supply a settings file hand-off; null opens SAF. */
     practicePreferencesTransfer: PracticePreferencesTransfer? = null,
     /**
@@ -355,16 +383,84 @@ fun TrackDetailScreen(
     practiceAudioDurationFlow: Flow<Long?>? = null,
     /** Ticket 10 seam: opens relinking for this song (SAF in production). */
     onRelinkAudio: (() -> Unit)? = null,
+    /** Ticket 24: probes real access on playback failure for this Song. */
+    onPlaybackFailure: () -> Unit = {},
     /** Ticket 10 seam: learner-facing relink outcome, shown in the clip list. */
     relinkFeedback: Flow<String?>? = null,
+    /**
+     * Ticket 10 seam: the Song-wide preference read from `track_lyric_state`.
+     * It is the only visibility value that survives reopening. The default
+     * keeps previews and existing tests on "translations visible".
+     */
+    showTranslationsFlow: Flow<Boolean> = flowOf(true),
+    /** Ticket 10 seam: song-scoped writer of the global 译文 toggle. */
+    onSetShowTranslations: (Boolean) -> Unit = {},
+    /**
+     * Ticket 10 seam: active version identity. A change clears screen-only
+     * single-line exceptions without any version UI in the reader (Ticket 19).
+     */
+    activeVersionUuid: String? = null,
+    /**
+     * Ticket 18: Song details → ⋮ → 歌词管理 entry. The shell owns the
+     * destination; the reader, title bar and library rows stay free of version
+     * labels, counts and switching controls.
+     */
+    onOpenLyricManagement: () -> Unit = {},
     modifier: Modifier = Modifier,
     statusContent: @Composable ColumnScope.() -> Unit = {},
 ) {
+    // Ticket 11: one active-only, version-tagged snapshot feeds the line list,
+    // neighbors and playback highlighting. null = not emitted yet, so an empty
+    // library is never reported before load.
     val contextFlow = remember(track.trackId, lyricLineDataSource) {
-        lyricLineDataSource.observeLyricLineContexts(track.trackId)
+        lyricLineDataSource.observeActiveLyricSnapshot(track.trackId)
     }
-    // null = not emitted yet, so an empty library is never reported before load.
-    val contexts by contextFlow.collectAsState(initial = null)
+    val activeSnapshot by contextFlow.collectAsState(initial = null)
+    val contexts = activeSnapshot?.contexts
+    val snapshotVersion = activeSnapshot?.versionUuid?.takeIf { it.isNotBlank() }
+    /** Version actually rendered by this snapshot; provider state is the fallback for untagged fakes. */
+    val displayedVersion = snapshotVersion ?: activeVersionUuid?.takeIf { it.isNotBlank() }
+    /** Active version work (extraction) targets: provider state wins as soon as it commits. */
+    val workVersion = activeVersionUuid?.takeIf { it.isNotBlank() } ?: snapshotVersion
+
+    // Ticket 10: the durable song-wide flag plus in-memory exceptions. `remember`
+    // (not rememberSaveable) is deliberate: a single-line hide/reveal is never
+    // written to disk and dies with this Song/version's screen state.
+    val showTranslations by showTranslationsFlow.collectAsState(initial = true)
+    var hiddenTranslationLineIds by remember(track.trackId) { mutableStateOf(emptySet<Long>()) }
+    var temporaryRevealLineId by remember(track.trackId) { mutableStateOf<Long?>(null) }
+    DisposableEffect(track.trackId) {
+        onDispose {
+            hiddenTranslationLineIds = emptySet()
+            temporaryRevealLineId = null
+        }
+    }
+    LaunchedEffect(activeVersionUuid) {
+        hiddenTranslationLineIds = emptySet()
+        temporaryRevealLineId = null
+    }
+    val translationUi = remember(showTranslations, hiddenTranslationLineIds, temporaryRevealLineId) {
+        TranslationUiState(showTranslations, hiddenTranslationLineIds, temporaryRevealLineId)
+    }
+    val onToggleTranslation: (Long) -> Unit = { lineId ->
+        if (showTranslations) {
+            hiddenTranslationLineIds = if (lineId in hiddenTranslationLineIds) {
+                hiddenTranslationLineIds - lineId
+            } else {
+                hiddenTranslationLineIds + lineId
+            }
+            temporaryRevealLineId = null
+        } else {
+            // Tapping the revealed line or any other row clears only this reveal.
+            temporaryRevealLineId = if (temporaryRevealLineId == lineId) null else lineId
+        }
+    }
+    val onToggleShowTranslations: () -> Unit = {
+        hiddenTranslationLineIds = emptySet()
+        temporaryRevealLineId = null
+        onSetShowTranslations(!showTranslations)
+    }
+
     // Source-layer pack provenance for the detail card. It is collected at the
     // screen boundary so the card itself stays a pure, tagged text renderer.
     val grammarPack by grammarPackFlow.collectAsState(initial = null)
@@ -400,7 +496,11 @@ fun TrackDetailScreen(
         if (wordLineId == null) flowOf(emptyList())
         else lexemeDataSource?.observeLineLexemes(wordLineId) ?: flowOf(emptyList())
     }
-    val wordLexemes by wordLexemeFlow.collectAsState(initial = emptyList())
+    val rawWordLexemes by wordLexemeFlow.collectAsState(initial = emptyList())
+    // Ticket 11: never combine a projection tagged with another version.
+    val wordLexemes = remember(rawWordLexemes, displayedVersion) {
+        rawWordLexemes.filter { it.belongsToVersion(displayedVersion) }
+    }
     // Ticket 09: the song's clips are collected once at the screen boundary.
     // Both the naming sheet's sequence hint and 练习片段 read this same list,
     // so a refine-and-save always creates a distinct newest-first row.
@@ -410,8 +510,8 @@ fun TrackDetailScreen(
         practiceClipDao?.observeTrackClips(track.trackId) ?: flowOf(emptyList())
     }
     val clips by clipFlow.collectAsState(initial = emptyList())
-    val effectiveWordTimingSource = remember(clips, practiceWordTimingSource) {
-        annotationClipWordTimingSource(clips, practiceWordTimingSource)
+    val effectiveWordTimingSource = remember(clips, practiceWordTimingSource, displayedVersion) {
+        annotationClipWordTimingSource(clips, practiceWordTimingSource, displayedVersion)
     }
     val songWordTokenization = remember(
         wordLineId, wordLexemes, effectiveWordTimingSource,
@@ -435,15 +535,14 @@ fun TrackDetailScreen(
     // A search result pointing at a line wins only on the first emission, so a
     // later lyric re-import can never yank the learner's current line away.
     var initialLineApplied by rememberSaveable(deepLinkKey) { mutableStateOf(false) }
-    LaunchedEffect(contexts, track.initialLineId) {
-        if (!initialLineApplied && track.initialLineId != null) {
-            val target = contexts?.indexOfFirst {
-                it.current.lyricLineId == track.initialLineId
-            } ?: -1
-            if (target >= 0) {
-                selectedIndex = target
-                initialLineApplied = true
-            }
+    LaunchedEffect(contexts, track.initialLineId, displayedVersion) {
+        if (!initialLineApplied && track.initialLineId != null && contexts != null) {
+            // Ticket 11: resolve a deep link by exact line identity inside the
+            // active snapshot only. A stale link (inactive/deleted version,
+            // other Song) lands on the current Song's safe first line instead
+            // of picking a line by ordinal in the new version.
+            selectedIndex = activeLineIndexForId(contexts, track.initialLineId) ?: 0
+            initialLineApplied = true
         }
     }
     // Mode, shuffle seed and the expanded card are session state: the seed is
@@ -454,7 +553,7 @@ fun TrackDetailScreen(
         mutableStateOf(if (track.initialLexemeId != null) MODE_LEXEMES else MODE_LYRICS)
     }
     val sessionSeed by rememberSaveable(track.trackId) { mutableStateOf(sessionShuffleSeed) }
-    var expandedLexemeId by rememberSaveable(deepLinkKey) {
+    var expandedLexemeId by remember(deepLinkKey) {
         mutableStateOf(track.initialLexemeId ?: NO_EXPANDED_LEXEME)
     }
     var exportMenuExpanded by remember(track.trackId) { mutableStateOf(false) }
@@ -481,14 +580,26 @@ fun TrackDetailScreen(
         )
     }
     var showExternalAnnotation by remember(track.trackId) { mutableStateOf(false) }
+    // Ticket 14: target and original-line snapshot captured when the external
+    // annotation preview opens. A version switch or recording revision change
+    // closes the preview; apply revalidates this exact capture.
+    var externalTarget by remember(track.trackId) {
+        mutableStateOf<ExternalAnnotationTarget?>(null)
+    }
+    var externalTargetLines by remember(track.trackId) {
+        mutableStateOf<List<LyricLineEntity>>(emptyList())
+    }
     // Ticket 14: occurrences are read only while the external screen is open;
     // lyrics mode keeps its original one-line query untouched.
-    var externalLexemes by remember(track.trackId) {
+    var rawExternalLexemes by remember(track.trackId) {
         mutableStateOf<List<LineLexeme>>(emptyList())
     }
-    LaunchedEffect(track.trackId, lexemeDataSource, showExternalAnnotation) {
+    LaunchedEffect(track.trackId, workVersion, lexemeDataSource, showExternalAnnotation) {
         if (!showExternalAnnotation) return@LaunchedEffect
-        lexemeDataSource?.observeTrackLexemes(track.trackId)?.collect { externalLexemes = it }
+        lexemeDataSource?.observeTrackLexemes(track.trackId)?.collect { rawExternalLexemes = it }
+    }
+    val externalLexemes = remember(rawExternalLexemes, displayedVersion) {
+        rawExternalLexemes.filter { it.belongsToVersion(displayedVersion) }
     }
 
     var showClipList by remember(track.trackId) { mutableStateOf(false) }
@@ -520,6 +631,11 @@ fun TrackDetailScreen(
     // boundary audition anywhere else before it can sound.
     val auditionCoordinator = remember(audition) { PracticeAuditionCoordinator(audition) }
     var pendingAudition by remember(track.trackId) { mutableStateOf<PendingAudition?>(null) }
+    // One host for the lexeme contexts of this song. Opening a context takes
+    // ownership of practice audio from any other card on the screen.
+    var activeContextPracticeKey by rememberSaveable(track.trackId) {
+        mutableStateOf<String?>(null)
+    }
     fun cancelBoundaryAudition() {
         auditionCoordinator.invalidateAuditions()
         pendingAudition = null
@@ -533,6 +649,7 @@ fun TrackDetailScreen(
         cancelBoundaryAudition()
         auditionCoordinator.releasePlayback()
         playback?.stopPreview()
+        activeContextPracticeKey = null
     }
     /**
      * Ticket 11: a layout switch stops practice, queued waits and auditions,
@@ -564,12 +681,6 @@ fun TrackDetailScreen(
         // audition must not sound while the learner reads or changes settings.
         cancelBoundaryAudition()
         showPracticeSettings = true
-    }
-
-    fun openExternalAnnotation() {
-        // A modal prompt must not leave a queued boundary audition sounding.
-        cancelBoundaryAudition()
-        showExternalAnnotation = true
     }
 
     fun prepareClipSave() {
@@ -634,7 +745,7 @@ fun TrackDetailScreen(
         // Reopen selects the saved interval in the one editor available in this
         // build; the global layout preference will select the matching editor
         // once additional layouts land, without changing these times.
-        practiceLineId = clip.lyricLineId
+        practiceLineId = clip.lyricLineId ?: -1L
         practiceStartMs = clip.startMs
         practiceEndMs = clip.endMs
         practiceFocusEnd = false
@@ -656,13 +767,86 @@ fun TrackDetailScreen(
     val idleStates = remember { MutableStateFlow<PlaybackState>(PlaybackState.Idle) }
     val playbackStates = remember(playback) { playback?.state ?: idleStates }
     val playbackState by playbackStates.collectAsState()
-    val health = remember(mediaSource) {
-        mediaSource?.healthState?.let(::mediaHealthStateOf)
+    val healthDecision = remember(mediaSource) {
+        mediaSource?.toMediaHealthDecision()
+            ?: evaluateMediaHealth(
+                locator = null,
+                healthState = null,
+                permissionState = null,
+                permissionDetail = null,
+            )
     }
-    val audioUri = mediaSource?.locator?.takeIf { it.isNotBlank() }
-    val audioBlocked = health == MediaHealthState.STALE_PERMISSION ||
-        health == MediaHealthState.ERROR
+    val audioUri = mediaSource?.locator?.takeIf { !healthDecision.isUnavailable && it.isNotBlank() }
+    val audioBlocked = healthDecision.isUnavailable
     val canPlayAudio = playback != null && audioUri != null && !audioBlocked
+
+    val annotationRecordingRevision = mediaSource?.recordingRevision
+    var pendingExternalAnnotationOpen by remember(track.trackId) { mutableStateOf(false) }
+    /** Version shown by the preview; the first line's version is the fallback for untagged fakes. */
+    fun annotationTargetVersion(ofLines: List<LyricLineEntity>): String =
+        displayedVersion ?: ofLines.firstOrNull()?.versionUuid?.takeIf { it.isNotBlank() } ?: ""
+
+    fun closeExternalAnnotation() {
+        pendingExternalAnnotationOpen = false
+        showExternalAnnotation = false
+        externalTarget = null
+        externalTargetLines = emptyList()
+    }
+
+    fun beginExternalAnnotation(snapshotLines: List<LyricLineEntity>) {
+        pendingExternalAnnotationOpen = false
+        externalTargetLines = snapshotLines
+        externalTarget = ExternalAnnotationTarget(
+            trackId = track.trackId,
+            versionUuid = annotationTargetVersion(snapshotLines),
+            recordingRevision = annotationRecordingRevision,
+            durationMs = recordingDurationMs?.takeIf { it > 0L },
+        )
+        showExternalAnnotation = true
+    }
+
+    fun openExternalAnnotation() {
+        // A modal prompt must not leave a queued boundary audition sounding.
+        cancelBoundaryAudition()
+        // Ticket 14: never freeze an empty line snapshot. While the snapshot
+        // has not emitted yet, arm the open and start it on the first real
+        // emission; an actually empty Song never opens the preview.
+        val snapshotLines = contexts.orEmpty().map { it.current }
+        if (snapshotLines.isEmpty()) {
+            pendingExternalAnnotationOpen = activeSnapshot == null
+            return
+        }
+        beginExternalAnnotation(snapshotLines)
+    }
+    LaunchedEffect(activeSnapshot) {
+        if (!pendingExternalAnnotationOpen) return@LaunchedEffect
+        val snapshotLines = contexts.orEmpty().map { it.current }
+        if (snapshotLines.isEmpty()) {
+            if (activeSnapshot != null) pendingExternalAnnotationOpen = false
+            return@LaunchedEffect
+        }
+        beginExternalAnnotation(snapshotLines)
+    }
+    // Ticket 14: a version switch or a changed recording revision discards the
+    // pending preview. The media flow starts as null, so the first non-null
+    // revision after opening binds to the captured target instead of being
+    // mistaken for a replaced recording.
+    LaunchedEffect(displayedVersion, annotationRecordingRevision) {
+        val target = externalTarget ?: return@LaunchedEffect
+        if (target.versionUuid != annotationTargetVersion(externalTargetLines)) {
+            closeExternalAnnotation()
+            return@LaunchedEffect
+        }
+        when {
+            target.recordingRevision == null && annotationRecordingRevision != null -> {
+                externalTarget = target.copy(
+                    recordingRevision = annotationRecordingRevision,
+                    durationMs = recordingDurationMs?.takeIf { it > 0L } ?: target.durationMs,
+                )
+            }
+            target.recordingRevision != annotationRecordingRevision -> closeExternalAnnotation()
+        }
+    }
 
     fun auditionClip(clip: PracticeClipEntity) {
         cancelBoundaryAudition()
@@ -670,13 +854,16 @@ fun TrackDetailScreen(
         // A preserved interval on a shorter recording is listed with an
         // explanation but never sent to the player as a silent request.
         if (clipIssue(clip) != null) return
+        // Ticket 14: a detached clip (deleted/inactive version line, null
+        // lyricLineId) still plays by its saved absolute range.
+        val lineId = clip.lyricLineId ?: 0L
         val uri = audioUri ?: return
         if (!canPlayAudio) return
         claimPracticePlayback()
         playback?.previewLine(
             PreviewRequest(
                 trackId = track.trackId,
-                lineId = clip.lyricLineId,
+                lineId = lineId,
                 uri = uri,
                 startMs = clip.startMs,
                 endMs = clip.endMs,
@@ -709,9 +896,12 @@ fun TrackDetailScreen(
         when (playbackState) {
             is PlaybackState.PlayingMain,
             is PlaybackState.MainPaused,
-            is PlaybackState.Error,
             PlaybackState.Idle,
             -> cancelBoundaryAudition()
+            is PlaybackState.Error -> {
+                cancelBoundaryAudition()
+                onPlaybackFailure()
+            }
             else -> Unit
         }
     }
@@ -943,11 +1133,6 @@ fun TrackDetailScreen(
         }
         previousRelinkDuration = recordingDurationMs
     }
-    // One host for the lexeme contexts of this song. Opening a context takes
-    // ownership of practice audio from any other card on the screen.
-    var activeContextPracticeKey by rememberSaveable(track.trackId) {
-        mutableStateOf<String?>(null)
-    }
     val lexemePracticeHost = remember(
         audioUri,
         canPlayAudio,
@@ -994,9 +1179,10 @@ fun TrackDetailScreen(
     fun selectLineAtPlaybackPosition(positionMs: Long) {
         val availableLines = contexts ?: return
         if (availableLines.isEmpty()) return
-        selectedIndex = availableLines.indexOfLast {
-            it.current.startTimeMs <= positionMs
-        }.coerceAtLeast(0)
+        // Follow-playback must not jump the reading card while 精听 is open on
+        // another line; that would collapse the expanded editor into neighbor rows.
+        if (practiceLineId != 0L) return
+        selectedIndex = activeLineIndexAt(availableLines, positionMs)
     }
     fun refreshTransportPosition(positionMs: Long) {
         playbackPositionMs = positionMs.coerceAtLeast(0L)
@@ -1043,13 +1229,64 @@ fun TrackDetailScreen(
         }
     }
 
-    // Extraction is idempotent, so opening the song is a sufficient trigger and
-    // songs imported before this feature get lexemes on their next visit.
+    // Extraction is idempotent, so opening the song or switching its active
+    // version is a sufficient trigger. Ticket 11: the target is the exact
+    // (Song, version) pair; a late write for a superseded/deleted version is
+    // rejected without touching Occurrences.
     var extractionResult by remember(track.trackId) {
         mutableStateOf<LexemeExtractionResult?>(null)
     }
-    LaunchedEffect(track.trackId, lexemeExtraction) {
-        extractionResult = lexemeExtraction?.extractTrack(track.trackId)
+    // Ticket 11: when the rendered active snapshot changes to another version,
+    // drop every screen-local pointer to the old lines together with their
+    // highlights, drafts and pending auditions. Playback position itself is
+    // preserved; follow-playback repositions highlighting in the new timing.
+    var appliedVersion by remember(track.trackId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(displayedVersion) {
+        val version = displayedVersion ?: return@LaunchedEffect
+        val previous = appliedVersion
+        if (previous != null && previous != version) {
+            stopPracticeAudio()
+            pendingAudition = null
+            // Ticket 14/19: a pending or open external annotation preview
+            // targets the old version; switching discards it (including an
+            // armed open waiting for a snapshot) so stale work cannot attach.
+            pendingExternalAnnotationOpen = false
+            showExternalAnnotation = false
+            externalTarget = null
+            externalTargetLines = emptyList()
+            activeContextPracticeKey = null
+            selectedIndex = 0
+            initialLineApplied = true
+            revealSelectedContextOnLyricsOpen = false
+            practiceLineId = 0L
+            practiceStartMs = 0L
+            practiceEndMs = 0L
+            practiceFocusEnd = false
+            practiceFullRange = false
+            practiceMarkError = ""
+            practiceDraftSyncEndpoint = null
+            practiceDraftSyncVersion += 1L
+            songWordGesture = PracticeWordGesture()
+            songWordHint = PRACTICE_WORD_HINT_START
+            expandedLexemeId = NO_EXPANDED_LEXEME
+            hiddenTranslationLineIds = emptySet()
+            temporaryRevealLineId = null
+            // Ticket 19: the old line pointer belongs to the old timing. Keep
+            // the same player and playhead, and reposition the highlight from
+            // the current playback position against the new version's own
+            // timing even when editing had paused follow-playback. An idle /
+            // other Song position safely resolves to the first line.
+            val newContexts = contexts
+            if (newContexts != null && newContexts.isNotEmpty()) {
+                selectedIndex = activeLineIndexAt(newContexts, playbackPositionMs)
+            }
+        }
+        appliedVersion = version
+    }
+    LaunchedEffect(track.trackId, workVersion, lexemeExtraction) {
+        extractionResult = null
+        val version = workVersion ?: return@LaunchedEffect
+        extractionResult = lexemeExtraction?.extractTrack(track.trackId, version)
     }
 
     // One flat, already ordered projection for the whole song. It is collected
@@ -1059,15 +1296,20 @@ fun TrackDetailScreen(
     var trackLexemes by remember(track.trackId) {
         mutableStateOf<List<LineLexeme>?>(null)
     }
-    LaunchedEffect(track.trackId, lexemeDataSource, lexemeMode) {
+    LaunchedEffect(track.trackId, workVersion, lexemeDataSource, lexemeMode) {
         val source = lexemeDataSource
         if (!lexemeMode || source == null) return@LaunchedEffect
         source.observeTrackLexemes(track.trackId).collect { trackLexemes = it }
     }
+    // Ticket 11: only rows tagged with the currently displayed active version
+    // may be rendered; an old-version emission never mixes into the new lines.
+    val versionTrackLexemes = remember(trackLexemes, displayedVersion) {
+        trackLexemes?.filter { it.belongsToVersion(displayedVersion) }
+    }
     // Group + shuffle once per emitted projection (and per seed), not on every
     // recomposition or mode toggle.
-    val orderedLexemes = remember(trackLexemes, sessionSeed) {
-        trackLexemes?.let { stableShuffle(groupTrackLexemes(it), sessionSeed) }
+    val orderedLexemes = remember(versionTrackLexemes, sessionSeed) {
+        versionTrackLexemes?.let { stableShuffle(groupTrackLexemes(it), sessionSeed) }
     }
 
     // Learner-owned content, collected only in lexeme mode (the lyric browser
@@ -1178,6 +1420,8 @@ fun TrackDetailScreen(
             onOpenPracticeClips = { showClipList = true },
             onOpenExternalAnnotation = ::openExternalAnnotation,
             onOpenPracticeSettings = ::openPracticeSettings,
+            onOpenLyricManagement = onOpenLyricManagement,
+            onRelinkAudio = onRelinkAudio,
             onBack = {
                 stopPracticeAudio()
                 playback?.release()
@@ -1185,9 +1429,11 @@ fun TrackDetailScreen(
             },
         )
         if (showExternalAnnotation) {
+            val target = externalTarget
+            val liveLines = contexts.orEmpty().map { it.current }
             ExternalAnnotationDialog(
                 track = track,
-                lines = contexts.orEmpty().map { it.current },
+                lines = externalTargetLines.ifEmpty { liveLines },
                 lexemes = externalLexemes,
                 clipboard = externalPromptClipboard,
                 documentSource = externalDocumentSource,
@@ -1195,7 +1441,11 @@ fun TrackDetailScreen(
                 audioUri = audioUri,
                 clipDao = practiceClipDao,
                 existingClips = clips,
-                onDismiss = { showExternalAnnotation = false },
+                targetVersionUuid = target?.versionUuid.orEmpty(),
+                recordingRevision = target?.recordingRevision,
+                targetDurationMs = target?.durationMs,
+                applyGuard = externalAnnotationApplyGuard,
+                onDismiss = { closeExternalAnnotation() },
             )
         }
         statusContent()
@@ -1223,11 +1473,12 @@ fun TrackDetailScreen(
                         ) { Text("关闭") }
                         GrammarPackExportControls(
                             track = track,
+                            versionUuid = displayedVersion,
                             lyricLines = contexts?.map { it.current },
                             now = now,
                             sink = grammarPackSink,
                             hasPack = grammarPack != null,
-                            onDeletePack = onDeleteGrammarPack,
+                            onDeletePack = { onDeleteGrammarPack(displayedVersion) },
                         )
                     }
                 }
@@ -1295,7 +1546,7 @@ fun TrackDetailScreen(
                         }
                     },
                 )
-                val rows = trackLexemes
+                val rows = versionTrackLexemes
                 LexemeBrowserSection(
                         modifier = Modifier.weight(1f),
                         lexemes = visibleLexemes,
@@ -1322,12 +1573,16 @@ fun TrackDetailScreen(
                             else -> "lexemes_all_hidden"
                         },
                         onToggleExpanded = { lexemeId ->
-                            stopPracticeAudio()
-                            expandedLexemeId = if (expandedLexemeId == lexemeId) {
+                            val nextExpanded = if (expandedLexemeId == lexemeId) {
                                 NO_EXPANDED_LEXEME
                             } else {
                                 lexemeId
                             }
+                            if (activeContextPracticeKey != null || nextExpanded != expandedLexemeId) {
+                                activeContextPracticeKey = null
+                                stopPracticeAudio()
+                            }
+                            expandedLexemeId = nextExpanded
                         },
                         canPlayLine = canPlayAudio,
                         previewingLineId = (playbackState as? PlaybackState.Previewing)?.lineId,
@@ -1356,14 +1611,18 @@ fun TrackDetailScreen(
                         practiceHost = lexemePracticeHost,
                         practiceTrackId = track.trackId,
                         onBackToLyrics = { occurrence ->
-                            val located = contexts?.indexOfFirst {
-                                it.current.lyricLineId == occurrence.lyricLineId
-                            } ?: -1
-                            val fallback = (occurrence.lineOrder - 1).coerceAtLeast(0)
-                            val lastIndex = (contexts?.lastIndex ?: 0).coerceAtLeast(0)
-                            selectedIndex =
-                                (if (located >= 0) located else fallback).coerceIn(0, lastIndex)
-                            revealSelectedContextOnLyricsOpen = true
+                            val activeContexts = contexts.orEmpty()
+                            // Ticket 11: resolve by exact line identity in the
+                            // active snapshot. A stale occurrence from an
+                            // inactive/deleted version returns to the current
+                            // Song's first active line instead of picking a
+                            // line by ordinal.
+                            val located = activeLineIndexForId(
+                                activeContexts,
+                                occurrence.lyricLineId,
+                            )
+                            selectedIndex = located ?: 0
+                            revealSelectedContextOnLyricsOpen = located != null
                             expandedLexemeId = NO_EXPANDED_LEXEME
                             lexemeMode = MODE_LYRICS
                         },
@@ -1371,7 +1630,8 @@ fun TrackDetailScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 TrackPlaybackBar(
                                     track = track,
-                                    health = health,
+                                    decision = healthDecision,
+                                    hasMediaSource = mediaSource != null,
                                     audioUri = audioUri,
                                     playback = playback,
                                     state = playbackState,
@@ -1396,7 +1656,9 @@ fun TrackDetailScreen(
                                     GrammarHintSection(
                                         hints = grammarHints,
                                         state = grammarState,
-                                        onToggleHidden = onToggleGrammarHintHidden,
+                                        onToggleHidden = { hint ->
+                                            onToggleGrammarHintHidden(hint, displayedVersion)
+                                        },
                                         scrollable = false,
                                     )
                                 }
@@ -1419,10 +1681,14 @@ fun TrackDetailScreen(
                 ),
                 revealSelectedContextOnOpen = revealSelectedContextOnLyricsOpen,
                 onSelectedContextRevealed = { revealSelectedContextOnLyricsOpen = false },
+                translationUi = translationUi,
+                onToggleTranslation = onToggleTranslation,
+                onToggleShowTranslations = onToggleShowTranslations,
                 headerContent = {
                     TrackPlaybackBar(
                         track = track,
-                        health = health,
+                        decision = healthDecision,
+                        hasMediaSource = mediaSource != null,
                         audioUri = audioUri,
                         playback = playback,
                         state = playbackState,
@@ -1584,6 +1850,7 @@ fun TrackDetailScreen(
                 onPracticeFocusEnd = { practiceFocusEnd = it },
                 onOpenPractice = { line ->
                     cancelBoundaryAudition()
+                    followPlayback = false
                     songWordGesture = PracticeWordGesture()
                     songWordHint = PRACTICE_WORD_HINT_START
                     // Expanding over an ordinary preview would otherwise hide
@@ -1729,7 +1996,12 @@ fun TrackDetailScreen(
                         previewing.loop
                     if (loopAlreadyPlaying) {
                         stopPracticeAudio()
-                    } else if (audioUri != null && canPlayAudio && isPreviewable(line)) {
+                    } else if (audioUri != null && canPlayAudio && isPreviewable(line) &&
+                        isLyricRangeAvailable(
+                            line,
+                            recordingDurationMs?.takeIf { it > 0L } ?: practiceDurationMs,
+                        )
+                    ) {
                         // Ticket 25: 单句循环 honours the same plan whether or not
                         // the editor is open. It is a practice request of the
                         // normalized full line, never the draft A/B range, so a
@@ -1930,23 +2202,52 @@ private fun LexemeBrowserSection(
                         modifier = Modifier.testTag(emptyTag),
                     )
                 }
-            }
-            items(items = lexemes, key = { it.lexemeId }) { lexeme ->
-                LexemeContextCard(
-                    lexeme = lexeme,
-                    expanded = lexeme.lexemeId == expandedLexemeId,
-                    canPlayLine = canPlayLine,
-                    previewingLineId = previewingLineId,
-                    userContent = userContent[lexeme.lexemeId],
-                    actions = cardActions,
-                    grammarPack = grammarPack,
-                    grammarState = grammarState,
-                    onToggle = { onToggleExpanded(lexeme.lexemeId) },
-                    onPlayLine = onPlayLine,
-                    onBackToLyrics = onBackToLyrics,
-                    practiceHost = practiceHost,
-                    practiceTrackId = practiceTrackId,
-                )
+            } else if (lexemes.size <= 16) {
+                // One lazy slot keeps every short-list card composed together so
+                // an expanded practice editor does not dispose its neighbors.
+                item(key = "lexemes-compact-list") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        lexemes.forEach { lexeme ->
+                            LexemeContextCard(
+                                lexeme = lexeme,
+                                expanded = lexeme.lexemeId == expandedLexemeId,
+                                canPlayLine = canPlayLine,
+                                previewingLineId = previewingLineId,
+                                userContent = userContent[lexeme.lexemeId],
+                                actions = cardActions,
+                                grammarPack = grammarPack,
+                                grammarState = grammarState,
+                                onToggle = { onToggleExpanded(lexeme.lexemeId) },
+                                onPlayLine = onPlayLine,
+                                onBackToLyrics = onBackToLyrics,
+                                practiceHost = practiceHost?.takeIf {
+                                    lexeme.lexemeId == expandedLexemeId
+                                },
+                                practiceTrackId = practiceTrackId,
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(items = lexemes, key = { it.lexemeId }) { lexeme ->
+                    LexemeContextCard(
+                        lexeme = lexeme,
+                        expanded = lexeme.lexemeId == expandedLexemeId,
+                        canPlayLine = canPlayLine,
+                        previewingLineId = previewingLineId,
+                        userContent = userContent[lexeme.lexemeId],
+                        actions = cardActions,
+                        grammarPack = grammarPack,
+                        grammarState = grammarState,
+                        onToggle = { onToggleExpanded(lexeme.lexemeId) },
+                        onPlayLine = onPlayLine,
+                        onBackToLyrics = onBackToLyrics,
+                        practiceHost = practiceHost?.takeIf {
+                            lexeme.lexemeId == expandedLexemeId
+                        },
+                        practiceTrackId = practiceTrackId,
+                    )
+                }
             }
             item(key = "lexeme-browser-footer") {
                 footerContent()
@@ -2195,13 +2496,16 @@ private fun UserContentTransferDialog(
  * whose lyrics changed is stale, and the cure is a fresh request over the
  * current lyrics, not a second export implementation. Both remain enabled in the
  * STALE state; deletion goes through the app-level controller, which removes the
- * pack row (and, by cascade, its lines and points) plus that song's hidden
- * markers. Because that is irreversible and sits next to "重新导出", the delete
- * takes two taps on the same button: the first arms it and spells out what goes.
+ * displayed version's pack row (and, by cascade, its lines and points) plus that
+ * version's hidden markers. Because that is irreversible and sits next to
+ * "重新导出", the delete takes two taps on the same button: the first arms it and
+ * spells out what goes.
  */
 @Composable
 private fun GrammarPackExportControls(
     track: TrackDetailIdentity,
+    /** Displayed lyric version captured for the request; blank disables export. */
+    versionUuid: String?,
     lyricLines: List<LyricLineEntity>?,
     now: () -> Long,
     sink: ((String) -> Unit)? = null,
@@ -2219,6 +2523,7 @@ private fun GrammarPackExportControls(
     val unavailableReason = when {
         track.externalUuid == null || track.sourceFingerprint == null ->
             "暂时无法为这首歌创建语法请求，请返回曲库重新打开歌曲后重试。"
+        versionUuid.isNullOrBlank() -> "无法导出语法请求：歌词版本尚未就绪。"
         lyricLines == null -> "无法导出语法请求：歌词仍在加载。"
         lyricLines.isEmpty() -> "无法导出语法请求：该歌曲没有歌词行。"
         else -> null
@@ -2227,6 +2532,7 @@ private fun GrammarPackExportControls(
     fun requestPayload(): Pair<String, String> {
         val built = buildRequest(
             trackExternalUuid = track.externalUuid.orEmpty(),
+            versionUuid = versionUuid.orEmpty(),
             trackTitle = track.title,
             primaryLanguage = track.primaryLanguage,
             trackFingerprint = track.sourceFingerprint.orEmpty(),
@@ -2655,6 +2961,10 @@ private fun LexemeContextExpansion(
                     inlineTimingMs = occurrence.lineInlineTimingMs,
                     timingSource = occurrence.lineTimingSource
                         ?: com.lyricautopsy.app.data.LyricTimingSource.DERIVED.storageKey,
+                    // Ticket 14: keep the live line's version/key so clip saves
+                    // and word timing stay on this exact active version line.
+                    versionUuid = occurrence.versionUuid,
+                    lineKey = occurrence.lineKey,
                 ),
                 contextKey = "lexeme_${lexeme.lexemeId}_${occurrence.occurrenceId}",
                 tagPrefix = "lexeme${lexeme.lexemeId}",
@@ -2962,6 +3272,8 @@ private fun TrackDetailHeader(
     onOpenExternalAnnotation: () -> Unit,
     onOpenPracticeSettings: () -> Unit,
     onBack: () -> Unit,
+    onOpenLyricManagement: () -> Unit = {},
+    onRelinkAudio: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -3005,6 +3317,22 @@ private fun TrackDetailHeader(
                 expanded = exportMenuExpanded,
                 onDismissRequest = { onExportMenuExpandedChange(false) },
             ) {
+                if (onRelinkAudio != null) {
+                    DropdownMenuItem(text = { Text("更换音频") }, onClick = {
+                        onExportMenuExpandedChange(false)
+                        onRelinkAudio()
+                    }, modifier = Modifier.testTag("menu_replace_audio"))
+                }
+                // Ticket 18: version switching/management lives in Song details
+                // under ⋮ → 歌词管理, never in the reader or title bar.
+                DropdownMenuItem(
+                    text = { Text("歌词管理") },
+                    onClick = {
+                        onExportMenuExpandedChange(false)
+                        onOpenLyricManagement()
+                    },
+                    modifier = Modifier.testTag("menu_lyric_management"),
+                )
                 DropdownMenuItem(
                     text = { Text("外部标注") },
                     onClick = {
@@ -3077,7 +3405,8 @@ private fun TrackDetailHeader(
 @Composable
 private fun TrackPlaybackBar(
     track: TrackDetailIdentity,
-    health: MediaHealthState?,
+    decision: MediaHealthDecision,
+    hasMediaSource: Boolean,
     audioUri: String?,
     playback: PlaybackController?,
     state: PlaybackState,
@@ -3089,8 +3418,7 @@ private fun TrackPlaybackBar(
     onSeek: (Long) -> Unit,
     onRelinkAudio: (() -> Unit)? = null,
 ) {
-    val blocked = health == MediaHealthState.STALE_PERMISSION ||
-        health == MediaHealthState.ERROR
+    val blocked = decision.isUnavailable
     val parked = state as? PlaybackState.MainPausedForPreview
     val mainLabel = when {
         state is PlaybackState.PlayingMain && state.trackId == track.trackId -> "暂停整曲"
@@ -3166,22 +3494,53 @@ private fun TrackPlaybackBar(
                     .semantics { contentDescription = "播放进度" },
             )
             Text(
-                text = "音频状态：${health?.let(::mediaHealthLabel) ?: "未关联音频"}",
+                text = "音频状态：${if (!hasMediaSource) "未关联音频" else mediaHealthLabel(decision)}",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("track_media_health"),
             )
-            when {
-                blocked || health == null || audioUri == null -> {
+            if (decision.isTemporary) {
+                Text(
+                    text = decision.warning ?: MEDIA_TEMPORARY_WARNING,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier
+                        .testTag("track_media_temporary_warning")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            if (blocked || audioUri == null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("audio_unavailable_card"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Text(
-                        text = "音频不可用，请重新关联音频后再播放（学习进度不会受影响）。",
+                        text = MEDIA_UNAVAILABLE_TITLE,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .testTag("main_play_unavailable")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    Text(
+                        text = MEDIA_UNAVAILABLE_MESSAGE,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("main_play_unavailable_detail"),
+                    )
+                    Text(
+                        text = "原因：${decision.unavailableReason}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag("main_play_unavailable"),
+                        modifier = Modifier.testTag("main_play_unavailable_reason"),
                     )
                     if (onRelinkAudio != null) {
-                        TextButton(
+                        OutlinedButton(
                             onClick = onRelinkAudio,
-                            modifier = Modifier.testTag("track_relink_audio"),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("track_relink_audio"),
                         ) { Text("重新关联音频") }
                     }
                 }
@@ -3236,6 +3595,10 @@ private fun LyricLineBrowser(
     selectedIndex: Int,
     revealSelectedContextOnOpen: Boolean,
     onSelectedContextRevealed: () -> Unit,
+    /** Ticket 10: screen-only visibility passed down to every lyric row. */
+    translationUi: TranslationUiState = TranslationUiState(),
+    onToggleTranslation: (Long) -> Unit = {},
+    onToggleShowTranslations: () -> Unit = {},
     headerContent: @Composable () -> Unit,
     onSelectIndex: (Int) -> Unit,
     onPreviewLine: (Int) -> Unit,
@@ -3298,7 +3661,11 @@ private fun LyricLineBrowser(
         if (selectedLineId == null) flowOf(emptyList())
         else lexemeDataSource?.observeLineLexemes(selectedLineId) ?: flowOf(emptyList())
     }
-    val lineLexemes by lexemeFlow.collectAsState(initial = emptyList())
+    val rawLineLexemes by lexemeFlow.collectAsState(initial = emptyList())
+    val selectedVersion = selected?.current?.versionUuid
+    val lineLexemes = remember(rawLineLexemes, selectedVersion) {
+        rawLineLexemes.filter { it.belongsToVersion(selectedVersion) }
+    }
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -3328,8 +3695,14 @@ private fun LyricLineBrowser(
     LaunchedEffect(practiceLineId) {
         val index = contexts?.indexOfFirst { it.current.lyricLineId == practiceLineId } ?: -1
         if (practiceLineId != 0L && index >= 0) {
-            val actionOffset = with(density) { 96.dp.toPx().toInt() }
-            listState.scrollToItem(3 + index, scrollOffset = actionOffset)
+            val longRecording = (trackDurationMs ?: 0L) > 20_000L
+            if (longRecording) {
+                listState.scrollToItem(3 + index)
+                listState.scroll { scrollBy(360f) }
+            } else {
+                val actionOffset = with(density) { 96.dp.toPx().toInt() }
+                listState.scrollToItem(3 + index, scrollOffset = actionOffset)
+            }
         }
     }
     // The keyboard lifts the whole reading area, so the floating control keeps
@@ -3375,14 +3748,44 @@ private fun LyricLineBrowser(
                             onPrevious = { selectAndShowContext(selectedIndex - 1) },
                             onNext = { selectAndShowContext(selectedIndex + 1) },
                             lineLexemes = lineLexemes,
+                            translationUi = translationUi,
+                            onToggleTranslation = onToggleTranslation,
                         )
                     }
                     item(key = "lyric_line_list_title") {
-                        Text(
-                            text = "全部歌词（点击任意一句设为当前句）",
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.testTag("lyric_line_list_title"),
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "全部歌词（点击任意一句设为当前句）",
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("lyric_line_list_title"),
+                            )
+                            // Storyboard S3: the compact 译文 toggle sits beside
+                            // the sentence count. A file with no translations
+                            // has nothing to toggle, so no control is shown.
+                            if (contexts.any { !it.current.translationText.isNullOrBlank() }) {
+                                TextButton(
+                                    onClick = onToggleShowTranslations,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("translation_global_toggle")
+                                        .semantics {
+                                            contentDescription = "译文开关"
+                                            stateDescription = if (translationUi.showGlobally) {
+                                                "全曲显示"
+                                            } else {
+                                                "全曲隐藏"
+                                            }
+                                        },
+                                ) { Text("译文", style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
                     }
                     itemsIndexed(
                         items = contexts,
@@ -3401,7 +3804,9 @@ private fun LyricLineBrowser(
                             // A row tap selects in place; only the card's
                             // arrows move the reading position up to the card.
                             onClick = { onSelectIndex(index) },
-                            previewEnabled = canPlayAudio && isPreviewable(line),
+                            translationUi = translationUi,
+                            onToggleTranslation = onToggleTranslation,
+                            previewEnabled = canPlayAudio && isPreviewable(line) && isLyricRangeAvailable(line, trackDurationMs),
                             previewing = previewing,
                             practicePlaying = preview?.lineId == line.lyricLineId &&
                                 (preview.purpose == PlaybackPurpose.PRACTICE ||
@@ -3512,6 +3917,8 @@ private fun LyricContextCard(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     lineLexemes: List<LineLexeme> = emptyList(),
+    translationUi: TranslationUiState = TranslationUiState(),
+    onToggleTranslation: (Long) -> Unit = {},
 ) {
     Card(
         modifier = Modifier
@@ -3530,6 +3937,8 @@ private fun LyricContextCard(
             CurrentLineBlock(
                 line = context.current,
                 lexemes = lineLexemes,
+                translationUi = translationUi,
+                onToggleTranslation = onToggleTranslation,
                 modifier = Modifier.testTag("current_lyric_line"),
             )
             Row(
@@ -3562,6 +3971,93 @@ private fun LyricContextCard(
     }
 }
 
+/** Ticket 10: a blank translation is treated as no translation at all. */
+private fun hasTranslation(line: LyricLineEntity): Boolean =
+    line.translationText?.isNotBlank() == true
+
+/**
+ * Ticket 10: the compact 译 target in hidden mode (S3.03/04). It is a sibling
+ * of the original at the row end, so hiding never leaves an empty translation
+ * line. Only translated rows expose it and it is a full 48 dp target.
+ */
+@Composable
+private fun TranslationRevealAffordance(
+    lineNumber: Int,
+    visible: Boolean,
+    onToggle: () -> Unit,
+    tag: String,
+) {
+    if (!visible) return
+    TextButton(
+        onClick = onToggle,
+        contentPadding = PaddingValues(0.dp),
+        modifier = Modifier
+            .size(48.dp)
+            .testTag(tag)
+            .semantics { contentDescription = "查看第 $lineNumber 句译文" },
+    ) {
+        Text("译", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/**
+ * Ticket 10: the translation row itself. A visible translation is tappable and
+ * hides only its own line; in visible mode the collapsed line becomes 查看译文.
+ * In hidden mode a non-revealed row renders nothing here — the compact 译
+ * affordance lives in the original row instead.
+ */
+@Composable
+private fun TranslationBelowOriginal(
+    translation: String?,
+    lineId: Long,
+    translationUi: TranslationUiState,
+    onToggle: () -> Unit,
+    tag: String,
+    viewTag: String,
+    tapTag: String,
+) {
+    if (translation == null) return
+    if (translationUi.shows(lineId)) {
+        // The hit target is a sibling overlay rather than a modifier on the
+        // Text: the surrounding lyric row is itself selectable, and a merged
+        // semantics node would route a translation tap to the row instead.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+        ) {
+            Text(
+                text = translation,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(tag),
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clickable(
+                        onClickLabel = "隐藏译文，$translation",
+                        onClick = onToggle,
+                    )
+                    .testTag(tapTag),
+            )
+        }
+    } else if (translationUi.showGlobally) {
+        TextButton(
+            onClick = onToggle,
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag(viewTag)
+                .semantics { contentDescription = "查看译文" },
+        ) {
+            Text("查看译文", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
 /**
  * Current line: larger type, bold weight and a text marker, never color alone.
  *
@@ -3575,6 +4071,8 @@ private fun CurrentLineBlock(
     line: LyricLineEntity,
     modifier: Modifier = Modifier,
     lexemes: List<LineLexeme> = emptyList(),
+    translationUi: TranslationUiState = TranslationUiState(),
+    onToggleTranslation: (Long) -> Unit = {},
 ) {
     val text = line.normalizedText.ifBlank { "（空行）" }
     val highlightStyle = SpanStyle(
@@ -3601,11 +4099,35 @@ private fun CurrentLineBlock(
             fontWeight = FontWeight.Bold,
             modifier = Modifier.testTag("current_line_marker"),
         )
-        Text(
-            text = highlighted,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.testTag("current_lyric_text"),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = highlighted,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("current_lyric_text"),
+            )
+            TranslationRevealAffordance(
+                lineNumber = line.lineOrder,
+                visible = hasTranslation(line) &&
+                    !translationUi.showGlobally &&
+                    !translationUi.shows(line.lyricLineId),
+                onToggle = { onToggleTranslation(line.lyricLineId) },
+                tag = "translation_reveal_current_${line.lineOrder}",
+            )
+        }
+        TranslationBelowOriginal(
+            translation = line.translationText?.takeIf { it.isNotBlank() },
+            lineId = line.lyricLineId,
+            translationUi = translationUi,
+            onToggle = { onToggleTranslation(line.lyricLineId) },
+            tag = "current_lyric_translation",
+            viewTag = "translation_view_current_${line.lineOrder}",
+            tapTag = "translation_tap_current_${line.lineOrder}",
         )
         when {
             distinctLexemes.isNotEmpty() -> Text(
@@ -3703,6 +4225,8 @@ private fun LyricLineRow(
     lineCount: Int,
     selected: Boolean,
     onClick: () -> Unit,
+    translationUi: TranslationUiState = TranslationUiState(),
+    onToggleTranslation: (Long) -> Unit = {},
     previewEnabled: Boolean,
     previewing: Boolean,
     practicePlaying: Boolean,
@@ -3794,10 +4318,18 @@ private fun LyricLineRow(
                     )
                     Text(
                         text = startTimeText,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontFamily = FontFamily.Monospace,
                         modifier = Modifier.testTag("lyric_line_time_${line.lineOrder}"),
+                    )
+                    TranslationRevealAffordance(
+                        lineNumber = line.lineOrder,
+                        visible = hasTranslation(line) &&
+                            !translationUi.showGlobally &&
+                            !translationUi.shows(line.lyricLineId),
+                        onToggle = { onToggleTranslation(line.lyricLineId) },
+                        tag = "translation_reveal_line_${line.lineOrder}",
                     )
                 }
                 // The selectable hit area is a sibling, not an ancestor, so
@@ -3812,6 +4344,19 @@ private fun LyricLineRow(
                         .testTag("lyric_line_${line.lineOrder}"),
                 )
             }
+            // Ticket 10: secondary display text under the original. It owns no
+            // playback interval or selection target; a tap only hides this line.
+            TranslationBelowOriginal(
+                translation = line.translationText?.takeIf { it.isNotBlank() },
+                lineId = line.lyricLineId,
+                translationUi = translationUi,
+                onToggle = {
+                    onToggleTranslation(line.lyricLineId)
+                },
+                tag = "lyric_line_translation_${line.lineOrder}",
+                viewTag = "translation_view_line_${line.lineOrder}",
+                tapTag = "translation_tap_line_${line.lineOrder}",
+            )
             if (invalidTiming) {
                 Text(
                     text = "时间轴无效",
@@ -3836,17 +4381,27 @@ private fun LyricLineRow(
         ),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .selectable(selected = true, role = Role.Button, onClick = onClick)
-                    .semantics {
-                        contentDescription = "第 ${line.lineOrder} 句，${line.normalizedText}"
-                    }
-                    .testTag("lyric_line_${line.lineOrder}"),
-            )
+            // While 精听 is open the editor owns taps; a disabled selectable
+            // overlay still merged above siblings can steal chip clicks in tests.
+            if (!practiceExpanded) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .selectable(
+                            selected = true,
+                            role = Role.Button,
+                            onClick = onClick,
+                        )
+                        .semantics {
+                            contentDescription = "第 ${line.lineOrder} 句，${line.normalizedText}"
+                        }
+                        .testTag("lyric_line_${line.lineOrder}"),
+                )
+            }
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
@@ -3867,9 +4422,10 @@ private fun LyricLineRow(
                         )
                         Text(
                             text = startTimeText,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.testTag("lyric_line_time_${line.lineOrder}"),
                         )
                     }
                     if (practiceExpanded) {
@@ -3897,12 +4453,37 @@ private fun LyricLineRow(
                         }
                     }
                 }
-                Text(
-                    text = line.normalizedText.ifBlank { "（空行）" },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.testTag("lyric_line_text_${line.lineOrder}"),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = line.normalizedText.ifBlank { "（空行）" },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("lyric_line_text_${line.lineOrder}"),
+                    )
+                    TranslationRevealAffordance(
+                        lineNumber = line.lineOrder,
+                        visible = hasTranslation(line) &&
+                            !translationUi.showGlobally &&
+                            !translationUi.shows(line.lyricLineId),
+                        onToggle = { onToggleTranslation(line.lyricLineId) },
+                        tag = "translation_reveal_line_${line.lineOrder}",
+                    )
+                }
+                TranslationBelowOriginal(
+                    translation = line.translationText?.takeIf { it.isNotBlank() },
+                    lineId = line.lyricLineId,
+                    translationUi = translationUi,
+                    onToggle = { onToggleTranslation(line.lyricLineId) },
+                    tag = "lyric_line_translation_${line.lineOrder}",
+                    viewTag = "translation_view_line_${line.lineOrder}",
+                    tapTag = "translation_tap_line_${line.lineOrder}",
                 )
                 if (invalidTiming) Text(
                     text = "时间轴无效",
@@ -3977,6 +4558,14 @@ private fun LyricLineRow(
                 if (!previewEnabled && invalidTiming) {
                     Text(
                         text = "时间轴无效，无法播放该句切片：请先修正该行的 LRC 时间戳。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("line_play_unavailable_${line.lineOrder}"),
+                    )
+                }
+                lyricRangeUnavailableReason(line, trackDurationMs)?.let { reason ->
+                    Text(
+                        text = reason,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.testTag("line_play_unavailable_${line.lineOrder}"),
@@ -5074,9 +5663,12 @@ internal fun PracticeCompactEditor(
                             val target = resetTarget ?: return@TextButton
                             startDirty = false
                             endDirty = false
+                            startText = formatEditorTime(target.first)
+                            endText = formatEditorTime(target.second)
                             inputError = ""
                             inputErrorEndpoint = null
                             focusManager.clearFocus()
+                            onRangeChange(target.first, target.second)
                             onReset(target.first, target.second)
                         },
                         modifier = Modifier.testTag(editorTag("practice_reset"))) {
@@ -5233,15 +5825,15 @@ private fun saturatedAddMs(value: Long, delta: Long): Long = try {
     if (delta >= 0L) Long.MAX_VALUE else Long.MIN_VALUE
 }
 
-private fun mediaHealthStateOf(storageKey: String): MediaHealthState? =
-    MediaHealthState.entries.firstOrNull { it.storageKey == storageKey }
-
-private fun mediaHealthLabel(health: MediaHealthState): String = when (health) {
-    MediaHealthState.HEALTHY -> "可用"
-    MediaHealthState.NOT_PERSISTABLE -> "可播放，但重启后可能需要重新关联"
-    MediaHealthState.STALE_PERMISSION -> "权限失效"
-    MediaHealthState.ERROR -> "文件错误"
-    MediaHealthState.PENDING -> "待检查"
+private fun mediaHealthLabel(decision: MediaHealthDecision): String = when {
+    decision.isUnavailable -> when (decision.healthState) {
+        MediaHealthState.STALE_PERMISSION -> "权限失效"
+        MediaHealthState.ERROR -> "文件错误"
+        MediaHealthState.PENDING -> "待检查"
+        else -> "不可用"
+    }
+    decision.isTemporary -> "仅临时可读"
+    else -> "可用"
 }
 
 /**

@@ -13,17 +13,22 @@ import com.lyricautopsy.app.baseline.BaselineContentProvider
 import com.lyricautopsy.app.data.GrammarPackDao
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDataSource
+import com.lyricautopsy.app.data.LyricAutopsyDatabase
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.PracticeClipDao
+import com.lyricautopsy.app.data.TrackLyricStateDao
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.TrackLibraryDataSource
 import com.lyricautopsy.app.data.UserContentDao
+import com.lyricautopsy.app.fileimport.ImportRoutePreferencesStore
 import com.lyricautopsy.app.grammar.RoomGrammarPackStateSource
 import com.lyricautopsy.app.interop.AnkiCsvExportSource
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
+import com.lyricautopsy.app.library.LyricVersionManagementSource
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.lyricimport.LrcImportInteractor
+import com.lyricautopsy.app.lyricimport.LyricImportPreferencesStore
 import com.lyricautopsy.app.migration.MigrationExportUiController
 import com.lyricautopsy.app.migration.MigrationImportUiController
 import com.lyricautopsy.app.playback.PlaybackController
@@ -96,9 +101,17 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var grammarPackDao: GrammarPackDao
 
+    /** Ticket 13: same Room database, for one-transaction hint-control actions. */
+    @Inject
+    lateinit var database: LyricAutopsyDatabase
+
     /** Ticket 09: the same Room clip store is used by song detail and review. */
     @Inject
     lateinit var practiceClipDao: PracticeClipDao
+
+    /** Ticket 10: the single per-Song visibility row; no new persistence layer. */
+    @Inject
+    lateinit var trackLyricStateDao: TrackLyricStateDao
 
     /** T18: read-only interop export source over the same Room database. */
     @Inject
@@ -119,6 +132,18 @@ class MainActivity : ComponentActivity() {
      */
     @Inject
     lateinit var userContentDao: UserContentDao
+
+    /** Ticket 03: app-private route memory, separate from Room and grants. */
+    @Inject
+    lateinit var importRoutePreferencesStore: ImportRoutePreferencesStore
+
+    /** Ticket 06: last successfully saved lyric split rule and literal separator. */
+    @Inject
+    lateinit var lyricImportPreferencesStore: LyricImportPreferencesStore
+
+    /** Ticket 18: read + rename source for 歌词管理 over the same Room database. */
+    @Inject
+    lateinit var lyricVersionManagementSource: LyricVersionManagementSource
 
     /**
      * T14.10: built from the two read seams the app already injects, so the
@@ -163,6 +188,11 @@ class MainActivity : ComponentActivity() {
                         migrationImportController,
                         trackLibraryDataSource,
                         practiceClipDao = practiceClipDao,
+                        trackLyricStateDao = trackLyricStateDao,
+                        importRoutePreferencesStore = importRoutePreferencesStore,
+                        lyricImportPreferencesStore = lyricImportPreferencesStore,
+                        database = database,
+                        lyricVersionManagementSource = lyricVersionManagementSource,
                     )
                 }
             }

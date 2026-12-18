@@ -204,17 +204,15 @@ class MigrationPackageExportContractTest {
                 ),
             ),
         )
-        val assembly = ready(assembler(duplicated).assemble(MigrationMediaPolicy.METADATA_ONLY))
-        // The Manifest only owns structure; cross-row identity rules are the
-        // section seam's job. T17 must refuse this package instead of picking
-        // one of the two states to overwrite.
-        val rejection = assertThrows(JsonException::class.java) {
-            MigrationLexemeExport.decodeSnapshot(assembly.packageValue.sections)
-        }
+        // v2 assembly proves cross-section identity rules before encoding, so
+        // duplicate stable ids are refused at export instead of publishing a
+        // backup T17 could only reject.
+        val result = assembler(duplicated).assemble(MigrationMediaPolicy.METADATA_ONLY)
+        val reason = (result as? MigrationPackageAssemblyResult.Rejected
+            ?: throw AssertionError("duplicate UUID fixture was accepted: $result")).reason
         assertTrue(
-            "real reason: ${rejection.message}",
-            rejection.message.orEmpty().contains("externalUuid 重复") &&
-                rejection.message.orEmpty().contains(EN_LEXEME),
+            "real reason: $reason",
+            reason.contains("externalUuid 重复") && reason.contains(EN_LEXEME),
         )
     }
 
@@ -239,7 +237,7 @@ class MigrationPackageExportContractTest {
         assertTrue("real reason: ${tampered.reason}", tampered.reason.contains("校验和"))
 
         val incompatible = MigrationPackageVerifier.verify(
-            metadata.packageText.replaceFirst("\"schemaVersion\":1", "\"schemaVersion\":99"),
+            metadata.packageText.replaceFirst("\"schemaVersion\":2", "\"schemaVersion\":99"),
         ) as? MigrationPackageVerification.Rejected
             ?: throw AssertionError("incompatible schema was accepted")
         assertTrue("real reason: ${incompatible.reason}", incompatible.reason.contains("schemaVersion"))
@@ -466,8 +464,24 @@ class MigrationPackageExportContractTest {
             occurrence(EN_LEXEME, MIXED_TRACK, MIXED_LINE_EN, "linger", "linger"),
             occurrence(JA_LEXEME, MIXED_TRACK, MIXED_LINE_JA, "残る", "残る"),
         )
+        val versions = listOf(EN_A_TRACK, EN_B_TRACK, JA_A_TRACK, JA_B_TRACK, MIXED_TRACK)
+            .map { trackUuid ->
+                ExportedLyricVersion(
+                    trackUuid = trackUuid,
+                    versionUuid = trackUuid,
+                    displayName = "原有歌词",
+                    fileName = null,
+                    primaryLanguage = if (trackUuid.startsWith("ja")) "ja" else "en",
+                    isMixedLanguage = trackUuid == MIXED_TRACK,
+                    splitRule = "LEGACY",
+                    separator = null,
+                    contentFingerprint = null,
+                    createdAt = CREATED_AT,
+                    sourceText = null,
+                )
+            }
         return Fixture(
-            tracks = MigrationTrackExportSnapshot(tracks, lines),
+            tracks = MigrationTrackExportSnapshot(tracks, lines, versions),
             lexemes = MigrationLexemeExportSnapshot(
                 listOf(en, ja),
                 occurrences,

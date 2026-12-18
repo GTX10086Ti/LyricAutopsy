@@ -21,10 +21,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +87,17 @@ internal fun ExternalAnnotationDialog(
     /** Ticket 16: null keeps the preview strictly read-only. */
     clipDao: PracticeClipDao? = null,
     existingClips: List<PracticeClipEntity> = emptyList(),
+    /**
+     * Ticket 14: active lyric version captured when the preview opened. Apply
+     * revalidates this exact target and never silently retargets a new version.
+     */
+    targetVersionUuid: String = "",
+    /** Ticket 14: primary media recording revision captured with the target. */
+    recordingRevision: Int? = null,
+    /** Ticket 14: recording duration captured with the target (bounds check). */
+    targetDurationMs: Long? = null,
+    /** Ticket 14: production Room guard; null keeps fake-DAO previews writable. */
+    applyGuard: ExternalAnnotationApplyGuard? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -92,18 +105,45 @@ internal fun ExternalAnnotationDialog(
     val fallbackClipboard = remember(context) { AndroidExternalPromptClipboard(context) }
     val sink = clipboard ?: fallbackClipboard
 
+    // Ticket 14: snapshot the target version, recording revision and original
+    // lines when the preview opens. A later prop change or late async result
+    // invalidates this plan instead of attaching it to the new version.
+    val capturedLines = remember(track.trackId) { lines.sortedBy { it.lineOrder } }
+    val capturedVersionUuid = remember(track.trackId) { targetVersionUuid }
+    // The revision/duration only move in one safe transition: when the media
+    // flow had not emitted at open (unknown revision), the first real value
+    // binds to this preview instead of invalidating it. Any later revision
+    // change or any version change still invalidates the plan.
+    var capturedRevision by remember(track.trackId) { mutableStateOf(recordingRevision) }
+    var capturedDurationMs by remember(track.trackId) {
+        mutableStateOf((targetDurationMs ?: track.trackDurationMs)?.takeIf { it > 0L })
+    }
+    val capturedTarget = ExternalAnnotationTarget(
+        trackId = track.trackId,
+        versionUuid = capturedVersionUuid,
+        recordingRevision = capturedRevision,
+        durationMs = capturedDurationMs,
+    )
+    var planValid by remember(track.trackId) { mutableStateOf(true) }
+    // Ticket 14: late picker results must evaluate the newest target props,
+    // never the values captured by an older composition.
+    val latestTargetVersionUuid by rememberUpdatedState(targetVersionUuid)
+    val latestRecordingRevision by rememberUpdatedState(recordingRevision)
+
     var scope by remember { mutableStateOf(ExternalAnnotationScope.ALL) }
-    val targets = remember(lines, lexemes) { buildExternalAnnotationTargets(lines, lexemes) }
+    val targets = remember(capturedLines, lexemes) {
+        buildExternalAnnotationTargets(capturedLines, lexemes)
+    }
     // No key: a later occurrence emission must not clear the learner's chips.
     var selectedIds by remember { mutableStateOf(emptySet<String>()) }
     val selectedTargets = remember(targets, selectedIds) {
         targets.filter { it.stableId in selectedIds }
     }
-    val song = remember(track) {
+    val song = remember(track, capturedTarget) {
         ExternalAnnotationSong(
             title = track.displayTitle,
             artist = SongDisplayName.artistOrNull(track.artist),
-            durationMs = track.trackDurationMs?.takeIf { it > 0L },
+            durationMs = capturedTarget.durationMs,
         )
     }
     val canCopy = scope == ExternalAnnotationScope.ALL || selectedTargets.isNotEmpty()
@@ -113,13 +153,13 @@ internal fun ExternalAnnotationDialog(
         buildExternalAnnotationPrompt(
             scope = scope,
             song = song,
-            lines = lines,
+            lines = capturedLines,
             targets = selectedTargets,
             includeLyrics = true,
         )
     }
 
-    val orderedLines = remember(lines) { lines.sortedBy { it.lineOrder } }
+    val orderedLines = capturedLines
     var parseResult by remember { mutableStateOf<ExternalAnnotationParse?>(null) }
     var fileStatus by remember { mutableStateOf("") }
     var omitted by remember { mutableStateOf(emptySet<Int>()) }
@@ -128,6 +168,44 @@ internal fun ExternalAnnotationDialog(
     var applySummary by remember { mutableStateOf<ExternalApplyCounts?>(null) }
     var auditioningRow by remember { mutableStateOf<Int?>(null) }
     var pendingCallback by remember { mutableStateOf<((ExternalAnnotationFileRead) -> Unit)?>(null) }
+
+    fun targetStillCurrent(): Boolean {
+        if (latestTargetVersionUuid != capturedVersionUuid) return false
+        if (latestRecordingRevision == capturedRevision) return true
+        // First live media emission after opening binds the unknown revision;
+        // any other difference means a different recording.
+        return capturedRevision == null && latestRecordingRevision != null
+    }
+
+    fun invalidatePlan() {
+        planValid = false
+        parseResult = null
+        omitted = emptySet()
+        matchChoices = emptyMap()
+        includedAlternatives = emptySet()
+        applySummary = null
+        auditioningRow = null
+        playback?.stopPreview()
+    }
+
+    LaunchedEffect(targetVersionUuid, recordingRevision, targetDurationMs) {
+        val staleMessage = "歌词版本或录音已变更，预览已失效；请重新打开标注预览。"
+        when {
+            targetVersionUuid != capturedVersionUuid -> {
+                invalidatePlan()
+                fileStatus = staleMessage
+            }
+            capturedRevision == null && recordingRevision != null -> {
+                capturedRevision = recordingRevision
+                capturedDurationMs = (targetDurationMs ?: track.trackDurationMs)
+                    ?.takeIf { it > 0L } ?: capturedDurationMs
+            }
+            capturedRevision != recordingRevision -> {
+                invalidatePlan()
+                fileStatus = staleMessage
+            }
+        }
+    }
 
     val decisions = remember(
         parseResult, orderedLines, existingClips, omitted, includedAlternatives, matchChoices,
@@ -177,6 +255,12 @@ internal fun ExternalAnnotationDialog(
     val picker = documentSource ?: platformSource
 
     fun handleRead(read: ExternalAnnotationFileRead) {
+        // Ticket 14: a late picker result after a version/recording change must
+        // never become a preview for the new target.
+        if (!planValid || !targetStillCurrent()) {
+            fileStatus = "歌词版本或录音已变更，预览已失效；请重新打开标注预览。"
+            return
+        }
         when (read) {
             is ExternalAnnotationFileRead.Cancelled ->
                 fileStatus = "已取消选择；歌词、片段与学习数据未改动。"
@@ -198,6 +282,11 @@ internal fun ExternalAnnotationDialog(
                 }
             }
         }
+    }
+    // Ticket 14: a picker result that arrives after props changed must run
+    // against the newest composition, not the closure stored when it opened.
+    val latestHandleRead = rememberUpdatedState<(ExternalAnnotationFileRead) -> Unit> { read ->
+        handleRead(read)
     }
 
     fun audition(row: ExternalAnnotationRow) {
@@ -241,13 +330,44 @@ internal fun ExternalAnnotationDialog(
             fileStatus = "无法写入：练习片段存储不可用。"
             return
         }
+        // Ticket 14: revalidate the captured target, previewed lines, ranges
+        // and interval before any write. A stale plan writes nothing.
+        if (!planValid || !targetStillCurrent()) {
+            applySummary = null
+            fileStatus = "未写入：歌词版本或录音已变更，预览已失效；请重新打开标注预览。"
+            return
+        }
+        val snapshotError = validateExternalAnnotationClipsAgainstSnapshot(
+            clips = decisions.clips,
+            target = capturedTarget,
+            snapshotLines = capturedLines,
+        )
+        if (snapshotError != null) {
+            applySummary = null
+            fileStatus = "未写入：$snapshotError"
+            return
+        }
         playback?.stopPreview()
         auditioningRow = null
         fileScope.launch {
             try {
-                dao.insertAll(decisions.clips)
-                applySummary = decisions.counts
-                fileStatus = "已确认导入：${decisions.counts.label}。"
+                val guard = applyGuard
+                val result = if (guard == null) {
+                    dao.insertAll(decisions.clips)
+                    ExternalAnnotationApplyResult.Applied
+                } else {
+                    guard.apply(decisions.clips, capturedTarget, capturedLines)
+                }
+                when (result) {
+                    ExternalAnnotationApplyResult.Applied -> {
+                        applySummary = decisions.counts
+                        fileStatus = "已确认导入：${decisions.counts.label}。"
+                    }
+                    is ExternalAnnotationApplyResult.Rejected -> {
+                        applySummary = null
+                        fileStatus = "未写入：${result.reason}"
+                    }
+                }
             } catch (exception: Exception) {
                 // All-or-nothing: a failed write leaves both the clip list and
                 // the word timings derived from it exactly where they were.
@@ -363,7 +483,7 @@ internal fun ExternalAnnotationDialog(
                                 buildExternalAnnotationPrompt(
                                     scope = scope,
                                     song = song,
-                                    lines = lines,
+                                    lines = capturedLines,
                                     targets = selectedTargets,
                                     includeLyrics = false,
                                 ),
@@ -378,7 +498,7 @@ internal fun ExternalAnnotationDialog(
                                 buildExternalAnnotationPrompt(
                                     scope = scope,
                                     song = song,
-                                    lines = lines,
+                                    lines = capturedLines,
                                     targets = selectedTargets,
                                     includeLyrics = true,
                                 ),
@@ -393,7 +513,9 @@ internal fun ExternalAnnotationDialog(
                     modifier = Modifier.testTag("external_import_section"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = { picker.pick(::handleRead) },
+                        onClick = {
+                            picker.pick { read -> latestHandleRead.value(read) }
+                        },
                         modifier = Modifier.testTag("external_pick_file"),
                     ) { Text("选择 JSON") }
                 }
@@ -501,6 +623,19 @@ internal fun ExternalAnnotationDialog(
                                 )
                             }
                             if (row.repeatedTextInLine) {
+                                // Ticket 14a: the effective occurrence, its
+                                // wording and the selected chip all come from
+                                // the decision helpers shared with the write
+                                // plan; the preview never rebuilds labels.
+                                val boundIndex = decision?.boundMatchIndex()
+                                val binding = decision?.matchBinding
+                                if (decision != null) {
+                                    Text(
+                                        text = decision.effectiveOccurrenceLabel(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.testTag("external_row_effective_${row.index}"),
+                                    )
+                                }
                                 Text(
                                     text = "本句有多处相同文本；请选择具体出现，或保留整句片段。",
                                     style = MaterialTheme.typography.bodySmall,
@@ -512,8 +647,7 @@ internal fun ExternalAnnotationDialog(
                                 ) {
                                     row.matches.forEachIndexed { ordinal, match ->
                                         FilterChip(
-                                            selected = matchChoices[row.index] ==
-                                                ExternalMatchChoice.Occurrence(ordinal),
+                                            selected = boundIndex == ordinal,
                                             onClick = {
                                                 matchChoices = matchChoices + (
                                                     row.index to ExternalMatchChoice.Occurrence(ordinal)
@@ -526,8 +660,8 @@ internal fun ExternalAnnotationDialog(
                                         )
                                     }
                                     FilterChip(
-                                        selected = matchChoices[row.index] ==
-                                            ExternalMatchChoice.LineLevel,
+                                        selected = binding == ExternalMatchBinding.EXPLICIT_LINE_LEVEL ||
+                                            binding == ExternalMatchBinding.UNRESOLVED,
                                         onClick = {
                                             matchChoices = matchChoices +
                                                 (row.index to ExternalMatchChoice.LineLevel)

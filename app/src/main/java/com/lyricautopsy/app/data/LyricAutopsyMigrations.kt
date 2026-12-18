@@ -545,4 +545,413 @@ object LyricAutopsyMigrations {
             )
         }
     }
+    /**
+     * v14: every Song owns one or more lyric versions and exactly one active
+     * state row; lyric lines, grammar packs, hidden markers and clips become
+     * version scoped and media sources gain optional recording evidence.
+     *
+     * The statements mirror `migration-13-14.sql` one by one inside Room's
+     * upgrade transaction. No provider is probed, no lyric is reparsed, no
+     * language is redetected and no extraction runs. Any preflight or copy
+     * failure throws and leaves the previous v13 database intact.
+     */
+    val MIGRATION_13_14 = object : Migration(13, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            Migration13To14.run(db)
+        }
+    }
+
+}
+
+
+/**
+ * Implementation of the v13 -> v14 upgrade. Kept file-private so the only
+ * public migration seam is [LyricAutopsyMigrations.MIGRATION_13_14].
+ */
+private object Migration13To14 {
+    fun run(db: SupportSQLiteDatabase) {
+        preflight(db)
+        for (statement in STATEMENTS) {
+            db.execSQL(statement)
+        }
+        validate(db)
+    }
+
+    private fun preflight(db: SupportSQLiteDatabase) {
+        checkForeignKeys(db)
+        val requiredCounts = listOf(
+            "lyric_lines missing a track" to
+                "SELECT COUNT(*) FROM lyric_lines l LEFT JOIN tracks t " +
+                "ON t.id = l.trackId WHERE t.id IS NULL",
+            "occurrences missing a lyric line" to
+                "SELECT COUNT(*) FROM occurrences o LEFT JOIN lyric_lines l " +
+                "ON l.id = o.lyricLineId WHERE l.id IS NULL",
+            "occurrences missing a lexeme" to
+                "SELECT COUNT(*) FROM occurrences o LEFT JOIN lexemes l " +
+                "ON l.id = o.lexemeId WHERE l.id IS NULL",
+            "grammar_pack_lines missing a pack" to
+                "SELECT COUNT(*) FROM grammar_pack_lines gl LEFT JOIN grammar_packs gp " +
+                "ON gp.id = gl.packId WHERE gp.id IS NULL",
+            "grammar_pack_points missing a line" to
+                "SELECT COUNT(*) FROM grammar_pack_points pp LEFT JOIN grammar_pack_lines gl " +
+                "ON gl.id = pp.lineId WHERE gl.id IS NULL",
+            "practice_clips orphaned from their Song" to
+                "SELECT COUNT(*) FROM practice_clips c LEFT JOIN tracks t " +
+                "ON t.id = c.trackId WHERE t.id IS NULL",
+        )
+        for ((label, sql) in requiredCounts) {
+            val count = queryLong(db, sql)
+            if (count != 0L) {
+                throw IllegalStateException(
+                    "Cannot migrate 13 -> 14: $label ($count rows); previous database kept intact",
+                )
+            }
+        }
+        val duplicateClip = queryString(
+            db,
+            "SELECT externalUuid FROM practice_clips GROUP BY externalUuid " +
+                "HAVING COUNT(*) > 1 ORDER BY externalUuid LIMIT 1",
+        )
+        if (duplicateClip != null) {
+            throw IllegalStateException(
+                "Cannot migrate 13 -> 14: duplicate practice clip externalUuid '$duplicateClip'; " +
+                    "previous database kept intact",
+            )
+        }
+    }
+
+    /** Verifies the pinned v13 foreign-key shape before rebuilding child tables. */
+    private fun checkForeignKeys(db: SupportSQLiteDatabase) {
+        val lineFks = foreignKeys(db, "lyric_lines")
+        val expectedLine = setOf(Triple("trackId", "tracks", "CASCADE"))
+        if (lineFks != expectedLine) {
+            throw IllegalStateException(
+                "Cannot migrate 13 -> 14: unexpected v13 lyric_lines foreign keys $lineFks",
+            )
+        }
+        val occurrenceFks = foreignKeys(db, "occurrences")
+        val expectedOccurrences = setOf(
+            Triple("lexemeId", "lexemes", "CASCADE"),
+            Triple("lyricLineId", "lyric_lines", "CASCADE"),
+        )
+        if (occurrenceFks != expectedOccurrences) {
+            throw IllegalStateException(
+                "Cannot migrate 13 -> 14: unexpected v13 occurrences foreign keys $occurrenceFks",
+            )
+        }
+        val clipFks = foreignKeys(db, "practice_clips")
+        if (clipFks.isNotEmpty()) {
+            throw IllegalStateException(
+                "Cannot migrate 13 -> 14: unexpected v13 practice_clips foreign keys $clipFks",
+            )
+        }
+    }
+
+    private fun foreignKeys(db: SupportSQLiteDatabase, table: String): Set<Triple<String, String, String>> {
+        val result = LinkedHashSet<Triple<String, String, String>>()
+        db.query("PRAGMA foreign_key_list(`$table`)", emptyArray()).use { cursor ->
+            val tableIdx = cursor.getColumnIndex("table")
+            val fromIdx = cursor.getColumnIndex("from")
+            val deleteIdx = cursor.getColumnIndex("on_delete")
+            while (cursor.moveToNext()) {
+                result += Triple(
+                    cursor.getString(fromIdx),
+                    cursor.getString(tableIdx),
+                    cursor.getString(deleteIdx).uppercase(),
+                )
+            }
+        }
+        return result
+    }
+
+    private fun validate(db: SupportSQLiteDatabase) {
+        val fkViolations = mutableListOf<String>()
+        db.query("PRAGMA foreign_key_check", emptyArray()).use { cursor ->
+            val tableIdx = cursor.getColumnIndex("table")
+            val rowIdx = cursor.getColumnIndex("rowid")
+            val parentIdx = cursor.getColumnIndex("parent")
+            while (cursor.moveToNext()) {
+                if (fkViolations.size < 5) {
+                    fkViolations += "${cursor.getString(tableIdx)}#${cursor.getLong(rowIdx)}" +
+                        " -> ${cursor.getString(parentIdx)}"
+                }
+            }
+        }
+        if (fkViolations.isNotEmpty()) {
+            throw IllegalStateException(
+                "Migration 13 -> 14 failed foreign_key_check: ${fkViolations.joinToString()}",
+            )
+        }
+        requireZero(
+            db,
+            "Song without track_lyric_state",
+            "SELECT COUNT(*) FROM tracks t LEFT JOIN track_lyric_state s " +
+                "ON s.trackId = t.id WHERE s.trackId IS NULL",
+        )
+        requireZero(
+            db,
+            "duplicate track_lyric_state rows",
+            "SELECT COUNT(*) FROM (SELECT trackId FROM track_lyric_state " +
+                "GROUP BY trackId HAVING COUNT(*) > 1)",
+        )
+        requireZero(
+            db,
+            "blank lyric version UUID",
+            "SELECT COUNT(*) FROM lyric_versions WHERE TRIM(versionUuid) = ''",
+        )
+        requireZero(
+            db,
+            "blank active version UUID",
+            "SELECT COUNT(*) FROM track_lyric_state WHERE TRIM(activeVersionUuid) = ''",
+        )
+        requireZero(
+            db,
+            "active version language projection mismatch",
+            "SELECT COUNT(*) FROM tracks t " +
+                "JOIN track_lyric_state s ON s.trackId = t.id " +
+                "JOIN lyric_versions v ON v.trackId = t.id AND v.versionUuid = s.activeVersionUuid " +
+                "WHERE t.primaryLanguage IS NOT v.primaryLanguage " +
+                "OR t.isMixedLanguage <> v.isMixedLanguage",
+        )
+        requireZero(
+            db,
+            "fabricated media evidence",
+            "SELECT COUNT(*) FROM media_sources " +
+                "WHERE recordingRevision <> 0 OR byteSize IS NOT NULL OR audioSha256 IS NOT NULL",
+        )
+    }
+
+    private fun requireZero(db: SupportSQLiteDatabase, label: String, sql: String) {
+        val count = queryLong(db, sql)
+        if (count != 0L) {
+            throw IllegalStateException("Migration 13 -> 14 failed $label ($count rows)")
+        }
+    }
+
+    private fun queryLong(db: SupportSQLiteDatabase, sql: String): Long =
+        db.query(sql, emptyArray()).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getLong(0) else 0L
+        }
+
+    private fun queryString(db: SupportSQLiteDatabase, sql: String): String? =
+        db.query(sql, emptyArray()).use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
+        }
+
+    private val STATEMENTS: List<String> = listOf(
+        // 1. Versions, sources and the one active choice per Song.
+        """
+        CREATE TABLE lyric_versions (
+            versionUuid TEXT NOT NULL PRIMARY KEY,
+            trackId INTEGER NOT NULL,
+            displayName TEXT NOT NULL,
+            fileName TEXT,
+            primaryLanguage TEXT,
+            isMixedLanguage INTEGER NOT NULL DEFAULT 0,
+            splitRule TEXT NOT NULL,
+            separator TEXT,
+            contentFingerprint TEXT,
+            createdAt INTEGER NOT NULL,
+            FOREIGN KEY (trackId) REFERENCES tracks(id) ON DELETE CASCADE
+        )
+        """.trimIndent(),
+        "CREATE UNIQUE INDEX index_lyric_versions_trackId_versionUuid ON lyric_versions(trackId, versionUuid)",
+        "CREATE INDEX index_lyric_versions_trackId_createdAt ON lyric_versions(trackId, createdAt)",
+        "CREATE INDEX index_lyric_versions_trackId_contentFingerprint ON lyric_versions(trackId, contentFingerprint)",
+        """
+        CREATE TABLE lyric_version_sources (
+            versionUuid TEXT NOT NULL PRIMARY KEY,
+            sourceText TEXT NOT NULL,
+            FOREIGN KEY (versionUuid) REFERENCES lyric_versions(versionUuid) ON DELETE CASCADE
+        )
+        """.trimIndent(),
+        """
+        CREATE TABLE track_lyric_state (
+            trackId INTEGER NOT NULL PRIMARY KEY,
+            activeVersionUuid TEXT NOT NULL,
+            showTranslations INTEGER NOT NULL DEFAULT 1,
+            FOREIGN KEY (trackId) REFERENCES tracks(id) ON DELETE CASCADE,
+            FOREIGN KEY (trackId, activeVersionUuid)
+                REFERENCES lyric_versions(trackId, versionUuid) ON DELETE NO ACTION
+        )
+        """.trimIndent(),
+        "CREATE INDEX index_track_lyric_state_trackId_activeVersionUuid ON track_lyric_state(trackId, activeVersionUuid)",
+        """
+        INSERT INTO lyric_versions
+            (versionUuid, trackId, displayName, fileName, primaryLanguage,
+             isMixedLanguage, splitRule, separator, contentFingerprint, createdAt)
+        SELECT externalUuid, id, '原有歌词', NULL, primaryLanguage,
+               isMixedLanguage, 'LEGACY', NULL, NULL, createdAt
+        FROM tracks
+        """.trimIndent(),
+        "INSERT INTO track_lyric_state(trackId, activeVersionUuid, showTranslations) SELECT id, externalUuid, 1 FROM tracks",
+
+        // 2. Preserve IDs, sequence high-water marks and child rows.
+        """
+        CREATE TEMP TABLE v14_sequences AS
+            SELECT name, seq FROM sqlite_sequence
+            WHERE name IN ('lyric_lines', 'occurrences', 'practice_clips')
+        """.trimIndent(),
+        "CREATE TEMP TABLE v14_occurrences AS SELECT * FROM occurrences",
+        "CREATE TEMP TABLE v14_lines AS SELECT * FROM lyric_lines",
+        "CREATE TEMP TABLE v14_clips AS SELECT * FROM practice_clips",
+        "DROP TABLE practice_clips",
+        "DROP TABLE occurrences",
+        "DROP TABLE lyric_lines",
+        """
+        CREATE TABLE lyric_lines (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            trackId INTEGER NOT NULL,
+            versionUuid TEXT NOT NULL,
+            lineOrder INTEGER NOT NULL,
+            rawStartTimeMs INTEGER NOT NULL,
+            rawEndTimeMs INTEGER,
+            rawLineNumber INTEGER NOT NULL,
+            rawText TEXT NOT NULL,
+            startTimeMs INTEGER NOT NULL,
+            endTimeMs INTEGER NOT NULL,
+            timingSource TEXT NOT NULL,
+            normalizedText TEXT NOT NULL,
+            language TEXT,
+            inlineTimingMs TEXT,
+            validityState TEXT NOT NULL,
+            lineKey TEXT NOT NULL DEFAULT '',
+            translationText TEXT,
+            translationRow INTEGER,
+            inlineRangesJson TEXT,
+            FOREIGN KEY (trackId, versionUuid)
+                REFERENCES lyric_versions(trackId, versionUuid) ON DELETE CASCADE
+        )
+        """.trimIndent(),
+        "CREATE UNIQUE INDEX index_lyric_lines_versionUuid_lineKey ON lyric_lines(versionUuid, lineKey)",
+        "CREATE INDEX index_lyric_lines_trackId_versionUuid_lineOrder ON lyric_lines(trackId, versionUuid, lineOrder)",
+        """
+        INSERT INTO lyric_lines
+            (id, trackId, versionUuid, lineOrder, rawStartTimeMs, rawEndTimeMs,
+             rawLineNumber, rawText, startTimeMs, endTimeMs, timingSource, normalizedText,
+             language, inlineTimingMs, validityState, lineKey)
+        SELECT l.id, l.trackId, t.externalUuid, l.lineOrder, l.rawStartTimeMs, l.rawEndTimeMs,
+               l.rawLineNumber, l.rawText, l.startTimeMs, l.endTimeMs, l.timingSource,
+               l.normalizedText, l.language, l.inlineTimingMs, l.validityState, l.lineKey
+        FROM v14_lines AS l LEFT JOIN tracks AS t ON t.id = l.trackId
+        """.trimIndent(),
+        """
+        CREATE TABLE occurrences (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            lexemeId INTEGER NOT NULL,
+            lyricLineId INTEGER NOT NULL,
+            language TEXT NOT NULL,
+            surface TEXT NOT NULL,
+            utf16Start INTEGER NOT NULL,
+            utf16End INTEGER NOT NULL,
+            contextualMeaning TEXT,
+            provenance TEXT,
+            createdAt INTEGER NOT NULL,
+            FOREIGN KEY (lexemeId) REFERENCES lexemes(id) ON DELETE CASCADE,
+            FOREIGN KEY (lyricLineId) REFERENCES lyric_lines(id) ON DELETE CASCADE
+        )
+        """.trimIndent(),
+        "CREATE INDEX index_occurrences_lexemeId ON occurrences(lexemeId)",
+        "CREATE INDEX index_occurrences_lyricLineId ON occurrences(lyricLineId)",
+        "CREATE UNIQUE INDEX index_occurrences_identity ON occurrences(lexemeId, lyricLineId, utf16Start)",
+        """
+        INSERT INTO occurrences
+            (id, lexemeId, lyricLineId, language, surface, utf16Start, utf16End,
+             contextualMeaning, provenance, createdAt)
+        SELECT id, lexemeId, lyricLineId, language, surface, utf16Start, utf16End,
+               contextualMeaning, provenance, createdAt
+        FROM v14_occurrences
+        """.trimIndent(),
+
+        // 3. Clip snapshots survive, with only verified live links retained.
+        """
+        CREATE TABLE practice_clips (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            externalUuid TEXT NOT NULL,
+            trackId INTEGER NOT NULL,
+            sourceVersionUuid TEXT,
+            lyricLineId INTEGER,
+            lineKey TEXT NOT NULL,
+            lineOrder INTEGER NOT NULL,
+            contextText TEXT NOT NULL,
+            occurrenceId INTEGER,
+            utf16Start INTEGER,
+            utf16End INTEGER,
+            selectedText TEXT,
+            name TEXT NOT NULL,
+            startMs INTEGER NOT NULL,
+            endMs INTEGER NOT NULL,
+            source TEXT NOT NULL,
+            estimated INTEGER NOT NULL,
+            createdAt INTEGER NOT NULL,
+            FOREIGN KEY (trackId) REFERENCES tracks(id) ON DELETE CASCADE,
+            FOREIGN KEY (lyricLineId) REFERENCES lyric_lines(id) ON DELETE SET NULL,
+            FOREIGN KEY (occurrenceId) REFERENCES occurrences(id) ON DELETE SET NULL
+        )
+        """.trimIndent(),
+        "CREATE UNIQUE INDEX index_practice_clips_externalUuid ON practice_clips(externalUuid)",
+        "CREATE INDEX index_practice_clips_trackId_createdAt ON practice_clips(trackId, createdAt)",
+        "CREATE INDEX index_practice_clips_trackId_lyricLineId ON practice_clips(trackId, lyricLineId)",
+        "CREATE INDEX index_practice_clips_lyricLineId ON practice_clips(lyricLineId)",
+        "CREATE INDEX index_practice_clips_occurrenceId ON practice_clips(occurrenceId)",
+        """
+        INSERT INTO practice_clips
+            (id, externalUuid, trackId, sourceVersionUuid, lyricLineId, lineKey, lineOrder,
+             contextText, occurrenceId, utf16Start, utf16End, selectedText, name,
+             startMs, endMs, source, estimated, createdAt)
+        SELECT c.id, c.externalUuid, c.trackId, l.versionUuid, l.id, c.lineKey, c.lineOrder,
+               c.contextText, o.id, c.utf16Start, c.utf16End, c.selectedText, c.name,
+               c.startMs, c.endMs, c.source, c.estimated, c.createdAt
+        FROM v14_clips AS c
+        LEFT JOIN lyric_lines AS l
+            ON l.id = c.lyricLineId AND l.trackId = c.trackId
+            AND l.lineKey = c.lineKey AND l.normalizedText = c.contextText
+        LEFT JOIN occurrences AS o
+            ON o.id = c.occurrenceId AND o.lyricLineId = l.id
+        """.trimIndent(),
+        """
+        INSERT INTO sqlite_sequence(name, seq)
+        SELECT s.name, s.seq FROM v14_sequences AS s
+        WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence AS q WHERE q.name = s.name)
+        """.trimIndent(),
+        """
+        UPDATE sqlite_sequence
+        SET seq = (SELECT s.seq FROM v14_sequences AS s WHERE s.name = sqlite_sequence.name)
+        WHERE EXISTS (SELECT 1 FROM v14_sequences AS s
+                      WHERE s.name = sqlite_sequence.name AND s.seq > sqlite_sequence.seq)
+        """.trimIndent(),
+
+        // 4. Scope grammar packs and hidden markers to the deterministic legacy version.
+        "ALTER TABLE grammar_packs ADD COLUMN versionUuid TEXT NOT NULL DEFAULT ''",
+        "UPDATE grammar_packs SET versionUuid = trackExternalUuid",
+        "DROP INDEX index_grammar_packs_trackExternalUuid",
+        "CREATE UNIQUE INDEX index_grammar_packs_trackExternalUuid_versionUuid ON grammar_packs(trackExternalUuid, versionUuid)",
+        "ALTER TABLE hidden_grammar_points ADD COLUMN versionUuid TEXT NOT NULL DEFAULT ''",
+        "UPDATE hidden_grammar_points SET versionUuid = trackExternalUuid",
+        "DROP INDEX index_hidden_grammar_points_track_line_point",
+        "CREATE UNIQUE INDEX index_hidden_grammar_points_track_version_line_point ON hidden_grammar_points(trackExternalUuid, versionUuid, lineKey, pointKey)",
+
+        // 5. Optional media evidence; no provider probing.
+        "ALTER TABLE media_sources ADD COLUMN byteSize INTEGER",
+        "ALTER TABLE media_sources ADD COLUMN audioSha256 TEXT",
+        "ALTER TABLE media_sources ADD COLUMN recordingRevision INTEGER NOT NULL DEFAULT 0",
+        "CREATE INDEX index_media_sources_byteSize ON media_sources(byteSize)",
+        "CREATE INDEX index_media_sources_audioSha256 ON media_sources(audioSha256)",
+
+        // 6. Count guard; foreign_key_check is consumed after the statements.
+        "CREATE TEMP TABLE v14_guard (ok INTEGER NOT NULL CHECK(ok = 1))",
+        """
+        INSERT INTO v14_guard(ok)
+        SELECT (SELECT count(*) FROM tracks) = (SELECT count(*) FROM track_lyric_state)
+           AND (SELECT count(*) FROM tracks) = (SELECT count(*) FROM lyric_versions)
+           AND (SELECT count(*) FROM v14_lines) = (SELECT count(*) FROM lyric_lines)
+           AND (SELECT count(*) FROM v14_occurrences) = (SELECT count(*) FROM occurrences)
+           AND (SELECT count(*) FROM v14_clips) = (SELECT count(*) FROM practice_clips)
+        """.trimIndent(),
+        "DROP TABLE v14_guard",
+        "DROP TABLE v14_clips",
+        "DROP TABLE v14_occurrences",
+        "DROP TABLE v14_lines",
+        "DROP TABLE v14_sequences",
+    )
 }

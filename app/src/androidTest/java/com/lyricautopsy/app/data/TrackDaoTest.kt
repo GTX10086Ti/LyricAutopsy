@@ -7,6 +7,8 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.audioimport.AudioImportEnvironment
+import com.lyricautopsy.app.audioimport.AudioImportDraft
+import com.lyricautopsy.app.audioimport.AudioUriPermissionState
 import com.lyricautopsy.app.library.LyricLineImportMapper
 import com.lyricautopsy.app.library.TrackImportRepositoryImpl
 import com.lyricautopsy.app.lyricimport.ParsedLyricLine
@@ -63,6 +65,88 @@ class TrackDaoTest {
         assertEquals("Paper Satellites", library.artist)
         assertEquals(225_000L, library.durationMs)
         assertEquals(null, library.primaryLanguage)
+    }
+
+    @Test
+    fun relinkPreviewCountsVersionedLinesAndEqualTimeClipsThenKeepsRowsOnRestore() = runBlocking {
+        val trackId = dao.insertTrackWithMediaSource(track("eeeeeeee-1111-2222-3333-444444444444"), mediaSource())
+        val primary = dao.mediaSourcesForTrack(trackId).first()
+        val extra = primary.copy(mediaSourceId = 0, locator = "content://provider/audio/extra")
+        dao.insertMediaSource(extra)
+        val versionB = LyricVersionEntity("version-b", trackId, "B", null, null, false, "NONE", null, "fp-b", 1_700_000_000_001)
+        dao.insertLyricVersion(versionB)
+        fun line(version: String, order: Int, start: Long, end: Long) = LyricLineEntity(
+            trackId = trackId, versionUuid = version, lineOrder = order, rawStartTimeMs = start,
+            rawEndTimeMs = end, rawLineNumber = order, rawText = "line", startTimeMs = start,
+            endTimeMs = end, timingSource = "RAW", normalizedText = "line", language = null,
+            inlineTimingMs = null, validityState = LyricLineValidityState.VALID.storageKey,
+        )
+        dao.insertLyricLinesForVersion(trackId, versionB.versionUuid, listOf(line(versionB.versionUuid, 1, 7_000, 8_000)))
+        val legacyVersionUuid = "eeeeeeee-1111-2222-3333-444444444444"
+        dao.insertLyricLinesForVersion(trackId, legacyVersionUuid, listOf(line(legacyVersionUuid, 1, 1_000, 2_000)))
+        val clip = PracticeClipEntity(
+            externalUuid = "clip-relink", trackId = trackId, sourceVersionUuid = versionB.versionUuid,
+            lyricLineId = null, lineKey = "line", lineOrder = 1, contextText = "line", occurrenceId = null,
+            utf16Start = null, utf16End = null, selectedText = null, name = "clip", startMs = 7_000,
+            endMs = 8_000, source = PRACTICE_CLIP_SOURCE_SONG, estimated = false, createdAt = 1_700_000_000_002,
+        )
+        database.practiceClipDao().insert(clip)
+        val repo = TrackImportRepositoryImpl(dao, RelinkTestEnvironment)
+        val shorter = AudioImportDraft("content://provider/audio/short", "short.mp3", AudioUriPermissionState.Persisted, 5_000)
+        val preview = requireNotNull(repo.previewRelink(trackId, shorter))
+        assertEquals(1, preview.impact.unavailableLines)
+        assertEquals(1, preview.impact.unavailableClips)
+        // Cancel is no write: the captured source and all duplicate-time clip endpoints survive.
+        assertEquals(primary, dao.mediaSourcesForTrack(trackId).first())
+        assertEquals(7_000L, database.practiceClipDao().observeTrackClips(trackId).first().single().startMs)
+        val success = repo.confirmRelink(preview, shorter)
+        assertTrue(success is com.lyricautopsy.app.library.TrackRelinkResult.Success)
+        assertEquals(5_000L, dao.observeLibrary().first().single().durationMs)
+        val restoredPreview = requireNotNull(repo.previewRelink(trackId, shorter.copy(uriString = "content://provider/audio/original", durationMs = 225_000)))
+        assertEquals(0, restoredPreview.impact.unavailableLines)
+        assertEquals(0, restoredPreview.impact.unavailableClips)
+        assertTrue(repo.confirmRelink(restoredPreview, shorter.copy(uriString = "content://provider/audio/original", durationMs = 225_000)) is com.lyricautopsy.app.library.TrackRelinkResult.Success)
+        assertEquals(2, dao.mediaSourcesForTrack(trackId).size)
+        assertEquals(7_000L, database.practiceClipDao().observeTrackClips(trackId).first().single().startMs)
+    }
+
+    @Test
+    fun fileBackedRelinkRejectsStaleRevisionInsertsWhenAbsentPersistsUnknownDurationAfterReopen(): Unit = runBlocking {
+        database.close()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "ticket25-relink-${System.nanoTime()}.db"
+        database = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, name)
+            .allowMainThreadQueries().build()
+        dao = database.trackDao()
+        val uuid = "ffffeeee-1111-2222-3333-444444444444"
+        val trackId = dao.insertTrackWithMediaSource(track(uuid), mediaSource())
+        val repository = TrackImportRepositoryImpl(dao, RelinkTestEnvironment)
+        val firstCandidate = AudioImportDraft("content://provider/audio/first", "first.mp3", AudioUriPermissionState.Persisted, 90_000L)
+        val preview = requireNotNull(repository.previewRelink(trackId, firstCandidate))
+        val oldSource = dao.mediaSourcesForTrack(trackId).first()
+        dao.updateMediaSource(oldSource.copy(recordingRevision = oldSource.recordingRevision + 1))
+        val stale = repository.confirmRelink(preview, firstCandidate)
+        assertTrue(stale is com.lyricautopsy.app.library.TrackRelinkResult.Rejected)
+        assertEquals(oldSource.locator, dao.mediaSourcesForTrack(trackId).first().locator)
+
+        database.openHelper.writableDatabase.execSQL("DELETE FROM media_sources WHERE trackId = ?", arrayOf(trackId))
+        val noSourceCandidate = AudioImportDraft("content://provider/audio/no-duration", "unknown.mp3", AudioUriPermissionState.Persisted, null)
+        val absentPreview = requireNotNull(repository.previewRelink(trackId, noSourceCandidate))
+        assertNull(absentPreview.expectedPrimary)
+        assertTrue(repository.confirmRelink(absentPreview, noSourceCandidate) is com.lyricautopsy.app.library.TrackRelinkResult.Success)
+        assertEquals(null, dao.observeLibrary().first().single().durationMs)
+        assertEquals(1, dao.mediaSourcesForTrack(trackId).single().recordingRevision)
+        val insertedSourceId = dao.mediaSourcesForTrack(trackId).single().mediaSourceId
+        database.close()
+        database = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, name)
+            .allowMainThreadQueries().build()
+        dao = database.trackDao()
+        assertEquals(null, dao.observeLibrary().first().single().durationMs)
+        val reopened = dao.mediaSourcesForTrack(trackId).single()
+        assertEquals("content://provider/audio/no-duration", reopened.locator)
+        assertEquals(insertedSourceId, reopened.mediaSourceId)
+        context.deleteDatabase(name)
+        Unit
     }
 
     @Test
@@ -436,6 +520,7 @@ class TrackDaoTest {
                 LyricAutopsyMigrations.MIGRATION_10_11,
                 LyricAutopsyMigrations.MIGRATION_11_12,
                 LyricAutopsyMigrations.MIGRATION_12_13,
+                LyricAutopsyMigrations.MIGRATION_13_14,
             )
             .build()
         try {
@@ -528,6 +613,7 @@ class TrackDaoTest {
                 LyricAutopsyMigrations.MIGRATION_10_11,
                 LyricAutopsyMigrations.MIGRATION_11_12,
                 LyricAutopsyMigrations.MIGRATION_12_13,
+                LyricAutopsyMigrations.MIGRATION_13_14,
             )
             .build()
         try {
@@ -543,8 +629,14 @@ class TrackDaoTest {
                     .first { it.key == "contract_version" }
                 assertEquals("2", metadata.value)
             }
-            assertTrue(indexNames(migrated, "lyric_lines").containsKey("index_lyric_lines_trackId"))
-            assertTrue(indexNames(migrated, "lyric_lines").containsKey("index_lyric_lines_lineOrder"))
+            assertTrue(
+                indexNames(migrated, "lyric_lines")
+                    .containsKey("index_lyric_lines_versionUuid_lineKey"),
+            )
+            assertTrue(
+                indexNames(migrated, "lyric_lines")
+                    .containsKey("index_lyric_lines_trackId_versionUuid_lineOrder"),
+            )
         } finally {
             migrated.close()
             if (dbPath.exists()) {
@@ -682,6 +774,7 @@ class TrackDaoTest {
                 LyricAutopsyMigrations.MIGRATION_10_11,
                 LyricAutopsyMigrations.MIGRATION_11_12,
                 LyricAutopsyMigrations.MIGRATION_12_13,
+                LyricAutopsyMigrations.MIGRATION_13_14,
             )
             .build()
         try {
@@ -772,4 +865,10 @@ class TrackDaoTest {
         }
         return result
     }
+}
+
+private object RelinkTestEnvironment : AudioImportEnvironment {
+    override fun resolveDisplayName(uriString: String) = "test.mp3"
+    override fun persistReadPermission(uriString: String) = Unit
+    override fun hasPersistedReadPermission(uriString: String) = true
 }

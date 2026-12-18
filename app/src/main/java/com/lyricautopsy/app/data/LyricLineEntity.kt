@@ -53,19 +53,21 @@ enum class LyricLineValidityState(val storageKey: String) {
     tableName = "lyric_lines",
     foreignKeys = [
         ForeignKey(
-            entity = TrackEntity::class,
-            parentColumns = ["id"],
-            childColumns = ["trackId"],
+            entity = LyricVersionEntity::class,
+            parentColumns = ["trackId", "versionUuid"],
+            childColumns = ["trackId", "versionUuid"],
             onDelete = ForeignKey.CASCADE,
         ),
     ],
     indices = [
-        Index(value = ["trackId"], name = "index_lyric_lines_trackId"),
-        Index(value = ["lineOrder"], name = "index_lyric_lines_lineOrder"),
         Index(
-            value = ["trackId", "lineKey"],
-            name = "index_lyric_lines_trackId_lineKey",
+            value = ["versionUuid", "lineKey"],
+            name = "index_lyric_lines_versionUuid_lineKey",
             unique = true,
+        ),
+        Index(
+            value = ["trackId", "versionUuid", "lineOrder"],
+            name = "index_lyric_lines_trackId_versionUuid_lineOrder",
         ),
     ],
 )
@@ -75,6 +77,9 @@ data class LyricLineEntity(
     val lyricLineId: Long = 0L,
     @ColumnInfo(name = "trackId")
     val trackId: Long,
+    /** Owning lyric version; every row belongs to exactly one version of [trackId]. */
+    @ColumnInfo(name = "versionUuid")
+    val versionUuid: String = "",
     @ColumnInfo(name = "lineOrder")
     val lineOrder: Int,
     @ColumnInfo(name = "rawStartTimeMs")
@@ -101,6 +106,15 @@ data class LyricLineEntity(
     val validityState: String,
     @ColumnInfo(name = "lineKey", defaultValue = "")
     val lineKey: String = "",
+    /** Optional translated secondary text; excluded from study material. */
+    @ColumnInfo(name = "translationText")
+    val translationText: String? = null,
+    /** One-based source row carrying [translationText], or null when untranslated. */
+    @ColumnInfo(name = "translationRow")
+    val translationRow: Int? = null,
+    /** Ordered JSON array of reliable word-timing spans on the final original. */
+    @ColumnInfo(name = "inlineRangesJson")
+    val inlineRangesJson: String? = null,
 )
 
 /** Flat track-detail projection; no nested relations or recursive object graph. */

@@ -61,7 +61,7 @@ class PracticePreferencesFileTest {
     }
 
     @Test
-    fun speedIsWrittenAsANumberAndAcceptsOnlySpecValues() {
+    fun speedIsWrittenAsANumberAndAcceptsEquivalentNumericForms() {
         assertTrue(
             encodePracticePreferences(PracticePreferences(speed = 0.75f))
                 .contains("\"speed\":0.75"),
@@ -73,12 +73,58 @@ class PracticePreferencesFileTest {
             )
             assertEquals(speed, (decoded as PracticePreferencesDecode.Valid).preferences.speed)
         }
-        listOf("1.5", "0.500", "1e0", "true").forEach { bad ->
+        // Equivalent numeric forms compare by exact value, not literal spelling.
+        val equivalent = mapOf(
+            "0.500" to 0.5f,
+            "0.50" to 0.5f,
+            "5e-1" to 0.5f,
+            "0.750" to 0.75f,
+            "1.0" to 1f,
+            "1.00" to 1f,
+            "1e0" to 1f,
+        )
+        equivalent.forEach { (literal, expected) ->
+            val decoded = decodePracticePreferences(
+                """{"version":1,"settings":{"drag":1000,"fine":200,"speed":$literal,"count":0,"gap":0,"auto":true}}""",
+                currentLayout = PracticeLayout.WAVEFORM,
+            )
+            assertEquals(
+                "speed $literal should decode as $expected: $decoded",
+                expected,
+                (decoded as PracticePreferencesDecode.Valid).preferences.speed,
+            )
+        }
+        listOf("\"0.5\"", "0.51", "0.5000001", "1.5", "true").forEach { bad ->
             val decoded = decodePracticePreferences(
                 """{"version":1,"settings":{"drag":1000,"fine":200,"speed":$bad,"count":0,"gap":0,"auto":true}}""",
                 currentLayout = PracticeLayout.WAVEFORM,
             )
             assertTrue("$bad must be rejected: $decoded", decoded is PracticePreferencesDecode.Rejected)
+        }
+    }
+
+    @Test
+    fun equivalentNumericSpeedFormsImportAndRoundTripCanonically() {
+        val cases = listOf(
+            "0.500" to (0.5f to "0.5"),
+            "0.750" to (0.75f to "0.75"),
+            "1.0" to (1f to "1"),
+        )
+        cases.forEach { (literal, expected) ->
+            val document =
+                """{"version":1,"settings":{"layout":"words","drag":500,"fine":100,"speed":$literal,"count":5,"gap":2000,"auto":false}}"""
+            val decoded = decodePracticePreferences(document, currentLayout = PracticeLayout.WAVEFORM)
+            assertTrue("$literal should import: $decoded", decoded is PracticePreferencesDecode.Valid)
+            val imported = (decoded as PracticePreferencesDecode.Valid).preferences
+            assertEquals(expected.first, imported.speed)
+            val exported = encodePracticePreferences(imported)
+            assertTrue(
+                "$literal must export canonically as ${expected.second}: $exported",
+                exported.contains("\"speed\":${expected.second},"),
+            )
+            val reimported = decodePracticePreferences(exported, currentLayout = PracticeLayout.WAVEFORM)
+            assertTrue("re-import failed: $reimported", reimported is PracticePreferencesDecode.Valid)
+            assertEquals(imported, (reimported as PracticePreferencesDecode.Valid).preferences)
         }
     }
 

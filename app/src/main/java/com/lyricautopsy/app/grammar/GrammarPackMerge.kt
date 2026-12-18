@@ -48,11 +48,11 @@ sealed interface GrammarPackMergeResult {
  *
  * 1. **No batches** → [GrammarPackMergeResult.Rejected]. There is nothing to
  *    build, and returning an empty pack would look like a real (empty) import.
- * 2. **Same song or nothing**: every pack must agree on `trackExternalUuid`,
- *    `lyricsFingerprint` and `schemaVersion`. Any disagreement rejects the
- *    whole merge and the reason names every conflicting field, so a learner can
- *    see whether the wrong song's file was added or the lyrics were re-exported
- *    between batches. `trackFingerprint` deliberately does **not** participate:
+ * 2. **Same song and version or nothing**: every pack must agree on
+ *    `trackExternalUuid`, `versionUuid`, `lyricsFingerprint` and
+ *    `schemaVersion`. Any disagreement rejects the whole merge and the reason
+ *    names every conflicting field, so a learner can see whether the wrong
+ *    song's, version's or re-exported file was added between batches. `trackFingerprint` deliberately does **not** participate:
  *    it is the source fingerprint (audio URI plus raw lines with timestamps), so
  *    re-importing the same text with new timestamps would otherwise split one
  *    song's batches. That difference is a metadata warning handled by
@@ -162,6 +162,13 @@ private fun identityRejection(packs: List<GrammarPack>): String? {
         val uuids = packs.map { it.manifest.trackExternalUuid }.distinct()
         if (uuids.size > 1) {
             add("trackExternalUuid 不一致（${uuids.joinToString(" / ")}）")
+        }
+        // Batch identity includes the lyric version: answers for version A and
+        // version B of the same Song (identical originals included) must never
+        // merge into one pack.
+        val versions = packs.map { it.manifest.versionUuid }.distinct()
+        if (versions.size > 1) {
+            add("versionUuid 不一致（${versions.joinToString(" / ") { it ?: "旧版（无版本）" }}）")
         }
         val fingerprints = packs.map { it.manifest.lyricsFingerprint }.distinct()
         if (fingerprints.size > 1) {

@@ -236,6 +236,7 @@ class GrammarPackStateTest {
         batchTotal = 1,
         packGeneratedAt = packGeneratedAt,
         importedAt = importedAt,
+        versionUuid = TRACK_UUID,
     )
 
     private companion object {

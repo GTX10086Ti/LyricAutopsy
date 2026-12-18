@@ -7,16 +7,24 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import com.lyricautopsy.app.migration.ExportedGrammarPack
+import com.lyricautopsy.app.migration.ExportedLanguagePack
+import com.lyricautopsy.app.migration.ExportedPracticeClip
 import com.lyricautopsy.app.migration.ExportedUserContent
+import com.lyricautopsy.app.migration.LocalImmutableLyricLine
+import com.lyricautopsy.app.migration.LocalLyricVersionContent
 import com.lyricautopsy.app.migration.MigrationImportLibrarySnapshot
+import com.lyricautopsy.app.migration.MigrationImportMerge
+import com.lyricautopsy.app.migration.MigrationLexemeIdentity
 import com.lyricautopsy.app.migration.MigrationImportMode
 import com.lyricautopsy.app.migration.MigrationImportResult
 import com.lyricautopsy.app.migration.MigrationImportSnapshot
+import com.lyricautopsy.app.migration.MigrationPracticeClipExport
 
 /** Flat track identity projection; local row ids are never exported or imported. */
 data class LocalTrackIdentity(
     @ColumnInfo(name = "externalUuid") val externalUuid: String,
     @ColumnInfo(name = "sourceFingerprint") val sourceFingerprint: String,
+    @ColumnInfo(name = "activeVersionUuid") val activeVersionUuid: String?,
 )
 
 /** Flat lexeme identity projection: UUID plus the (language, head form) pair. */
@@ -25,6 +33,104 @@ data class LocalLexemeIdentity(
     @ColumnInfo(name = "language") val language: String,
     @ColumnInfo(name = "normalizedForm") val normalizedForm: String,
 )
+
+/** Flat projection of one stored lyric version used for merge validation. */
+data class LocalLyricVersionRow(
+    @ColumnInfo(name = "versionUuid") val versionUuid: String,
+    @ColumnInfo(name = "trackUuid") val trackUuid: String,
+    @ColumnInfo(name = "fileName") val fileName: String?,
+    @ColumnInfo(name = "primaryLanguage") val primaryLanguage: String?,
+    @ColumnInfo(name = "isMixedLanguage") val isMixedLanguage: Boolean,
+    @ColumnInfo(name = "splitRule") val splitRule: String,
+    @ColumnInfo(name = "separator") val separator: String?,
+    @ColumnInfo(name = "contentFingerprint") val contentFingerprint: String?,
+    @ColumnInfo(name = "createdAt") val createdAt: Long,
+)
+
+/** Flat projection of one stored lyric line's immutable fields. */
+data class LocalLyricLineRow(
+    @ColumnInfo(name = "versionUuid") val versionUuid: String,
+    @ColumnInfo(name = "lineKey") val lineKey: String,
+    @ColumnInfo(name = "lineOrder") val lineOrder: Int,
+    @ColumnInfo(name = "language") val language: String?,
+    @ColumnInfo(name = "rawText") val rawText: String,
+    @ColumnInfo(name = "rawStartTimeMs") val rawStartTimeMs: Long,
+    @ColumnInfo(name = "rawEndTimeMs") val rawEndTimeMs: Long?,
+    @ColumnInfo(name = "rawLineNumber") val rawLineNumber: Int,
+    @ColumnInfo(name = "normalizedText") val normalizedText: String,
+    @ColumnInfo(name = "startTimeMs") val startTimeMs: Long,
+    @ColumnInfo(name = "endTimeMs") val endTimeMs: Long,
+    @ColumnInfo(name = "timingSource") val timingSource: String,
+    @ColumnInfo(name = "validityState") val validityState: String,
+    @ColumnInfo(name = "inlineTimingMs") val inlineTimingMs: String?,
+    @ColumnInfo(name = "translationText") val translationText: String?,
+    @ColumnInfo(name = "translationRow") val translationRow: Int?,
+    @ColumnInfo(name = "inlineRangesJson") val inlineRangesJson: String?,
+) {
+    fun toImmutable(): LocalImmutableLyricLine = LocalImmutableLyricLine(
+        lineKey = lineKey,
+        lineOrder = lineOrder,
+        language = language,
+        rawText = rawText,
+        rawStartTimeMs = rawStartTimeMs,
+        rawEndTimeMs = rawEndTimeMs,
+        rawLineNumber = rawLineNumber,
+        normalizedText = normalizedText,
+        startTimeMs = startTimeMs,
+        endTimeMs = endTimeMs,
+        timingSource = timingSource,
+        validityState = validityState,
+        inlineTimingMs = inlineTimingMs,
+        translationText = translationText,
+        translationRow = translationRow,
+        inlineRangesJson = inlineRangesJson,
+    )
+}
+
+/** Flat projection of one stored practice clip with its live references resolved. */
+data class LocalPracticeClipRow(
+    @ColumnInfo(name = "externalUuid") val externalUuid: String,
+    @ColumnInfo(name = "trackUuid") val trackUuid: String,
+    @ColumnInfo(name = "sourceVersionUuid") val sourceVersionUuid: String?,
+    @ColumnInfo(name = "lineKey") val lineKey: String,
+    @ColumnInfo(name = "lineOrder") val lineOrder: Int,
+    @ColumnInfo(name = "contextText") val contextText: String,
+    @ColumnInfo(name = "utf16Start") val utf16Start: Int?,
+    @ColumnInfo(name = "utf16End") val utf16End: Int?,
+    @ColumnInfo(name = "selectedText") val selectedText: String?,
+    @ColumnInfo(name = "name") val name: String,
+    @ColumnInfo(name = "source") val source: String,
+    @ColumnInfo(name = "estimated") val estimated: Boolean,
+    @ColumnInfo(name = "startMs") val startMs: Long,
+    @ColumnInfo(name = "endMs") val endMs: Long,
+    @ColumnInfo(name = "createdAt") val createdAt: Long,
+    @ColumnInfo(name = "status") val status: String,
+    @ColumnInfo(name = "liveLineVersionUuid") val liveLineVersionUuid: String?,
+    @ColumnInfo(name = "liveLexemeUuid") val liveLexemeUuid: String?,
+    @ColumnInfo(name = "liveOccurrenceStart") val liveOccurrenceStart: Int?,
+) {
+    fun toExported(): ExportedPracticeClip = ExportedPracticeClip(
+        externalUuid = externalUuid,
+        trackUuid = trackUuid,
+        sourceVersionUuid = sourceVersionUuid,
+        lineKey = lineKey,
+        lineOrder = lineOrder,
+        contextText = contextText,
+        utf16Start = utf16Start,
+        utf16End = utf16End,
+        selectedText = selectedText,
+        name = name,
+        source = source,
+        estimated = estimated,
+        startMs = startMs,
+        endMs = endMs,
+        createdAt = createdAt,
+        status = status,
+        liveLineVersionUuid = liveLineVersionUuid,
+        liveLexemeUuid = liveLexemeUuid,
+        liveOccurrenceStart = liveOccurrenceStart,
+    )
+}
 
 /**
  * T17's local data gateway.
@@ -42,8 +148,8 @@ data class LocalLexemeIdentity(
  * same lexeme and a conflicting fingerprint can never be silently reassigned.
  */
 @Dao
-interface MigrationImportDao {
-    @Query("SELECT externalUuid, sourceFingerprint FROM tracks")
+interface MigrationImportDao : TrackLyricStateDao {
+    @Query("SELECT t.externalUuid, t.sourceFingerprint, s.activeVersionUuid FROM tracks t LEFT JOIN track_lyric_state s ON s.trackId = t.id")
     suspend fun trackIdentities(): List<LocalTrackIdentity>
 
     @Query("SELECT externalUuid, language, normalizedForm FROM lexemes")
@@ -67,36 +173,177 @@ interface MigrationImportDao {
     )
     suspend fun userContentLexemeUuids(): List<String>
 
+    @Query(
+        "SELECT v.versionUuid AS versionUuid, t.externalUuid AS trackUuid, " +
+            "v.fileName AS fileName, v.primaryLanguage AS primaryLanguage, " +
+            "v.isMixedLanguage AS isMixedLanguage, v.splitRule AS splitRule, " +
+            "v.separator AS separator, v.contentFingerprint AS contentFingerprint, " +
+            "v.createdAt AS createdAt FROM lyric_versions v " +
+            "JOIN tracks t ON t.id = v.trackId",
+    )
+    suspend fun lyricVersionRows(): List<LocalLyricVersionRow>
+
+    @Query(
+        "SELECT ll.versionUuid AS versionUuid, ll.lineKey AS lineKey, " +
+            "ll.lineOrder AS lineOrder, ll.language AS language, ll.rawText AS rawText, " +
+            "ll.rawStartTimeMs AS rawStartTimeMs, ll.rawEndTimeMs AS rawEndTimeMs, " +
+            "ll.rawLineNumber AS rawLineNumber, ll.normalizedText AS normalizedText, " +
+            "ll.startTimeMs AS startTimeMs, ll.endTimeMs AS endTimeMs, " +
+            "ll.timingSource AS timingSource, ll.validityState AS validityState, " +
+            "ll.inlineTimingMs AS inlineTimingMs, ll.translationText AS translationText, " +
+            "ll.translationRow AS translationRow, ll.inlineRangesJson AS inlineRangesJson " +
+            "FROM lyric_lines ll ORDER BY ll.versionUuid, ll.lineOrder, ll.id",
+    )
+    suspend fun lyricLineRows(): List<LocalLyricLineRow>
+
+    @Query(
+        "SELECT substr(CAST(sourceText AS BLOB), :start, :length) " +
+            "FROM lyric_version_sources WHERE versionUuid = :versionUuid LIMIT 1",
+    )
+    suspend fun versionSourceBytesChunk(versionUuid: String, start: Int, length: Int): ByteArray?
+
+    @Query(
+        "SELECT c.externalUuid AS externalUuid, t.externalUuid AS trackUuid, " +
+            "c.sourceVersionUuid AS sourceVersionUuid, c.lineKey AS lineKey, " +
+            "c.lineOrder AS lineOrder, c.contextText AS contextText, " +
+            "c.utf16Start AS utf16Start, c.utf16End AS utf16End, " +
+            "c.selectedText AS selectedText, c.name AS name, c.source AS source, " +
+            "c.estimated AS estimated, c.startMs AS startMs, c.endMs AS endMs, " +
+            "c.createdAt AS createdAt, " +
+            "CASE WHEN c.lyricLineId IS NULL THEN 'DETACHED' ELSE 'ATTACHED' END AS status, " +
+            "ll.versionUuid AS liveLineVersionUuid, l.externalUuid AS liveLexemeUuid, " +
+            "o.utf16Start AS liveOccurrenceStart FROM practice_clips c " +
+            "JOIN tracks t ON t.id = c.trackId " +
+            "LEFT JOIN lyric_lines ll ON ll.id = c.lyricLineId " +
+            "LEFT JOIN occurrences o ON o.id = c.occurrenceId " +
+            "LEFT JOIN lexemes l ON l.id = o.lexemeId",
+    )
+    suspend fun practiceClipRows(): List<LocalPracticeClipRow>
+
+    @Query("SELECT trackExternalUuid || '|' || versionUuid FROM grammar_packs")
+    suspend fun grammarPackScopes(): List<String>
+
+    /** Loads one stored version source through bounded UTF-8 chunks (never truncated). */
+    suspend fun readVersionSource(versionUuid: String): String? {
+        val chunkSize = LYRIC_SOURCE_READ_CHUNK_BYTES
+        val first = versionSourceBytesChunk(versionUuid, 1, chunkSize) ?: return null
+        if (first.size < chunkSize) return first.toString(Charsets.UTF_8)
+        val output = java.io.ByteArrayOutputStream(first.size + chunkSize)
+        output.write(first)
+        var offset = first.size
+        while (true) {
+            val chunk = versionSourceBytesChunk(versionUuid, offset + 1, chunkSize) ?: return null
+            if (chunk.isEmpty()) break
+            output.write(chunk)
+            offset += chunk.size
+            if (chunk.size < chunkSize) break
+        }
+        return output.toByteArray().toString(Charsets.UTF_8)
+    }
+
     /** All local identity reads used by the preview, in one call. */
     suspend fun librarySnapshot(): MigrationImportLibrarySnapshot {
         val tracks = trackIdentities()
         val lexemes = lexemeIdentities()
+        val lineRowsByVersion = lyricLineRows().groupBy { it.versionUuid }
+        val versionContents = LinkedHashMap<String, LocalLyricVersionContent>()
+        for (row in lyricVersionRows()) {
+            versionContents[row.versionUuid] = LocalLyricVersionContent(
+                trackUuid = row.trackUuid,
+                fileName = row.fileName,
+                primaryLanguage = row.primaryLanguage,
+                isMixedLanguage = row.isMixedLanguage,
+                splitRule = row.splitRule,
+                separator = row.separator,
+                contentFingerprint = row.contentFingerprint,
+                createdAt = row.createdAt,
+                sourceText = readVersionSource(row.versionUuid),
+                lines = lineRowsByVersion[row.versionUuid].orEmpty().map { it.toImmutable() },
+            )
+        }
+        val clipContents = practiceClipRows().associate { it.externalUuid to it.toExported() }
         return MigrationImportLibrarySnapshot(
             trackUuids = tracks.map { it.externalUuid }.toSet(),
+            activeVersionUuids = tracks.associate { it.externalUuid to it.activeVersionUuid },
             trackFingerprints = tracks.associate { it.sourceFingerprint to it.externalUuid },
             lexemeUuids = lexemes.map { it.externalUuid }.toSet(),
             lexemeHeadForms = lexemes.map { it.language to it.normalizedForm }.toSet(),
+            lexemeIdentities = lexemes.associate {
+                it.externalUuid to MigrationLexemeIdentity(it.language, it.normalizedForm)
+            },
             reviewStateLexemeUuids = reviewStateLexemeUuids().toSet(),
             reviewEventUuids = reviewEventUuids().toSet(),
             grammarPackTrackUuids = grammarPackTrackUuids().toSet(),
+            grammarPackScopes = grammarPackScopes().toSet(),
             userContentLexemeUuids = userContentLexemeUuids().toSet(),
+            practiceClipUuids = clipContents.keys,
+            practiceClipContents = clipContents,
+            lyricVersions = versionContents,
         )
     }
 
     @Query("SELECT id FROM tracks WHERE externalUuid = :uuid LIMIT 1")
     suspend fun trackIdFor(uuid: String): Long?
 
+    @Query("SELECT * FROM tracks WHERE externalUuid = :uuid LIMIT 1")
+    suspend fun trackFor(uuid: String): TrackEntity?
+
     @Query("SELECT id FROM lexemes WHERE externalUuid = :uuid LIMIT 1")
     suspend fun lexemeIdFor(uuid: String): Long?
 
-    @Query("SELECT id FROM lyric_lines WHERE trackId = :trackId AND lineKey = :lineKey LIMIT 1")
-    suspend fun lineIdFor(trackId: Long, lineKey: String): Long?
+    @Query(
+        "SELECT id FROM lyric_lines " +
+            "WHERE trackId = :trackId AND versionUuid = :versionUuid AND lineKey = :lineKey LIMIT 1",
+    )
+    suspend fun lineIdForVersion(trackId: Long, versionUuid: String, lineKey: String): Long?
+
+    @Query("SELECT COUNT(*) FROM lyric_lines WHERE trackId = :trackId AND versionUuid = :versionUuid")
+    suspend fun lyricLineCountForVersion(trackId: Long, versionUuid: String): Int
+
+    @Query("SELECT EXISTS(SELECT 1 FROM lyric_version_sources WHERE versionUuid = :versionUuid)")
+    suspend fun versionSourceExists(versionUuid: String): Boolean
+
+    /** Stores the exact decoded source bytes (UTF-8) so a leading BOM survives. */
+    @Query(
+        "INSERT INTO lyric_version_sources (versionUuid, sourceText) " +
+            "VALUES (:versionUuid, CAST(:sourceBytes AS TEXT))",
+    )
+    suspend fun insertVersionSourceBytes(versionUuid: String, sourceBytes: ByteArray)
+
+    @Query(
+        "SELECT id FROM occurrences " +
+            "WHERE lexemeId = :lexemeId AND lyricLineId = :lineId AND utf16Start = :start LIMIT 1",
+    )
+    suspend fun occurrenceIdForLexemeLineStart(lexemeId: Long, lineId: Long, start: Int): Long?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM practice_clips WHERE externalUuid = :externalUuid)")
+    suspend fun practiceClipExists(externalUuid: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPracticeClip(clip: PracticeClipEntity): Long
+
+    @Query("SELECT * FROM lyric_versions WHERE trackId = :trackId AND versionUuid = :versionUuid LIMIT 1")
+    suspend fun lyricVersionFor(trackId: Long, versionUuid: String): LyricVersionEntity?
+
+    @Query("SELECT * FROM language_packs WHERE language = :language LIMIT 1")
+    suspend fun languagePackFor(language: String): LanguagePackEntity?
 
     @Query("SELECT tagId FROM tags WHERE name = :name LIMIT 1")
     suspend fun tagIdFor(name: String): Long?
 
-    @Query("SELECT id FROM grammar_packs WHERE trackExternalUuid = :uuid LIMIT 1")
+    @Query(
+        "SELECT gp.id FROM grammar_packs gp " +
+            "JOIN tracks t ON t.externalUuid = gp.trackExternalUuid " +
+            "JOIN track_lyric_state s ON s.trackId = t.id AND s.activeVersionUuid = gp.versionUuid " +
+            "WHERE gp.trackExternalUuid = :uuid LIMIT 1",
+    )
     suspend fun packIdFor(uuid: String): Long?
+
+    @Query(
+        "SELECT id FROM grammar_packs " +
+            "WHERE trackExternalUuid = :uuid AND versionUuid = :versionUuid LIMIT 1",
+    )
+    suspend fun packIdForVersion(uuid: String, versionUuid: String): Long?
 
     @Query("SELECT EXISTS(SELECT 1 FROM review_states WHERE lexemeId = :lexemeId)")
     suspend fun hasReviewState(lexemeId: Long): Boolean
@@ -108,7 +355,46 @@ interface MigrationImportDao {
     suspend fun hasUserContent(lexemeId: Long): Boolean
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertTrack(track: TrackEntity): Long
+    suspend fun insertTrackRow(track: TrackEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLyricVersion(version: LyricVersionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertTrackLyricState(state: TrackLyricStateEntity)
+
+    /**
+     * Restores/creates one local Song together with its deterministic LEGACY
+     * version and active state row. Old v1 backups have no version field, so
+     * this is the exact convention the in-place upgrade uses.
+     */
+    @Transaction
+    suspend fun insertTrack(track: TrackEntity): Long {
+        val trackId = insertTrackRow(track)
+        val legacyVersion = legacyLyricVersion(track, trackId)
+        insertLyricVersion(legacyVersion)
+        insertTrackLyricState(
+            TrackLyricStateEntity(
+                trackId = trackId,
+                activeVersionUuid = legacyVersion.versionUuid,
+                showTranslations = true,
+            ),
+        )
+        return trackId
+    }
+
+    @Query(
+        "UPDATE lyric_versions SET primaryLanguage = :primaryLanguage, " +
+            "isMixedLanguage = :isMixedLanguage " +
+            "WHERE trackId = (SELECT id FROM tracks WHERE externalUuid = :uuid) " +
+            "AND versionUuid = (SELECT s.activeVersionUuid FROM track_lyric_state s " +
+            "WHERE s.trackId = (SELECT id FROM tracks WHERE externalUuid = :uuid))",
+    )
+    suspend fun updateActiveVersionLanguage(
+        uuid: String,
+        primaryLanguage: String?,
+        isMixedLanguage: Boolean,
+    )
 
     @Query(
         "UPDATE tracks SET title = :title, artist = :artist, durationMs = :durationMs, " +
@@ -181,10 +467,11 @@ interface MigrationImportDao {
             "lyricsFingerprint = :lyricsFingerprint, trackFingerprint = :trackFingerprint, " +
             "primaryLanguage = :primaryLanguage, batchIndex = :batchIndex, " +
             "batchTotal = :batchTotal, packGeneratedAt = :packGeneratedAt, " +
-            "importedAt = :importedAt WHERE trackExternalUuid = :uuid",
+            "importedAt = :importedAt WHERE trackExternalUuid = :uuid AND versionUuid = :versionUuid",
     )
     suspend fun updateGrammarPack(
         uuid: String,
+        versionUuid: String,
         schemaVersion: Int,
         source: String,
         model: String?,
@@ -214,6 +501,23 @@ interface MigrationImportDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertUserContent(content: UserLexemeContentEntity)
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLanguagePack(pack: LanguagePackEntity)
+
+    @Query(
+        "UPDATE language_packs SET version = :version, sizeBytes = :sizeBytes, " +
+            "license = :license, installationState = :installationState, updatedAt = :updatedAt " +
+            "WHERE language = :language",
+    )
+    suspend fun updateLanguagePack(
+        language: String,
+        version: String,
+        sizeBytes: Long,
+        license: String,
+        installationState: String,
+        updatedAt: Long,
+    ): Int
+
     @Query(
         "UPDATE user_lexeme_content SET note = :note, familiarity = :familiarity, " +
             "hidden = :hidden, updatedAt = :updatedAt WHERE lexemeId = :lexemeId",
@@ -238,8 +542,49 @@ interface MigrationImportDao {
     @Query("UPDATE user_overrides SET value = :value, updatedAt = :updatedAt WHERE overrideId = :id")
     suspend fun updateOverride(id: Long, value: String, updatedAt: Long)
 
+    @Query("SELECT EXISTS(SELECT 1 FROM media_sources WHERE trackId = :trackId)")
+    suspend fun trackHasMediaSources(trackId: Long): Boolean
+
+    @Query(
+        "UPDATE lyric_versions SET displayName = :displayName " +
+            "WHERE trackId = :trackId AND versionUuid = :versionUuid",
+    )
+    suspend fun updateLyricVersionDisplayName(
+        trackId: Long,
+        versionUuid: String,
+        displayName: String,
+    ): Int
+
+    @Query(
+        "UPDATE lyric_versions SET fileName = :fileName, primaryLanguage = :primaryLanguage, " +
+            "isMixedLanguage = :isMixedLanguage, splitRule = :splitRule, " +
+            "separator = :separator, contentFingerprint = :contentFingerprint, " +
+            "createdAt = :createdAt WHERE trackId = :trackId AND versionUuid = :versionUuid",
+    )
+    suspend fun adoptLyricVersionContent(
+        trackId: Long,
+        versionUuid: String,
+        fileName: String?,
+        primaryLanguage: String?,
+        isMixedLanguage: Boolean,
+        splitRule: String,
+        separator: String?,
+        contentFingerprint: String?,
+        createdAt: Long,
+    ): Int
+
     /**
      * The single transaction that applies a confirmed preview.
+     *
+     * Conflicts are rechecked against a fresh library snapshot inside the
+     * transaction, so a stale preview can never partially merge or replace a
+     * conflicting package. MERGE keeps local labels, active choice, visibility
+     * and conflicting learner data; REPLACE adopts the imported labels,
+     * choices, visibility and mutable fields through UPDATE statements on the
+     * same local rows (never SQLite REPLACE). Other local versions and clips
+     * are never deleted, and the Song row's recording is never replaced: a
+     * lyrics-only merge/restore keeps the local media source and matching
+     * duration on existing Songs.
      *
      * [audioLocators] maps a track UUID to the app-private locator of the
      * verified archive entry after it was copied out; a track without one keeps
@@ -252,82 +597,242 @@ interface MigrationImportDao {
         mode: MigrationImportMode,
         audioLocators: Map<String, String>,
         relinkReasons: Map<String, String>,
+        expectedActiveVersions: Map<String, String?> = emptyMap(),
     ): MigrationImportResult {
+        MigrationImportMerge.blockingRejection(snapshot, librarySnapshot())?.let { reason ->
+            error("迁移包与本机内容冲突，导入已取消：$reason")
+        }
+
         var insertedTracks = 0
         var keptTracks = 0
         for (track in snapshot.tracks) {
-            val existing = trackIdFor(track.externalUuid)
-            if (existing != null) {
+            val existingTrack = trackFor(track.externalUuid)
+            val trackId: Long
+            if (existingTrack != null) {
                 keptTracks++
                 if (mode == MigrationImportMode.REPLACE) {
+                    // The retained local recording owns its duration; only a
+                    // Song with no local audio may adopt the imported duration.
+                    val durationMs = if (trackHasMediaSources(existingTrack.trackId)) {
+                        existingTrack.durationMs
+                    } else {
+                        track.durationMs
+                    }
                     updateTrackContent(
                         uuid = track.externalUuid,
+                        title = track.title,
+                        artist = track.artist,
+                        durationMs = durationMs,
+                        primaryLanguage = track.primaryLanguage,
+                        isMixedLanguage = track.isMixedLanguage,
+                    )
+                }
+                trackId = existingTrack.trackId
+            } else {
+                // Insert only the Song row here: versions come from the package
+                // (v1 normalized to its LEGACY version) and the state row is
+                // inserted after those versions so its composite FK holds.
+                trackId = insertTrackRow(
+                    TrackEntity(
+                        externalUuid = track.externalUuid,
                         title = track.title,
                         artist = track.artist,
                         durationMs = track.durationMs,
                         primaryLanguage = track.primaryLanguage,
                         isMixedLanguage = track.isMixedLanguage,
+                        sourceFingerprint = track.sourceFingerprint,
+                        createdAt = track.createdAt,
+                    ),
+                )
+                insertedTracks++
+            }
+
+            val packageVersions = snapshot.lyricVersions.filter {
+                it.trackUuid == track.externalUuid
+            }
+            for (version in packageVersions) {
+                if (version.versionUuid.isBlank()) {
+                    error("歌曲 ${track.externalUuid} 的歌词版本缺少 versionUuid，导入已取消")
+                }
+                val existingVersion = lyricVersionFor(trackId, version.versionUuid)
+                if (existingVersion == null) {
+                    insertLyricVersion(
+                        LyricVersionEntity(
+                            versionUuid = version.versionUuid,
+                            trackId = trackId,
+                            displayName = version.displayName,
+                            fileName = version.fileName,
+                            primaryLanguage = version.primaryLanguage,
+                            isMixedLanguage = version.isMixedLanguage,
+                            splitRule = version.splitRule,
+                            separator = version.separator,
+                            contentFingerprint = version.contentFingerprint,
+                            createdAt = version.createdAt,
+                        ),
+                    )
+                } else {
+                    val placeholder = existingVersion.splitRule == LEGACY_LYRIC_SPLIT_RULE &&
+                        existingVersion.contentFingerprint == null &&
+                        lyricLineCountForVersion(trackId, version.versionUuid) == 0 &&
+                        !versionSourceExists(version.versionUuid)
+                    if (placeholder) {
+                        // The deterministic upgrade shell had no lyrics of its
+                        // own yet; fill its immutable metadata once.
+                        val adopted = adoptLyricVersionContent(
+                            trackId = trackId,
+                            versionUuid = version.versionUuid,
+                            fileName = version.fileName,
+                            primaryLanguage = version.primaryLanguage,
+                            isMixedLanguage = version.isMixedLanguage,
+                            splitRule = version.splitRule,
+                            separator = version.separator,
+                            contentFingerprint = version.contentFingerprint,
+                            createdAt = version.createdAt,
+                        )
+                        check(adopted == 1) {
+                            "歌曲 ${track.externalUuid} 的歌词版本 ${version.versionUuid} 无法补齐，导入已取消"
+                        }
+                    }
+                    if (mode == MigrationImportMode.REPLACE &&
+                        existingVersion.displayName != version.displayName
+                    ) {
+                        // Labels are mutable: MERGE keeps the local label,
+                        // REPLACE adopts the imported one on the same row.
+                        val renamed = updateLyricVersionDisplayName(
+                            trackId = trackId,
+                            versionUuid = version.versionUuid,
+                            displayName = version.displayName,
+                        )
+                        check(renamed == 1) {
+                            "歌曲 ${track.externalUuid} 的歌词版本 ${version.versionUuid} 标签更新失败，导入已取消"
+                        }
+                    }
+                }
+                version.sourceText?.let { sourceText ->
+                    if (!versionSourceExists(version.versionUuid)) {
+                        insertVersionSourceBytes(
+                            versionUuid = version.versionUuid,
+                            sourceBytes = sourceText.toByteArray(Charsets.UTF_8),
+                        )
+                    }
+                }
+            }
+
+            val packageLines = snapshot.lyricLines.filter { it.trackUuid == track.externalUuid }
+            for ((lineVersionUuid, linesForVersion) in packageLines.groupBy { it.versionUuid }) {
+                if (lyricVersionFor(trackId, lineVersionUuid) == null) {
+                    error(
+                        "歌词行引用的歌词版本 ${track.externalUuid}/$lineVersionUuid 无法解析，导入已取消",
                     )
                 }
-                continue
+                if (lyricLineCountForVersion(trackId, lineVersionUuid) != 0) continue
+                insertLyricLines(
+                    linesForVersion.map { line ->
+                        LyricLineEntity(
+                            trackId = trackId,
+                            versionUuid = lineVersionUuid,
+                            lineOrder = line.lineOrder,
+                            rawStartTimeMs = line.rawStartTimeMs,
+                            rawEndTimeMs = line.rawEndTimeMs,
+                            rawLineNumber = line.rawLineNumber,
+                            rawText = line.rawText,
+                            startTimeMs = line.startTimeMs,
+                            endTimeMs = line.endTimeMs,
+                            timingSource = line.timingSource,
+                            normalizedText = line.normalizedText,
+                            language = line.language,
+                            inlineTimingMs = line.inlineTimingMs,
+                            validityState = line.validityState,
+                            // The exporter's stable key is copied, never re-derived:
+                            // occurrences and Grammar Packs already address it.
+                            lineKey = line.lineKey,
+                            translationText = line.translationText,
+                            translationRow = line.translationRow,
+                            inlineRangesJson = line.inlineRangesJson,
+                        )
+                    },
+                )
             }
-            val trackId = insertTrack(
-                TrackEntity(
-                    externalUuid = track.externalUuid,
-                    title = track.title,
-                    artist = track.artist,
-                    durationMs = track.durationMs,
-                    primaryLanguage = track.primaryLanguage,
-                    isMixedLanguage = track.isMixedLanguage,
-                    sourceFingerprint = track.sourceFingerprint,
-                    createdAt = track.createdAt,
-                ),
-            )
-            insertedTracks++
-            insertLyricLines(
-                snapshot.lyricLines.filter { it.trackUuid == track.externalUuid }.map { line ->
-                    LyricLineEntity(
+
+            if (existingTrack == null) {
+                val locator = audioLocators[track.externalUuid]
+                insertMediaSources(
+                    track.mediaSources.map { source ->
+                        MediaSourceEntity(
+                            trackId = trackId,
+                            sourceKind = if (locator != null) MediaSourceKind.LOCAL_FILE.storageKey else source.sourceKind,
+                            locator = locator ?: source.locator.value,
+                            healthState = if (locator != null) {
+                                MediaHealthState.HEALTHY.storageKey
+                            } else {
+                                MediaHealthState.STALE_PERMISSION.storageKey
+                            },
+                            permissionState = if (locator != null) {
+                                com.lyricautopsy.app.library.APP_PRIVATE_PERMISSION
+                            } else {
+                                "RELINK_REQUIRED"
+                            },
+                            permissionDetail = if (locator != null) {
+                                null
+                            } else {
+                                relinkReasons[track.externalUuid] ?: "迁移后需要重新关联音频"
+                            },
+                            createdAt = source.createdAt,
+                        )
+                    },
+                )
+            }
+
+            // The Song always has exactly one state row pointing at one of its
+            // owned versions. MERGE keeps an existing active choice; a new Song
+            // and REPLACE adopt the package's choice and visibility.
+            val existingState = stateFor(trackId)
+            if (existingTrack != null && existingState == null) {
+                error("歌曲 ${track.externalUuid} 缺少歌词状态，导入已取消")
+            }
+            if (mode == MigrationImportMode.REPLACE &&
+                expectedActiveVersions.containsKey(track.externalUuid) &&
+                expectedActiveVersions[track.externalUuid] != existingState?.activeVersionUuid
+            ) {
+                error("歌曲 ${track.externalUuid} 的当前歌词选择已变化，导入已取消")
+            }
+            val activeTarget = when {
+                existingState == null -> track.activeVersionUuid
+                mode == MigrationImportMode.REPLACE -> {
+                    val activation = restoreSelection(
                         trackId = trackId,
-                        lineOrder = line.lineOrder,
-                        rawStartTimeMs = line.rawStartTimeMs,
-                        rawEndTimeMs = line.rawEndTimeMs,
-                        rawLineNumber = line.rawLineNumber,
-                        rawText = line.rawText,
-                        startTimeMs = line.startTimeMs,
-                        endTimeMs = line.endTimeMs,
-                        timingSource = line.timingSource,
-                        normalizedText = line.normalizedText,
-                        language = line.language,
-                        inlineTimingMs = line.inlineTimingMs,
-                        validityState = line.validityState,
-                        // The exporter's stable key is copied, never re-derived:
-                        // occurrences and Grammar Packs already address it.
-                        lineKey = line.lineKey,
+                        expectedActiveVersionUuid = existingState.activeVersionUuid,
+                        nextVersionUuid = track.activeVersionUuid,
+                        showTranslations = track.showTranslations,
                     )
-                },
-            )
-            val locator = audioLocators[track.externalUuid]
-            insertMediaSources(
-                track.mediaSources.map { source ->
-                    MediaSourceEntity(
+                    check(activation == LyricVersionActivationResult.SWITCHED ||
+                        activation == LyricVersionActivationResult.UNCHANGED
+                    ) { "歌曲 ${track.externalUuid} 的当前歌词选择已变化或目标无效，导入已取消" }
+                    track.activeVersionUuid
+                }
+                else -> existingState.activeVersionUuid
+            }
+            if (existingState == null) {
+                insertTrackLyricState(
+                    TrackLyricStateEntity(
                         trackId = trackId,
-                        sourceKind = if (locator != null) MediaSourceKind.LOCAL_FILE.storageKey else source.sourceKind,
-                        locator = locator ?: source.locator.value,
-                        healthState = if (locator != null) {
-                            MediaHealthState.HEALTHY.storageKey
-                        } else {
-                            MediaHealthState.STALE_PERMISSION.storageKey
-                        },
-                        permissionState = if (locator != null) "persisted" else "RELINK_REQUIRED",
-                        permissionDetail = if (locator != null) {
-                            null
-                        } else {
-                            relinkReasons[track.externalUuid] ?: "迁移后需要重新关联音频"
-                        },
-                        createdAt = source.createdAt,
+                        activeVersionUuid = activeTarget,
+                        showTranslations = track.showTranslations,
+                    ),
+                )
+            }
+            if (existingState == null) {
+                val activeVersion = lyricVersionFor(trackId, activeTarget)
+                    ?: error(
+                        "歌曲 ${track.externalUuid} 的 activeVersionUuid $activeTarget 无法解析，导入已取消",
                     )
-                },
-            )
+                val projected = updateLanguageProjection(
+                    trackId = trackId,
+                    primaryLanguage = activeVersion.primaryLanguage,
+                    isMixedLanguage = activeVersion.isMixedLanguage,
+                )
+                check(projected == 1) { "歌曲 ${track.externalUuid} 的语言投影更新失败，导入已取消" }
+            }
         }
 
         var insertedLexemes = 0
@@ -366,12 +871,19 @@ interface MigrationImportDao {
             insertedLexemes++
         }
 
-        val occurrenceEntities = snapshot.occurrences.mapNotNull { occurrence ->
-            val lexemeId = lexemeIdFor(occurrence.lexemeUuid) ?: return@mapNotNull null
-            val track = snapshot.tracks.firstOrNull { it.externalUuid == occurrence.trackUuid }
-                ?: return@mapNotNull null
-            val trackId = trackIdFor(track.externalUuid) ?: return@mapNotNull null
-            val lineId = lineIdFor(trackId, occurrence.lineKey) ?: return@mapNotNull null
+        val occurrenceEntities = snapshot.occurrences.map { occurrence ->
+            val lexemeId = lexemeIdFor(occurrence.lexemeUuid)
+                ?: error("出现位置引用的词条 ${occurrence.lexemeUuid} 无法解析，导入已取消")
+            val trackId = trackIdFor(occurrence.trackUuid)
+                ?: error("出现位置引用的歌曲 ${occurrence.trackUuid} 无法解析，导入已取消")
+            val lineId = lineIdForVersion(
+                trackId = trackId,
+                versionUuid = occurrence.versionUuid,
+                lineKey = occurrence.lineKey,
+            ) ?: error(
+                "出现位置引用的歌词行 ${occurrence.trackUuid}/${occurrence.versionUuid}/" +
+                    "${occurrence.lineKey} 无法解析，导入已取消",
+            )
             OccurrenceEntity(
                 lexemeId = lexemeId,
                 lyricLineId = lineId,
@@ -387,7 +899,8 @@ interface MigrationImportDao {
         insertOccurrences(occurrenceEntities)
 
         for (state in snapshot.reviewStates) {
-            val lexemeId = lexemeIdFor(state.lexemeUuid) ?: continue
+            val lexemeId = lexemeIdFor(state.lexemeUuid)
+                ?: error("复习状态引用的词条 ${state.lexemeUuid} 无法解析，导入已取消")
             val hasState = hasReviewState(lexemeId)
             if (mode == MigrationImportMode.REPLACE && hasState) {
                 updateReviewState(
@@ -413,8 +926,9 @@ interface MigrationImportDao {
                 )
             }
         }
-        val eventEntities = snapshot.reviewEvents.mapNotNull { event ->
-            val lexemeId = lexemeIdFor(event.lexemeUuid) ?: return@mapNotNull null
+        val eventEntities = snapshot.reviewEvents.map { event ->
+            val lexemeId = lexemeIdFor(event.lexemeUuid)
+                ?: error("复习事件引用的词条 ${event.lexemeUuid} 无法解析，导入已取消")
             ReviewEventEntity(
                 externalUuid = event.externalUuid,
                 lexemeId = lexemeId,
@@ -429,11 +943,16 @@ interface MigrationImportDao {
         }
         insertReviewEvents(eventEntities)
 
+        for (entry in snapshot.userContent) {
+            applyUserContent(entry, mode)
+        }
         for (pack in snapshot.grammarPacks) {
             applyGrammarPack(pack, mode)
         }
-        for (entry in snapshot.userContent) {
-            applyUserContent(entry, mode)
+        applyUnboundGrammarMarkers(snapshot.unboundGrammarMarkers)
+        applyPracticeClips(snapshot.practiceClips)
+        for (pack in snapshot.languagePacks) {
+            applyLanguagePack(pack, mode)
         }
 
         return MigrationImportResult(
@@ -450,15 +969,23 @@ interface MigrationImportDao {
         )
     }
 
-    /** One pack per track; REPLACE swaps its lines and points in the same transaction. */
+    /** One pack per track version; REPLACE swaps its lines and points in the same transaction. */
     private suspend fun applyGrammarPack(pack: ExportedGrammarPack, mode: MigrationImportMode) {
         val uuid = pack.metadata.trackExternalUuid
-        val existing = packIdFor(uuid)
+        val trackId = trackIdFor(uuid)
+            ?: error("Grammar Pack 引用的歌曲 $uuid 无法解析，导入已取消")
+        // v1 backups were normalized to versionUuid = Song UUID; v2 packs carry
+        // their exact owning version. Never attach a pack to another version.
+        val versionUuid = pack.metadata.versionUuid
+        lyricVersionFor(trackId, versionUuid)
+            ?: error("Grammar Pack 引用的歌曲 $uuid 缺少歌词版本 $versionUuid，导入已取消")
+        val existing = packIdForVersion(uuid, versionUuid)
         if (existing != null && mode == MigrationImportMode.MERGE) return
         val metadata = pack.metadata
         val packId = if (existing != null) {
             updateGrammarPack(
                 uuid = uuid,
+                versionUuid = versionUuid,
                 schemaVersion = metadata.schemaVersion,
                 source = metadata.source,
                 model = metadata.model,
@@ -490,6 +1017,7 @@ interface MigrationImportDao {
                     batchTotal = metadata.batchTotal,
                     packGeneratedAt = metadata.packGeneratedAt,
                     importedAt = metadata.importedAt,
+                    versionUuid = versionUuid,
                 ),
             )
         }
@@ -523,15 +1051,151 @@ interface MigrationImportDao {
                     trackExternalUuid = uuid,
                     lineKey = hidden.lineKey,
                     pointKey = hidden.pointKey,
-                    createdAt = metadata.importedAt,
+                    createdAt = hidden.createdAt.takeIf { it > 0L } ?: metadata.importedAt,
+                    versionUuid = versionUuid,
                 )
             },
         )
     }
 
+    /**
+     * Unbound hidden markers are restored after packs with their own timestamp
+     * and exact (track, version) scope. IGNORE keeps a retry idempotent on the
+     * unique (track, version, lineKey, pointKey) index.
+     */
+    private suspend fun applyUnboundGrammarMarkers(
+        markers: List<com.lyricautopsy.app.migration.ExportedUnboundGrammarMarker>,
+    ) {
+        if (markers.isEmpty()) return
+        for (marker in markers) {
+            val trackId = trackIdFor(marker.trackExternalUuid)
+                ?: error("隐藏语法点标记引用的歌曲 ${marker.trackExternalUuid} 无法解析，导入已取消")
+            lyricVersionFor(trackId, marker.versionUuid)
+                ?: error(
+                    "隐藏语法点标记引用的歌词版本 ${marker.trackExternalUuid}/${marker.versionUuid} " +
+                        "无法解析，导入已取消",
+                )
+        }
+        insertHiddenGrammarPoints(
+            markers.map { marker ->
+                HiddenGrammarPointEntity(
+                    trackExternalUuid = marker.trackExternalUuid,
+                    lineKey = marker.lineKey,
+                    pointKey = marker.pointKey,
+                    createdAt = marker.createdAt,
+                    versionUuid = marker.versionUuid,
+                )
+            },
+        )
+    }
+
+    /**
+     * Resolves every live clip by its exact version + line key, then its
+     * optional Occurrence by Lexeme UUID and occurrence start offset. Detached
+     * clips keep null live pointers and are never recreated as attached; a
+     * detached sourceVersionUuid may cite a deleted version without recreating
+     * it. A retry skips already-imported clip UUIDs.
+     */
+    private suspend fun applyPracticeClips(
+        clips: List<com.lyricautopsy.app.migration.ExportedPracticeClip>,
+    ) {
+        for (clip in clips) {
+            val trackId = trackIdFor(clip.trackUuid)
+                ?: error("练习片段 ${clip.externalUuid} 引用的歌曲 ${clip.trackUuid} 无法解析，导入已取消")
+            if (practiceClipExists(clip.externalUuid)) continue
+            val attached = clip.status == MigrationPracticeClipExport.STATUS_ATTACHED
+            val lineId: Long?
+            val occurrenceId: Long?
+            if (attached) {
+                val versionUuid = clip.liveLineVersionUuid
+                    ?: error("练习片段 ${clip.externalUuid} 缺少 liveLineVersionUuid，导入已取消")
+                lineId = lineIdForVersion(
+                    trackId = trackId,
+                    versionUuid = versionUuid,
+                    lineKey = clip.lineKey,
+                ) ?: error(
+                    "练习片段 ${clip.externalUuid} 引用的歌词行 " +
+                        "${clip.trackUuid}/$versionUuid/${clip.lineKey} 无法解析，导入已取消",
+                )
+                val liveLexeme = clip.liveLexemeUuid
+                if (liveLexeme != null) {
+                    val lexemeId = lexemeIdFor(liveLexeme)
+                        ?: error(
+                            "练习片段 ${clip.externalUuid} 引用的词条 $liveLexeme 无法解析，导入已取消",
+                        )
+                    val start = clip.liveOccurrenceStart
+                        ?: error(
+                            "练习片段 ${clip.externalUuid} 缺少 liveOccurrenceStart，导入已取消",
+                        )
+                    occurrenceId = occurrenceIdForLexemeLineStart(
+                        lexemeId = lexemeId,
+                        lineId = lineId,
+                        start = start,
+                    ) ?: error(
+                        "练习片段 ${clip.externalUuid} 引用的出现位置 $liveLexeme@$start 无法解析，导入已取消",
+                    )
+                } else {
+                    occurrenceId = null
+                }
+            } else {
+                lineId = null
+                occurrenceId = null
+            }
+            insertPracticeClip(
+                PracticeClipEntity(
+                    externalUuid = clip.externalUuid,
+                    trackId = trackId,
+                    sourceVersionUuid = clip.sourceVersionUuid,
+                    lyricLineId = lineId,
+                    lineKey = clip.lineKey,
+                    lineOrder = clip.lineOrder,
+                    contextText = clip.contextText,
+                    occurrenceId = occurrenceId,
+                    utf16Start = clip.utf16Start,
+                    utf16End = clip.utf16End,
+                    selectedText = clip.selectedText,
+                    name = clip.name,
+                    startMs = clip.startMs,
+                    endMs = clip.endMs,
+                    source = clip.source,
+                    estimated = clip.estimated,
+                    createdAt = clip.createdAt,
+                ),
+            )
+        }
+    }
+
+    /** Dictionary descriptors are portable metadata; asset bytes never travel. */
+    private suspend fun applyLanguagePack(pack: ExportedLanguagePack, mode: MigrationImportMode) {
+        val existing = languagePackFor(pack.language)
+        if (existing == null) {
+            insertLanguagePack(
+                LanguagePackEntity(
+                    language = pack.language,
+                    version = pack.version,
+                    sizeBytes = pack.sizeBytes,
+                    license = pack.license,
+                    installationState = pack.installationState,
+                    updatedAt = pack.updatedAt,
+                ),
+            )
+        } else if (mode == MigrationImportMode.REPLACE) {
+            val updated = updateLanguagePack(
+                language = pack.language,
+                version = pack.version,
+                sizeBytes = pack.sizeBytes,
+                license = pack.license,
+                installationState = pack.installationState,
+                updatedAt = pack.updatedAt,
+            )
+            check(updated == 1) { "语言包 ${pack.language} 更新失败，导入已取消" }
+        }
+    }
+
     /** Learner content never mutates source rows; it is restored into its own tables. */
     private suspend fun applyUserContent(entry: ExportedUserContent, mode: MigrationImportMode) {
-        val lexemeId = lexemeIdFor(entry.externalUuid) ?: return
+        val lexemeId = lexemeIdFor(entry.externalUuid)
+            ?: error("用户内容引用的词条 ${entry.externalUuid} 无法解析，导入已取消")
         val hasContent = entry.note != null ||
             entry.familiarity != Familiarity.UNKNOWN.storageKey ||
             entry.hidden || entry.updatedAt != null

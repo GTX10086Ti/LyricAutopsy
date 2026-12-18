@@ -2,10 +2,11 @@ package com.lyricautopsy.app.review
 
 import androidx.room.ColumnInfo
 import com.lyricautopsy.app.data.LexemeProvenance
-import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserOverrideField
+import com.lyricautopsy.app.library.MediaAccess
+import com.lyricautopsy.app.library.evaluateMediaHealth
 import com.lyricautopsy.app.usercontent.LexemeUserContent
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -60,6 +61,14 @@ data class ReviewLexemeContext(
     @ColumnInfo(name = "lineTimingSource") val lineTimingSource: String? = null,
     @ColumnInfo(name = "trackId") val trackId: Long,
     @ColumnInfo(name = "trackTitle") val trackTitle: String?,
+    /**
+     * Ticket 11: the version this active context came from. Active-only reads
+     * filter by the Song's state before ordering/counting; the tag lets
+     * consumers reject a mixed transition. Blank for legacy fake rows.
+     */
+    @ColumnInfo(name = "versionUuid") val versionUuid: String = "",
+    /** Ticket 14: stable key of the live line, used by version-safe clip checks. */
+    @ColumnInfo(name = "lineKey") val lineKey: String = "",
 )
 
 /**
@@ -120,21 +129,35 @@ fun reviewPronunciationLabel(context: ReviewLexemeContext): String {
 /** Explicit playback state: a missing URI or a broken source is never silent. */
 sealed interface ReviewTrackAudio {
     /** [durationMs] is the chosen recording's own length, never a parked song's. */
-    data class Available(val uri: String, val durationMs: Long? = null) : ReviewTrackAudio
+    data class Available(
+        val uri: String,
+        val durationMs: Long? = null,
+        /** Non-null for readable temporary access; playback stays available. */
+        val warning: String? = null,
+    ) : ReviewTrackAudio
 
     data class Unavailable(val reason: String) : ReviewTrackAudio
 }
 
-/** Mirrors the library card's rule: only a usable locator may start a preview. */
+/** Uses the one shared media-health decision; only a usable locator may play. */
 fun reviewTrackAudio(source: MediaSourceEntity?): ReviewTrackAudio {
     if (source == null) return ReviewTrackAudio.Unavailable("未关联音频")
     val uri = source.locator.takeIf { it.isNotBlank() }
         ?: return ReviewTrackAudio.Unavailable("音频地址缺失")
-    val health = MediaHealthState.entries.firstOrNull { it.storageKey == source.healthState }
-    if (health == MediaHealthState.STALE_PERMISSION || health == MediaHealthState.ERROR) {
-        return ReviewTrackAudio.Unavailable("音频不可用（${health.storageKey}）")
+    val decision = evaluateMediaHealth(
+        locator = source.locator,
+        healthState = source.healthState,
+        permissionState = source.permissionState,
+        permissionDetail = source.permissionDetail,
+    )
+    return when (decision.access) {
+        MediaAccess.PLAYABLE -> ReviewTrackAudio.Available(uri)
+        MediaAccess.TEMPORARY -> ReviewTrackAudio.Available(
+            uri = uri,
+            warning = decision.warning,
+        )
+        MediaAccess.UNAVAILABLE -> ReviewTrackAudio.Unavailable(decision.unavailableReason)
     }
-    return ReviewTrackAudio.Available(uri)
 }
 
 /**

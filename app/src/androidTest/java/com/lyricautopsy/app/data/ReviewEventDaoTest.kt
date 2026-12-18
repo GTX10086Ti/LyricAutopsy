@@ -174,7 +174,10 @@ class ReviewEventDaoTest {
             ),
         )
         val insertedLineId = trackDao.observeLyricLines(trackId).first().single().lyricLineId
-        lexemeDao.upsertLexemesForTrack(
+        val activeLine = trackDao.observeLyricLines(trackId).first().single()
+        lexemeDao.upsertLexemesForVersion(
+            trackId,
+            activeLine.versionUuid,
             listOf(
                 LexemeWrite(
                     lexeme = LexemeEntity(

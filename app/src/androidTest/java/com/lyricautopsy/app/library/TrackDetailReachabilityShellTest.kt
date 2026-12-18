@@ -1,6 +1,9 @@
 package com.lyricautopsy.app.library
 
 import android.os.ParcelFileDescriptor
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsEnabled
@@ -13,6 +16,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -47,6 +51,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
+import java.io.File
+import java.io.FileOutputStream
 import javax.inject.Inject
 
 /** Reachability through the real Hilt activity shell at a compact device size. */
@@ -105,12 +111,23 @@ class TrackDetailReachabilityShellTest {
                 shell("settings put system font_scale $scale")
                 shell("cmd uimode night $nightMode")
                 composeRule.waitUntil(timeoutMillis = 10_000) {
+                    val configuration = composeRule.activity.resources.configuration
                     kotlin.math.abs(
-                        composeRule.activity.resources.configuration.fontScale - scale.toFloat(),
-                    ) < 0.01f
+                        configuration.fontScale - scale.toFloat(),
+                    ) < 0.01f &&
+                        ((configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                            if (nightMode == "yes") {
+                                android.content.res.Configuration.UI_MODE_NIGHT_YES
+                            } else {
+                                android.content.res.Configuration.UI_MODE_NIGHT_NO
+                            })
                 }
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("destination_SongLearning").performClick()
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    composeRule.onAllNodesWithTag("open_track_$testTrackId")
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
                 composeRule.onNodeWithTag("open_track_$testTrackId").performScrollTo()
                 composeRule.onNodeWithTag("open_track_$testTrackId").performClick()
 
@@ -228,8 +245,16 @@ class TrackDetailReachabilityShellTest {
                     click(Offset(12f, center.y))
                 }
                 composeRule.onNodeWithTag("current_lyric_text").assertTextEquals(finalLineText)
-                composeRule.onNodeWithTag("lyric_study_body").performScrollToIndex(0)
-                composeRule.onNodeWithTag("mode_lexemes").assertIsDisplayed().performClick()
+                // Returning to item index 0 can leave the oversized first
+                // header item partially scrolled at 1.3×. Scroll the actual
+                // mode control into the viewport, as a learner can, before
+                // asserting it is reachable and switching modes.
+                composeRule.onNodeWithTag("mode_lexemes")
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                captureReachabilityFrame("${scale}x-${nightMode}")
+                composeRule.onNodeWithTag("mode_lexemes")
+                    .performClick()
                 composeRule.onNodeWithTag("mode_lexemes").assertIsSelected()
                 composeRule.waitUntil(timeoutMillis = 10_000) {
                     runBlocking {
@@ -239,14 +264,22 @@ class TrackDetailReachabilityShellTest {
                 val trackLexemes = runBlocking {
                     lexemeDao.observeTrackLexemes(testTrackId).first()
                 }
-                val lexemeCount = trackLexemes.map { it.lexemeId }.distinct().size
                 composeRule.waitUntil(timeoutMillis = 10_000) {
                     composeRule.onAllNodesWithTag("lexeme_browser")
                         .fetchSemanticsNodes().isNotEmpty()
                 }
-                composeRule.onNodeWithTag("lexeme_browser")
-                    .performScrollToIndex(lexemeCount - 1)
-                val lastCardTag = visibleLexemeCardTags().first()
+                // A short song renders every card in one lazy slot at index 0.
+                // A saved scroll offset can leave the fresh browser parked on
+                // its footer slot, which composes no cards at all, so return to
+                // the card slot before reading them.
+                composeRule.onNodeWithTag("lexeme_browser").performScrollToIndex(0)
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    visibleLexemeCardTags().isNotEmpty()
+                }
+                // Short lists are rendered as one lazy slot holding every card,
+                // so index-based scrolling is out of bounds here. Pick the
+                // bottommost composed card directly instead.
+                val lastCardTag = visibleLexemeCardTags().last()
                 val lastCardId = lastCardTag.removePrefix("lexeme_card_").toLong()
                 val contextLine = trackLexemes.first { it.lexemeId == lastCardId }.lineText
                 composeRule.onNodeWithTag(lastCardTag)
@@ -352,6 +385,22 @@ class TrackDetailReachabilityShellTest {
         .fetchSemanticsNodes()
         .sortedBy { it.boundsInRoot.top }
         .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
+
+    /** Save labeled full-screen evidence on device for later pulling from the test app. */
+    private fun captureReachabilityFrame(label: String) {
+        val directory = File(
+            InstrumentationRegistry.getInstrumentation().targetContext
+                .getExternalFilesDir(null),
+            "ticket25c",
+        ).apply { mkdirs() }
+        val file = File(directory, "lexeme-control-$label.png")
+        composeRule.onRoot().captureToImage().asAndroidBitmap().let { bitmap ->
+            FileOutputStream(file).use { output ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+            }
+            bitmap.recycle()
+        }
+    }
 
     private fun shell(command: String): String {
         val descriptor = InstrumentationRegistry.getInstrumentation()

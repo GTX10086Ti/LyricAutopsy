@@ -146,4 +146,135 @@ class MigrationImportReaderTest {
         assertTrue(rejection.reason.contains(MigrationSections.LEXEMES))
         assertNotNull(rejection.reason)
     }
+
+    @Test
+    fun `v1 format marker and schema version are verified before decoding`() = runBlocking {
+        val verified = MigrationImportFixtures.verified()
+        val wrongFormat = verified.copy(
+            packageValue = verified.packageValue.copy(
+                manifest = verified.packageValue.manifest.copy(format = "other-package-format"),
+            ),
+        )
+        val wrongSchema = verified.copy(
+            packageValue = verified.packageValue.copy(
+                manifest = verified.packageValue.manifest.copy(schemaVersion = 3),
+            ),
+        )
+
+        val formatResult = MigrationImportReader.read(wrongFormat, MigrationImportLibrarySnapshot())
+        val schemaResult = MigrationImportReader.read(wrongSchema, MigrationImportLibrarySnapshot())
+
+        assertTrue(formatResult is MigrationImportRead.Rejected)
+        assertTrue((formatResult as MigrationImportRead.Rejected).reason.contains("format"))
+        assertTrue(schemaResult is MigrationImportRead.Rejected)
+        assertTrue((schemaResult as MigrationImportRead.Rejected).reason.contains("schemaVersion"))
+    }
+
+    @Test
+    fun `the original v1 section list is required before normalization`() = runBlocking {
+        val verified = MigrationImportFixtures.verified()
+        val missingAudio = verified.copy(
+            packageValue = verified.packageValue.copy(
+                sections = verified.packageValue.sections - MigrationSections.AUDIO_FILES,
+            ),
+        )
+        val extraSection = verified.copy(
+            packageValue = verified.packageValue.copy(
+                sections = verified.packageValue.sections + ("futureSection" to "[]"),
+            ),
+        )
+
+        val missingResult = MigrationImportReader.read(missingAudio, MigrationImportLibrarySnapshot())
+        val extraResult = MigrationImportReader.read(extraSection, MigrationImportLibrarySnapshot())
+
+        assertTrue(missingResult is MigrationImportRead.Rejected)
+        val missingReason = (missingResult as MigrationImportRead.Rejected).reason
+        assertTrue("reason: $missingReason", missingReason.contains(MigrationSections.AUDIO_FILES))
+        assertTrue(extraResult is MigrationImportRead.Rejected)
+        val extraReason = (extraResult as MigrationImportRead.Rejected).reason
+        assertTrue("reason: $extraReason", extraReason.contains("futureSection"))
+    }
+
+    @Test
+    fun `checksums and manifest counts are rechecked before decoding a forged verified package`() = runBlocking {
+        val verified = MigrationImportFixtures.verified()
+        val originalLexemes = verified.packageValue.sections.getValue(MigrationSections.LEXEMES)
+        val tamperedLexemes = originalLexemes.replace(
+            "\"normalizedForm\":\"linger\"",
+            "\"normalizedForm\":\"lingar\"",
+        )
+        val tamperedChecksum = verified.copy(
+            packageValue = verified.packageValue.copy(
+                sections = verified.packageValue.sections +
+                    (MigrationSections.LEXEMES to tamperedLexemes),
+            ),
+        )
+        val wrongCount = verified.copy(
+            packageValue = verified.packageValue.copy(
+                manifest = verified.packageValue.manifest.copy(
+                    dataSummary = verified.packageValue.manifest.dataSummary.copy(tracks = 99),
+                ),
+            ),
+        )
+
+        val checksumResult = MigrationImportReader.read(tamperedChecksum, MigrationImportLibrarySnapshot())
+        val countResult = MigrationImportReader.read(wrongCount, MigrationImportLibrarySnapshot())
+
+        assertTrue(checksumResult is MigrationImportRead.Rejected)
+        val checksumReason = (checksumResult as MigrationImportRead.Rejected).reason
+        assertTrue("reason: $checksumReason", checksumReason.contains(MigrationSections.LEXEMES))
+        assertTrue("reason: $checksumReason", checksumReason.contains("校验和"))
+        assertTrue(countResult is MigrationImportRead.Rejected)
+        val countReason = (countResult as MigrationImportRead.Rejected).reason
+        assertTrue("reason: $countReason", countReason.contains("摘要计数"))
+        assertTrue("reason: $countReason", countReason.contains(MigrationSections.TRACKS))
+    }
+
+    @Test
+    fun `unresolved review and user content links are rejected before confirm`() = runBlocking {
+        val base = MigrationImportFixtures.verified().packageValue
+        fun verifyWith(section: String, text: String): MigrationPackageVerification.Verified {
+            val sections = LinkedHashMap(base.sections).apply { put(section, text) }
+            val summary = MigrationDataSummary.fromSections(sections)!!
+            return MigrationPackageVerifier.verify(
+                MigrationPackage(
+                    manifest = base.manifest.copy(
+                        checksums = MigrationChecksums.compute(sections),
+                        dataSummary = summary,
+                    ),
+                    sections = sections,
+                ),
+            ) as MigrationPackageVerification.Verified
+        }
+
+        val missingReview = verifyWith(
+            MigrationSections.REVIEW_STATES,
+            MigrationReviewExport.encodeReviewStates(
+                listOf(ExportedReviewState("missing-lexeme", "KNOW", 2L, 3L, 1, 2L)),
+            ),
+        )
+        val missingUserContent = verifyWith(
+            MigrationSections.USER_CONTENT,
+            MigrationUserContentExport.encodeUserContent(
+                listOf(
+                    ExportedUserContent(
+                        externalUuid = "missing-lexeme",
+                        note = "孤立笔记",
+                        familiarity = "UNKNOWN",
+                        hidden = false,
+                        tags = emptyList(),
+                        overrides = emptyList(),
+                        updatedAt = 2L,
+                    ),
+                ),
+            ),
+        )
+
+        val reviewResult = MigrationImportReader.read(missingReview, MigrationImportLibrarySnapshot())
+        val userResult = MigrationImportReader.read(missingUserContent, MigrationImportLibrarySnapshot())
+        assertTrue(reviewResult is MigrationImportRead.Rejected)
+        assertTrue((reviewResult as MigrationImportRead.Rejected).reason.contains("missing-lexeme"))
+        assertTrue(userResult is MigrationImportRead.Rejected)
+        assertTrue((userResult as MigrationImportRead.Rejected).reason.contains("missing-lexeme"))
+    }
 }

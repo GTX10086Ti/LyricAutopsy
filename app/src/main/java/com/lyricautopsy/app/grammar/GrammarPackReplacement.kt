@@ -42,7 +42,7 @@ data class GrammarPointReplacement(val before: GrammarPointRef, val after: Gramm
  * incoming pack leaves with **no importable point**, which happens two ways: the
  * pack never names the line at all, or it names it but every point was refused
  * by validation (so nothing of it would be written). Those lines are not
- * removals: `GrammarPackDao.applyImport` replaces only the lines it is given, so
+ * removals: `GrammarPackDao.applyImportForVersion` replaces only the lines it is given, so
  * their existing hints stay exactly as they are (T14.7 AC1). Reporting them as
  * "removed" would promise a deletion the write path never performs, so they are
  * counted here instead — the panel shows them as "kept" rather than as a change.

@@ -49,16 +49,20 @@ class LexemeDaoTest {
             listOf("Let the last note linger after you are gone.", "I still linger in the silence."),
         )
 
-        val first = lexemeDao.upsertLexemesForTrack(
+        val first = lexemeDao.upsertLexemesForVersion(
+            lines[0].trackId,
+            lines[0].versionUuid,
             listOf(write("linger", lines.map { it.lyricLineId })),
         )
         // A second run (new UUID, same head form) must not duplicate anything.
-        val second = lexemeDao.upsertLexemesForTrack(
+        val second = lexemeDao.upsertLexemesForVersion(
+            lines[0].trackId,
+            lines[0].versionUuid,
             listOf(write("linger", lines.map { it.lyricLineId })),
         )
 
-        assertEquals(2, first)
-        assertEquals(0, second)
+        assertEquals(2, (first as LexemeWriteOutcome.Written).newOccurrences)
+        assertEquals(0, (second as LexemeWriteOutcome.Written).newOccurrences)
         assertEquals(1, lexemeDao.lexemes().size)
         assertEquals(2, lexemeDao.occurrences().size)
 
@@ -122,7 +126,9 @@ class LexemeDaoTest {
             ),
         )
         val line = trackDao.observeLyricLines(trackId).first().single()
-        lexemeDao.upsertLexemesForTrack(
+        lexemeDao.upsertLexemesForVersion(
+            trackId,
+            line.versionUuid,
             listOf(write("linger", listOf(line.lyricLineId), offsets = listOf(22 to 28))),
         )
 
@@ -140,18 +146,22 @@ class LexemeDaoTest {
     @Test
     fun sameOffsetInSameLineIsOneOccurrence() = runBlocking {
         val line = seedTrackWithLines(listOf("Linger, linger")).single()
-        val lexeme = lexemeDao.upsertLexemesForTrack(
+        val lexeme = lexemeDao.upsertLexemesForVersion(
+            line.trackId,
+            line.versionUuid,
             listOf(write("linger", listOf(line.lyricLineId), offsets = listOf(0 to 6, 0 to 6))),
         )
 
-        assertEquals(1, lexeme)
+        assertEquals(1, (lexeme as LexemeWriteOutcome.Written).newOccurrences)
         assertEquals(1, lexemeDao.occurrencesForLine(line.lyricLineId).size)
     }
 
     @Test
     fun trackProjectionIsFlatAndOrderedByLineThenOffset() = runBlocking {
         val lines = seedTrackWithLines(listOf("Linger now", "Still linger"))
-        lexemeDao.upsertLexemesForTrack(
+        lexemeDao.upsertLexemesForVersion(
+            lines[0].trackId,
+            lines[0].versionUuid,
             listOf(
                 write("linger", listOf(lines[0].lyricLineId), offsets = listOf(0 to 6)),
                 write("still", listOf(lines[1].lyricLineId), offsets = listOf(0 to 5)),
@@ -172,7 +182,11 @@ class LexemeDaoTest {
     @Test
     fun deletingLyricLineCascadesOccurrencesButKeepsLexeme() = runBlocking {
         val line = seedTrackWithLines(listOf("Linger here")).single()
-        lexemeDao.upsertLexemesForTrack(listOf(write("linger", listOf(line.lyricLineId))))
+        lexemeDao.upsertLexemesForVersion(
+            line.trackId,
+            line.versionUuid,
+            listOf(write("linger", listOf(line.lyricLineId))),
+        )
 
         database.openHelper.writableDatabase.execSQL(
             "DELETE FROM `lyric_lines` WHERE `id` = ${line.lyricLineId}",
@@ -188,7 +202,9 @@ class LexemeDaoTest {
     @Test
     fun repeatedUpsertRefreshesDictionaryFieldsButKeepsLexemeIdentity() = runBlocking {
         val line = seedTrackWithLines(listOf("Linger here")).single()
-        lexemeDao.upsertLexemesForTrack(
+        lexemeDao.upsertLexemesForVersion(
+            line.trackId,
+            line.versionUuid,
             listOf(
                 write(
                     "linger",
@@ -201,7 +217,9 @@ class LexemeDaoTest {
         val stored = lexemeDao.findLexeme("en", "linger")!!
 
         // A pack upgrade re-extracts the same head form with corrected data.
-        lexemeDao.upsertLexemesForTrack(
+        lexemeDao.upsertLexemesForVersion(
+            line.trackId,
+            line.versionUuid,
             listOf(
                 write(
                     "linger",
@@ -270,14 +288,19 @@ class LexemeDaoTest {
         val inserted = coroutineScope {
             List(4) {
                 async(Dispatchers.IO) {
-                    lexemeDao.upsertLexemesForTrack(
+                    lexemeDao.upsertLexemesForVersion(
+                        line.trackId,
+                        line.versionUuid,
                         listOf(write("linger", listOf(line.lyricLineId))),
                     )
                 }
             }.awaitAll()
         }
 
-        assertEquals(1, inserted.sum())
+        assertEquals(
+            1,
+            inserted.sumOf { (it as LexemeWriteOutcome.Written).newOccurrences },
+        )
         assertEquals(1, lexemeDao.lexemes().size)
         assertEquals(1, lexemeDao.occurrences().size)
     }
@@ -286,7 +309,9 @@ class LexemeDaoTest {
     fun japaneseLexemeKeepsItsReadingInTheProjection() = runBlocking {
         val line = seedTrackWithLines(listOf("昨日の約束が胸に残っている。")).single()
 
-        lexemeDao.upsertLexemesForTrack(
+        lexemeDao.upsertLexemesForVersion(
+            line.trackId,
+            line.versionUuid,
             listOf(
                 write(
                     "残る",

@@ -32,7 +32,7 @@ import org.junit.runner.RunWith
  *
  * The failure writer deliberately duplicates a point identity in the second
  * accepted line, so the DAO's real unique index rejects it. Because
- * [GrammarPackDao.applyImport] is one Room transaction, the provenance update
+ * [GrammarPackDao.applyImportForVersion] is one Room transaction, the provenance update
  * and the first line's replacement must both disappear; no fake rollback is
  * used here.
  */
@@ -99,7 +99,7 @@ class GrammarPackAtomicImportTest {
         val expectedKeys = before.points.map { it.pointKey }.toSet()
 
         val result = coordinator(
-            RoomGrammarPackAtomicWriter(dao, importedAt = OLD_IMPORTED_AT + 1_000L),
+            RoomGrammarPackAtomicWriter(dao, versionUuid = TRACK_UUID, importedAt = OLD_IMPORTED_AT + 1_000L),
         ).import(oldPack())
 
         assertTrue("expected an imported pack, got $result", result is GrammarPackAtomicImportResult.Imported)
@@ -141,7 +141,7 @@ class GrammarPackAtomicImportTest {
         assertEquals(before, snapshot())
 
         val retried = coordinator(
-            RoomGrammarPackAtomicWriter(dao, importedAt = RETRY_IMPORTED_AT),
+            RoomGrammarPackAtomicWriter(dao, versionUuid = TRACK_UUID, importedAt = RETRY_IMPORTED_AT),
         ).import(newPack())
         val imported = retried as? GrammarPackAtomicImportResult.Imported
         assertNotNull("expected a successful retry, got $retried", imported)
@@ -166,7 +166,7 @@ class GrammarPackAtomicImportTest {
 
     private suspend fun seedOldPack() {
         val result = coordinator(
-            RoomGrammarPackAtomicWriter(dao, importedAt = OLD_IMPORTED_AT),
+            RoomGrammarPackAtomicWriter(dao, versionUuid = TRACK_UUID, importedAt = OLD_IMPORTED_AT),
         ).import(oldPack())
         assertTrue("seeding failed: $result", result is GrammarPackAtomicImportResult.Imported)
     }
@@ -180,9 +180,12 @@ class GrammarPackAtomicImportTest {
 
     private fun expectation(currentLines: List<LyricLineEntity>) = GrammarPackExpectation(
         trackExternalUuid = TRACK_UUID,
+        versionUuid = TRACK_UUID,
         trackFingerprint = TRACK_FINGERPRINT,
         lyricsFingerprint = lyricsFingerprintOf(currentLines),
         primaryLanguage = "en",
+        targetIsActive = true,
+        matchingVersionUuids = setOf(TRACK_UUID),
     )
 
     private fun oldPack() = GrammarPack(
@@ -233,6 +236,7 @@ class GrammarPackAtomicImportTest {
     private fun manifest(model: String, promptVersion: String, generatedAt: Long) =
         GrammarPackManifest(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = TRACK_UUID,
             trackFingerprint = TRACK_FINGERPRINT,
             lyricsFingerprint = lyricsFingerprintOf(lines),
             primaryLanguage = "en",
@@ -309,7 +313,7 @@ class GrammarPackAtomicImportTest {
                     line
                 }
             }
-            return GrammarPackRoomSink(dao, pack, importedAt = importedAt).commitAll(trackId, poisoned)
+            return GrammarPackRoomSink(dao, pack, versionUuid = TRACK_UUID, importedAt = importedAt).commitAll(trackId, poisoned)
         }
     }
 

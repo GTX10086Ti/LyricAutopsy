@@ -225,7 +225,8 @@ class MigrationGrammarExportTest {
             hiddenPointKeys = emptyList(),
             stateAtExport = READY_STATE,
         )
-        val expected = "[{\"trackExternalUuid\":\"$TRACK_UUID\",\"schemaVersion\":1," +
+        val expected = "[{\"trackExternalUuid\":\"$TRACK_UUID\",\"versionUuid\":\"$TRACK_UUID\"," +
+            "\"schemaVersion\":$GRAMMAR_PACK_SCHEMA_VERSION," +
             "\"source\":\"$SOURCE\",\"model\":null,\"promptVersion\":null," +
             "\"explanationLanguage\":null,\"lyricsFingerprint\":\"fp\"," +
             "\"trackFingerprint\":\"$TRACK_FINGERPRINT\",\"primaryLanguage\":null," +
@@ -329,7 +330,7 @@ class MigrationGrammarExportTest {
         )
 
         assertEquals(
-            listOf(ExportedHiddenGrammarPoint(LINE_1, vanished)),
+            listOf(ExportedHiddenGrammarPoint(LINE_1, vanished, IMPORTED_AT)),
             roundTrip(exported.packs.single()).hiddenPointKeys,
         )
     }
@@ -530,10 +531,13 @@ class MigrationGrammarExportTest {
     }
 
     @Test
-    fun `the section carries no local row id and only the grammarPacks key`() {
+    fun `the sections carry no local row id and only grammar keys`() {
         val sections = MigrationGrammarExport.sectionsOf(snapshotOf(rawOf()))
 
-        assertEquals(setOf(MigrationSections.GRAMMAR_PACKS), sections.keys)
+        assertEquals(
+            setOf(MigrationSections.GRAMMAR_PACKS, MigrationSections.UNBOUND_GRAMMAR_MARKERS),
+            sections.keys,
+        )
         val text = sections.values.joinToString("\n")
         listOf("packId", "lineId", "rowId", "\"id\"").forEach { forbidden ->
             assertFalse("语法段泄漏了本地 row id：$forbidden", text.contains(forbidden))
@@ -550,8 +554,10 @@ class MigrationGrammarExportTest {
                     hiddenRow(LINE_1, grammarPointKey(LINE_1, "tense", "Hello", 1)),
                     MigrationHiddenGrammarPointExportRow(
                         trackExternalUuid = OTHER_TRACK_UUID,
+                        versionUuid = OTHER_TRACK_UUID,
                         lineKey = LINE_1,
                         pointKey = grammarPointKey(LINE_1, "tense", "Hello", 1),
+                        createdAt = IMPORTED_AT,
                     ),
                 ),
             ),
@@ -559,6 +565,21 @@ class MigrationGrammarExportTest {
 
         assertEquals(1, exported.packs.single().hiddenPointKeys.size)
         assertEquals(TRACK_UUID, exported.packs.single().metadata.trackExternalUuid)
+        // Ticket 16: a marker whose pair owns no pack is exported exactly once
+        // as an unbound marker with its timestamp, never dropped or attached to
+        // the unrelated pack.
+        assertEquals(
+            listOf(
+                ExportedUnboundGrammarMarker(
+                    trackExternalUuid = OTHER_TRACK_UUID,
+                    versionUuid = OTHER_TRACK_UUID,
+                    lineKey = LINE_1,
+                    pointKey = grammarPointKey(LINE_1, "tense", "Hello", 1),
+                    createdAt = IMPORTED_AT,
+                ),
+            ),
+            exported.unboundMarkers,
+        )
     }
 
     @Test
@@ -823,6 +844,7 @@ class MigrationGrammarExportTest {
             validity: String = VALID_TIMING,
         ) = MigrationGrammarLyricLineExportRow(
             trackExternalUuid = trackExternalUuid,
+            versionUuid = trackExternalUuid,
             lineKey = LineKey.of(language, text, 1),
             lineOrder = order,
             normalizedText = text,
@@ -844,6 +866,7 @@ class MigrationGrammarExportTest {
             uuid: String = TRACK_UUID,
         ) = MigrationGrammarPackExportRow(
             trackExternalUuid = uuid,
+            versionUuid = uuid,
             schemaVersion = GRAMMAR_PACK_SCHEMA_VERSION,
             source = SOURCE,
             model = "model-x",
@@ -860,6 +883,7 @@ class MigrationGrammarExportTest {
 
         fun emptyMetadataPackRow() = MigrationGrammarPackExportRow(
             trackExternalUuid = TRACK_UUID,
+            versionUuid = TRACK_UUID,
             schemaVersion = GRAMMAR_PACK_SCHEMA_VERSION,
             source = SOURCE,
             model = null,
@@ -882,6 +906,7 @@ class MigrationGrammarExportTest {
             uuid: String = TRACK_UUID,
         ) = MigrationGrammarLineExportRow(
             trackExternalUuid = uuid,
+            versionUuid = uuid,
             lineKey = lineKey,
             lineOrder = order,
             text = text,
@@ -897,6 +922,7 @@ class MigrationGrammarExportTest {
             uuid: String = TRACK_UUID,
         ) = MigrationGrammarPointExportRow(
             trackExternalUuid = uuid,
+            versionUuid = uuid,
             lineKey = lineKey,
             type = type,
             quote = quote,
@@ -908,8 +934,10 @@ class MigrationGrammarExportTest {
         fun hiddenRow(lineKey: String, pointKey: String, uuid: String = TRACK_UUID) =
             MigrationHiddenGrammarPointExportRow(
                 trackExternalUuid = uuid,
+                versionUuid = uuid,
                 lineKey = lineKey,
                 pointKey = pointKey,
+                createdAt = IMPORTED_AT,
             )
 
         /** The healthy database: one pack covering both lines, one hidden marker. */

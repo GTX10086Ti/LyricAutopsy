@@ -30,6 +30,8 @@ import com.lyricautopsy.app.library.LineKey
 object GrammarPackContractFixtures {
     const val TRACK_ID = 7L
     const val TRACK_UUID = "11111111-2222-3333-4444-555555555555"
+    const val TRACK_VERSION = "aaaaaaaa-2222-3333-4444-555555555555"
+    const val OTHER_VERSION = "bbbbbbbb-2222-3333-4444-555555555555"
     const val OTHER_TRACK_UUID = "99999999-8888-7777-6666-555555555555"
     const val TRACK_FINGERPRINT = "fingerprint-of-contract-track"
 
@@ -83,19 +85,26 @@ object GrammarPackContractFixtures {
     fun expectation(
         lines: List<LyricLineEntity> = threeLines(),
         trackExternalUuid: String = TRACK_UUID,
+        versionUuid: String = TRACK_VERSION,
         trackFingerprint: String = TRACK_FINGERPRINT,
         lyricsFingerprint: String = lyricsFingerprintOf(lines),
         primaryLanguage: String? = "en",
+        targetIsActive: Boolean = true,
+        matchingVersionUuids: Set<String> = setOf(versionUuid),
     ) = GrammarPackExpectation(
         trackExternalUuid = trackExternalUuid,
+        versionUuid = versionUuid,
         trackFingerprint = trackFingerprint,
         lyricsFingerprint = lyricsFingerprint,
         primaryLanguage = primaryLanguage,
+        targetIsActive = targetIsActive,
+        matchingVersionUuids = matchingVersionUuids,
     )
 
     fun manifest(
         lines: List<LyricLineEntity> = threeLines(),
         trackExternalUuid: String = TRACK_UUID,
+        versionUuid: String? = TRACK_VERSION,
         trackFingerprint: String = TRACK_FINGERPRINT,
         lyricsFingerprint: String = lyricsFingerprintOf(lines),
         primaryLanguage: String? = "en",
@@ -109,6 +118,7 @@ object GrammarPackContractFixtures {
         trackExternalUuid = trackExternalUuid,
         trackFingerprint = trackFingerprint,
         lyricsFingerprint = lyricsFingerprint,
+        versionUuid = versionUuid,
         primaryLanguage = primaryLanguage,
         promptVersion = promptVersion,
         model = model,
@@ -141,6 +151,7 @@ object GrammarPackContractFixtures {
         packLines: List<GrammarLine>,
         lines: List<LyricLineEntity> = threeLines(),
         trackExternalUuid: String = TRACK_UUID,
+        versionUuid: String = TRACK_VERSION,
         trackFingerprint: String = TRACK_FINGERPRINT,
         lyricsFingerprint: String = lyricsFingerprintOf(lines),
         batchIndex: Int? = 1,
@@ -150,6 +161,7 @@ object GrammarPackContractFixtures {
         manifest = manifest(
             lines = lines,
             trackExternalUuid = trackExternalUuid,
+            versionUuid = versionUuid,
             trackFingerprint = trackFingerprint,
             lyricsFingerprint = lyricsFingerprint,
             batchIndex = batchIndex,
@@ -188,6 +200,7 @@ object GrammarPackContractFixtures {
         trackExternalUuid: String? = TRACK_UUID,
         trackFingerprint: String? = TRACK_FINGERPRINT,
         lyricsFingerprint: String? = lyricsFingerprintOf(lines),
+        versionUuid: String? = TRACK_VERSION,
         primaryLanguage: String? = "en",
         promptVersion: String? = "prompt-contract-v1",
         model: String? = "contract-model",
@@ -198,6 +211,7 @@ object GrammarPackContractFixtures {
             field("trackExternalUuid", trackExternalUuid),
             field("trackFingerprint", trackFingerprint),
             field("lyricsFingerprint", lyricsFingerprint),
+            field("versionUuid", versionUuid),
             field("primaryLanguage", primaryLanguage),
             field("promptVersion", promptVersion),
             field("model", model),
@@ -245,6 +259,7 @@ object GrammarPackContractFixtures {
         batchTotal = 1,
         packGeneratedAt = NOW,
         importedAt = importedAt,
+        versionUuid = TRACK_VERSION,
     )
 
     private fun field(name: String, value: String?): String? =

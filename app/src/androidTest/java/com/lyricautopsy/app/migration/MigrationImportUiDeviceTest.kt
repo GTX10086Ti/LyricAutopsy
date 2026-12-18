@@ -135,6 +135,41 @@ class MigrationImportUiDeviceTest {
         assertEquals(null, controller.confirmed)
     }
 
+    @Test
+    fun previewShowsVersionAndClipSummaryCountsBeforeWriting() {
+        val controller = FakeController()
+        composeRule.setContent {
+            MaterialTheme {
+                MigrationImportControls(
+                    controller = controller,
+                    onRequestDocument = { handOff ->
+                        handOff { ByteArrayInputStream(ByteArray(0)) }
+                    },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("migration_import_toggle").performClick()
+        controller.emit(
+            MigrationImportUiState(
+                phase = MigrationImportPhase.READY,
+                preview = preview().copy(
+                    summary = MigrationDataSummary(
+                        tracks = 2,
+                        lexemes = 2,
+                        lyricVersions = 3,
+                        practiceClips = 2,
+                    ),
+                ),
+            ),
+        )
+        composeRule.onNodeWithTag("migration_import_version_count")
+            .assertIsDisplayed().assertTextContains("歌词版本 3 个")
+        composeRule.onNodeWithTag("migration_import_clip_count")
+            .assertIsDisplayed().assertTextContains("练习片段 2 条")
+        composeRule.onNodeWithTag("migration_import_merge").assertIsEnabled()
+        composeRule.onNodeWithTag("migration_import_replace").assertIsEnabled()
+    }
+
     private fun preview(
         conflicts: List<MigrationImportConflict> = emptyList(),
     ) = MigrationImportPreview(

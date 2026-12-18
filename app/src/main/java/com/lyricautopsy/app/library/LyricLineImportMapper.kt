@@ -3,7 +3,10 @@ package com.lyricautopsy.app.library
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
+import com.lyricautopsy.app.lyricimport.LrcReliableSpan
 import com.lyricautopsy.app.lyricimport.ParsedLyricLine
+import com.lyricautopsy.app.lyricimport.ReliableInlineSpans
+import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.trackbundle.TrackBundle
 
 /**
@@ -27,16 +30,69 @@ object LyricLineImportMapper {
     fun from(
         bundle: TrackBundle,
         lineLanguages: List<String?>? = null,
+        versionUuid: String = "",
     ): List<LyricLineEntity> = map(
         lines = bundle.lyrics.parseResult.lines,
         durationMs = bundle.durationMs,
         lineLanguages = lineLanguages,
+        versionUuid = versionUuid,
     )
+
+    /**
+     * Persists exactly the reviewed originals and per-line languages of
+     * [reviewed], together with the display-only translation columns. The raw
+     * source row stays untouched and the translation adds no line key, timing
+     * interval or study text.
+     */
+    fun from(
+        reviewed: ReviewedLyrics,
+        durationMs: Long?,
+        versionUuid: String,
+    ): List<LyricLineEntity> {
+        val rows = reviewed.rows
+        val mapped = map(
+            lines = rows.map { row ->
+                ParsedLyricLine(
+                    startTimeMs = row.startTimeMs,
+                    text = row.normalizedOriginal,
+                    rawLine = row.rawSourceRow,
+                    lineNumber = row.rawLineNumber,
+                    endTimeMs = row.explicitEndTimeMs,
+                    inlineTimingMs = row.originalInlineTimingMs,
+                    rawSourceLine = row.rawSourceRow,
+                    sourceRowStartOffset = row.sourceRowStartOffset,
+                    sourceRowEndOffset = row.sourceRowEndOffset,
+                    sourceBodyStartOffset = row.sourceBodyStartOffset,
+                    sourceBodyEndOffset = row.sourceBodyEndOffset,
+                    sourceMarkers = row.sourceMarkers,
+                    inlineTextRanges = row.inlineTextRanges,
+                )
+            },
+            durationMs = durationMs,
+            lineLanguages = reviewed.lineLanguages,
+            versionUuid = versionUuid,
+        )
+        return mapped.mapIndexed { index, entity ->
+            val row = rows[index]
+            entity.copy(
+                translationText = row.translationText,
+                translationRow = if (row.translationText != null) {
+                    row.translationRow ?: row.rawLineNumber
+                } else {
+                    null
+                },
+                // Ticket 09: compact ordered reliable spans on the final
+                // original only. The raw inlineTimingMs list stays untouched.
+                inlineRangesJson = serializeInlineRangesJson(row.reliableSpans),
+            )
+        }
+    }
 
     fun map(
         lines: List<ParsedLyricLine>,
         durationMs: Long?,
         lineLanguages: List<String?>? = null,
+        versionUuid: String = "",
     ): List<LyricLineEntity> {
         val trackDuration = durationMs?.takeIf { it >= 0L }
         val entities = lines.mapIndexed { index, line ->
@@ -50,7 +106,12 @@ object LyricLineImportMapper {
             } else {
                 LyricTimingSource.DERIVED
             }
-            val nextStartMs = lines.getOrNull(index + 1)?.startTimeMs
+            // Equal starts outside SAME_TIME are distinct originals, not an
+            // invalid duplicate. Every row in an equal-start group ends at the
+            // next strictly greater start; the last-line fallback is unchanged.
+            val nextStartMs = (index + 1 until lines.size)
+                .firstOrNull { candidate -> lines[candidate].startTimeMs > line.startTimeMs }
+                ?.let { candidate -> lines[candidate].startTimeMs }
             val normalizedEnd: Long = when {
                 rawEnd != null -> rawEnd
                 nextStartMs != null -> nextStartMs
@@ -68,7 +129,9 @@ object LyricLineImportMapper {
             if (trackDuration != null && line.startTimeMs > trackDuration) {
                 invalid = true
             }
-            if (index > 0 && line.startTimeMs <= lines[index - 1].startTimeMs) {
+            // A strictly decreasing start is genuinely bad timing data. Equal
+            // starts remain separate valid originals with a shared derived end.
+            if (index > 0 && line.startTimeMs < lines[index - 1].startTimeMs) {
                 invalid = true
             }
             if (inlineTiming.any { it < 0L } || inlineTiming.zipWithNext().any { (first, second) -> second < first }) {
@@ -94,11 +157,12 @@ object LyricLineImportMapper {
 
             LyricLineEntity(
                 trackId = 0L,
+                versionUuid = versionUuid,
                 lineOrder = index + 1,
                 rawStartTimeMs = line.startTimeMs,
                 rawEndTimeMs = rawEnd,
                 rawLineNumber = line.lineNumber,
-                rawText = line.rawLine,
+                rawText = line.rawSourceLine,
                 startTimeMs = line.startTimeMs,
                 endTimeMs = boundedEnd,
                 timingSource = timingSource.storageKey,
@@ -125,4 +189,12 @@ object LyricLineImportMapper {
         ?.split(',')
         ?.map { it.toLong() }
         ?: emptyList()
+
+    /** Ticket 09: compact ordered JSON of reliable spans, or null when none. */
+    fun serializeInlineRangesJson(spans: List<LrcReliableSpan>): String? =
+        ReliableInlineSpans.serialize(spans)
+
+    /** Null means absent or malformed; practice falls back to V1.1 recovery. */
+    fun deserializeInlineRangesJson(value: String?): List<LrcReliableSpan>? =
+        ReliableInlineSpans.deserialize(value)
 }
