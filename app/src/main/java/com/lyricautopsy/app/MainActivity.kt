@@ -145,6 +145,10 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var lyricVersionManagementSource: LyricVersionManagementSource
 
+    /** Ticket 05: read-only vocabulary file loader for the import preview. */
+    @Inject
+    lateinit var vocabularyImportInteractor: com.lyricautopsy.app.vocabulary.VocabularyImportInteractor
+
     /**
      * T14.10: built from the two read seams the app already injects, so the
      * grammar state needs no new Hilt binding and no screen-level query.
@@ -193,6 +197,7 @@ class MainActivity : ComponentActivity() {
                         lyricImportPreferencesStore = lyricImportPreferencesStore,
                         database = database,
                         lyricVersionManagementSource = lyricVersionManagementSource,
+                        vocabularyImportInteractor = vocabularyImportInteractor,
                     )
                 }
             }

@@ -191,6 +191,7 @@ internal class ControlledResultRegistry : ActivityResultRegistry() {
 internal class FakePickerRouteResolver(
     var audioHandlerLabel: String? = null,
     var lrcHandlerLabel: String? = null,
+    var vocabularyHandlerLabel: String? = null,
 ) : com.lyricautopsy.app.fileimport.PickerRouteResolver {
     override fun otherAppHandler(
         kind: com.lyricautopsy.app.fileimport.ImportFileKind,
@@ -198,6 +199,7 @@ internal class FakePickerRouteResolver(
         val label = when (kind) {
             com.lyricautopsy.app.fileimport.ImportFileKind.AUDIO -> audioHandlerLabel
             com.lyricautopsy.app.fileimport.ImportFileKind.LYRICS -> lrcHandlerLabel
+            com.lyricautopsy.app.fileimport.ImportFileKind.VOCABULARY -> vocabularyHandlerLabel
         } ?: return null
         return com.lyricautopsy.app.fileimport.PickerRouteHandler(
             packageName = "com.example.filemanager",

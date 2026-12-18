@@ -198,6 +198,11 @@ fun LyricAutopsyApp(
      * without a navigation destination; production injects the Room source.
      */
     lyricVersionManagementSource: LyricVersionManagementSource? = null,
+    /**
+     * Ticket 05: reads a chosen CSV/TSV vocabulary file for read-only preview.
+     * Null leaves 预览导入 unavailable in previews/tests.
+     */
+    vocabularyImportInteractor: com.lyricautopsy.app.vocabulary.VocabularyImportInteractor? = null,
 ) {
     // Ticket 22 / P17, P19: one preparation seam for the whole app. Song detail,
     // a lexeme context and a revealed review answer all prepare the same
@@ -1104,7 +1109,12 @@ fun LyricAutopsyApp(
     }
 
     if (vocabularyManagementOpen) {
-        VocabularyManagementScreen(database?.vocabularyDao()) { vocabularyManagementOpen = false }
+        VocabularyManagementScreen(
+            dao = database?.vocabularyDao(),
+            onBack = { vocabularyManagementOpen = false },
+            vocabularyImportInteractor = vocabularyImportInteractor,
+            importRoutePreferencesStore = importRoutePreferencesStore,
+        )
     }
 
     LaunchedEffect(dataSheetOpen, diagnosticsExpanded, trackLibraryDataSource) {

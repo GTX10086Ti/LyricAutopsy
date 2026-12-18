@@ -93,7 +93,7 @@
 
 ## Ticket 05 — Preview a local vocabulary file and map its columns
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 01
 - **What to build:** Choose a CSV or TSV, inspect the parsed rows, configure the intended uses and correct the mapping before anything is saved.
 - **Storyboard:** 05 manage, 06 import
@@ -101,11 +101,13 @@
 
 ### Acceptance criteria
 
-- [ ] Reuse both V1.2 picker routes. Show the chosen file and change-file action. Handle cancellation, lost access and unreadable content without changing the library.
-- [ ] Preview UTF-8 with optional BOM, headers, quoted delimiters, escaped quotes and multiline fields. Preserve original source row numbers. Switching delimiter or file recomputes the preview.
-- [ ] Allow dictionary, membership or both uses. Map Headword, language, meaning, part of speech, IPA, kana and group. Offer a default language and a destination for a headword-only group list.
-- [ ] Show valid and rejected totals with reasons. Reject bad explicit languages, missing heads and incompatible pronunciation. Block an unusable mapping, no use or no valid rows. A default fills only a missing language.
-- [ ] Remapping invalidates earlier acknowledgments. Back or cancel discards the draft. This ticket provides a read-only preview. Only enable writes as the corresponding import paths land.
+- [x] Reuse both V1.2 picker routes. Show the chosen file and change-file action. Handle cancellation, lost access and unreadable content without changing the library.
+- [x] Preview UTF-8 with optional BOM, headers, quoted delimiters, escaped quotes and multiline fields. Preserve original source row numbers. Switching delimiter or file recomputes the preview.
+- [x] Allow dictionary, membership or both uses. Map Headword, language, meaning, part of speech, IPA, kana and group. Offer a default language and a destination for a headword-only group list.
+- [x] Show valid and rejected totals with reasons. Reject bad explicit languages, missing heads and incompatible pronunciation. Block an unusable mapping, no use or no valid rows. A default fills only a missing language.
+- [x] Remapping invalidates earlier acknowledgments. Back or cancel discards the draft. This ticket provides a read-only preview. Only enable writes as the corresponding import paths land.
+
+**Verification** — Gradle compileDebugKotlin, lintDebug (0 errors, 37 warnings baseline) and testDebugUnitTest passed (1204 tests, 21 new vocabulary tests). MuMu API 35 connectedDebugAndroidTest passed VocabularyImportUiDeviceTest (7), MainActivityTest and ImportRoutePreferencesDeviceTest (23 total). Confirm remains preview-only/disabled; real SAF picker UI and full connected suite not run.
 
 ---
 

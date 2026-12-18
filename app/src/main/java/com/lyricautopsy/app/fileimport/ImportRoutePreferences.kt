@@ -12,10 +12,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Singleton
 
-/** The two independently chosen file kinds of an import. */
+/** The file kinds an import can choose. */
 enum class ImportFileKind {
     AUDIO,
     LYRICS,
+    /** Ticket 05: local CSV/TSV vocabulary preview; remembered separately. */
+    VOCABULARY,
 }
 
 /**
@@ -41,15 +43,18 @@ const val NO_OTHER_APP_HANDLER_MESSAGE: String = "没有可用的其他应用，
 data class ImportRoutePreferences(
     val audio: PickerRoute = PickerRoute.SYSTEM,
     val lyrics: PickerRoute = PickerRoute.SYSTEM,
+    val vocabulary: PickerRoute = PickerRoute.SYSTEM,
 ) {
     fun routeFor(kind: ImportFileKind): PickerRoute = when (kind) {
         ImportFileKind.AUDIO -> audio
         ImportFileKind.LYRICS -> lyrics
+        ImportFileKind.VOCABULARY -> vocabulary
     }
 
     fun withRoute(kind: ImportFileKind, route: PickerRoute): ImportRoutePreferences = when (kind) {
         ImportFileKind.AUDIO -> copy(audio = route)
         ImportFileKind.LYRICS -> copy(lyrics = route)
+        ImportFileKind.VOCABULARY -> copy(vocabulary = route)
     }
 }
 
@@ -74,12 +79,14 @@ class InMemoryImportRoutePreferencesStore(
 internal const val IMPORT_ROUTE_PREFS_NAME = "import_route_preferences"
 internal const val KEY_AUDIO_ROUTE = "audio_route"
 internal const val KEY_LYRICS_ROUTE = "lyrics_route"
+internal const val KEY_VOCABULARY_ROUTE = "vocabulary_route"
 internal const val ROUTE_VALUE_SYSTEM = "system"
 internal const val ROUTE_VALUE_OTHER_APP = "other_app"
 
 internal fun routeStorageKey(kind: ImportFileKind): String = when (kind) {
     ImportFileKind.AUDIO -> KEY_AUDIO_ROUTE
     ImportFileKind.LYRICS -> KEY_LYRICS_ROUTE
+    ImportFileKind.VOCABULARY -> KEY_VOCABULARY_ROUTE
 }
 
 internal fun encodeImportRoute(route: PickerRoute): String = when (route) {
@@ -105,6 +112,7 @@ class SharedPreferencesImportRoutePreferencesStore(
         ImportRoutePreferences(
             audio = decodeImportRoute(prefs.getString(KEY_AUDIO_ROUTE, null)),
             lyrics = decodeImportRoute(prefs.getString(KEY_LYRICS_ROUTE, null)),
+            vocabulary = decodeImportRoute(prefs.getString(KEY_VOCABULARY_ROUTE, null)),
         ),
     )
     override val preferences: StateFlow<ImportRoutePreferences> = _preferences.asStateFlow()

@@ -56,6 +56,19 @@ class JapaneseLanguagePack internal constructor() : LanguagePack {
 
     override fun normalize(surface: String): String = normalizeJapanese(surface)
 
+    /**
+     * Ticket 05: identity spelling of an imported Japanese headword.
+     *
+     * Width-normalizes with NFKC and resolves a spelling that matches an
+     * existing pack head to the pack's canonical surface. Matching uses the
+     * exact NFKC spelling, never the folded pronunciation/reading map, so a
+     * kana-only reading can never become a kanji identity.
+     */
+    fun canonicalHeadForm(surface: String): String {
+        val nfkc = Normalizer.normalize(surface, Normalizer.Form.NFKC).trim()
+        return CANONICAL_HEADS_NFKC[nfkc] ?: nfkc
+    }
+
     override fun tokenize(text: String): List<TokenSpan> {
         if (text.isEmpty()) return emptyList()
         val spans = mutableListOf<TokenSpan>()
@@ -368,6 +381,16 @@ class JapaneseLanguagePack internal constructor() : LanguagePack {
             CoreEntry("来る", "くる", "来", IRREGULAR),
             CoreEntry("心の中", "こころのなか", "心里；内心深处", PHRASE),
         )
+
+        /**
+         * Existing head spellings keyed by their NFKC width form only, for
+         * imported-head canonical resolution. Readings are deliberately not
+         * indexed here.
+         */
+        private val CANONICAL_HEADS_NFKC: Map<String, String> =
+            ENTRIES.associate {
+                Normalizer.normalize(it.surface, Normalizer.Form.NFKC).trim() to it.surface
+            }
 
         /** Stateless, so the pack is a singleton value shared by the registry. */
         val INSTANCE: JapaneseLanguagePack by lazy { JapaneseLanguagePack() }
