@@ -641,10 +641,23 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ---
 
+## Ticket 25f — Synchronize screen tests with the active window and loaded Song
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 18, Ticket 25c
+- **Reference:** S3.01, S3.05–06, S4.04 · Stories 24, 33–34, 39–44 · Database §§4–6
+
+### Acceptance criteria
+- [ ] Fix the rename capture focus failure in Ticket18ScreenshotTest. Verify the dialog is visible without the IME covering it and retain the real screenshot.
+- [ ] Wait for the actual configuration and seeded Song before interacting in TrackDetailReachabilityShellTest. Preserve the 1.0× and 1.3×, light/dark and navigation checks. No fixed sleeps or swallowed errors.
+- [ ] Rerun both classes on MuMu and verify restored device settings.
+
+---
+
 ## Ticket 26 — Verify the entire approved import-to-review experience
 
 - **Status:** ready-for-agent
-- **Blocked by:** Ticket 07, Ticket 08, Ticket 14a, Ticket 14b, Ticket 20d, Ticket 20e, Ticket 20f, Ticket 20g, Ticket 20h, Ticket 21, Ticket 22, Ticket 23, Ticket 25, Ticket 25a, Ticket 25b, Ticket 25c, Ticket 25d, Ticket 25e
+- **Blocked by:** Ticket 07, Ticket 08, Ticket 14a, Ticket 14b, Ticket 20d, Ticket 20e, Ticket 20f, Ticket 20g, Ticket 20h, Ticket 21, Ticket 22, Ticket 23, Ticket 25, Ticket 25a, Ticket 25b, Ticket 25c, Ticket 25d, Ticket 25e, Ticket 25f
 - **What to build:** Demonstrate the shipped single-Song flow, version isolation, audio recovery, migration and portable restore together on Android. Produce evidence another agent can reproduce.
 - **Reference:** S1.01–10, S2.01–13, S3.01–06, S4.01–10, S5.01–07, S6.01–08 · Stories 1–54 · Database §8 and all seven spec testing decisions
 
