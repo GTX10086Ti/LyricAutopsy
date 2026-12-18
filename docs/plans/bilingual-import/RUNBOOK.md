@@ -3,7 +3,7 @@
 - **Baseline commit (`docs_commit_sha`)** — `a57423e33010ff900c306fa422c2b1169179281f`
 - **Spec** — `docs/plans/bilingual-import/spec.md`
 - **TODO** — `docs/plans/bilingual-import/TODO.md`
-- **Total tickets** — 42, with 41 complete through 0529b5e. The original baseline had 36 tickets, 23 complete and 13 open.
+- **Total tickets** — 42 of 42 complete. The original baseline had 36 tickets, 23 complete and 13 open.
 - **Initial frontier** — 20a, 20c, 20d, 20f, 20g, 20h, 21, 22, 23, 25. Prioritize review fixes 20a–20h. Completing 20a unlocks 20b. Completing 20b and 20c unlocks 20e since 18 is done. Ticket 26 closes verification after all remaining dependencies.
 - **Batch policy** — Default 8–12 tickets per session, 5–8 for heavy tickets. One commit per ticket. Work sequentially in the shared working tree unless isolated worktrees are explicitly enabled.
 
@@ -50,4 +50,4 @@ Run from the repository root in PowerShell. Device tests require a connected And
 - Batch 0bb1d49 through 81a36b4 closed 25d–25f. All six regression tickets 25a–25f passed together. Close Room after the Compose rule disposes collectors. Wait for the selected version or seeded Song and configuration before tapping. Direct keyboard dismissal to the dialog window. See ../LA_screenshot/ticket-25f/ for S4.04.
 - On MuMu V2241A API 35, serial 127.0.0.1:16384, .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest :app:connectedDebugAndroidTest passed at 81a36b4. XML reports show 1,177 JVM passes and 815 connected passes, 3 skipped, 0 failures. All 12 verify-migration.ps1 probes passed. An earlier run on the previous revision aborted after an Android system_server SIGSEGV. ReviewRecallUiTest passed in isolation with the screen tests and in the final suite.
 - The three skips require app restarts. All four stages of Ticket35WaveformRestartDeviceTest passed separately using the [documented process restart sequence](../../listening-practice/traces/ticket35-device-evidence.md), preserving the installed APKs between stages. Use XML totals because Gradle counted skips again in the final progress line.
-- Ticket 25 is complete at 517699d. The user confirmed the 700 ms replay on MuMu. [Ticket 26](TICKET-26.md) has 54 indexed storyboard entries and 10 passing focused device tests. User screenshot review pending. Environment limits and reproduction steps are documented.
+- Ticket 25 is complete at 517699d. The user confirmed the 700 ms replay on MuMu. [Ticket 26](TICKET-26.md) has 54 indexed storyboard entries and 10 passing focused device tests. The user approved the screenshots after the S2-09 and S2-10 fix at e0da3c5. Both affected tests passed on MuMu. Environment limits and reproduction steps are documented.

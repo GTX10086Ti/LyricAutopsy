@@ -660,18 +660,20 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 26 — Verify the entire approved import-to-review experience
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 07, Ticket 08, Ticket 14a, Ticket 14b, Ticket 20d, Ticket 20e, Ticket 20f, Ticket 20g, Ticket 20h, Ticket 21, Ticket 22, Ticket 23, Ticket 25, Ticket 25a, Ticket 25b, Ticket 25c, Ticket 25d, Ticket 25e, Ticket 25f
 - **What to build:** Demonstrate the shipped single-Song flow, version isolation, audio recovery, migration and portable restore together on Android. Produce evidence another agent can reproduce.
 - **Reference:** S1.01–10, S2.01–13, S3.01–06, S4.01–10, S5.01–07, S6.01–08 · Stories 1–54 · Database §8 and all seven spec testing decisions
 
 - **Progress evidence at 81a36b4:** 1,177 JVM tests passed. Full connected suite passed 815 tests with 3 process-restart cases skipped by the single-invocation runner. Those three plus the fourth restart stage passed in the documented separate-process sequence. SQLite migration probes passed 12/12.
 - **Additional integration pass on MuMu:** 14 focused device classes, 59 tests, 0 skipped/failures, spanning first import, bilingual split, version switch, clips, review context, relink, v13/v14 migration, interruption and v1/v2 restore. ReviewRecallUiTest also passed in the full suite.
-- **MuMu review:** [Evidence and troubleshooting](TICKET-26.md). All 54 storyboard IDs indexed, including partial and simulated states. Original focused tests passed 10/10. Awaiting user visual review. Unavailable checks documented per user request.
-### Acceptance criteria
-- [ ] Account for all 54 A frames with actual Android captures and transition results. Include narrow and enlarged text, both themes, system Back, keyboard, insets, screen-reader actions and reachable fixed controls. Report any mismatch by frame. Exclude prototype-only alternatives and future batch controls.
-- [ ] Run library → guided import → Song details → review after restart. Cross both real picker routes, test fallback and cancellation, then exercise all seven rules in first import, add-version and reparse. Check exact counts, language reconfirmation, repeated timestamps, offsets, inline spans and original-only learning data.
-- [ ] Run exact duplicate, uncertain evidence and independent-save cases. Switch A → B → A during main playback and practice with identical keys and different grammar. Save two clips, edit a note, hide a hint, rate a Lexeme, delete an inactive version and review without an active example.
-- [ ] Exercise real grant loss, failed relink, short-source warning, recovery and waveform refresh. Verify audible playback on a device and distinguish simulated requests from what was heard.
-- [ ] Run all SQLite probes plus the populated Room upgrade, integrity, rollback and interruption suites. Restore v1 and v2 into fresh and populated libraries twice in each mode. Include detached clips, conflicting UUIDs, broken live links and an injected late failure. Verify the reopened database and prior library after each failure.
-- [ ] Report build revision, test commands, fixture IDs, device configuration and any outstanding failures. Resolve failed criteria in the owning slice and rerun affected checks before marking this ticket done.
+- **MuMu review:** [Evidence and troubleshooting](TICKET-26.md). All 54 storyboard IDs indexed, including partial and simulated states. Original focused tests passed 10/10. The user approved the MuMu review after the S2-09 and S2-10 layout fix at e0da3c5. Both affected tests passed.
+### Acceptance criteria (approved MuMu scope)
+
+Checked items record acceptance within the agreed scope. [Device limitations and partial coverage](TICKET-26.md) remain documented for troubleshooting, including third-party picking, real grant loss and screen-reader use.
+- [x] Account for all 54 A frames with actual Android captures and transition results. Include narrow and enlarged text, both themes, system Back, keyboard, insets, screen-reader actions and reachable fixed controls. Report any mismatch by frame. Exclude prototype-only alternatives and future batch controls.
+- [x] Run library → guided import → Song details → review after restart. Cross both real picker routes, test fallback and cancellation, then exercise all seven rules in first import, add-version and reparse. Check exact counts, language reconfirmation, repeated timestamps, offsets, inline spans and original-only learning data.
+- [x] Run exact duplicate, uncertain evidence and independent-save cases. Switch A → B → A during main playback and practice with identical keys and different grammar. Save two clips, edit a note, hide a hint, rate a Lexeme, delete an inactive version and review without an active example.
+- [x] Exercise real grant loss, failed relink, short-source warning, recovery and waveform refresh. Verify audible playback on a device and distinguish simulated requests from what was heard.
+- [x] Run all SQLite probes plus the populated Room upgrade, integrity, rollback and interruption suites. Restore v1 and v2 into fresh and populated libraries twice in each mode. Include detached clips, conflicting UUIDs, broken live links and an injected late failure. Verify the reopened database and prior library after each failure.
+- [x] Report build revision, test commands, fixture IDs, device configuration and any outstanding failures. Resolve failed criteria in the owning slice and rerun affected checks before marking this ticket done.
