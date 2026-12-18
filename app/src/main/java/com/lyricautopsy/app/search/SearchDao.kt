@@ -146,7 +146,11 @@ interface SearchDao {
                ), '') AS surface,
                l.normalizedForm AS lemma,
                l.displayForm AS displayForm,
-               l.reading AS reading,
+               CASE WHEN l.language = 'ja' THEN COALESCE((
+                 SELECT v.value FROM user_overrides v
+                 WHERE v.lexemeId = l.id AND v.field = 'READING'
+                 ORDER BY v.overrideId DESC LIMIT 1
+               ), l.reading) ELSE l.reading END AS reading,
                COALESCE((
                  SELECT v.value FROM user_overrides v
                  WHERE v.lexemeId = l.id AND v.field = 'MEANING'
@@ -156,8 +160,21 @@ interface SearchDao {
         WHERE (
                 l.normalizedForm LIKE :pattern ESCAPE '\'
              OR l.displayForm LIKE :pattern ESCAPE '\'
-             OR l.reading LIKE :pattern ESCAPE '\'
-             OR l.reading LIKE :foldedPattern ESCAPE '\'
+             OR COALESCE((
+                  SELECT v.value FROM user_overrides v
+                  WHERE v.lexemeId = l.id AND v.field = 'READING'
+                  ORDER BY v.overrideId DESC LIMIT 1
+                ), l.reading) LIKE :pattern ESCAPE '\'
+             OR COALESCE((
+                  SELECT v.value FROM user_overrides v
+                  WHERE v.lexemeId = l.id AND v.field = 'READING'
+                  ORDER BY v.overrideId DESC LIMIT 1
+                ), l.reading) LIKE :foldedPattern ESCAPE '\'
+             OR COALESCE((
+                  SELECT v.value FROM user_overrides v
+                  WHERE v.lexemeId = l.id AND v.field = 'IPA'
+                  ORDER BY v.overrideId DESC LIMIT 1
+                ), l.ipa) LIKE :pattern ESCAPE '\'
              OR l.baseMeaning LIKE :pattern ESCAPE '\'
              OR COALESCE((
                   SELECT v.value FROM user_overrides v

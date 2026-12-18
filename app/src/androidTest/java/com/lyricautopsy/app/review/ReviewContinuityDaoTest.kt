@@ -193,7 +193,7 @@ class ReviewContinuityDaoTest {
         // A global Lexeme stays in the review queue/counts even though its only
         // other Song example is inactive.
         assertEquals(
-            ReviewLanguageSummary("en", due = 0, newCount = 1),
+            ReviewLanguageSummary("en", due = 0, newCount = 1, inScope = 1),
             repository.observeLanguageSummaries(NOW).first().single { it.tag == "en" },
         )
         assertTrue(repository.observeLexemeEntries().first().any { it.lexemeId == lexemeId })
@@ -227,7 +227,7 @@ class ReviewContinuityDaoTest {
         assertEquals(dueAt, statesBefore.single().dueAt)
         assertEquals(1, statesBefore.single().reviewCount)
         assertEquals(
-            ReviewLanguageSummary("en", due = 1, newCount = 0),
+            ReviewLanguageSummary("en", due = 1, newCount = 0, inScope = 1),
             summariesBefore.single { it.tag == "en" },
         )
 
@@ -379,7 +379,7 @@ class ReviewContinuityDaoTest {
         assertEquals("B lingers there", contextB.lineText)
         assertEquals("逗留；萦绕", contextB.dictionaryGloss())
         assertEquals(
-            ReviewLanguageSummary("en", due = 0, newCount = 1),
+            ReviewLanguageSummary("en", due = 0, newCount = 1, inScope = 1),
             repository.observeLanguageSummaries(NOW).first().single { it.tag == "en" },
         )
 
@@ -405,7 +405,7 @@ class ReviewContinuityDaoTest {
         assertEquals(1, statesBefore.size)
         assertEquals(dueAt, statesBefore.single().dueAt)
         assertEquals(
-            ReviewLanguageSummary("en", due = 1, newCount = 0),
+            ReviewLanguageSummary("en", due = 1, newCount = 0, inScope = 1),
             summariesDueBefore.single { it.tag == "en" },
         )
 

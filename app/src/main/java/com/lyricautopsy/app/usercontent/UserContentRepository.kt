@@ -197,8 +197,13 @@ class UserContentRepositoryImpl @Inject constructor(
 
     override fun observeTrackUserContent(trackId: Long): Flow<Map<Long, LexemeUserContent>> =
         combine(
-            // The correction field is a parameter, never a literal in the SQL.
-            userContentDao.observeTrackContentRows(trackId, UserOverrideField.MEANING.storageKey),
+            // The correction fields are parameters, never literals in the SQL.
+            userContentDao.observeTrackContentRowsWithPronunciation(
+                trackId = trackId,
+                meaningField = UserOverrideField.MEANING.storageKey,
+                ipaField = UserOverrideField.IPA.storageKey,
+                readingField = UserOverrideField.READING.storageKey,
+            ),
             userContentDao.observeTrackTagRows(trackId),
         ) { rows, tagRows ->
             val tagsByLexeme = tagRows.groupBy({ it.lexemeId }, { it.name })
@@ -211,6 +216,8 @@ class UserContentRepositoryImpl @Inject constructor(
                     hidden = row.hidden == true,
                     tags = tagsByLexeme[row.lexemeId].orEmpty().sorted(),
                     meaningOverride = row.meaningOverride,
+                    ipaOverride = row.ipaOverride,
+                    readingOverride = row.readingOverride,
                 )
             }
         }
@@ -243,13 +250,14 @@ class UserContentRepositoryImpl @Inject constructor(
         field: UserOverrideField,
         value: String?,
     ) {
+        requireCompatibleField(lexemeId, field)
         val normalized = value?.trim()?.takeIf { it.isNotEmpty() }
         if (normalized == null) {
             // An empty correction is not a correction: clear instead of storing "".
             userContentDao.deleteOverride(lexemeId, field.storageKey)
             return
         }
-        userContentDao.upsertOverride(
+        val rowId = userContentDao.upsertOverride(
             UserOverrideEntity(
                 lexemeId = lexemeId,
                 field = field.storageKey,
@@ -257,10 +265,25 @@ class UserContentRepositoryImpl @Inject constructor(
                 updatedAt = now(),
             ),
         )
+        require(rowId >= 0L) { "无法保存字段 ${field.storageKey} 的纠正" }
     }
 
     override suspend fun clearOverride(lexemeId: Long, field: UserOverrideField) {
+        requireCompatibleField(lexemeId, field)
         userContentDao.deleteOverride(lexemeId, field.storageKey)
+    }
+
+    /**
+     * Ticket 10: refuses a field that the lexeme's language does not have
+     * (IPA for Japanese, READING for English) or an unknown lexeme, before any
+     * row is touched.
+     */
+    private suspend fun requireCompatibleField(lexemeId: Long, field: UserOverrideField) {
+        val language = userContentDao.lexemeLanguage(lexemeId)
+            ?: throw IllegalArgumentException("词条 $lexemeId 不存在，无法保存纠正")
+        require(field.compatibleWith(language)) {
+            "字段 ${field.storageKey} 不适用于语言 $language"
+        }
     }
 
     override suspend fun setGrammarPointHidden(

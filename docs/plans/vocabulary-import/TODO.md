@@ -184,7 +184,7 @@
 
 ## Ticket 10 — Correct and reset meaning, IPA and kana independently
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 03
 - **What to build:** Use the existing meaning editor to correct pronunciation across Songs and restore one field without disturbing the others.
 - **Storyboard:** 03 word, 08 review
@@ -192,10 +192,12 @@
 
 ### Acceptance criteria
 
-- [ ] The edit icon and 纠正释义与读音 open the same editor. Offer IPA for English and kana for Japanese. Reject incompatible field writes. Dismissing the draft leaves stored corrections untouched.
-- [ ] Save a meaning and pronunciation, reopen another Song with the same Lexeme and reveal a review answer. Each changed field shows 我的纠正. Recall remains clue-free.
-- [ ] Reset just the reading or just the meaning to its current fallback, including a changed fallback or no available value. The other correction, note, tags, Familiarity and schedule survive.
-- [ ] Use the existing override store and exercise a pronunciation-only edit. Existing meaning-only transfers must not mistake pronunciation for meaning or clear unrepresented fields.
+- [x] The edit icon and 纠正释义与读音 open the same editor. Offer IPA for English and kana for Japanese. Reject incompatible field writes. Dismissing the draft leaves stored corrections untouched.
+- [x] Save a meaning and pronunciation, reopen another Song with the same Lexeme and reveal a review answer. Each changed field shows 我的纠正. Recall remains clue-free.
+- [x] Reset just the reading or just the meaning to its current fallback, including a changed fallback or no available value. The other correction, note, tags, Familiarity and schedule survive.
+- [x] Use the existing override store and exercise a pronunciation-only edit. Existing meaning-only transfers must not mistake pronunciation for meaning or clear unrepresented fields.
+
+**Verification** — Gradle compileDebugKotlin, lintDebug and testDebugUnitTest passed (1213 tests). MuMu API 35 connectedDebugAndroidTest passed VocabularyCorrectionRepositoryTest, VocabularyCorrectionUiTest and ReviewDetailContextsUiTest (25 tests). Full-package overrides accept IPA/READING; standalone meaning-only transfer stays field-scoped. Imported dictionary fallback seam awaits Ticket 06. UI evidence in VocabularyCorrectionUiTest; no separate screenshot.
 
 ---
 

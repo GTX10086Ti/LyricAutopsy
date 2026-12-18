@@ -19,17 +19,26 @@ data class LexemeUserContent(
     val tags: List<String> = emptyList(),
     /** The learner's meaning correction, or null when the source meaning is shown. */
     val meaningOverride: String? = null,
+    /** The learner's English IPA correction, or null. */
+    val ipaOverride: String? = null,
+    /** The learner's Japanese kana correction, or null. */
+    val readingOverride: String? = null,
 ) {
+    /** The pronunciation correction that applies to [language] (IPA vs kana). */
+    fun pronunciationOverride(language: String): String? =
+        if (language == "ja") readingOverride else ipaOverride
+
     /**
      * True when anything is actually set; an untouched lexeme has no content row.
      *
      * Read-side helper (the UI and the tests use it to tell "empty" from "owned"):
-     * it counts every user field, including tags and the meaning correction, so
-     * it never reports an lexeme with only a tag as empty.
+     * it counts every user field, including tags and corrections, so it never
+     * reports an lexeme with only a tag as empty.
      */
     val hasAnyContent: Boolean
         get() = note != null || familiarity != Familiarity.UNKNOWN || hidden ||
-            tags.isNotEmpty() || meaningOverride != null
+            tags.isNotEmpty() || meaningOverride != null ||
+            ipaOverride != null || readingOverride != null
 }
 
 /**
@@ -47,7 +56,7 @@ private val TAG_WHITESPACE = Regex("\\s+")
 /** Where the meaning shown on a lexeme card came from. */
 enum class MeaningOrigin(val label: String) {
     /** A user correction; the source meaning still exists untouched. */
-    USER_OVERRIDE("用户纠正"),
+    USER_OVERRIDE("我的纠正"),
     DICTIONARY("词典基义"),
     NONE("暂无释义"),
 }

@@ -18,7 +18,7 @@ class UserContentMeaningTest {
 
         assertEquals("（此处）久久不散", meaning)
         assertEquals(MeaningOrigin.USER_OVERRIDE, origin)
-        assertEquals("用户纠正", origin.label)
+        assertEquals("我的纠正", origin.label)
     }
 
     @Test

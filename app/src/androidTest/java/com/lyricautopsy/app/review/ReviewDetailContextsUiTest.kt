@@ -215,7 +215,7 @@ class ReviewDetailContextsUiTest {
         composeRule.onNodeWithTag("review_detail_base_meaning")
             .assertTextEquals("释义：我保存的释义")
         composeRule.onNodeWithTag("review_detail_meaning_source")
-            .assertTextEquals("释义来源：用户纠正")
+            .assertTextEquals("释义来源：我的纠正")
         composeRule.onAllNodesWithTag("review_detail_meaning_source").assertCountEquals(1)
         composeRule.onNodeWithTag("lexeme_meaning_override_field")
             .assert(
@@ -452,7 +452,11 @@ private class FakeReviewUserContentRepository : UserContentRepository {
     override fun observeContent(lexemeId: Long): Flow<LexemeUserContent?> = content
     override fun observeTags(lexemeId: Long): Flow<List<String>> = tags
     override fun observeOverride(lexemeId: Long, field: UserOverrideField) = content.map {
-        it?.meaningOverride
+        when (field) {
+            UserOverrideField.MEANING -> it?.meaningOverride
+            UserOverrideField.IPA -> it?.ipaOverride
+            UserOverrideField.READING -> it?.readingOverride
+        }
     }
     override fun observeHiddenLexemeIds(trackId: Long): Flow<Set<Long>> = flowOf(emptySet())
     override fun observeTrackUserContent(trackId: Long): Flow<Map<Long, LexemeUserContent>> =

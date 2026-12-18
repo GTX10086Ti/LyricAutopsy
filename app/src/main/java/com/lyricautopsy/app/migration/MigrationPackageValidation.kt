@@ -1,5 +1,7 @@
 package com.lyricautopsy.app.migration
 
+import com.lyricautopsy.app.data.UserOverrideField
+
 /**
  * Cross-section validation of a complete backup content set.
  *
@@ -62,6 +64,7 @@ object MigrationPackageValidation {
             Triple(it.trackUuid, it.versionUuid, it.lineKey)
         }.toSet()
         val lexemeUuids = content.lexemes.map { it.externalUuid }.toSet()
+        val lexemeLanguages = content.lexemes.associate { it.externalUuid to it.language }
         val occurrenceIdentities = content.occurrences.map {
             listOf(it.trackUuid, it.versionUuid, it.lineKey, it.lexemeUuid, it.utf16Start)
         }.toSet()
@@ -98,6 +101,16 @@ object MigrationPackageValidation {
         for (entry in content.userContent) {
             if (entry.externalUuid !in lexemeUuids) {
                 return "用户内容引用了包内不存在的词条 ${entry.externalUuid}"
+            }
+            val language = lexemeLanguages[entry.externalUuid]
+            for (override in entry.overrides) {
+                val field = UserOverrideField.fromStorageKey(override.field)
+                    ?: return "用户内容 ${entry.externalUuid} 的覆盖层字段 " +
+                        "\"${override.field}\" 无法识别"
+                if (override.field != field.storageKey || !field.compatibleWith(language)) {
+                    return "用户内容 ${entry.externalUuid} 的覆盖层字段 " +
+                        "${override.field} 不适用于语言 $language"
+                }
             }
         }
         for (pack in content.grammarPacks) {

@@ -145,7 +145,7 @@ import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
 import com.lyricautopsy.app.usercontent.LexemeUserContent
-import com.lyricautopsy.app.usercontent.MeaningOrigin
+import com.lyricautopsy.app.usercontent.FieldOrigin
 import com.lyricautopsy.app.usercontent.UserContentFileRead
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import com.lyricautopsy.app.ui.PrimaryStudyButton
@@ -159,7 +159,7 @@ import com.lyricautopsy.app.ui.StudyStateBanner
 import com.lyricautopsy.app.ui.TertiaryStudyButton
 import com.lyricautopsy.app.usercontent.UserContentRestoreResult
 import com.lyricautopsy.app.usercontent.USER_CONTENT_EXPORT_MIME_TYPE
-import com.lyricautopsy.app.usercontent.effectiveMeaning
+import com.lyricautopsy.app.usercontent.resolveLexemeFields
 import com.lyricautopsy.app.usercontent.readUserContentText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1385,6 +1385,14 @@ fun TrackDetailScreen(
                         repository.setOverride(lexemeId, UserOverrideField.MEANING, value)
                     }
                 },
+                setOverride = { lexemeId, field, value ->
+                    scope.launch {
+                        runCatching { repository.setOverride(lexemeId, field, value) }
+                    }
+                },
+                clearOverride = { lexemeId, field ->
+                    scope.launch { runCatching { repository.clearOverride(lexemeId, field) } }
+                },
             )
         }
     }
@@ -2101,6 +2109,19 @@ internal data class LexemeCardActions(
     val addTag: (Long, String) -> Unit,
     val removeTag: (Long, String) -> Unit,
     val setMeaningOverride: (Long, String?) -> Unit,
+    /**
+     * Ticket 10: write any correction field. The default routes a meaning
+     * write to [setMeaningOverride] so older callers/fakes still work; the
+     * production wiring supplies one handler for all fields and validates
+     * language compatibility in the repository.
+     */
+    val setOverride: (Long, UserOverrideField, String?) -> Unit = { id, field, value ->
+        if (field == UserOverrideField.MEANING) setMeaningOverride(id, value)
+    },
+    /** Remove one field's correction without touching any other learner data. */
+    val clearOverride: (Long, UserOverrideField) -> Unit = { id, field ->
+        if (field == UserOverrideField.MEANING) setMeaningOverride(id, null)
+    },
 )
 
 /**
@@ -2725,7 +2746,7 @@ private fun LexemeContextCard(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = lexemePronunciation(lexeme),
+                        text = lexemePronunciation(lexeme, userContent),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -2839,14 +2860,22 @@ private fun LexemeContextExpansion(
         // A user correction is shown *instead of* the dictionary gloss and marked
         // as such; the stored `lexemes.baseMeaning` is untouched, so clearing the
         // correction restores the dictionary text byte for byte.
-        val (shownBaseMeaning, meaningOrigin) = effectiveMeaning(
-            baseMeaning = lexeme.dictionaryMeaning,
-            override = userContent?.meaningOverride,
+        val resolvedFields = resolveLexemeFields(
+            language = occurrence.language,
+            builtInMeaning = lexeme.dictionaryMeaning,
+            builtInIpa = lexeme.ipa,
+            builtInReading = lexeme.reading,
+            builtInPartOfSpeech = lexeme.partOfSpeech,
+            meaningOverride = userContent?.meaningOverride,
+            ipaOverride = userContent?.ipaOverride,
+            readingOverride = userContent?.readingOverride,
         )
+        val shownBaseMeaning = resolvedFields.meaning.value
+        val meaningOrigin = resolvedFields.meaning.origin
         shownBaseMeaning?.let { base ->
             Text(
-                text = if (meaningOrigin == MeaningOrigin.USER_OVERRIDE) {
-                    "基础释义：$base（用户纠正）"
+                text = if (meaningOrigin == FieldOrigin.USER_CORRECTION) {
+                    "基础释义：$base（我的纠正）"
                 } else {
                     "基础释义：$base"
                 },
@@ -2854,6 +2883,17 @@ private fun LexemeContextExpansion(
                 modifier = Modifier.testTag("lexeme_base_meaning"),
             )
         }
+        val pronunciationText = when (resolvedFields.pronunciation.origin) {
+            FieldOrigin.MISSING -> "暂无读音"
+            FieldOrigin.USER_CORRECTION ->
+                "${resolvedFields.pronunciation.value} · ${resolvedFields.pronunciation.origin.label}"
+            else -> "${resolvedFields.pronunciation.value} · ${resolvedFields.pronunciation.origin.label}"
+        }
+        Text(
+            text = "读音：$pronunciationText",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("lexeme_pronunciation"),
+        )
         lexeme.contextualMeaning?.let { context ->
             Text(
                 text = "此处（语境义）：$context",
@@ -2865,8 +2905,9 @@ private fun LexemeContextExpansion(
             // The contextual sense still labels its own line; otherwise a
             // correction outranks the source label it replaces.
             text = "释义来源：" + when {
+                meaningOrigin == FieldOrigin.USER_CORRECTION -> FieldOrigin.USER_CORRECTION.label
+                meaningOrigin == FieldOrigin.IMPORTED -> FieldOrigin.IMPORTED.label
                 lexeme.contextualMeaning != null -> LexemeMeaningSource.CONTEXTUAL.label
-                meaningOrigin == MeaningOrigin.USER_OVERRIDE -> MeaningOrigin.USER_OVERRIDE.label
                 else -> lexeme.meaningSource.label
             },
             style = MaterialTheme.typography.labelSmall,
@@ -2918,6 +2959,7 @@ private fun LexemeContextExpansion(
                 lexemeId = lexeme.lexemeId,
                 content = userContent,
                 actions = actions,
+                language = occurrence.language,
             )
         }
         Row(
@@ -3047,11 +3089,17 @@ internal fun LexemeUserContentEditor(
     lexemeId: Long,
     content: LexemeUserContent?,
     actions: LexemeCardActions,
+    language: String = "en",
+    onDismiss: (() -> Unit)? = null,
 ) {
+    val japanese = language == "ja"
+    val pronunciationField = if (japanese) UserOverrideField.READING else UserOverrideField.IPA
+    val storedPronunciation = if (japanese) content?.readingOverride else content?.ipaOverride
     // null = "not edited in this session", so the stored value is shown.
     var noteDraft by rememberSaveable(lexemeId) { mutableStateOf<String?>(null) }
     var tagDraft by rememberSaveable(lexemeId) { mutableStateOf("") }
     var overrideDraft by rememberSaveable(lexemeId) { mutableStateOf<String?>(null) }
+    var pronunciationDraft by rememberSaveable(lexemeId) { mutableStateOf<String?>(null) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -3207,27 +3255,78 @@ internal fun LexemeUserContentEditor(
                 .testTag("lexeme_meaning_override_field"),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            PrimaryStudyButton(
-                onClick = {
-                    actions.setMeaningOverride(
-                        lexemeId,
-                        overrideDraft ?: content?.meaningOverride,
-                    )
-                    overrideDraft = null
-                },
-                modifier = Modifier.testTag("lexeme_meaning_override_save"),
-            ) {
-                Text("保存纠正")
-            }
             TertiaryStudyButton(
                 onClick = {
-                    actions.setMeaningOverride(lexemeId, null)
+                    actions.clearOverride(lexemeId, UserOverrideField.MEANING)
                     overrideDraft = null
                 },
                 enabled = !content?.meaningOverride.isNullOrEmpty() || !overrideDraft.isNullOrEmpty(),
                 modifier = Modifier.testTag("lexeme_meaning_override_clear"),
             ) {
-                Text("清除纠正")
+                Text("恢复默认释义")
+            }
+        }
+        StudyTextField(
+            value = pronunciationDraft ?: storedPronunciation.orEmpty(),
+            onValueChange = { pronunciationDraft = it },
+            label = if (japanese) {
+                "纠正读音（假名，不改动词典原文）"
+            } else {
+                "纠正读音（IPA，不改动词典原文）"
+            },
+            imeAction = ImeAction.Done,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("lexeme_pronunciation_override_field"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TertiaryStudyButton(
+                onClick = {
+                    actions.clearOverride(lexemeId, pronunciationField)
+                    pronunciationDraft = null
+                },
+                enabled = !storedPronunciation.isNullOrEmpty() || !pronunciationDraft.isNullOrEmpty(),
+                modifier = Modifier.testTag("lexeme_pronunciation_override_clear"),
+            ) {
+                Text("恢复默认读音")
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            PrimaryStudyButton(
+                onClick = {
+                    val storedMeaning = content?.meaningOverride.orEmpty()
+                    val newMeaning = overrideDraft ?: storedMeaning
+                    if (overrideDraft != null && newMeaning.trim() != storedMeaning.trim()) {
+                        actions.setOverride(
+                            lexemeId,
+                            UserOverrideField.MEANING,
+                            newMeaning,
+                        )
+                    }
+                    val newPronunciation = pronunciationDraft ?: storedPronunciation.orEmpty()
+                    if (pronunciationDraft != null &&
+                        newPronunciation.trim() != storedPronunciation.orEmpty().trim()
+                    ) {
+                        actions.setOverride(lexemeId, pronunciationField, newPronunciation)
+                    }
+                    overrideDraft = null
+                    pronunciationDraft = null
+                },
+                modifier = Modifier.testTag("lexeme_meaning_override_save"),
+            ) {
+                Text("保存纠正")
+            }
+            if (onDismiss != null) {
+                SecondaryStudyButton(
+                    onClick = {
+                        overrideDraft = null
+                        pronunciationDraft = null
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("lexeme_correction_cancel"),
+                ) {
+                    Text("取消")
+                }
             }
         }
     }
@@ -3249,12 +3348,29 @@ private fun FamiliarityChip(
     )
 }
 
-/** Head form（reading）, else surface + IPA, else an explicit dash. */
-private fun lexemePronunciation(lexeme: BrowsedLexeme): String {
-    val reading = lexeme.reading?.takeIf { it.isNotBlank() }
-    if (reading != null) return "（$reading）"
-    val ipa = lexeme.ipa?.takeIf { it.isNotBlank() }
-    return ipa ?: "—"
+/** Head form pronunciation with a Ticket 10 correction applied, or an explicit dash. */
+private fun lexemePronunciation(
+    lexeme: BrowsedLexeme,
+    content: LexemeUserContent? = null,
+): String {
+    val language = lexeme.occurrences.firstOrNull()?.language ?: "en"
+    val resolved = resolveLexemeFields(
+        language = language,
+        builtInMeaning = lexeme.dictionaryMeaning,
+        builtInIpa = lexeme.ipa,
+        builtInReading = lexeme.reading,
+        builtInPartOfSpeech = lexeme.partOfSpeech,
+        meaningOverride = content?.meaningOverride,
+        ipaOverride = content?.ipaOverride,
+        readingOverride = content?.readingOverride,
+    )
+    val value = resolved.pronunciation.value ?: return "—"
+    val marker = if (resolved.pronunciation.origin == FieldOrigin.USER_CORRECTION) {
+        " · ${resolved.pronunciation.origin.label}"
+    } else {
+        ""
+    }
+    return if (language == "ja") "（$value$marker）" else "$value$marker"
 }
 
 /**

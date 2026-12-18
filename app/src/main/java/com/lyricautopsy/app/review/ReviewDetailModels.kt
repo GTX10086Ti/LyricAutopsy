@@ -7,8 +7,10 @@ import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserOverrideField
 import com.lyricautopsy.app.library.MediaAccess
 import com.lyricautopsy.app.library.evaluateMediaHealth
+import com.lyricautopsy.app.usercontent.FieldOrigin
 import com.lyricautopsy.app.usercontent.LexemeUserContent
 import com.lyricautopsy.app.usercontent.UserContentRepository
+import com.lyricautopsy.app.usercontent.resolveLexemeField
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -126,6 +128,31 @@ fun reviewPronunciationLabel(context: ReviewLexemeContext): String {
     return if (ipa != null) "IPA：$ipa" else "发音：—"
 }
 
+/**
+ * Ticket 10: effective pronunciation with field provenance. A correction is
+ * appended with 我的纠正 beside the value; a missing value is explicit.
+ */
+fun resolvedPronunciationLabel(
+    language: String,
+    builtInIpa: String?,
+    builtInReading: String?,
+    override: String?,
+): String {
+    val japanese = language == "ja"
+    val resolved = if (japanese) {
+        resolveLexemeField(correction = override, builtIn = builtInReading)
+    } else {
+        resolveLexemeField(correction = override, builtIn = builtInIpa)
+    }
+    val prefix = if (japanese) "读音（假名）：" else "IPA："
+    return when (resolved.origin) {
+        FieldOrigin.MISSING -> "暂无读音"
+        FieldOrigin.USER_CORRECTION ->
+            "$prefix${resolved.value} · ${resolved.origin.label}"
+        else -> "$prefix${resolved.value}"
+    }
+}
+
 /** Explicit playback state: a missing URI or a broken source is never silent. */
 sealed interface ReviewTrackAudio {
     /** [durationMs] is the chosen recording's own length, never a parked song's. */
@@ -212,10 +239,14 @@ fun observeReviewUserContent(
         repository.observeContent(lexemeId),
         repository.observeTags(lexemeId),
         repository.observeOverride(lexemeId, UserOverrideField.MEANING),
-    ) { content, tags, override ->
+        repository.observeOverride(lexemeId, UserOverrideField.IPA),
+        repository.observeOverride(lexemeId, UserOverrideField.READING),
+    ) { content, tags, meaning, ipa, reading ->
         (content ?: LexemeUserContent(lexemeId)).copy(
             tags = tags.sorted(),
-            meaningOverride = override,
+            meaningOverride = meaning,
+            ipaOverride = ipa,
+            readingOverride = reading,
         )
     }
 }

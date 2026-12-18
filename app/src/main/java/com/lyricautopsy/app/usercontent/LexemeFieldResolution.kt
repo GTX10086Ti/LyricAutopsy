@@ -1,0 +1,135 @@
+package com.lyricautopsy.app.usercontent
+
+import com.lyricautopsy.app.data.UserOverrideField
+
+/**
+ * Where the effective value of one lexeme field came from.
+ *
+ * Ticket 10 keeps each field independent: the learner's correction wins for its
+ * own field only, then the built-in value, then (once dictionary import lands)
+ * an imported dictionary fallback, then an explicit missing state. The label is
+ * the learner-facing provenance shown beside the value.
+ */
+enum class FieldOrigin(val label: String?) {
+    /** A stored `user_overrides` entry for this exact field. */
+    USER_CORRECTION("我的纠正"),
+
+    /** The built-in dictionary value stored on the lexeme row. */
+    BUILT_IN("内置词典"),
+
+    /** The imported dictionary's value, kept out of the built-in columns. */
+    IMPORTED("导入词典"),
+
+    /** No value exists in any layer; the UI says 暂无… explicitly. */
+    MISSING(null),
+}
+
+/** One effective field value together with its source. */
+data class ResolvedLexemeField(
+    val value: String?,
+    val origin: FieldOrigin,
+) {
+    val isMissing: Boolean get() = origin == FieldOrigin.MISSING
+}
+
+/**
+ * Imported dictionary fields passed into the resolver by a later ticket.
+ *
+ * No dictionary table is read here; callers that have imported senses supply
+ * the applicable fallback values. Passing `null` keeps built-in behavior.
+ */
+data class ImportedLexemeFields(
+    val meaning: String? = null,
+    val ipa: String? = null,
+    val reading: String? = null,
+    val partOfSpeech: String? = null,
+)
+
+/** Effective fields for one lexeme, each resolved independently. */
+data class ResolvedLexemeFields(
+    val language: String,
+    val meaning: ResolvedLexemeField,
+    /** English IPA or Japanese kana reading, whichever the language uses. */
+    val pronunciation: ResolvedLexemeField,
+    val partOfSpeech: ResolvedLexemeField,
+) {
+    /** IPA for English, kana reading for Japanese. */
+    val pronunciationField: UserOverrideField
+        get() = if (language == "ja") UserOverrideField.READING else UserOverrideField.IPA
+
+    /** Prefix used by detail/review pronunciation lines. */
+    val pronunciationPrefix: String
+        get() = if (language == "ja") "读音（假名）：" else "IPA："
+}
+
+/** Trims a candidate value; blank/absent is not a value. */
+private fun present(value: String?): String? =
+    value?.trim()?.takeIf { it.isNotEmpty() }
+
+/**
+ * Per-field precedence: correction → built-in → imported → missing.
+ *
+ * Pure and side-effect free: a correction never mutates the built-in source and
+ * removing it simply reveals the latest fallback on the next read.
+ */
+fun resolveLexemeField(
+    correction: String?,
+    builtIn: String?,
+    imported: String? = null,
+): ResolvedLexemeField {
+    present(correction)?.let { return ResolvedLexemeField(it, FieldOrigin.USER_CORRECTION) }
+    present(builtIn)?.let { return ResolvedLexemeField(it, FieldOrigin.BUILT_IN) }
+    present(imported)?.let { return ResolvedLexemeField(it, FieldOrigin.IMPORTED) }
+    return ResolvedLexemeField(null, FieldOrigin.MISSING)
+}
+
+/**
+ * Resolves meaning, pronunciation and part of speech independently for [language].
+ *
+ * Only the language's own pronunciation field is consulted: an IPA correction
+ * on a Japanese lexeme (or a reading correction on an English one) is ignored
+ * even if a damaged row exists. Part of speech has no learner correction today;
+ * it still follows built-in → imported → missing.
+ */
+fun resolveLexemeFields(
+    language: String,
+    builtInMeaning: String?,
+    builtInIpa: String?,
+    builtInReading: String?,
+    builtInPartOfSpeech: String?,
+    meaningOverride: String?,
+    ipaOverride: String?,
+    readingOverride: String?,
+    imported: ImportedLexemeFields? = null,
+): ResolvedLexemeFields {
+    val japanese = language == "ja"
+    val meaning = resolveLexemeField(
+        correction = meaningOverride,
+        builtIn = builtInMeaning,
+        imported = imported?.meaning,
+    )
+    val pronunciation = if (japanese) {
+        resolveLexemeField(
+            correction = readingOverride,
+            builtIn = builtInReading,
+            imported = imported?.reading,
+        )
+    } else {
+        resolveLexemeField(
+            correction = ipaOverride,
+            builtIn = builtInIpa,
+            imported = imported?.ipa,
+        )
+    }
+    val partOfSpeech = resolveLexemeField(
+        correction = null,
+        builtIn = builtInPartOfSpeech,
+        imported = imported?.partOfSpeech,
+    )
+    return ResolvedLexemeFields(
+        language = language,
+        meaning = meaning,
+        pronunciation = pronunciation,
+        partOfSpeech = partOfSpeech,
+    )
+}

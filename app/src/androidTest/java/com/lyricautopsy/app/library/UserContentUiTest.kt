@@ -112,9 +112,9 @@ class UserContentCardUiTest {
         expandCard(100L)
 
         composeRule.onNodeWithTag("lexeme_base_meaning")
-            .assert(hasText("基础释义：（此处）久久不散（用户纠正）", substring = true))
+            .assert(hasText("基础释义：（此处）久久不散（我的纠正）", substring = true))
         composeRule.onNodeWithTag("lexeme_meaning_source")
-            .assert(hasText("释义来源：用户纠正", substring = true))
+            .assert(hasText("释义来源：我的纠正", substring = true))
     }
 
     @Test
@@ -396,7 +396,14 @@ class UserContentCardUiTest {
         override fun observeOverride(
             lexemeId: Long,
             field: UserOverrideField,
-        ): Flow<String?> = state.map { it[lexemeId]?.meaningOverride }
+        ): Flow<String?> = state.map { content ->
+            val row = content[lexemeId] ?: return@map null
+            when (field) {
+                UserOverrideField.MEANING -> row.meaningOverride
+                UserOverrideField.IPA -> row.ipaOverride
+                UserOverrideField.READING -> row.readingOverride
+            }
+        }
 
         override fun observeHiddenLexemeIds(trackId: Long): Flow<Set<Long>> =
             state.map { content -> content.filterValues { it.hidden }.keys }
@@ -428,12 +435,17 @@ class UserContentCardUiTest {
             lexemeId: Long,
             field: UserOverrideField,
             value: String?,
-        ) = update(lexemeId) {
-            it.copy(meaningOverride = value?.trim()?.takeIf { text -> text.isNotEmpty() })
+        ) = update(lexemeId) { row ->
+            val normalized = value?.trim()?.takeIf { text -> text.isNotEmpty() }
+            when (field) {
+                UserOverrideField.MEANING -> row.copy(meaningOverride = normalized)
+                UserOverrideField.IPA -> row.copy(ipaOverride = normalized)
+                UserOverrideField.READING -> row.copy(readingOverride = normalized)
+            }
         }
 
         override suspend fun clearOverride(lexemeId: Long, field: UserOverrideField) =
-            update(lexemeId) { it.copy(meaningOverride = null) }
+            setOverride(lexemeId, field, null)
 
         override suspend fun setGrammarPointHidden(
             trackExternalUuid: String,
