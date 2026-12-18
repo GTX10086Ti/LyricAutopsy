@@ -1,6 +1,10 @@
 package com.lyricautopsy.app.usercontent
 
+import com.lyricautopsy.app.data.LexemeDao
 import com.lyricautopsy.app.data.UserOverrideField
+import com.lyricautopsy.app.data.VocabularyImportedSenseRow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /**
  * Where the effective value of one lexeme field came from.
@@ -44,6 +48,47 @@ data class ImportedLexemeFields(
     val reading: String? = null,
     val partOfSpeech: String? = null,
 )
+
+/**
+ * Reactive lookup of the imported dictionary's fallback fields for one K.
+ *
+ * Implementations observe Room so an import update or removal re-resolves the
+ * effective fields without promoting imported values into built-in columns.
+ */
+fun interface ImportedFieldsLookup {
+    fun fields(language: String, normalizedForm: String): Flow<ImportedLexemeFields?>
+}
+
+/**
+ * Summary of one head's ordered imported senses: each field independently takes
+ * the first nonblank value in `senseOrder`. Head-only entries (zero senses) and
+ * blank cells yield no fallback for that field.
+ */
+fun importedLexemeFields(rows: List<VocabularyImportedSenseRow>): ImportedLexemeFields? {
+    if (rows.isEmpty()) return null
+    fun first(selector: (VocabularyImportedSenseRow) -> String?): String? =
+        rows.asSequence()
+            .mapNotNull { selector(it)?.trim()?.takeIf { value -> value.isNotEmpty() } }
+            .firstOrNull()
+    val fields = ImportedLexemeFields(
+        meaning = first { it.meaning },
+        ipa = first { it.ipa },
+        reading = first { it.reading },
+        partOfSpeech = first { it.partOfSpeech },
+    )
+    return fields.takeIf {
+        it.meaning != null || it.ipa != null || it.reading != null || it.partOfSpeech != null
+    }
+}
+
+/** Room-backed [ImportedFieldsLookup] over the shared lexeme/dictionary DAO. */
+class RoomImportedFieldsLookup(
+    private val lexemeDao: LexemeDao,
+) : ImportedFieldsLookup {
+    override fun fields(language: String, normalizedForm: String): Flow<ImportedLexemeFields?> =
+        lexemeDao.observeImportedSenseRows(language, normalizedForm)
+            .map { rows -> importedLexemeFields(rows) }
+}
 
 /** Effective fields for one lexeme, each resolved independently. */
 data class ResolvedLexemeFields(

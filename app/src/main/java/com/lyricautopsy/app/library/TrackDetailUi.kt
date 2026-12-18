@@ -146,8 +146,11 @@ import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
 import com.lyricautopsy.app.usercontent.LexemeUserContent
 import com.lyricautopsy.app.usercontent.FieldOrigin
+import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
+import com.lyricautopsy.app.usercontent.ImportedLexemeFields
 import com.lyricautopsy.app.usercontent.UserContentFileRead
 import com.lyricautopsy.app.usercontent.UserContentRepository
+import kotlinx.coroutines.flow.map
 import com.lyricautopsy.app.ui.PrimaryStudyButton
 import com.lyricautopsy.app.ui.SecondaryStudyButton
 import com.lyricautopsy.app.ui.StudyTextField
@@ -408,6 +411,11 @@ fun TrackDetailScreen(
      * labels, counts and switching controls.
      */
     onOpenLyricManagement: () -> Unit = {},
+    /**
+     * Ticket 06: reactive imported-dictionary fallback for the 词条 tab, kept
+     * separate from built-in columns; null keeps previews/tests on built-in values.
+     */
+    importedFieldsLookup: ImportedFieldsLookup? = null,
     modifier: Modifier = Modifier,
     statusContent: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -1569,6 +1577,7 @@ fun TrackDetailScreen(
                         userContent = userContent,
                         cardActions = cardActions,
                         userContentRepository = userContentRepository,
+                        importedFieldsLookup = importedFieldsLookup,
                         grammarPack = grammarPack,
                         grammarState = grammarState,
                         expandedLexemeId = expandedLexemeId,
@@ -2151,6 +2160,7 @@ private fun LexemeBrowserSection(
     userContent: Map<Long, LexemeUserContent> = emptyMap(),
     cardActions: LexemeCardActions? = null,
     userContentRepository: UserContentRepository? = null,
+    importedFieldsLookup: ImportedFieldsLookup? = null,
     grammarPack: GrammarPackEntity? = null,
     grammarState: GrammarPackState = GrammarPackState.NONE,
     emptyMessage: String? = null,
@@ -2242,6 +2252,7 @@ private fun LexemeBrowserSection(
                                 previewingLineId = previewingLineId,
                                 userContent = userContent[lexeme.lexemeId],
                                 actions = cardActions,
+                                importedFieldsLookup = importedFieldsLookup,
                                 grammarPack = grammarPack,
                                 grammarState = grammarState,
                                 onToggle = { onToggleExpanded(lexeme.lexemeId) },
@@ -2264,6 +2275,7 @@ private fun LexemeBrowserSection(
                         previewingLineId = previewingLineId,
                         userContent = userContent[lexeme.lexemeId],
                         actions = cardActions,
+                        importedFieldsLookup = importedFieldsLookup,
                         grammarPack = grammarPack,
                         grammarState = grammarState,
                         onToggle = { onToggleExpanded(lexeme.lexemeId) },
@@ -2708,6 +2720,7 @@ private fun LexemeContextCard(
     previewingLineId: Long?,
     userContent: LexemeUserContent?,
     actions: LexemeCardActions?,
+    importedFieldsLookup: ImportedFieldsLookup? = null,
     grammarPack: GrammarPackEntity? = null,
     grammarState: GrammarPackState = GrammarPackState.NONE,
     onToggle: () -> Unit,
@@ -2720,6 +2733,12 @@ private fun LexemeContextCard(
     // languages or scripts can share a normalized form, so the id is the only
     // unique card key.
     val tagSuffix = lexeme.lexemeId
+    val lexemeLanguage = lexeme.occurrences.firstOrNull()?.language ?: "en"
+    // Ticket 06: imported dictionary fallback is observed per K and never
+    // copied into the built-in lexeme columns.
+    val importedFields by remember(importedFieldsLookup, lexemeLanguage, lexeme.normalizedForm) {
+        importedFieldsLookup?.fields(lexemeLanguage, lexeme.normalizedForm) ?: flowOf(null)
+    }.collectAsState(initial = null)
     StudySectionCard {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -2746,14 +2765,17 @@ private fun LexemeContextCard(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = lexemePronunciation(lexeme, userContent),
+                        text = lexemePronunciation(lexeme, userContent, importedFields),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Text(
-                    text = "${lexeme.partOfSpeech ?: "词性未标注"} · 在这首歌出现 " +
-                        "${lexeme.occurrenceCount} 次",
+                    text = "${
+                        lexeme.partOfSpeech?.takeIf { it.isNotBlank() }
+                            ?: importedFields?.partOfSpeech
+                            ?: "词性未标注"
+                    } · 在这首歌出现 ${lexeme.occurrenceCount} 次",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
@@ -2779,6 +2801,7 @@ private fun LexemeContextCard(
                     previewingLineId = previewingLineId,
                     userContent = userContent,
                     actions = actions,
+                    importedFields = importedFields,
                     grammarPack = grammarPack,
                     grammarState = grammarState,
                     onPlayLine = onPlayLine,
@@ -2798,6 +2821,7 @@ private fun LexemeContextExpansion(
     previewingLineId: Long?,
     userContent: LexemeUserContent?,
     actions: LexemeCardActions?,
+    importedFields: ImportedLexemeFields? = null,
     grammarPack: GrammarPackEntity? = null,
     grammarState: GrammarPackState = GrammarPackState.NONE,
     onPlayLine: (LineLexeme) -> Unit,
@@ -2869,15 +2893,16 @@ private fun LexemeContextExpansion(
             meaningOverride = userContent?.meaningOverride,
             ipaOverride = userContent?.ipaOverride,
             readingOverride = userContent?.readingOverride,
+            imported = importedFields,
         )
         val shownBaseMeaning = resolvedFields.meaning.value
         val meaningOrigin = resolvedFields.meaning.origin
         shownBaseMeaning?.let { base ->
             Text(
-                text = if (meaningOrigin == FieldOrigin.USER_CORRECTION) {
-                    "基础释义：$base（我的纠正）"
-                } else {
-                    "基础释义：$base"
+                text = when (meaningOrigin) {
+                    FieldOrigin.USER_CORRECTION -> "基础释义：$base（我的纠正）"
+                    FieldOrigin.IMPORTED -> "基础释义：$base（导入词典）"
+                    else -> "基础释义：$base"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("lexeme_base_meaning"),
@@ -3348,10 +3373,11 @@ private fun FamiliarityChip(
     )
 }
 
-/** Head form pronunciation with a Ticket 10 correction applied, or an explicit dash. */
+/** Head form pronunciation with a Ticket 10 correction or Ticket 06 imported fallback applied, or an explicit dash. */
 private fun lexemePronunciation(
     lexeme: BrowsedLexeme,
     content: LexemeUserContent? = null,
+    imported: ImportedLexemeFields? = null,
 ): String {
     val language = lexeme.occurrences.firstOrNull()?.language ?: "en"
     val resolved = resolveLexemeFields(
@@ -3363,12 +3389,13 @@ private fun lexemePronunciation(
         meaningOverride = content?.meaningOverride,
         ipaOverride = content?.ipaOverride,
         readingOverride = content?.readingOverride,
+        imported = imported,
     )
     val value = resolved.pronunciation.value ?: return "—"
-    val marker = if (resolved.pronunciation.origin == FieldOrigin.USER_CORRECTION) {
-        " · ${resolved.pronunciation.origin.label}"
-    } else {
-        ""
+    val marker = when (resolved.pronunciation.origin) {
+        FieldOrigin.USER_CORRECTION -> " · ${resolved.pronunciation.origin.label}"
+        FieldOrigin.IMPORTED -> " · ${resolved.pronunciation.origin.label}"
+        else -> ""
     }
     return if (language == "ja") "（$value$marker）" else "$value$marker"
 }

@@ -57,6 +57,17 @@ fun pendingRecognitionLanguages(lines: List<LyricLineEntity>): List<String> =
         .sorted()
         .toList()
 
+/**
+ * Ticket 06: flat read of one head's ordered imported senses for the lookup
+ * fallback overlay. Never written by anything outside the dictionary importer.
+ */
+data class VocabularyImportedSenseRow(
+    @ColumnInfo(name = "partOfSpeech") val partOfSpeech: String?,
+    @ColumnInfo(name = "meaning") val meaning: String?,
+    @ColumnInfo(name = "ipa") val ipa: String?,
+    @ColumnInfo(name = "reading") val reading: String?,
+)
+
 data class VocabularyGroupSummary(
     val groupKey: String,
     val displayName: String,

@@ -367,6 +367,25 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
     @Query("SELECT normalizedForm FROM vocabulary_entries WHERE language = :language ORDER BY normalizedForm ASC")
     suspend fun importedHeadwordsFor(language: String): List<String>
 
+    /**
+     * Ticket 06: ordered imported senses for one K, observed for the effective
+     * field overlay. Joining the parent entry keeps a head-only entry observed
+     * too; removing the dictionary row removes its fallback immediately.
+     */
+    @Query(
+        "SELECT s.partOfSpeech AS partOfSpeech, s.meaning AS meaning, " +
+            "s.ipa AS ipa, s.reading AS reading " +
+            "FROM vocabulary_senses AS s " +
+            "INNER JOIN vocabulary_entries AS e " +
+            "ON e.language = s.language AND e.normalizedForm = s.normalizedForm " +
+            "WHERE s.language = :language AND s.normalizedForm = :normalizedForm " +
+            "ORDER BY s.senseOrder ASC",
+    )
+    fun observeImportedSenseRows(
+        language: String,
+        normalizedForm: String,
+    ): Flow<List<VocabularyImportedSenseRow>>
+
     /** Counts how many of [lyricLineIds] really belong to the target Song version. */
     @Query(
         "SELECT COUNT(*) FROM lyric_lines WHERE trackId = :trackId " +

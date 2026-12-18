@@ -48,6 +48,8 @@ import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.usercontent.FieldOrigin
+import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
+import com.lyricautopsy.app.usercontent.ImportedLexemeFields
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import com.lyricautopsy.app.usercontent.resolveLexemeFields
 import kotlinx.coroutines.flow.Flow
@@ -92,12 +94,24 @@ internal fun ReviewDetailAnswer(
     practiceWaveformRepository: com.lyricautopsy.app.library.PracticeWaveformRepository? = null,
     /** Ticket 37 seam: one audition debouncer shared by every context card. */
     boundaryAuditionScheduler: BoundaryAuditionScheduler? = null,
+    /** Ticket 06: head form of the bound lexeme, for the imported fallback overlay. */
+    normalizedForm: String? = null,
+    /** Ticket 06: reactive imported-dictionary fallback; null keeps built-in values. */
+    importedFieldsLookup: ImportedFieldsLookup? = null,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
 ) {
     val contexts by remember(contextsFlow, languageTag) {
         contextsFlow.map { rows -> orderReviewContexts(rows, languageTag) }
     }.collectAsState(initial = emptyList())
+    val headNormalizedForm = normalizedForm ?: contexts.firstOrNull()?.normalizedForm
+    val importedFields by remember(importedFieldsLookup, languageTag, headNormalizedForm) {
+        if (importedFieldsLookup == null || headNormalizedForm.isNullOrBlank()) {
+            flowOf<ImportedLexemeFields?>(null)
+        } else {
+            importedFieldsLookup.fields(languageTag, headNormalizedForm)
+        }
+    }.collectAsState(initial = null)
     val audio by remember(contextsFlow, mediaSourceDataSource, trackDurations) {
         observeReviewTrackAudio(contextsFlow, mediaSourceDataSource, trackDurations)
     }.collectAsState(initial = emptyMap())
@@ -149,6 +163,7 @@ internal fun ReviewDetailAnswer(
         meaningOverride = userContent?.meaningOverride,
         ipaOverride = userContent?.ipaOverride,
         readingOverride = userContent?.readingOverride,
+        imported = importedFields,
     )
     val baseMeaning = resolvedFields.meaning.value
     val displayMeaning = baseMeaning ?: contextualMeaning
@@ -264,6 +279,7 @@ internal fun ReviewDetailAnswer(
                 builtInIpa = head?.ipa,
                 builtInReading = head?.reading,
                 override = userContent?.pronunciationOverride(languageTag),
+                imported = importedFields,
             ),
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.testTag("review_detail_pronunciation"),

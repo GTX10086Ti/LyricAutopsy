@@ -121,7 +121,10 @@ import com.lyricautopsy.app.search.SEARCH_NO_CURRENT_CONTEXT_MESSAGE
 import com.lyricautopsy.app.search.searchOpenTarget
 import com.lyricautopsy.app.search.SearchScreen
 import com.lyricautopsy.app.trackbundle.TrackImporter
+import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
+import com.lyricautopsy.app.usercontent.RoomImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.UserContentRepository
+import com.lyricautopsy.app.vocabulary.RoomVocabularyDictionaryImportRepository
 import com.lyricautopsy.app.ui.StudyStateBanner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -618,6 +621,14 @@ fun LyricAutopsyApp(
     }
 
     val lookupDao = database?.lexemeDao()
+    // Ticket 06: reactive imported-dictionary fallback for Song cards and
+    // revealed review answers; built-in columns and Occurrences stay untouched.
+    val importedFieldsLookup: ImportedFieldsLookup? = remember(lookupDao) {
+        lookupDao?.let { RoomImportedFieldsLookup(it) }
+    }
+    val vocabularyDictionaryRepository = remember(database) {
+        database?.let { RoomVocabularyDictionaryImportRepository(it) }
+    }
     var lookupId by rememberSaveable { mutableStateOf<Long?>(null) }
     fun openSearchResult(result: SearchResult) {
         if (lookupDao != null && result.lexemeId != null) {
@@ -833,6 +844,7 @@ fun LyricAutopsyApp(
                             onSetShowTranslations = onSetShowTranslations,
                             activeVersionUuid = lyricState?.activeVersionUuid,
                             // Ticket 18: reach 歌词管理 from Song details → ⋮.
+                            importedFieldsLookup = importedFieldsLookup,
                             onOpenLyricManagement = {
                                 if (lyricVersionManagementSource == null) {
                                     unavailableMessage = "无法打开歌词管理：歌词数据层不可用。"
@@ -964,6 +976,7 @@ fun LyricAutopsyApp(
                         // T12: the review detail reuses the same read-only seams as
                         // the song screen, and "回到歌词" deep-links to that line.
                         reviewUserContentRepository = userContentRepository,
+                        importedFieldsLookup = importedFieldsLookup,
                         reviewMediaSourceDataSource = trackMediaSourceDataSource,
                         reviewPlayback = playbackController,
                         practiceClipDao = practiceClipDao,
@@ -1113,6 +1126,7 @@ fun LyricAutopsyApp(
             dao = database?.vocabularyDao(),
             onBack = { vocabularyManagementOpen = false },
             vocabularyImportInteractor = vocabularyImportInteractor,
+            dictionaryImportRepository = vocabularyDictionaryRepository,
             importRoutePreferencesStore = importRoutePreferencesStore,
         )
     }
@@ -1207,6 +1221,8 @@ private fun DestinationScreen(
     onFinalResult: (ReviewFinalResult) -> Unit = {},
     onReviewRoundStart: () -> Unit = {},
     reviewUserContentRepository: UserContentRepository? = null,
+    /** Ticket 06: imported dictionary fallback for revealed review answers. */
+    importedFieldsLookup: ImportedFieldsLookup? = null,
     reviewMediaSourceDataSource: TrackMediaSourceDataSource? = null,
     reviewPlayback: PlaybackController? = null,
     practiceClipDao: PracticeClipDao? = null,
@@ -1258,6 +1274,7 @@ private fun DestinationScreen(
                 onFinalResult = onFinalResult,
                 onRoundStart = onReviewRoundStart,
                 userContentRepository = reviewUserContentRepository,
+                importedFieldsLookup = importedFieldsLookup,
                 mediaSourceDataSource = reviewMediaSourceDataSource,
                 playback = reviewPlayback,
                 practiceClipDao = practiceClipDao,

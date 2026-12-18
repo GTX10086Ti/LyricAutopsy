@@ -113,7 +113,7 @@
 
 ## Ticket 06 — Import and incrementally update a reference dictionary
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 03, Ticket 05
 - **What to build:** Confirm a dictionary-only preview and see missing fields filled on existing Song and revealed review cards. Update the same language dictionary from another file without creating review cards.
 - **Storyboard:** 03 word, 05 manage, 06 import, 08 review
@@ -121,11 +121,13 @@
 
 ### Acceptance criteria
 
-- [ ] For unambiguous heads, preview distinct additions, matches, changed and retained values by language. Require explicit acknowledgment to skip invalid rows. Save only the accepted snapshot and show an applied summary.
-- [ ] Import a missing reading and conflicting meaning. Resolve each field in order of learner correction, built-in value, then imported fallback. Show provenance and keep recall free of hints.
-- [ ] Update from a renamed file and repeat with blank and omitted IPA. Keep prior IPA and absent heads. Repeating unchanged input does not duplicate entries. An identical spelling in another language remains separate.
-- [ ] Keep imported data separate from built-in fields and Occurrences. Reopen the Song and verify unchanged notes, positions, learning records and review counts. The dictionary count includes unmatched heads.
-- [ ] Cancel, change a relevant value after preview and inject a failed write. Reject stale plans or roll back the entire write. Reopening shows the last committed state. Defer unresolved identity or sense conflicts to explicit resolution.
+- [x] For unambiguous heads, preview distinct additions, matches, changed and retained values by language. Require explicit acknowledgment to skip invalid rows. Save only the accepted snapshot and show an applied summary.
+- [x] Import a missing reading and conflicting meaning. Resolve each field in order of learner correction, built-in value, then imported fallback. Show provenance and keep recall free of hints.
+- [x] Update from a renamed file and repeat with blank and omitted IPA. Keep prior IPA and absent heads. Repeating unchanged input does not duplicate entries. An identical spelling in another language remains separate.
+- [x] Keep imported data separate from built-in fields and Occurrences. Reopen the Song and verify unchanged notes, positions, learning records and review counts. The dictionary count includes unmatched heads.
+- [x] Cancel, change a relevant value after preview and inject a failed write. Reject stale plans or roll back the entire write. Reopening shows the last committed state. Defer unresolved identity or sense conflicts to explicit resolution.
+
+**Verification** — Gradle compileDebugKotlin, lintDebug and testDebugUnitTest passed (1226 tests). MuMu API 35 connectedDebugAndroidTest passed VocabularyDictionaryImportRepositoryTest, VocabularyDictionaryImportUiDeviceTest and VocabularyImportUiDeviceTest (19 tests). Membership/combined confirmation remains blocked pending Tickets 08/09; full connected suite and 5k-row fixture not run. UI evidence in VocabularyDictionaryImportUiDeviceTest; no separate screenshot.
 
 ---
 

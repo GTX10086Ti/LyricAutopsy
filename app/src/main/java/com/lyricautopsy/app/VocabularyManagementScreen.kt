@@ -21,6 +21,7 @@ import com.lyricautopsy.app.fileimport.ImportRoutePreferencesStore
 import com.lyricautopsy.app.fileimport.PickerRouteResolver
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.ui.SecondaryStudyButton
+import com.lyricautopsy.app.vocabulary.VocabularyDictionaryImportRepository
 import com.lyricautopsy.app.vocabulary.VocabularyGroupPolicy
 import com.lyricautopsy.app.vocabulary.VocabularyImportInteractor
 import com.lyricautopsy.app.vocabulary.VocabularyImportScreen
@@ -34,6 +35,8 @@ internal fun VocabularyManagementScreen(
     dao: VocabularyDao?,
     onBack: () -> Unit,
     vocabularyImportInteractor: VocabularyImportInteractor? = null,
+    /** Ticket 06: dictionary-only plan/apply seam; null keeps confirmation disabled. */
+    dictionaryImportRepository: VocabularyDictionaryImportRepository? = null,
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
     pickerRouteResolver: PickerRouteResolver? = null,
     vocabularyRegistryProvider: (() -> ActivityResultRegistry?)? = null,
@@ -64,6 +67,7 @@ internal fun VocabularyManagementScreen(
                 } else {
                     VocabularyImportScreen(
                         interactor = interactor,
+                        dictionaryImportRepository = dictionaryImportRepository,
                         initialLanguage = if (language == "ja") {
                             SupportedLanguage.JAPANESE
                         } else {

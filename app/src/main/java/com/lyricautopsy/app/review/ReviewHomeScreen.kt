@@ -35,6 +35,7 @@ import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.library.SongDisplayName
 import com.lyricautopsy.app.library.PracticePreferencesStore
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
@@ -74,6 +75,8 @@ fun ReviewHomeScreen(
     // FakeReviewRepository. They are read-only sources plus two navigation
     // callbacks; none of them can write a Review Event or Review State.
     userContentRepository: UserContentRepository? = null,
+    /** Ticket 06: reactive imported-dictionary fallback for revealed answers. */
+    importedFieldsLookup: ImportedFieldsLookup? = null,
     mediaSourceDataSource: TrackMediaSourceDataSource? = null,
     playback: PlaybackController? = null,
     /** Ticket 08: the same preference store song detail uses. */
@@ -378,6 +381,7 @@ fun ReviewHomeScreen(
                     onNext = ::handleAdvance,
                     contextsFlow = contextsFlow,
                     userContentRepository = userContentRepository,
+                    importedFieldsLookup = importedFieldsLookup,
                     mediaSourceDataSource = mediaSourceDataSource,
                     trackDurations = trackDurations,
                     playback = playback,

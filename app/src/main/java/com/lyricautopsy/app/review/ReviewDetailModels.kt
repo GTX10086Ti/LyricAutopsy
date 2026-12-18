@@ -8,6 +8,7 @@ import com.lyricautopsy.app.data.UserOverrideField
 import com.lyricautopsy.app.library.MediaAccess
 import com.lyricautopsy.app.library.evaluateMediaHealth
 import com.lyricautopsy.app.usercontent.FieldOrigin
+import com.lyricautopsy.app.usercontent.ImportedLexemeFields
 import com.lyricautopsy.app.usercontent.LexemeUserContent
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import com.lyricautopsy.app.usercontent.resolveLexemeField
@@ -129,25 +130,29 @@ fun reviewPronunciationLabel(context: ReviewLexemeContext): String {
 }
 
 /**
- * Ticket 10: effective pronunciation with field provenance. A correction is
- * appended with 我的纠正 beside the value; a missing value is explicit.
+ * Ticket 10 · 06: effective pronunciation with field provenance. A correction
+ * or imported fallback is appended with its source beside the value; a missing
+ * value is explicit. Order: correction → built-in → imported → missing.
  */
 fun resolvedPronunciationLabel(
     language: String,
     builtInIpa: String?,
     builtInReading: String?,
     override: String?,
+    imported: ImportedLexemeFields? = null,
 ): String {
     val japanese = language == "ja"
     val resolved = if (japanese) {
-        resolveLexemeField(correction = override, builtIn = builtInReading)
+        resolveLexemeField(correction = override, builtIn = builtInReading, imported = imported?.reading)
     } else {
-        resolveLexemeField(correction = override, builtIn = builtInIpa)
+        resolveLexemeField(correction = override, builtIn = builtInIpa, imported = imported?.ipa)
     }
     val prefix = if (japanese) "读音（假名）：" else "IPA："
     return when (resolved.origin) {
         FieldOrigin.MISSING -> "暂无读音"
         FieldOrigin.USER_CORRECTION ->
+            "$prefix${resolved.value} · ${resolved.origin.label}"
+        FieldOrigin.IMPORTED ->
             "$prefix${resolved.value} · ${resolved.origin.label}"
         else -> "$prefix${resolved.value}"
     }

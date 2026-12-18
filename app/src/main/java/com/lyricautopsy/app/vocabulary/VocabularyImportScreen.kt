@@ -107,6 +107,11 @@ internal fun VocabularyImportScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     initialLanguage: SupportedLanguage = SupportedLanguage.ENGLISH,
+    /**
+     * Ticket 06: dictionary-only plan/apply seam. Null keeps confirmation
+     * disabled (previews/tests without a database); production injects Room.
+     */
+    dictionaryImportRepository: VocabularyDictionaryImportRepository? = null,
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
     pickerRouteResolver: PickerRouteResolver? = null,
     registryProvider: (() -> ActivityResultRegistry?)? = null,
@@ -187,6 +192,105 @@ internal fun VocabularyImportScreen(
     }
 
     val preview = remember(draft.rawText, draft.configuration) { draft.preview() }
+
+    // Ticket 06: accepted dictionary snapshot. A new preview/config discards the
+    // old plan, summary and stale/error state; the write transaction rechecks
+    // the snapshot so a plan can never apply to a changed dictionary.
+    var dictionaryPlan by remember { mutableStateOf<VocabularyDictionaryPlan?>(null) }
+    var plannedRows by remember { mutableStateOf<List<VocabularyValidRow>?>(null) }
+    var planLoading by remember { mutableStateOf(false) }
+    var planRefreshToken by remember { mutableIntStateOf(0) }
+    var planError by remember { mutableStateOf<String?>(null) }
+    var applying by remember { mutableStateOf(false) }
+    var appliedSummary by remember { mutableStateOf<VocabularyDictionaryAppliedSummary?>(null) }
+    var appliedSkippedRows by remember { mutableIntStateOf(0) }
+    var stalePlanMessage by remember { mutableStateOf<String?>(null) }
+    var applyErrorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(preview) {
+        appliedSummary = null
+        appliedSkippedRows = 0
+        stalePlanMessage = null
+        applyErrorMessage = null
+    }
+
+    LaunchedEffect(preview, dictionaryImportRepository, planRefreshToken) {
+        stalePlanMessage = null
+        applyErrorMessage = null
+        val current = preview
+        val repository = dictionaryImportRepository
+        if (repository == null ||
+            current == null ||
+            current.isBlocked ||
+            current.validRows.isEmpty() ||
+            !current.configuration.uses.dictionary
+        ) {
+            dictionaryPlan = null
+            plannedRows = null
+            planLoading = false
+            planError = null
+            return@LaunchedEffect
+        }
+        planLoading = true
+        planError = null
+        dictionaryPlan = null
+        plannedRows = null
+        try {
+            val plan = withContext(Dispatchers.IO) { repository.plan(current.validRows) }
+            dictionaryPlan = plan
+            plannedRows = current.validRows
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (exception: RuntimeException) {
+            planError = "无法读取当前词库以生成差异：${
+                exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"
+            }"
+        } finally {
+            planLoading = false
+        }
+    }
+
+    fun confirmDictionaryImport() {
+        val repository = dictionaryImportRepository ?: return
+        val plan = dictionaryPlan ?: return
+        val current = preview ?: return
+        if (applying || appliedSummary != null || stalePlanMessage != null) return
+        if (plannedRows != current.validRows) return
+        if (!current.canConfirm(draft.errorsAcknowledged)) return
+        if (!current.configuration.uses.dictionary || current.configuration.uses.membership) return
+        applying = true
+        applyErrorMessage = null
+        scope.launch {
+            val outcome = try {
+                withContext(Dispatchers.IO) { repository.apply(plan) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (exception: RuntimeException) {
+                VocabularyDictionaryApplyOutcome.Failed(
+                    "保存词库失败，未写入任何更改：${
+                        exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"
+                    }",
+                )
+            }
+            when (outcome) {
+                is VocabularyDictionaryApplyOutcome.Applied -> {
+                    appliedSummary = outcome.summary
+                    appliedSkippedRows = current.rejectedRowCount
+                    applyErrorMessage = null
+                    stalePlanMessage = null
+                }
+                is VocabularyDictionaryApplyOutcome.Stale -> {
+                    stalePlanMessage = outcome.reason.ifBlank {
+                        "词库内容在预览后已发生变化，请刷新预览后重试。"
+                    }
+                }
+                is VocabularyDictionaryApplyOutcome.Failed -> {
+                    applyErrorMessage = outcome.reason.ifBlank { "保存词库失败，未写入任何更改。" }
+                }
+            }
+            applying = false
+        }
+    }
 
     fun handlePickerResult(
         token: Int,
@@ -745,19 +849,168 @@ internal fun VocabularyImportScreen(
                     }
                 }
 
+                val dictionaryOnlyUse = preview.configuration.uses.dictionary &&
+                    !preview.configuration.uses.membership
+                val planMatchesPreview = dictionaryPlan != null &&
+                    plannedRows == preview.validRows
+                val readyPlan = if (dictionaryOnlyUse && planMatchesPreview) dictionaryPlan else null
+
+                if (preview.configuration.uses.membership) {
+                    Text(
+                        text = "本次仅支持参考词典导入；含分组词表的导入将在后续版本开放，当前无法确认。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("vocabulary_membership_deferred"),
+                    )
+                }
+                if (dictionaryOnlyUse && planLoading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                        Text(
+                            text = "正在比对现有词典…",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("vocabulary_plan_loading"),
+                        )
+                    }
+                }
+                planError?.let { message ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vocabulary_plan_error")
+                            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(message, style = MaterialTheme.typography.bodyMedium)
+                            TextButton(
+                                onClick = { planRefreshToken += 1 },
+                                enabled = interactionEnabled,
+                                modifier = Modifier.testTag("vocabulary_plan_retry"),
+                            ) { Text("重新比对") }
+                        }
+                    }
+                }
+
+                if (readyPlan != null) {
+                    DictionaryPlanSection(plan = readyPlan)
+                }
+
+                appliedSummary?.let { summary ->
+                    DictionaryAppliedSummarySection(
+                        summary = summary,
+                        skippedRows = appliedSkippedRows,
+                    )
+                }
+
+                stalePlanMessage?.let { message ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vocabulary_stale_plan")
+                            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(message, style = MaterialTheme.typography.bodyMedium)
+                            TextButton(
+                                onClick = {
+                                    stalePlanMessage = null
+                                    dictionaryPlan = null
+                                    plannedRows = null
+                                    planRefreshToken += 1
+                                },
+                                enabled = interactionEnabled && !applying,
+                                modifier = Modifier.testTag("vocabulary_refresh_preview"),
+                            ) { Text("刷新预览") }
+                        }
+                    }
+                }
+
+                applyErrorMessage?.let { message ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vocabulary_apply_error")
+                            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(message, style = MaterialTheme.typography.bodyMedium)
+                            TextButton(
+                                onClick = { confirmDictionaryImport() },
+                                enabled = !applying && readyPlan != null &&
+                                    stalePlanMessage == null &&
+                                    preview.canConfirm(draft.errorsAcknowledged),
+                                modifier = Modifier.testTag("vocabulary_apply_retry"),
+                            ) { Text("重试导入") }
+                        }
+                    }
+                }
+
+                if (applying) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                        Text(
+                            text = "正在导入词库…",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("vocabulary_apply_progress"),
+                        )
+                    }
+                }
+
                 Text(
-                    text = "仅预览：本次不会写入词库。",
+                    text = "确认导入只写入参考词典，不会创建复习卡片或修改歌词。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("vocabulary_import_readonly"),
                 )
+                val canConfirmNow = dictionaryImportRepository != null &&
+                    dictionaryOnlyUse &&
+                    readyPlan != null &&
+                    !planLoading &&
+                    !applying &&
+                    stalePlanMessage == null &&
+                    appliedSummary == null &&
+                    plannedRows == preview.validRows &&
+                    preview.canConfirm(draft.errorsAcknowledged)
                 PrimaryStudyButton(
-                    onClick = {},
-                    enabled = false,
+                    onClick = { confirmDictionaryImport() },
+                    enabled = canConfirmNow,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("vocabulary_import_confirm"),
-                ) { Text("确认导入（暂未开放）") }
+                ) {
+                    Text(
+                        when {
+                            appliedSummary != null -> "已导入"
+                            dictionaryImportRepository == null -> "确认导入（暂未开放）"
+                            applying -> "正在导入…"
+                            else -> "确认导入"
+                        },
+                    )
+                }
             }
 
             TertiaryStudyButton(
@@ -787,6 +1040,176 @@ internal fun VocabularyImportScreen(
                 launchPicker(route)
             },
             onDismiss = { routeSheetOpen = false },
+        )
+    }
+}
+
+private const val MAX_PLAN_ITEMS = 12
+
+private fun languageLabel(tag: String): String =
+    SupportedLanguage.fromTag(tag)?.displayName ?: tag
+
+private fun sensesLabel(senses: List<VocabularySenseTuple>): String =
+    if (senses.isEmpty()) "无释义" else senses.joinToString(" / ") { it.label() }
+
+private fun headChangeLines(head: VocabularyDictionaryHeadPlan): List<String> = buildList {
+    if (head.displayFormChanged && head.priorDisplayForm != null) {
+        add("词头写法：${head.priorDisplayForm} → ${head.proposedDisplayForm}")
+    }
+    head.fieldChanges.forEach { change ->
+        add(
+            "${head.proposedDisplayForm} · ${change.field.label}：" +
+                "${change.from ?: "（空）"} → ${change.to}",
+        )
+    }
+    if (head.existedBefore) {
+        head.addedSenses.forEach { sense ->
+            add("${head.proposedDisplayForm} · 新增释义：${sense.label()}")
+        }
+    }
+}
+
+private fun limitedList(items: List<String>): String =
+    if (items.isEmpty()) {
+        "无"
+    } else if (items.size <= MAX_PLAN_ITEMS) {
+        items.joinToString("；")
+    } else {
+        items.take(MAX_PLAN_ITEMS).joinToString("；") + "；… 共 ${items.size} 项"
+    }
+
+@Composable
+private fun DictionaryPlanSection(
+    plan: VocabularyDictionaryPlan,
+    modifier: Modifier = Modifier,
+) {
+    StudySectionCard(modifier = modifier.testTag("vocabulary_dictionary_plan")) {
+        Text(
+            text = "词典差异预览",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.testTag("vocabulary_plan_title"),
+        )
+        Text(
+            text = "新增词头 ${plan.additions} 个 · 匹配 ${plan.matches} 个（更新 ${plan.updated}，保留 ${plan.retained}）" +
+                " · 新增释义 ${plan.addedSenses} 条 · 变更字段 ${plan.changedFields} 个" +
+                " · 保留字段值 ${plan.retainedValues} 个 · 待确认 ${plan.unresolved} 条",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("vocabulary_plan_totals"),
+        )
+        plan.languages.forEach { languagePlan ->
+            DictionaryLanguagePlanSection(languagePlan)
+        }
+        Text(
+            text = "仅对无歧义词头自动应用；待确认的歧义释义保留原值，不猜测词头身份或配对读音。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("vocabulary_plan_note"),
+        )
+    }
+}
+
+@Composable
+private fun DictionaryLanguagePlanSection(languagePlan: VocabularyLanguageDictionaryPlan) {
+    val language = languagePlan.language
+    val name = languageLabel(language)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vocabulary_plan_language_$language"),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = "$name：新增 ${languagePlan.additions.size} · 匹配 ${languagePlan.matches.size}" +
+                "（更新 ${languagePlan.updated.size}，保留 ${languagePlan.retained.size}）· 待确认 ${languagePlan.unresolvedTuples}",
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.testTag("vocabulary_plan_summary_$language"),
+        )
+        val additionLines = languagePlan.additions.map { head ->
+            "${head.proposedDisplayForm}（${sensesLabel(head.proposedSenses)}）"
+        }
+        Text(
+            text = "新增词头：${limitedList(additionLines)}",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("vocabulary_plan_additions_$language"),
+        )
+        val matchLines = languagePlan.matches.map { head ->
+            val state = if (head.hasChanges) "更新" else "保留"
+            "${head.proposedDisplayForm}（$state）"
+        }
+        Text(
+            text = "匹配词头：${limitedList(matchLines)}",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("vocabulary_plan_matches_$language"),
+        )
+        val changeLines = languagePlan.heads.flatMap { headChangeLines(it) }
+        Text(
+            text = "变更：${limitedList(changeLines)}",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("vocabulary_plan_changes_$language"),
+        )
+        val retainedHeads = languagePlan.retained.map { it.proposedDisplayForm }
+        Text(
+            text = "保留：词头 ${languagePlan.retained.size} 个" +
+                (if (retainedHeads.isEmpty()) "" else "（${limitedList(retainedHeads)}）") +
+                " · 保留字段值 ${languagePlan.retainedValues} 个",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("vocabulary_plan_retained_$language"),
+        )
+        if (languagePlan.unresolved.isNotEmpty()) {
+            val unresolved = languagePlan.unresolved.map { head ->
+                "${head.proposedDisplayForm}：${head.unresolvedReasons.joinToString("；")}"
+            }
+            Text(
+                text = "待确认（不应用）：${limitedList(unresolved)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("vocabulary_plan_unresolved_$language"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DictionaryAppliedSummarySection(
+    summary: VocabularyDictionaryAppliedSummary,
+    skippedRows: Int,
+    modifier: Modifier = Modifier,
+) {
+    StudySectionCard(modifier = modifier.testTag("vocabulary_applied_summary")) {
+        Text(
+            text = "导入完成",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.testTag("vocabulary_applied_title"),
+        )
+        Text(
+            text = "新增词头 ${summary.additions} 个 · 匹配 ${summary.matches} 个（更新 ${summary.updated}，保留 ${summary.retained}）",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("vocabulary_applied_totals"),
+        )
+        Text(
+            text = "新增释义 ${summary.addedSenses} 条 · 更新字段 ${summary.changedFields} 个 · 保留字段值 ${summary.retainedValues} 个",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("vocabulary_applied_fields"),
+        )
+        Text(
+            text = "未应用待确认 ${summary.unresolved} 条 · 已跳过错误行 $skippedRows 行",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("vocabulary_applied_skipped"),
+        )
+        summary.languages.forEach { language ->
+            Text(
+                text = "${languageLabel(language.language)}：新增 ${language.additions} · 匹配 ${language.matches}" +
+                    "（更新 ${language.updated}，保留 ${language.retained}）· 新增释义 ${language.addedSenses}" +
+                    " · 待确认 ${language.unresolved}",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("vocabulary_applied_language_${language.language}"),
+            )
+        }
+        Text(
+            text = "未创建新的复习卡片；已有笔记、纠正、歌词位置、学习记录与复习进度保持不变。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("vocabulary_applied_note"),
         )
     }
 }

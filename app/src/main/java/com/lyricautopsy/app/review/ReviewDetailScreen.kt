@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.library.PracticePreferencesStore
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -103,6 +104,8 @@ fun ReviewDetailScreen(
     // them through ReviewHomeScreen -> LyricAutopsyApp.
     contextsFlow: Flow<List<ReviewLexemeContext>> = flowOf(emptyList()),
     userContentRepository: UserContentRepository? = null,
+    /** Ticket 06: reactive imported-dictionary fallback for the revealed answer. */
+    importedFieldsLookup: ImportedFieldsLookup? = null,
     mediaSourceDataSource: TrackMediaSourceDataSource? = null,
     /** Ticket 32: recording durations for this answer's cross-song contexts. */
     trackDurations: Flow<Map<Long, Long>> = flowOf(emptyMap()),
@@ -227,6 +230,8 @@ fun ReviewDetailScreen(
             languageTag = card.languageTag,
             contextsFlow = contextsFlow,
             userContentRepository = userContentRepository,
+            normalizedForm = card.normalizedForm,
+            importedFieldsLookup = importedFieldsLookup,
             mediaSourceDataSource = mediaSourceDataSource,
             trackDurations = trackDurations,
             playback = playback,

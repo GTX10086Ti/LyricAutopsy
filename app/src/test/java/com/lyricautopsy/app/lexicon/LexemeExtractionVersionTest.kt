@@ -394,6 +394,8 @@ class LexemeExtractionVersionTest {
 
         override suspend fun importedHeadwordsFor(language: String): List<String> = emptyList()
 
+        override fun observeImportedSenseRows(language: String, normalizedForm: String): kotlinx.coroutines.flow.Flow<List<com.lyricautopsy.app.data.VocabularyImportedSenseRow>> = kotlinx.coroutines.flow.flowOf(emptyList())
+
         override suspend fun countLyricLinesInVersion(
             trackId: Long,
             versionUuid: String,

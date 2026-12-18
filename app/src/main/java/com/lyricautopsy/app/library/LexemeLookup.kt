@@ -28,9 +28,13 @@ import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.review.ReviewLexemeContext
 import com.lyricautopsy.app.review.observeReviewUserContent
 import com.lyricautopsy.app.usercontent.FieldOrigin
+import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.ResolvedLexemeField
+import com.lyricautopsy.app.usercontent.RoomImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.UserContentRepository
+import com.lyricautopsy.app.usercontent.importedLexemeFields
 import com.lyricautopsy.app.usercontent.resolveLexemeFields
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Keep the originating reader/search composed beneath this destination. */
@@ -93,6 +97,13 @@ internal fun LexemeLookup(
                 TextButton(onClick = close) { Text("返回") }
                 return@Surface
             }
+            // Ticket 06: imported dictionary fallback observed separately from
+            // built-in columns and learner corrections; import/removal updates
+            // the effective fields without moving any study record.
+            val importedFields by remember(id, dao, word.language, word.normalizedForm) {
+                dao.observeImportedSenseRows(word.language, word.normalizedForm)
+                    .map { rows -> importedLexemeFields(rows) }
+            }.collectAsState(initial = null)
             val examples by remember(id, dao, word.language) {
                 dao.observeLexemeContexts(id, word.language)
             }.collectAsState(null)
@@ -113,6 +124,7 @@ internal fun LexemeLookup(
                         playback = playback,
                         focusedOccurrence = target.occurrenceId,
                         userContentRepository = userContentRepository,
+                        importedFieldsLookup = remember(dao) { RoomImportedFieldsLookup(dao) },
                         onBack = back,
                     )
                 }
@@ -127,6 +139,7 @@ internal fun LexemeLookup(
                 meaningOverride = content?.meaningOverride,
                 ipaOverride = content?.ipaOverride,
                 readingOverride = content?.readingOverride,
+                imported = importedFields,
             )
             LazyColumn(
                 state = list,
