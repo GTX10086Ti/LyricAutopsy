@@ -13,7 +13,9 @@ Research baseline at commit `178ffdb`. The [product specification](../init/lyric
 | 3 | Enhanced LRC text ranges and tap-to-loop, then more format adapters | Select the second of two identical words. With line timing alone, open the same range editor used in step 1. |
 | 4 | Vocabulary import using the picker from step 2 | Show the merge plan, import twice, reopen a song and verify that corrections and review history survive. |
 
-Steps 1 and 2 can run in parallel. Ship spoken pronunciation as soon as step 1 defines how competing audio stops and resumes. It needs neither word timing nor an imported dictionary. Step 3 depends on the practice player and the importer. More formats can ship separately from step 4.
+These are technical dependency observations, not the approved release order. The version roadmap remains V1.2 `feat/bilingual-import`, V1.3 `feat/vocabulary-import`, V1.4 `feat/lexeme-pronunciation`, then V1.5 `feat/lyric-formats`. Pronunciation can be prototyped independently, but its release stays in V1.4. Vocabulary import is the next planned branch after V1.2.
+
+Steps 1 and 2 can run in parallel from a technical perspective. Step 3 depends on the practice player and importer. More formats can ship separately from step 4. These implementation dependencies do not reorder the version roadmap.
 
 ## 1. Practice clips and timing corrections
 
