@@ -258,6 +258,7 @@ fun SongLearningScreen(
     var relinkTrackId by remember { mutableStateOf<Long?>(null) }
     var lastRelinkTrackId by remember { mutableStateOf<Long?>(null) }
     var relinkFeedback by remember { mutableStateOf<ImportState?>(null) }
+    var pendingRelink by remember { mutableStateOf<Pair<com.lyricautopsy.app.library.TrackRelinkPreview, AudioImportDraft>?>(null) }
 
     fun cancelActiveJobs() {
         gate.cancel()
@@ -448,9 +449,14 @@ fun SongLearningScreen(
                         ),
                     )
                 }
-                relinkFeedback = when (
-                    val outcome = trackImportRepository.relinkMedia(trackId, candidate)
-                ) {
+                val preview = trackImportRepository.previewRelink(trackId, candidate)
+                    ?: run { relinkFeedback = ImportState.Failure(ImportStage.WRITING, "未找到需要更换音频的曲目。", ImportRecoveryAction.RELINK_AUDIO); return@launch }
+                if (preview.impact.requiresWarning) {
+                    pendingRelink = preview to candidate
+                    return@launch
+                }
+                val outcome = trackImportRepository.confirmRelink(preview, candidate)
+                relinkFeedback = when (outcome) {
                     is TrackRelinkResult.Success -> {
                         onAudioRelinked(candidate.uriString)
                         ImportState.ActionSuccess("已重新关联音频；歌词与学习数据保持不变。")
@@ -751,6 +757,19 @@ fun SongLearningScreen(
     }
     DisposableEffect(Unit) {
         onDispose { onImportFlowFocusChanged(false) }
+    }
+
+    pendingRelink?.let { (preview, candidate) ->
+        com.lyricautopsy.app.library.RelinkWarningDialog(preview, onCancel = { pendingRelink = null }, onConfirm = { pendingRelink = null; scope.launch {
+                val outcome = runCatching { trackImportRepository.confirmRelink(preview, candidate) }.getOrElse {
+                    TrackRelinkResult.Rejected(preview.trackId, com.lyricautopsy.app.data.MediaHealthState.ERROR, it.message ?: "重新关联失败")
+                }
+                when (outcome) {
+                    is TrackRelinkResult.Success -> { onAudioRelinked(candidate.uriString); relinkFeedback = ImportState.ActionSuccess("已重新关联音频；歌词与学习数据保持不变。") }
+                    is TrackRelinkResult.Rejected -> relinkFeedback = ImportState.Failure(ImportStage.WRITING, outcome.reason, ImportRecoveryAction.RELINK_AUDIO)
+                    TrackRelinkResult.TrackNotFound -> relinkFeedback = ImportState.Failure(ImportStage.WRITING, "未找到需要更换音频的曲目。", ImportRecoveryAction.RELINK_AUDIO)
+                }
+            } })
     }
 
     if (!flowActive) {

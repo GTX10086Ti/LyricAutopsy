@@ -272,7 +272,9 @@ class Ticket24DetailRelinkDeviceTest {
         )
         return TrackBundle(
             draftId = "ticket24-relink-${UUID.randomUUID()}",
-            metadata = AudioMetadata("Ticket 24 Song", "Test Artist", 500L),
+            // Match the generated WAV's actual MediaMetadataRetriever duration;
+            // relink preview therefore remains the ordinary, no-warning path.
+            metadata = AudioMetadata("Ticket 24 Song", "Test Artist", 4_000L),
             mediaLocator = TrackMediaLocator(
                 uriString = uriString,
                 permissionState = AudioUriPermissionState.Persisted,
@@ -388,7 +390,7 @@ class Ticket24DetailRelinkDeviceTest {
     }
 
     private companion object {
-        fun wavBytes(durationMs: Int = 400, sampleRate: Int = 8_000): ByteArray {
+        fun wavBytes(durationMs: Int = 4_000, sampleRate: Int = 8_000): ByteArray {
             val samples = sampleRate * durationMs / 1_000
             val dataSize = samples * 2
             val out = ByteArrayOutputStream()

@@ -422,23 +422,53 @@ class TrackImportRepositoryImpl @Inject constructor(
         trackId: Long,
         draft: AudioImportDraft,
     ): TrackRelinkResult {
-        val source = dataSource.mediaSourcesForTrack(trackId).firstOrNull()
-            ?: return TrackRelinkResult.TrackNotFound
+        val preview = previewRelink(trackId, draft) ?: return TrackRelinkResult.TrackNotFound
+        return confirmRelink(preview, draft)
+    }
+
+    override suspend fun previewRelink(trackId: Long, draft: AudioImportDraft): TrackRelinkPreview? {
+        val song = library.first().firstOrNull { it.trackId == trackId } ?: return null
+        val primary = dataSource.mediaSourcesForTrack(trackId).firstOrNull()
+        val lines = dataSource.lyricRelinkRanges(trackId)
+        val clips = dataSource.clipRelinkRanges(trackId)
+        val oldDuration = song.durationMs
+        val grouped = lines.groupBy { it.versionUuid.orEmpty() }.mapValues { (_, values) -> values.map { RelinkTimeRange(it.startMs, it.endMs) } }
+        return TrackRelinkPreview(trackId, primary, oldDuration, draft.durationMs, draft.uriString,
+            calculateRelinkImpact(oldDuration, draft.durationMs, grouped, clips.map { RelinkTimeRange(it.startMs, it.endMs) }))
+    }
+
+    override suspend fun confirmRelink(preview: TrackRelinkPreview, draft: AudioImportDraft): TrackRelinkResult {
+        require(preview.proposedLocator == draft.uriString && preview.proposedDurationMs == draft.durationMs) { "Relink candidate changed after preview" }
+        val trackId = preview.trackId
+        val source = preview.expectedPrimary
         val permission = draft.permissionState
         val healthState = permission.toHealthState()
         when (permission) {
             AudioUriPermissionState.Persisted,
             AudioUriPermissionState.NotPersistable,
             -> {
-                val relinked = source.copy(
+                val evidence = withContext(Dispatchers.IO) { readAudioEvidence(draft.uriString) }
+                val relinked = (source ?: com.lyricautopsy.app.data.MediaSourceEntity(
+                    trackId = trackId,
+                    sourceKind = com.lyricautopsy.app.data.MediaSourceKind.LOCAL_FILE.storageKey,
+                    locator = draft.uriString,
+                    healthState = healthState.storageKey,
+                    permissionState = permission.toStorageKey(),
+                    permissionDetail = null,
+                    createdAt = System.currentTimeMillis(),
+                )).copy(
                     locator = draft.uriString,
                     healthState = healthState.storageKey,
                     permissionState = permission.toStorageKey(),
                     permissionDetail = null,
                     // A newer binding invalidates late probes from the old one.
-                    recordingRevision = source.recordingRevision + 1,
+                    recordingRevision = (source?.recordingRevision ?: 0) + 1,
+                    byteSize = evidence?.byteSize,
+                    audioSha256 = evidence?.sha256,
                 )
-                dataSource.updateMediaSource(relinked)
+                if (!dataSource.relinkPrimaryIfCurrent(trackId, source, relinked, draft.durationMs)) {
+                    return TrackRelinkResult.Rejected(trackId, healthState, "录音已发生变化，请重新选择后重试。")
+                }
                 // Ticket 22: bumped on every success, including a relink that
                 // keeps the same locator and duration.
                 waveformRevisions.bump(draft.uriString)

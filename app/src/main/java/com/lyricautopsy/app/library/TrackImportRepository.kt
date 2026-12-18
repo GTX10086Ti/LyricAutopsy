@@ -59,6 +59,15 @@ data class MediaHealthSnapshot(
     val detail: String?,
 )
 
+data class TrackRelinkPreview(
+    val trackId: Long,
+    val expectedPrimary: com.lyricautopsy.app.data.MediaSourceEntity?,
+    val oldDurationMs: Long?,
+    val proposedDurationMs: Long?,
+    val proposedLocator: String,
+    val impact: RelinkImpact,
+)
+
 sealed interface TrackRelinkResult {
     data class Success(
         val trackId: Long,
@@ -132,4 +141,7 @@ interface TrackImportRepository {
      * fingerprints, metadata and lyric lines are intentionally out of scope.
      */
     suspend fun relinkMedia(trackId: Long, draft: AudioImportDraft): TrackRelinkResult
+    suspend fun previewRelink(trackId: Long, draft: AudioImportDraft): TrackRelinkPreview? = null
+    suspend fun confirmRelink(preview: TrackRelinkPreview, draft: AudioImportDraft): TrackRelinkResult =
+        relinkMedia(preview.trackId, draft)
 }

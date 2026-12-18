@@ -477,6 +477,13 @@ fun TrackLibrarySection(
                                         .semantics { liveRegion = LiveRegionMode.Polite },
                                 )
                             }
+                            if (!healthDecision.isUnavailable) {
+                                TextButton(
+                                    onClick = { if (interactionsEnabled) onRelinkTrack(item.trackId) },
+                                    enabled = interactionsEnabled,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("replace_audio_${item.trackId}"),
+                                ) { Text("更换音频") }
+                            }
                             TextButton(
                                 onClick = { if (interactionsEnabled) onOpenTrack(item) },
                                 enabled = interactionsEnabled,

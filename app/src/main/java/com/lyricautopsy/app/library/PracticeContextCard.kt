@@ -752,14 +752,14 @@ internal fun PracticeContextCard(
         ) {
             TextButton(
                 onClick = { if (previewingThisLine) stopAudio() else playLine(false) },
-                enabled = previewingThisLine || (canPlayAudio && isPreviewable(line)),
+                enabled = previewingThisLine || (canPlayAudio && isPreviewable(line) && isLyricRangeAvailable(line, duration)),
                 modifier = Modifier.testTag(originalTag),
             ) {
                 Text(if (previewingThisLine) "停止试听" else "原句")
             }
             TextButton(
                 onClick = { playLine(true) },
-                enabled = canPlayAudio && isPreviewable(line),
+                enabled = canPlayAudio && isPreviewable(line) && isLyricRangeAvailable(line, duration),
                 modifier = Modifier.testTag("${tagPrefix}_practice_loop_line"),
             ) {
                 Text("单句循环")
@@ -774,6 +774,14 @@ internal fun PracticeContextCard(
             ) {
                 Text("精听")
             }
+        }
+        lyricRangeUnavailableReason(line, duration)?.let { reason ->
+            Text(
+                text = reason,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("${tagPrefix}_line_out_of_range"),
+            )
         }
         if (expanded && ownsPractice) {
             // Ticket 32: the same two labels as the song's lyric editor, but

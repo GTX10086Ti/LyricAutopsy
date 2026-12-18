@@ -1421,6 +1421,7 @@ fun TrackDetailScreen(
             onOpenExternalAnnotation = ::openExternalAnnotation,
             onOpenPracticeSettings = ::openPracticeSettings,
             onOpenLyricManagement = onOpenLyricManagement,
+            onRelinkAudio = onRelinkAudio,
             onBack = {
                 stopPracticeAudio()
                 playback?.release()
@@ -1995,7 +1996,12 @@ fun TrackDetailScreen(
                         previewing.loop
                     if (loopAlreadyPlaying) {
                         stopPracticeAudio()
-                    } else if (audioUri != null && canPlayAudio && isPreviewable(line)) {
+                    } else if (audioUri != null && canPlayAudio && isPreviewable(line) &&
+                        isLyricRangeAvailable(
+                            line,
+                            recordingDurationMs?.takeIf { it > 0L } ?: practiceDurationMs,
+                        )
+                    ) {
                         // Ticket 25: 单句循环 honours the same plan whether or not
                         // the editor is open. It is a practice request of the
                         // normalized full line, never the draft A/B range, so a
@@ -3267,6 +3273,7 @@ private fun TrackDetailHeader(
     onOpenPracticeSettings: () -> Unit,
     onBack: () -> Unit,
     onOpenLyricManagement: () -> Unit = {},
+    onRelinkAudio: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -3310,6 +3317,12 @@ private fun TrackDetailHeader(
                 expanded = exportMenuExpanded,
                 onDismissRequest = { onExportMenuExpandedChange(false) },
             ) {
+                if (onRelinkAudio != null) {
+                    DropdownMenuItem(text = { Text("更换音频") }, onClick = {
+                        onExportMenuExpandedChange(false)
+                        onRelinkAudio()
+                    }, modifier = Modifier.testTag("menu_replace_audio"))
+                }
                 // Ticket 18: version switching/management lives in Song details
                 // under ⋮ → 歌词管理, never in the reader or title bar.
                 DropdownMenuItem(
@@ -3793,7 +3806,7 @@ private fun LyricLineBrowser(
                             onClick = { onSelectIndex(index) },
                             translationUi = translationUi,
                             onToggleTranslation = onToggleTranslation,
-                            previewEnabled = canPlayAudio && isPreviewable(line),
+                            previewEnabled = canPlayAudio && isPreviewable(line) && isLyricRangeAvailable(line, trackDurationMs),
                             previewing = previewing,
                             practicePlaying = preview?.lineId == line.lyricLineId &&
                                 (preview.purpose == PlaybackPurpose.PRACTICE ||
@@ -4545,6 +4558,14 @@ private fun LyricLineRow(
                 if (!previewEnabled && invalidTiming) {
                     Text(
                         text = "时间轴无效，无法播放该句切片：请先修正该行的 LRC 时间戳。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("line_play_unavailable_${line.lineOrder}"),
+                    )
+                }
+                lyricRangeUnavailableReason(line, trackDurationMs)?.let { reason ->
+                    Text(
+                        text = reason,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.testTag("line_play_unavailable_${line.lineOrder}"),

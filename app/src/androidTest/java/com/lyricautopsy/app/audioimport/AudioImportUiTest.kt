@@ -36,6 +36,8 @@ import com.lyricautopsy.app.library.MediaHealthSnapshot
 import com.lyricautopsy.app.library.TrackImportRepository
 import com.lyricautopsy.app.library.TrackImportResult
 import com.lyricautopsy.app.library.TrackRelinkResult
+import com.lyricautopsy.app.library.TrackRelinkPreview
+import com.lyricautopsy.app.library.RelinkImpact
 import com.lyricautopsy.app.library.ReviewedImportCandidate
 import com.lyricautopsy.app.library.ReviewedImportRequest
 import com.lyricautopsy.app.lyricimport.LrcImportEnvironment
@@ -573,6 +575,18 @@ class AudioImportUiTest {
         override suspend fun refreshMediaHealth(trackId: Long): MediaHealthSnapshot? = null
 
         override suspend fun refreshLibraryMediaHealth(): List<MediaHealthSnapshot> = emptyList()
+
+        override suspend fun previewRelink(trackId: Long, draft: AudioImportDraft): TrackRelinkPreview? =
+            items.value.firstOrNull { it.trackId == trackId }?.let { track ->
+                TrackRelinkPreview(
+                    trackId = trackId,
+                    expectedPrimary = null,
+                    oldDurationMs = track.durationMs,
+                    proposedDurationMs = draft.durationMs,
+                    proposedLocator = draft.uriString,
+                    impact = RelinkImpact(0, 0, false),
+                )
+            }
 
         override suspend fun relinkMedia(
             trackId: Long,

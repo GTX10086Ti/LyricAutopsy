@@ -127,7 +127,23 @@ interface TrackLibraryDataSource : TrackMediaSourceDataSource {
 
     fun observeLibrary(): Flow<List<LibraryTrack>>
     suspend fun mediaSourcesForTrack(trackId: Long): List<MediaSourceEntity>
+    suspend fun lyricRelinkRanges(trackId: Long): List<RelinkRangeRow> = emptyList()
+    suspend fun clipRelinkRanges(trackId: Long): List<RelinkRangeRow> = emptyList()
     suspend fun updateMediaSource(mediaSource: MediaSourceEntity)
+    suspend fun updateSongDuration(trackId: Long, durationMs: Long?) {}
+    suspend fun relinkPrimaryIfCurrent(trackId: Long, expected: MediaSourceEntity?, replacement: MediaSourceEntity, durationMs: Long?): Boolean {
+        val primary = mediaSourcesForTrack(trackId).firstOrNull()
+        if (expected == null) { if (primary != null) return false; insertMediaSource(replacement.copy(trackId = trackId)) }
+        else {
+            if (primary?.mediaSourceId != expected.mediaSourceId || primary.locator != expected.locator || primary.recordingRevision != expected.recordingRevision) return false
+            updateMediaSource(replacement)
+        }
+        updateSongDuration(trackId, durationMs)
+        return true
+    }
+    suspend fun insertMediaSource(mediaSource: MediaSourceEntity) {}
+
+
 
     /**
      * Ticket 24: refresh access writes only health and explanation for the
@@ -153,6 +169,8 @@ interface TrackLibraryDataSource : TrackMediaSourceDataSource {
 
     override fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?>
 }
+
+data class RelinkRangeRow(val versionUuid: String?, val startMs: Long, val endMs: Long)
 
 /**
  * Ticket 11: one consistent, version-tagged view of a Song's active lyrics.
@@ -321,7 +339,7 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
             }
             throw constraint
         }
-        insertMediaSource(mediaSource.copy(trackId = trackId))
+        insertMediaSourceInternal(mediaSource.copy(trackId = trackId))
         val resolvedVersion = version?.let { requested ->
             val preparedVersion = prepareNewVersion(track, requested, trackId)
             insertLyricVersion(preparedVersion)
@@ -377,7 +395,7 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
         lyricLines: List<LyricLineEntity>,
     ): Long {
         val trackId = insertTrack(track)
-        insertMediaSource(mediaSource.copy(trackId = trackId))
+        insertMediaSourceInternal(mediaSource.copy(trackId = trackId))
         if (lyricLines.isNotEmpty()) {
             insertLyricLinesForVersionInternal(trackId, track.externalUuid, lyricLines)
         }
@@ -409,7 +427,7 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
     }
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertMediaSource(mediaSource: MediaSourceEntity)
+    suspend fun insertMediaSourceInternal(mediaSource: MediaSourceEntity)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertLyricVersion(version: LyricVersionEntity)
@@ -523,6 +541,12 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
     @Query("SELECT * FROM media_sources WHERE trackId = :trackId ORDER BY id")
     override suspend fun mediaSourcesForTrack(trackId: Long): List<MediaSourceEntity>
 
+    @Query("SELECT versionUuid, startTimeMs AS startMs, endTimeMs AS endMs FROM lyric_lines WHERE trackId = :trackId AND validityState <> 'INVALID_TIMING' AND endTimeMs > startTimeMs")
+    override suspend fun lyricRelinkRanges(trackId: Long): List<RelinkRangeRow>
+
+    @Query("SELECT NULL AS versionUuid, startMs, endMs FROM practice_clips WHERE trackId = :trackId")
+    override suspend fun clipRelinkRanges(trackId: Long): List<RelinkRangeRow>
+
     /**
      * Ticket 14: current known recording duration of one Song, read inside the
      * apply transaction so interval bounds never rely only on a captured
@@ -536,6 +560,29 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
 
     @Update(onConflict = OnConflictStrategy.ABORT)
     override suspend fun updateMediaSource(mediaSource: MediaSourceEntity)
+
+    @Query("UPDATE tracks SET durationMs = :durationMs WHERE id = :trackId")
+    override suspend fun updateSongDuration(trackId: Long, durationMs: Long?)
+
+    @Query("UPDATE media_sources SET locator = :locator, healthState = :healthState, permissionState = :permissionState, permissionDetail = :permissionDetail, byteSize = :byteSize, audioSha256 = :audioSha256, recordingRevision = :recordingRevision WHERE id = :sourceId AND trackId = :trackId AND locator = :expectedLocator AND recordingRevision = :expectedRevision AND id = (SELECT MIN(id) FROM media_sources WHERE trackId = :trackId)")
+    suspend fun updatePrimaryGuarded(sourceId: Long, trackId: Long, expectedLocator: String, expectedRevision: Int, locator: String, healthState: String, permissionState: String, permissionDetail: String?, byteSize: Long?, audioSha256: String?, recordingRevision: Int): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    override suspend fun insertMediaSource(mediaSource: MediaSourceEntity) = insertMediaSourceInternal(mediaSource)
+
+    @Transaction
+    override suspend fun relinkPrimaryIfCurrent(trackId: Long, expected: MediaSourceEntity?, replacement: MediaSourceEntity, durationMs: Long?): Boolean {
+        if (expected == null) {
+            if (mediaSourcesForTrack(trackId).isNotEmpty()) return false
+            insertMediaSource(replacement.copy(trackId = trackId))
+        } else {
+            val updated = updatePrimaryGuarded(expected.mediaSourceId, trackId, expected.locator, expected.recordingRevision, replacement.locator, replacement.healthState, replacement.permissionState, replacement.permissionDetail, replacement.byteSize, replacement.audioSha256, replacement.recordingRevision)
+            if (updated != 1) return false
+        }
+        updateSongDuration(trackId, durationMs)
+        return true
+    }
+
 
     @Query(
         "UPDATE media_sources SET healthState = :healthState, " +

@@ -25,6 +25,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -259,6 +260,7 @@ fun LyricAutopsyApp(
     val latestOpenTrackId by rememberUpdatedState(openTrack.trackId)
     val latestManagementOpen by rememberUpdatedState(managementOpen)
     var detailRelinkTrackId by remember { mutableStateOf<Long?>(null) }
+    var pendingDetailRelink by remember { mutableStateOf<Pair<com.lyricautopsy.app.library.TrackRelinkPreview, com.lyricautopsy.app.audioimport.AudioImportDraft>?>(null) }
 
     // Ticket 24: probe on reopen, foreground return and playback failure. The
     // repository probes outside Room and only writes for the same media row,
@@ -327,9 +329,13 @@ fun LyricAutopsyApp(
                     "重新关联失败：${exception.message ?: "无法检查所选音频"}"
                 return@launch
             }
-            val outcome = runCatching {
-                trackImportRepository.relinkMedia(relinkTrackId, candidate)
-            }.getOrElse { exception ->
+            val preview = runCatching { trackImportRepository.previewRelink(relinkTrackId, candidate) }.getOrElse { exception ->
+                unavailableMessage = "重新关联失败：${exception.message ?: "未知错误"}"
+                return@launch
+            }
+            if (preview == null) { unavailableMessage = "未找到需要更换音频的曲目。"; return@launch }
+            if (preview.impact.requiresWarning) { pendingDetailRelink = preview to candidate; return@launch }
+            val outcome = runCatching { trackImportRepository.confirmRelink(preview, candidate) }.getOrElse { exception ->
                 unavailableMessage = "重新关联失败：${exception.message ?: "未知错误"}"
                 return@launch
             }
@@ -339,9 +345,29 @@ fun LyricAutopsyApp(
                 TrackRelinkResult.TrackNotFound -> "未找到需要重新关联的曲目。"
             }
             if (outcome is TrackRelinkResult.Success) {
+                playbackController?.pauseMain()
+                playbackController?.stopPreview()
                 practiceWaveformRepository.invalidate(candidate.uriString)
             }
         }
+    }
+    pendingDetailRelink?.let { (preview, candidate) ->
+        com.lyricautopsy.app.library.RelinkWarningDialog(preview, onCancel = { pendingDetailRelink = null }, onConfirm = { pendingDetailRelink = null; appScope.launch {
+                val outcome = runCatching { trackImportRepository.confirmRelink(preview, candidate) }.getOrElse {
+                    unavailableMessage = "重新关联失败：${it.message ?: "未知错误"}"
+                    return@launch
+                }
+                unavailableMessage = when (outcome) {
+                    is TrackRelinkResult.Success -> "已重新关联音频；歌词与学习数据保持不变。"
+                    is TrackRelinkResult.Rejected -> "重新关联失败：${outcome.reason}"
+                    TrackRelinkResult.TrackNotFound -> "未找到需要更换音频的曲目。"
+                }
+                if (outcome is TrackRelinkResult.Success) {
+                    playbackController?.pauseMain()
+                    playbackController?.stopPreview()
+                    practiceWaveformRepository.invalidate(candidate.uriString)
+                }
+            } })
     }
     // Search and review results intentionally carry only a local track ID.
     // Resolve the persisted song identity before enabling its Grammar Pack
@@ -924,7 +950,11 @@ fun LyricAutopsyApp(
                         practiceWaveformRepository = practiceWaveformRepository,
                         // Ticket 22 / P20: a relink supersedes the decode that
                         // is still running for the old bytes.
-                        onAudioRelinked = { uri -> practiceWaveformRepository.invalidate(uri) },
+                        onAudioRelinked = { uri ->
+                            playbackController?.pauseMain()
+                            playbackController?.stopPreview()
+                            practiceWaveformRepository.invalidate(uri)
+                        },
                         onOpenReviewLyricLine = { context -> openReviewLine(context) },
                         onOpenReviewGrammarPack = {
                             unavailableMessage = "语法提示尚未生成：请稍后导入 Grammar Pack。"
