@@ -627,10 +627,22 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ---
 
+## Ticket 25e — Wait for the selected version before opening the reparse menu
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 21
+- **Reference:** S4.05–07, S4.09, S6.06 · Stories 32, 35–38, 52 · Database §§2, 4–5
+
+### Acceptance criteria
+- [ ] Resolve the missing legacy overflow node in LyricVersionAddFlowUiDeviceTest on 24465fb. Synchronize with the actual selected version in both reparse paths without a fixed delay or a retry of the action.
+- [ ] Preserve preview, file selection, reuse and identity assertions. Repeat the focused class on MuMu and rerun the full connected suite.
+
+---
+
 ## Ticket 26 — Verify the entire approved import-to-review experience
 
 - **Status:** ready-for-agent
-- **Blocked by:** Ticket 07, Ticket 08, Ticket 14a, Ticket 14b, Ticket 20d, Ticket 20e, Ticket 20f, Ticket 20g, Ticket 20h, Ticket 21, Ticket 22, Ticket 23, Ticket 25, Ticket 25a, Ticket 25b, Ticket 25c, Ticket 25d
+- **Blocked by:** Ticket 07, Ticket 08, Ticket 14a, Ticket 14b, Ticket 20d, Ticket 20e, Ticket 20f, Ticket 20g, Ticket 20h, Ticket 21, Ticket 22, Ticket 23, Ticket 25, Ticket 25a, Ticket 25b, Ticket 25c, Ticket 25d, Ticket 25e
 - **What to build:** Demonstrate the shipped single-Song flow, version isolation, audio recovery, migration and portable restore together on Android. Produce evidence another agent can reproduce.
 - **Reference:** S1.01–10, S2.01–13, S3.01–06, S4.01–10, S5.01–07, S6.01–08 · Stories 1–54 · Database §8 and all seven spec testing decisions
 
