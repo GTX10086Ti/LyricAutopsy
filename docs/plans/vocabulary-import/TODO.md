@@ -1,0 +1,434 @@
+# V1.3 · Vocabulary management and personalized learning — TODO
+
+**Spec:** `docs/plans/vocabulary-import/spec.md`
+
+### Using this backlog
+
+- Work a ticket when every direct blocker is done. **ready-for-agent** means the ticket is specified. Initially **01, 03 and 04** can start independently. Ticket numbers identify work, scene numbers identify the [Storyboard](STORYBOARD.html), and T01–T12 identify acceptance scenarios in the [spec](spec.md#end-to-end-scenarios).
+- Tickets 01–04 cover upgrade and existing behavior, 05–12 cover vocabulary import and lookup, 13–17 cover personalized study, 18–20 cover recognition, and 21–24 cover portability and release checks. These ranges impose no additional dependencies.
+- Use only the phone interior of **A · 逐句卡片** as the working layout reference. Keep B, C and desktop controls in the prototype. If the HTML is absent, the local archive is **codex/prototype-vocabulary-import** at **7b32bd6**.
+- Follow the [glossary](../../../CONTEXT.md), [ADR 0001](../../adr/0001-separate-reference-data-from-study-records.md), [ADR 0002](../../adr/0002-require-confirmation-for-lexeme-re-extraction.md) and [database guide](database.md). Ticket 01 owns the coordinated Room migration. The portable package version is independent. Never release intermediate builds with incomplete backup or unsafe recognition behavior.
+- Use the [acceptance fixture](spec.md#storyboard-acceptance-fixture) and a fixed review instant for count comparisons. Fresh installations and upgrades start with all encountered Lexemes. The Storyboard starts with selected groups. A scenario reference covers the behavior assigned to that ticket. Seed data when a related production flow lands later. Run the complete integrated scenario in Ticket 24.
+- Deliver the working behavior with focused automated coverage. Prefer existing app flows and real repositories. For persistent changes verify the result after reopening, including cancellation and failure where relevant. Record commands, results, UI evidence for changed interactions and any gaps before marking a ticket done. The [SQLite checks](verify-migration.ps1) supplement Android testing.
+
+---
+
+## Ticket 01 — Open vocabulary management and upgrade an existing library
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Open vocabulary management from either main destination, inspect the English and Japanese catalogs and create a custom group without disturbing an existing library.
+- **Storyboard:** 05 manage
+- **Reference:** Stories 28, 41, 49 · T05, T12 · Database §1–2
+
+### Acceptance criteria
+
+- [ ] Both 学歌 and 背词 expose 词库管理 beside 数据与备份 in the overflow menu. Back returns to the caller. There is no new main destination.
+- [ ] Switch 英语 / 日语 and see the appropriate dictionary count or empty state, scope summary, named exam groups and custom groups. Presets have no bundled memberships.
+- [ ] Create a custom group, reopen and find it only in the chosen language. Reject blank and equivalent names after whitespace and case normalization. A personal tag of the same name stays independent.
+- [ ] Own the complete Room 14 → 15 change from the database guide, including the seven added tables, two secondary indexes, registered migration and generated schema. Fresh install and populated upgrades open successfully with foreign keys intact.
+- [ ] Compare a populated upgrade with its prior snapshot. Preserve IDs, active Lyric versions, Occurrences, practice clips, notes, corrections, Familiarity, hidden flags, review events and due dates. Default to all encountered Lexemes and follow-group behavior. Verify failed upgrade rollback.
+
+---
+
+## Ticket 02 — Run first recognition once per new Lyric version and language
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 01
+- **What to build:** Let learners reopen or switch existing lyrics without revising saved Occurrences. Finish interrupted first recognition for newly imported lyrics using the existing language packs.
+- **Storyboard:** 01 song, 07 extract
+- **Reference:** Stories 13, 23, 49 · T09, T12 · Database §5
+
+### Acceptance criteria
+
+- [ ] First Song import, adding a Lyric version and reparsing schedule initial recognition alongside the new confirmed originals. Translation text contributes no work.
+- [ ] Startup, detail entry and version activation process only outstanding work for the active version. Upgraded and restored versions, including those with no hits, stay unchanged.
+- [ ] A successful pass with zero hits completes. An unavailable pack leaves only its language pending. A failed transaction can retry without duplicates.
+- [ ] Simulate competing callers and a version switch before commit. Only the current owner may commit the new Occurrences and complete the corresponding work together. Old clip pointers and schedules survive reopening.
+
+---
+
+## Ticket 03 — Look up an existing Lexeme from the current line
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Tap a recognized word in the current-line card, compare its active Song examples and return to the original passage. Deliver the shared detail view using the existing library.
+- **Storyboard:** 01 song, 03 word
+- **Reference:** Stories 9, 27, 32, 33, 34 · T01, T04 · Database §2–3
+
+### Acceptance criteria
+
+- [ ] In layout A, tapping the full-list row selects its line. Tapping a recognized Occurrence in the current card opens its Headword and language. Existing translation and listening gestures still work.
+- [ ] Show available pronunciation, meaning and field sources, any missing-value explanations, and the existing personal content actions. Resolve the fields independently of whether a first lyric example exists.
+- [ ] List active-version examples from all Songs, including both occurrences of a repeated word. Selecting an example targets the exact line and position. A version change refreshes stale destinations.
+- [ ] With no active example, retain the learning record and show an empty-context explanation. Unavailable audio disables playback only. Back restores the originating Song, tab and playback context without starting audio.
+- [ ] Exercise the existing lookup and navigation flow on the v14-compatible model. Imported values, study controls and visual markers arrive in their own tickets.
+
+---
+
+## Ticket 04 — Make daily review counts predict the queue
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Start a single-language or mixed session containing exactly the eligible new and due Lexemes displayed on review home. Apply the existing Familiarity rules before adding group filters.
+- **Storyboard:** 08 review
+- **Reference:** Stories 20, 36, 37, 39 · T02, T03, T10 · Database §4
+
+### Acceptance criteria
+
+- [ ] At one reference instant, each encountered Lexeme contributes at most once. Include unrated 未知 and 学习中, skip unrated 已掌握, and include scheduled cards only when due, even when mastered.
+- [ ] Test a due date equal to the reference instant, a future card, hidden new vocabulary and a rated card with no active example. Hidden controls list visibility only.
+- [ ] Show 到期, 新词 and 范围内 for each language with all encountered Lexemes initially in scope. Refresh time at start. Single and mixed counts match the ordered eligible IDs and empty starts are disabled.
+- [ ] Keep the existing scheduler, clue-free recall and provisional rating flow. Selecting candidates never records a review or changes Familiarity. Verify through review home and queue tests without requiring the new schema.
+
+---
+
+## Ticket 05 — Preview a local vocabulary file and map its columns
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 01
+- **What to build:** Choose a CSV or TSV, inspect the parsed rows, configure the intended uses and correct the mapping before anything is saved.
+- **Storyboard:** 05 manage, 06 import
+- **Reference:** Stories 1, 2, 3, 4, 5, 6, 7, 15, 43 · T05, T08 · Database §3
+
+### Acceptance criteria
+
+- [ ] Reuse both V1.2 picker routes. Show the chosen file and change-file action. Handle cancellation, lost access and unreadable content without changing the library.
+- [ ] Preview UTF-8 with optional BOM, headers, quoted delimiters, escaped quotes and multiline fields. Preserve original source row numbers. Switching delimiter or file recomputes the preview.
+- [ ] Allow dictionary, membership or both uses. Map Headword, language, meaning, part of speech, IPA, kana and group. Offer a default language and a destination for a headword-only group list.
+- [ ] Show valid and rejected totals with reasons. Reject bad explicit languages, missing heads and incompatible pronunciation. Block an unusable mapping, no use or no valid rows. A default fills only a missing language.
+- [ ] Remapping invalidates earlier acknowledgments. Back or cancel discards the draft. This ticket provides a read-only preview. Only enable writes as the corresponding import paths land.
+
+---
+
+## Ticket 06 — Import and incrementally update a reference dictionary
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 03, Ticket 05
+- **What to build:** Confirm a dictionary-only preview and see missing fields filled on existing Song and revealed review cards. Update the same language dictionary from another file without creating review cards.
+- **Storyboard:** 03 word, 05 manage, 06 import, 08 review
+- **Reference:** Stories 1, 6, 8, 9, 10, 14, 15, 16, 42, 43 · T05, T07, T08 · Database §3
+
+### Acceptance criteria
+
+- [ ] For unambiguous heads, preview distinct additions, matches, changed and retained values by language. Require explicit acknowledgment to skip invalid rows. Save only the accepted snapshot and show an applied summary.
+- [ ] Import a missing reading and conflicting meaning. Resolve each field in order of learner correction, built-in value, then imported fallback. Show provenance and keep recall free of hints.
+- [ ] Update from a renamed file and repeat with blank and omitted IPA. Keep prior IPA and absent heads. Repeating unchanged input does not duplicate entries. An identical spelling in another language remains separate.
+- [ ] Keep imported data separate from built-in fields and Occurrences. Reopen the Song and verify unchanged notes, positions, learning records and review counts. The dictionary count includes unmatched heads.
+- [ ] Cancel, change a relevant value after preview and inject a failed write. Reject stale plans or roll back the entire write. Reopening shows the last committed state. Defer unresolved identity or sense conflicts to explicit resolution.
+
+---
+
+## Ticket 07 — Resolve headword ambiguity and preserve multiple senses
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 06
+- **What to build:** Inspect alternative meanings, parts of speech and readings on a single Lexeme and decide how an uncertain dictionary match should be applied.
+- **Storyboard:** 03 word, 06 import
+- **Reference:** Stories 9, 14, 15, 18, 35, 42 · T07, T08 · Database §3
+
+### Acceptance criteria
+
+- [ ] Normalize English case, spacing and apostrophes without applying lyric lemmatization to imported heads. The noun saw never silently becomes see.
+- [ ] Match compatible Japanese head spellings across width variants. Fold kana for candidate lookup without using a pronunciation as a kanji identity. Show uncertain bindings and leave unresolved ones unapplied.
+- [ ] Import multiple senses of bank, distinct readings and an identical duplicate. Retain distinct paired values, deduplicate identical tuples and show alternatives with their sources on one detail view.
+- [ ] Reorder the file and patch only one unambiguous sense. Preserve omitted data, unrelated senses and the shared learning history. Repeating a confirmed plan has no further effect.
+
+---
+
+## Ticket 08 — Import and clear group memberships independently
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 05
+- **What to build:** Load headword-only or categorized lists into named groups, including words not yet encountered in a Song. Clear one group when replacing its membership list.
+- **Storyboard:** 05 manage, 06 import
+- **Reference:** Stories 1, 6, 7, 14, 15, 18, 40, 41, 44 · T06, T08 · Database §1, 3
+
+### Acceptance criteria
+
+- [ ] Choose a preset or custom destination, or map a group column. Preview matched and unmatched heads and actual membership changes. Require valid destinations and explicit acknowledgment for skipped rows.
+- [ ] Group-only import writes no reference entries or learning records and changes no lyric recognition. A later matching Song finds the existing membership by language and Headword. Imported categories never create personal tags.
+- [ ] Import 5,000 IELTS members, then preview 300 including 100 new heads. Cancel at 5,000 and apply twice to reach 5,100. Duplicate rows and shared words across groups do not multiply membership within a group.
+- [ ] Confirm 清空分组 by name. Leave its definition and other groups intact. Reload the smaller list to reach 300. A same-named tag, dictionary data, notes, ratings and schedules survive.
+- [ ] Cancel clearing, fail an import and retry after reopening. Each operation leaves either its full committed result or the previous state. Use the shared headword conventions even before the advanced dictionary flow is available.
+
+---
+
+## Ticket 09 — Confirm a combined import as one change
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 07, Ticket 08
+- **What to build:** Use one file for dictionary data and group membership. Review the combined impact and commit exactly the rows and purposes that were confirmed.
+- **Storyboard:** 05 manage, 06 import
+- **Reference:** Stories 1, 5, 6, 7, 14, 15, 16, 42, 43 · T05, T08 · Database §3
+
+### Acceptance criteria
+
+- [ ] The commute example reports four valid rows, a missing Headword on source row 6 and one destination group. Distinguish input rows, new or matched heads, field conflicts and membership additions.
+- [ ] Inspect old, proposed and effective values. Resolve ambiguous identities explicitly. Require acknowledgment before skipping errors. Changing file, purposes or mapping invalidates the old plan and its acknowledgment.
+- [ ] Confirm both uses. Add harmony, preserve the preferred happy gloss, update habit with its prior IPA, match rain and add four members to 通勤词汇. No rejected row contributes to either use. Create zero review cards.
+- [ ] Handle mixed English and Japanese rows atomically. Recheck destination revisions, membership and conflict inputs without reopening the picker URI. Stale preview, interruption or failure between writes commits neither use in any language.
+- [ ] Reopen and repeat. The visible result is unchanged. Verify the imported heads through management and lookup here, with global search exercised in the integrated flow.
+
+---
+
+## Ticket 10 — Correct and reset meaning, IPA and kana independently
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 03
+- **What to build:** Use the existing meaning editor to correct pronunciation across Songs and restore one field without disturbing the others.
+- **Storyboard:** 03 word, 08 review
+- **Reference:** Stories 9, 10, 26, 39 · T07 · Database §1, 3
+
+### Acceptance criteria
+
+- [ ] The edit icon and 纠正释义与读音 open the same editor. Offer IPA for English and kana for Japanese. Reject incompatible field writes. Dismissing the draft leaves stored corrections untouched.
+- [ ] Save a meaning and pronunciation, reopen another Song with the same Lexeme and reveal a review answer. Each changed field shows 我的纠正. Recall remains clue-free.
+- [ ] Reset just the reading or just the meaning to its current fallback, including a changed fallback or no available value. The other correction, note, tags, Familiarity and schedule survive.
+- [ ] Use the existing override store and exercise a pronunciation-only edit. Existing meaning-only transfers must not mistake pronunciation for meaning or clear unrepresented fields.
+
+---
+
+## Ticket 11 — Remove an imported dictionary without losing learner data
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 06, Ticket 10
+- **What to build:** Remove the selected language’s imported dictionary and immediately see the remaining values and their sources on existing cards.
+- **Storyboard:** 03 word, 05 manage
+- **Reference:** Stories 8, 9, 10, 11, 26, 44 · T07 · Database §3, 5
+
+### Acceptance criteria
+
+- [ ] Show the language and consequences before confirming 移除. Dismissal preserves the dictionary. Confirmation returns that language to its empty imported state.
+- [ ] Check fallback to a correction, a built-in value and a missing value in three examples. Resetting a surviving correction cannot resurrect removed data.
+- [ ] After reopening, the other language, group memberships, personal content, history, due dates, current lyric spans and clips remain intact. The removed dictionary contributes no future lookup or recognition candidates.
+- [ ] Simulate failure and verify rollback. Re-importing data later fills gaps without duplicating learning records.
+
+---
+
+## Ticket 12 — Find words with active lyric context first
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 06
+- **What to build:** Search across encountered Lexemes and imported dictionary entries. Reach the right Song first while keeping dictionary-only results readable and useful.
+- **Storyboard:** 04 search, 03 word
+- **Reference:** Stories 12, 13, 15, 32, 33, 35 · T04, T05 · Database §3
+
+### Acceptance criteria
+
+- [ ] Searching ha places happy and harbor before half, habit and haven in the fixture. Rank by active context first within vocabulary results, then keep default order. Do not promote by frequency. Preserve the relative order of other search kinds.
+- [ ] Combine source hits by language and Headword. Show a distinct Song count or a legible muted 无歌曲 label. Open dictionary-only detail without edit, preference or review actions. Back restores query and position.
+- [ ] Encounter habit in a Song, then switch away from that Lyric version. The same head gains a real context and later loses that context without losing its learning record or becoming read-only again.
+- [ ] Exercise clear, empty query, no results, retry, existing surface and reading searches, and a large prefix match. Apply context priority before limiting results. A later contextual hit remains visible ahead of dictionary-only pages.
+
+---
+
+## Ticket 13 — Choose and preview a Learning scope per language
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 04, Ticket 08
+- **What to build:** Choose all encountered Lexemes or a union of groups for one language. See the proposed total before applying it across Songs and future review sessions.
+- **Storyboard:** 02 scope, 05 manage, 08 review, 01 song
+- **Reference:** Stories 17, 18, 21, 28, 30, 31, 37 · T02, T03 · Database §4
+
+### Acceptance criteria
+
+- [ ] Reach the scope editor from the Song menu, vocabulary management and review language card. Load the relevant language. Fresh and upgraded libraries start in 全部词条, excluding reference-only heads.
+- [ ] Show encountered matches per group and the saved and proposed language totals. IELTS plus CET-4 previews 4 → 7, with happy counted once. Never infer membership in another exam group.
+- [ ] Cancel or use Back to discard the draft. Switching language loads its saved settings without committing the previous draft. Reject a stale group selection and refresh the proposal.
+- [ ] Apply one language atomically. Reopen with the same choice. The fixture gives five eligible English cards and eight mixed after the change, with Japanese unchanged. Returning to all retains prior group selections.
+- [ ] Allow an explicitly empty selection with a warning about forced inclusions. With no exceptions show zero, disable the English start and retain the three Japanese cards. Offer a return to all.
+
+---
+
+## Ticket 14 — Set a Study preference independently of Familiarity
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 03, Ticket 13
+- **What to build:** Make an exception for a Lexeme from its detail view and see why it is included or skipped across all Songs and the next review session.
+- **Storyboard:** 03 word, 02 scope, 08 review
+- **Reference:** Stories 18, 19, 20, 21, 31, 36, 37 · T02, T03 · Database §1, 4
+
+### Acceptance criteria
+
+- [ ] Show group badges, the effective inclusion reason and separate 跟随分组 / 强制学习 / 忽略 and 未知 / 学习中 / 已掌握 controls. Preserve the independent hidden setting.
+- [ ] Force rain under IELTS only and include it even with no selected groups. Ignore harbor and retain its due date, lookup, listening and history. Reverting to follow restores the original eligibility.
+- [ ] Count personal exceptions in scope previews, committed totals and the next queue. Force cannot make a future card due or an unrated mastered word new. A mastered due card still reviews within scope.
+- [ ] Change a choice, visit the same Lexeme in another Song and restart. Keep one choice and one history across Songs. No preference or Familiarity edit records a rating, changes visibility or resets another control.
+
+---
+
+## Ticket 15 — Mark learning targets in the Song reader
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 14
+- **What to build:** Use Storyboard A to distinguish study underlines from playback highlighting, inspect the in-Song count and browse all recognized Lexemes without leaving the Song.
+- **Storyboard:** 01 song, 02 scope, 03 word
+- **Reference:** Stories 19, 20, 21, 24, 27, 29, 34 · T01, T02, T03 · Database §4
+
+### Acceptance criteria
+
+- [ ] Keep the existing player, 逐句 / 词条 tabs, scope shortcut, current-line card and complete lyric list. The fixture shows eight distinct English Lexemes, four in scope and three eligible for markers.
+- [ ] Only Happy is underlined in the opening line. Apply the theme underline at each eligible original Occurrence, including repeats. Preserve the distinct active-row background, translation controls and listening gestures.
+- [ ] Tap the full-list row to select the line and tap any recognized word in the current card for lookup. Turning 学习标记 off leaves lookup, selection, playback and counts unchanged. The default is on and the last choice survives restart.
+- [ ] Show status and effective meaning in the Lexeme tab. Deduplicate by language and Headword within the active version. Respect list visibility separately. Explain a zero count and offer a scope change without hiding lyrics.
+- [ ] Apply an exception or switch versions and verify immediate updates, including mixed-language lines and multiple groups. Keep translations free of study markers.
+
+---
+
+## Ticket 16 — Preserve the current review session during scope changes
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 13
+- **What to build:** Adjust Learning scope from an active session and return to the same question or provisional judgment. Apply the new scope to the next session.
+- **Storyboard:** 08 review, 02 scope
+- **Reference:** Stories 20, 36, 37, 38, 39 · T03, T10 · Database §4
+
+### Acceptance criteria
+
+- [ ] Open scope from recall and from a revealed answer. Applying or cancelling returns to the same stage, current Lexeme, ordered session and completed set, even if the current card leaves scope.
+- [ ] Choose 模糊 in a mixed session, change scope and recreate the screen. The revealed answer and provisional choice survive. A pending question stays clue-free when no judgment has been made.
+- [ ] Change the provisional rating and advance. Record exactly one final event and state update for the original Lexeme. Leaving without advancing writes no pending rating.
+- [ ] Complete the session and start another. Fresh counts and the next queue reflect the saved scope. Cover single-language and mixed modes, including a now-empty selection.
+
+---
+
+## Ticket 17 — Filter external annotation by study targets
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 14
+- **What to build:** Preview all originals, current scope, unmastered words or manual positions and decide whether to include the full numbered original when copying.
+- **Storyboard:** 09 prompt, 01 song
+- **Reference:** Stories 22, 24, 34, 46, 47 · T02, T11 · Database §4
+
+### Acceptance criteria
+
+- [ ] Open annotation for the displayed active version. Show 全部原文, 当前学习范围, 尚未掌握 and 手动选择. Preserve existing selectable unrecognized text without creating a Lexeme.
+- [ ] In the English fixture, show eight scoped positions and six unmastered positions. Adding CET-4 gives 14 and 12. Count each sung position, including fading and fade, even when the marker display is off.
+- [ ] Select the second dream on line four. Preserve its ordinal, spelling, case and range. Invalidate stale targets on version change. Explain zero matches and disable both copy actions.
+- [ ] Inspect both clipboard payloads. Only the explicit full-lyrics action appends all numbered originals. Exclude translations, file locations, recordings, study labels, notes and ratings. Use appropriate English or Japanese wording.
+- [ ] Keep generation offline, preserve the V1.1 timing and import contract, and verify that neither preview nor copy alters clips.
+
+---
+
+## Ticket 18 — Recognize imported headwords in new lyrics
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 02, Ticket 07
+- **What to build:** Use imported reference heads when recognizing a newly confirmed English or Japanese Lyric version, while leaving previously saved versions untouched.
+- **Storyboard:** 01 song, 03 word, 06 import
+- **Reference:** Stories 1, 8, 13, 15, 23, 34, 40 · T04, T08, T09 · Database §3, 5
+
+### Acceptance criteria
+
+- [ ] Import a reference head and then a new Song or version containing it. Recognize a previously skipped Japanese word and an English head. A membership-only entry adds no recognition candidate.
+- [ ] Use confirmed original line language and text. Preserve exact UTF-16 ranges through normalization, including repeated occurrences, phrases, half-width kana and longer Japanese matches. Skip unresolved ambiguity.
+- [ ] Reuse an existing Lexeme and its history when the head already exists. Keep built-in and imported fields separate so an updated dictionary can change lookup without moving prior positions.
+- [ ] Race a dictionary update or version switch against first recognition. A stale pass cannot commit. Retry outstanding work safely. Reopening a completed version cannot duplicate or silently revise its hits.
+
+---
+
+## Ticket 19 — Preview re-extraction for one existing Song
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 18
+- **What to build:** Inspect how refreshed language data would change the displayed Song before allowing its saved Occurrences to change.
+- **Storyboard:** 07 extract, 01 song
+- **Reference:** Stories 23, 34, 45 · T09 · Database §5
+
+### Acceptance criteria
+
+- [ ] From the Song overflow menu preview only the active Lyric version. Show the Song, version, original lines, timestamps, before and proposed spans, reading, source and affected links.
+- [ ] For 心臓の音 at 00:14 show a single proposed replacement of 心 with 心臓 and one affected clip. Keep the other 心 on line three unchanged. Detect an altered end even when the start is identical.
+- [ ] Distinguish additions, changes, removals and unresolved overlaps. Explain unavailable language data, no changes and the return path. Keep uncertain passages unbound or unchanged.
+- [ ] Cancel, restart and switch away and back. The original positions, annotations, clip links, learning records and schedule remain identical. This ticket delivers a read-only comparison. The confirmation path belongs to Ticket 20.
+
+---
+
+## Ticket 20 — Apply reviewed changes to one or more Songs
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 19
+- **What to build:** Confirm a reviewed re-extraction for the current Song or select multiple existing Songs from management and apply their reviewed changes together.
+- **Storyboard:** 07 extract, 05 manage, 01 song
+- **Reference:** Stories 13, 23, 34, 45, 49 · T09 · Database §5
+
+### Acceptance criteria
+
+- [ ] Show selected Songs, their active versions, total changes and affected clips before confirmation. Leave skipped languages and unresolved spans untouched. Cancel without writes.
+- [ ] Confirm the Japanese example. Four distinct Lexemes now occur in the Song, three in the seeded N5 and N4 scope. Keep 心 history on 心 and link the new position to 心臓. Repeating the pass reports no further changes.
+- [ ] Keep unchanged Occurrence identities. Detach only the obsolete clip pointer, preserving any valid line link, saved text, offsets and absolute times. Preserve the recording, lyric version, grammar, annotations, translations and playback timing.
+- [ ] Revalidate the active versions, originals, dictionary revisions, spans and affected clip links before saving. A changed input requires a fresh preview. Failure on a later Song rolls back the entire confirmed set.
+- [ ] Reopen and verify the new contexts and unchanged learner records. Neither first-pass retries nor a later lookup update can undo the accepted result.
+
+---
+
+## Ticket 21 — Export a v3 backup and keep older packages readable
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 07, Ticket 10, Ticket 14
+- **What to build:** Export a portable library with the imported dictionaries included by default or deliberately omitted, while always retaining personal vocabulary data.
+- **Storyboard:** 10 backup
+- **Reference:** Stories 10, 25, 26, 48, 49 · T12 · Database §6
+
+### Acceptance criteria
+
+- [ ] From 数据与备份 show 包含导入词典 enabled by default and explain what remains when disabled. Keep media choices independent. Cancellation and destination failures leave the library usable.
+- [ ] Produce a consistent v3 snapshot with language settings, empty and populated groups, unmatched members, effective Study preferences and all personal corrections, including pronunciation-only edits. Preserve existing Song, clip, review and learner sections.
+- [ ] Include all ordered senses by default. Distinguish an omitted dictionary from an included empty one. Exclude local IDs, file locators for vocabulary sources, revisions, pending jobs and derived lookup overlays. Resolve or report incomplete initial passes.
+- [ ] Verify section order, counts, checksums and portable references through the package reader. Corrupt, incomplete and unsupported packages fail clearly. Keep v1 and v2 fixtures readable with versioned lyrics and clips intact where present.
+- [ ] Exercise existing older-package restore paths after the version bump. Do not report v3 restore success until Ticket 22 can apply it.
+
+---
+
+## Ticket 22 — Restore v3 vocabulary with merge and replace safeguards
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 21
+- **What to build:** Preview and restore a full or reduced backup without the original vocabulary files, preserving local data according to the selected restore mode.
+- **Storyboard:** 10 backup, 05 manage, 03 word
+- **Reference:** Stories 10, 11, 25, 26, 48, 49 · T12 · Database §6
+
+### Acceptance criteria
+
+- [ ] Restore on a clean device, reopen and verify lookup, multiple senses, memberships, choices, notes, review dates, corrections, versions and clips. Update and remove the restored dictionary without access to the original file.
+- [ ] Merge preserves local conflicts, unions memberships and keeps an existing scope from silently broadening through selection changes. A clean destination adopts the incoming choices.
+- [ ] Replace adopts represented groups, scope and preferences, including an explicit return to follow. Replace included dictionaries only. An omitted dictionary or legacy package never erases unrelated local vocabulary.
+- [ ] Block incompatible UUID and Headword identities, orphan preferences, invalid group references, inconsistent inclusion flags and incompatible corrections before any write. Preserve the existing single-Song transfer limits.
+- [ ] Repeat both modes with full and reduced packages. Verify idempotence, older v1/v2 defaults, cancellation, stale preview rejection and rollback after injected failure using a populated database.
+
+---
+
+## Ticket 23 — Check large libraries and device usability
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 09, Ticket 11, Ticket 12, Ticket 15, Ticket 16, Ticket 17, Ticket 20, Ticket 22
+- **What to build:** Exercise the complete vocabulary flows with a large local library and real Android controls so learners can finish each action on narrow screens and with enlarged text.
+- **Storyboard:** 01 song, 02 scope, 03 word, 04 search, 05 manage, 06 import, 07 extract, 08 review, 09 prompt, 10 backup
+- **Reference:** Stories 2, 12, 16, 21, 24, 27, 29, 30, 37, 38, 43, 45, 47, 48 · T01, T02, T04, T05, T06, T07, T08, T09, T10, T11, T12 · Database §7
+
+### Acceptance criteria
+
+- [ ] Run the 5,000-member incremental example and a representative large dictionary. Record dataset sizes, device, observed import and search times, responsiveness and any failures. Confirm contextual hits precede pages of unmatched entries without missing or duplicated results.
+- [ ] Walk all ten scenes with the real application, including the combined commute import followed by search, pronunciation fallback after removal and marker-independent prompts. Compare the phone UI against layout A in both themes.
+- [ ] On a narrow screen with enlarged text and the keyboard visible, verify accessible icon names, focus, visible selection and error states, readable muted results, reachable confirmations, system insets and Back behavior.
+- [ ] Check unavailable audio, picker cancellation, interrupted writes, restart and recreation during pending review. Verify review counts and original clip playback or preserved unavailable-audio explanations after batch changes and restore.
+- [ ] Record observed results and reproducible defects against scene and scenario IDs. Recheck corrected flows and explicitly identify any remaining device or performance gaps.
+
+---
+
+## Ticket 24 — Verify the complete V1.3 release candidate
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 23
+- **What to build:** Demonstrate that an existing learner can upgrade, import, study through Songs and move the resulting library to another device without losing prior work.
+- **Storyboard:** 01 song, 02 scope, 03 word, 04 search, 05 manage, 06 import, 07 extract, 08 review, 09 prompt, 10 backup
+- **Reference:** Stories 1–49 · T01–T12 · Database §7
+
+### Acceptance criteria
+
+- [ ] Run the complete spec scenarios T01–T12 on the integrated candidate. Record the build revision, device, commands, result and relevant evidence per scenario. Identify any unverified behavior explicitly.
+- [ ] Verify fresh install, populated Room 14 → 15 and a multi-hop upgrade. Confirm that upgrades start with all encountered Lexemes and existing Familiarity, visibility, learning history, original positions and practice clips intact.
+- [ ] Compare the seeded IELTS, IELTS plus CET-4, and empty-selection counts across Song, scope, review and annotation. Check both languages independently and confirm no hidden early review or unintended rating.
+- [ ] Repeat the complete backup and restore matrix, including older fixtures, reduced exports, merge, replace and failed writes. Confirm the restored library remains usable after restart.
+- [ ] Run the existing regression suites for lyric versions, listening, search, review, annotation and user content. Summarize remaining risks and release readiness from the evidence. No prototype controls or simulated data appear in the Android build.

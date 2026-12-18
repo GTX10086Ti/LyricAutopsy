@@ -1,0 +1,2541 @@
+<!doctype html>
+<!-- PROTOTYPE ONLY · LyricAutopsy V1.3. How should a learner move between a song and vocabulary?
+     Three readers on one route, ?variant=A|B|C. Offline simulated data; reload resets it.
+     Review surface only. Never package this document or its switcher in the Android app. -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LyricAutopsy · V1.3 学歌与词库交互原型</title>
+<style>
+* {
+  box-sizing: border-box;
+}
+:root {
+  --ink: #20322b;
+  --quiet: #617068;
+  --line: #d9dfd7;
+  --green: #416429;
+  --lime: #d4fb63;
+  --mono: Consolas, monospace;
+}
+body {
+  margin: 0;
+  color: var(--ink);
+  font:
+    14px/1.55 'Segoe UI',
+    'Microsoft YaHei UI',
+    'PingFang SC',
+    sans-serif;
+  background: #f6f7f3;
+}
+button,
+input,
+select,
+textarea {
+  color: inherit;
+  font: inherit;
+  min-width: 0;
+}
+button {
+  cursor: pointer;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  text-align: inherit;
+  padding: 0;
+  line-height: 1.4;
+  transition: background 0.15s;
+}
+button:hover:not(:disabled) {
+  background-color: #80987d21;
+}
+button:active {
+  filter: brightness(0.9);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+:focus-visible {
+  outline: 3px solid #89b349;
+  outline-offset: 1px;
+}
+svg {
+  display: inline-block;
+  vertical-align: middle;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 29px;
+  line-height: 1.35;
+  letter-spacing: -1px;
+}
+h2 {
+  font-size: 21px;
+  line-height: 1.4;
+}
+h3 {
+  font-size: 16px;
+}
+small {
+  font-size: 12px;
+  color: var(--muted, var(--quiet));
+  line-height: 1.55;
+}
+time,
+code,
+.mono {
+  font: 12px/1.5 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.row,
+.between,
+.tools,
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.between {
+  justify-content: space-between;
+}
+.grow {
+  min-width: 0;
+  flex: 1;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.wrap {
+  flex-wrap: wrap;
+}
+.wide {
+  width: 100%;
+}
+.left {
+  justify-content: flex-start;
+}
+.compact {
+  gap: 5px;
+}
+.end {
+  margin-left: auto;
+}
+header {
+  border-bottom: 1px solid var(--line);
+  background: #ffffffa8;
+}
+header > div,
+main {
+  width: min(1260px, 94%);
+  margin: auto;
+}
+header > div {
+  height: 66px;
+}
+.brand {
+  font-size: 20px;
+  letter-spacing: -0.65px;
+  font-weight: 700;
+}
+.brand span {
+  background: var(--ink);
+  padding: 7px;
+  border-radius: 11px;
+  color: var(--lime);
+}
+.brand svg {
+  width: 24px;
+  height: 24px;
+}
+.build {
+  background: #edf2e3;
+  color: #496539;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font: 700 12px var(--mono);
+  letter-spacing: 0.03em;
+}
+.cap {
+  color: var(--quiet);
+  font-size: 13px;
+  padding-left: 16px;
+  margin-left: 7px;
+  border-left: 1px solid var(--line);
+  font-weight: 400;
+  letter-spacing: 0.05em;
+}
+.tools button,
+.desktopBtn {
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+  background: #fff;
+  border-radius: 9px;
+}
+.tools svg,
+.desktopBtn svg {
+  width: 16px;
+  height: 16px;
+}
+main {
+  display: grid;
+  grid-template-columns: minmax(215px, 265px) minmax(400px, 1fr) minmax(285px, 312px);
+  gap: clamp(20px, 3vw, 54px);
+  padding: 26px 0 94px;
+  align-items: start;
+}
+aside,
+.guide {
+  padding-top: 15px;
+}
+.kicker {
+  font: 600 12px var(--mono);
+  letter-spacing: 0.12em;
+  color: #617757;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 10px;
+}
+.kicker:before {
+  content: '';
+  width: 22px;
+  height: 2px;
+  background: #789554;
+}
+aside p,
+.guide p {
+  color: var(--quiet);
+  line-height: 1.75;
+  font-size: 13px;
+  margin-top: 8px;
+}
+nav {
+  margin-top: 24px;
+}
+.navgroup {
+  font-size: 12px;
+  color: var(--quiet);
+  margin: 20px 0 6px 12px;
+  letter-spacing: 0.09em;
+}
+nav button {
+  color: #39483f;
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  gap: 13px;
+  font-weight: 540;
+  margin: 2px 0;
+}
+nav button.on {
+  background: #e2eccf;
+  color: #2c4c1f;
+  font-weight: 680;
+}
+nav button code {
+  margin-left: auto;
+  font-size: 11px;
+  color: #708071;
+}
+.on code {
+  color: var(--green);
+}
+.stage {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+  gap: 10px;
+}
+.stage:before {
+  content: '';
+  position: absolute;
+  width: 112%;
+  height: 100%;
+  z-index: -1;
+  background: radial-gradient(#ccd6c7 0.8px, transparent 1px) 0 0/15px 15px;
+  mask-image: radial-gradient(ellipse, black 45%, transparent 76%);
+}
+.phone {
+  --bg: #181b18;
+  --panel: #252a24;
+  --high: #2f352e;
+  --fg: #f6f3e8;
+  --muted: #c1c7b7;
+  --stroke: #3f473c;
+  --accent: #d4fb63;
+  --on: #182008;
+  --active: #39491e;
+  --activeInk: #ebffc0;
+  --warn: #ffce91;
+  --error: #ffb4ab;
+  color-scheme: dark;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 398px;
+  max-width: 100%;
+  height: clamp(505px, calc(100dvh - 187px), 836px);
+  background: var(--bg);
+  color: var(--fg);
+  border-radius: 32px;
+  box-shadow:
+    0 0 0 6px #111712,
+    0 0 0 8px #9ea79b,
+    0 22px 48px #142d1c22;
+  overflow: hidden;
+  isolation: isolate;
+  overflow-wrap: anywhere;
+}
+.phone.light {
+  --bg: #fcfbf3;
+  --panel: #eeefe3;
+  --high: #e8e9dd;
+  --fg: #21271e;
+  --muted: #50594a;
+  --stroke: #c8ccbe;
+  --accent: #426317;
+  --on: #fff;
+  --active: #d4fb63;
+  --activeInk: #182008;
+  --warn: #804507;
+  --error: #ba1a1a;
+  color-scheme: light;
+}
+.status {
+  padding: 9px 21px 3px;
+  font:
+    bold 13px 'Segoe UI',
+    sans-serif;
+  letter-spacing: 0.03em;
+}
+.status svg {
+  width: 16px;
+  height: 14px;
+}
+.status:before {
+  content: '';
+  position: absolute;
+  left: calc(50% - 5px);
+  top: 10px;
+  width: 10px;
+  height: 10px;
+  border-radius: 100%;
+  background: #080a08;
+  box-shadow: 0 0 0 2px #3338;
+}
+.handle {
+  height: 4px;
+  min-height: 4px;
+  width: 115px;
+  background: currentColor;
+  border-radius: 6px;
+  opacity: 0.63;
+  margin: 7px auto;
+}
+.phone button {
+  min-height: 44px;
+  padding: 9px 12px;
+  font-weight: 550;
+  border-radius: 12px;
+}
+.phone .icon {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+}
+.phone .primary,
+.phone .primary:hover {
+  background: var(--accent);
+  color: var(--on);
+}
+.phone .secondary,
+.phone .secondary:hover,
+.phone .sel {
+  background: var(--active);
+  color: var(--activeInk);
+}
+.phone .outline {
+  border: 1px solid var(--stroke);
+}
+.phone .accent {
+  color: var(--accent);
+}
+.phone .danger {
+  color: var(--error);
+}
+.phone .warn {
+  color: var(--warn);
+}
+.phone .muted {
+  color: var(--muted);
+}
+.phone .sub {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.phone .title {
+  font-size: 19px;
+  line-height: 1.35;
+  font-weight: 650;
+  letter-spacing: -0.25px;
+}
+.phone .xl {
+  font-size: 29px;
+  font-weight: 650;
+  line-height: 1.22;
+}
+.bar {
+  padding: 3px 8px 5px;
+  gap: 3px;
+  flex: none;
+}
+.bar .title {
+  padding-left: 4px;
+}
+.scroll {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--stroke) transparent;
+  overscroll-behavior: contain;
+  min-height: 0;
+  flex: 1;
+  padding: 4px 15px 16px;
+}
+.scroll > * {
+  flex-shrink: 0;
+}
+.foot {
+  border-top: 1px solid var(--stroke);
+  padding: 10px 16px 4px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.card {
+  background: var(--panel);
+  padding: 14px;
+  border-radius: 16px;
+}
+.divider {
+  height: 1px;
+  background: var(--stroke);
+  margin: 2px 0;
+}
+.rule {
+  border-bottom: 1px solid var(--stroke);
+  padding: 10px 0;
+}
+.phone .item {
+  padding: 11px 5px;
+  text-align: left;
+  width: 100%;
+  justify-content: flex-start;
+  gap: 12px;
+}
+.item small,
+.item b,
+.item .sub {
+  display: block;
+}
+.item svg:last-child {
+  width: 17px;
+}
+.badge {
+  font-size: 12px;
+  font-weight: 550;
+  border-radius: 7px;
+  padding: 4px 8px;
+  background: var(--high);
+  color: var(--muted);
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+.badge.hi {
+  background: var(--active);
+  color: var(--activeInk);
+}
+.tabs {
+  background: var(--panel);
+  border-radius: 13px;
+  padding: 3px;
+  gap: 3px;
+}
+.tabs button {
+  flex: 1;
+  min-height: 39px;
+  padding: 7px 4px;
+  color: var(--muted);
+}
+.phone .tabs button.sel {
+  color: var(--activeInk);
+}
+.art {
+  border-radius: 12px;
+  width: 54px;
+  height: 54px;
+  flex: none;
+  display: block;
+  stroke: none;
+}
+.phone .play {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+}
+.wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  flex: 1;
+  position: relative;
+  cursor: pointer;
+}
+.wave i {
+  flex: 1;
+  background: var(--stroke);
+  border-radius: 3px;
+}
+.wave i.done {
+  background: var(--accent);
+}
+.wave input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.seek {
+  gap: 9px;
+  color: var(--muted);
+  font: 11px var(--mono);
+}
+.seek time {
+  font-size: 11px;
+}
+.phone .scope {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  padding: 5px 0;
+  min-height: 38px;
+  font-size: 13px;
+  color: var(--accent);
+  justify-content: flex-start;
+}
+.scope svg {
+  width: 17px;
+}
+.switch {
+  width: 35px;
+  height: 20px;
+  border-radius: 20px;
+  background: var(--stroke);
+  padding: 3px;
+  display: inline-flex;
+  flex: none;
+}
+.switch:after {
+  content: '';
+  background: var(--muted);
+  border-radius: 100%;
+  width: 14px;
+  height: 14px;
+}
+.switch.y {
+  background: var(--accent);
+}
+.switch.y:after {
+  margin-left: auto;
+  background: var(--on);
+}
+.phone .toggle {
+  padding: 5px 0;
+  min-height: 38px;
+  font-size: 13px;
+  color: var(--muted);
+  gap: 7px;
+}
+.phone .current {
+  border: 1px solid var(--stroke);
+  gap: 6px;
+  padding: 13px 14px 9px;
+}
+.scroll {
+  gap: 10px;
+}
+.phone .line {
+  line-height: 1.6;
+}
+.guide a {
+  color: var(--green);
+}
+.lyr {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.65;
+  letter-spacing: -0.2px;
+}
+.mark {
+  text-decoration: underline 2px var(--accent);
+  text-underline-offset: 5px;
+}
+.phone .word {
+  min-height: 0;
+  border-radius: 4px;
+  display: inline;
+  padding: 0;
+  font: inherit;
+  text-align: inherit;
+}
+.phone .word:hover {
+  color: var(--accent);
+}
+.phone .line {
+  display: flex;
+  width: 100%;
+  gap: 11px;
+  padding: 11px 10px;
+  text-align: left;
+  align-items: baseline;
+  justify-content: flex-start;
+  font-size: 16px;
+  font-weight: 500;
+}
+.line time {
+  color: var(--muted);
+  font-size: 11px;
+}
+.line .sub {
+  margin-top: 4px;
+  display: block;
+}
+.line.sel .sub,
+.line.sel time {
+  color: inherit;
+  opacity: 0.76;
+}
+.light .sel .mark {
+  text-decoration-color: #426317;
+}
+.line.sel .mark {
+  text-decoration-thickness: 2px;
+}
+.phone .tiny {
+  font-size: 13px;
+  min-height: 36px;
+  padding: 5px 8px;
+}
+.tiny svg {
+  width: 16px;
+}
+.eyebrow {
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+.immersive {
+  text-align: center;
+  padding: 10px 0;
+}
+.immersive .art {
+  width: 152px;
+  height: 152px;
+  margin: 0 auto 14px;
+  border-radius: 17px;
+  box-shadow: 0 10px 30px #0002;
+}
+.immersive .lyr {
+  font-size: 24px;
+}
+.immersive .line {
+  text-align: center;
+  justify-content: center;
+  color: var(--muted);
+  padding: 8px;
+}
+.immersive .line time {
+  display: none;
+}
+.immersive > .row:not(.seek) {
+  justify-content: center;
+}
+.immersive .line {
+  display: block;
+}
+.immersive .art {
+  width: clamp(104px, 16vh, 155px);
+  height: auto;
+}
+.phone .immersive .line {
+  display: block;
+  text-align: center;
+}
+.immersive .sub {
+  text-align: center;
+}
+.rails {
+  display: flex;
+  gap: 8px;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.rails button {
+  flex: none;
+}
+.phone .tagword {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 80px;
+  background: var(--panel);
+  align-items: flex-start;
+  padding: 10px;
+}
+.phone .entry {
+  padding: 13px 2px;
+  border-bottom: 1px solid var(--stroke);
+  border-radius: 0;
+}
+.phone .fade {
+  color: var(--muted);
+  opacity: 0.81;
+}
+.fade small {
+  opacity: 0.88;
+}
+.phone input:not([type='range']),
+.phone select,
+.phone textarea {
+  width: 100%;
+  min-height: 44px;
+  font: inherit;
+  background: var(--bg);
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+  padding: 9px 11px;
+  accent-color: var(--accent);
+}
+.phone label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.phone label span {
+  flex: none;
+}
+.phone .search {
+  background: var(--panel);
+  border-radius: 16px;
+  padding-left: 12px;
+  gap: 4px;
+}
+.phone .search input {
+  background: transparent;
+  border: 0;
+  font-size: 16px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.summary {
+  display: flex;
+  padding: 14px 4px;
+  background: var(--panel);
+  border-radius: 14px;
+}
+.summary > div {
+  flex: 1;
+  text-align: center;
+  border-right: 1px solid var(--stroke);
+}
+.summary > div:last-child {
+  border: 0;
+}
+.summary b {
+  display: block;
+  font-size: 21px;
+}
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: #0007;
+  display: flex;
+  align-items: flex-end;
+}
+.sheet {
+  background: var(--panel);
+  border-radius: 24px 24px 0 0;
+  width: 100%;
+  padding: 8px 17px 20px;
+  max-height: 88%;
+  overflow: auto;
+}
+.sheet:before {
+  content: '';
+  margin: 2px auto 1px;
+  width: 36px;
+  height: 4px;
+  border-radius: 3px;
+  background: var(--muted);
+  opacity: 0.5;
+  flex: none;
+}
+.sheet .card,
+.sheet .tabs {
+  background: var(--bg);
+}
+.sheet > * {
+  flex-shrink: 0;
+}
+.toast {
+  position: absolute;
+  bottom: 24px;
+  left: 18px;
+  right: 18px;
+  z-index: 8;
+  color: var(--bg);
+  background: var(--fg);
+  padding: 12px 16px;
+  border-radius: 12px;
+  pointer-events: none;
+  box-shadow: 0 4px 24px #0002;
+}
+.guide {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.guide .info {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 19px;
+}
+.guide .step {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  text-align: left;
+  justify-content: flex-start;
+  line-height: 1.65;
+  padding: 9px 0;
+  width: 100%;
+  font-size: 13px;
+}
+.guide .step i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: #eaf0e0;
+  color: var(--green);
+  font: 600 12px var(--mono);
+  font-style: normal;
+  width: 23px;
+  height: 23px;
+  border-radius: 7px;
+}
+.guide .step svg {
+  margin-left: auto;
+  flex: none;
+  width: 15px;
+  color: #768474;
+}
+.guide hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 15px 0;
+}
+.guide .state {
+  border-radius: 14px;
+  background: #e9ede4;
+  padding: 15px 18px;
+  font-size: 13px;
+}
+.state .between {
+  margin-top: 8px;
+  align-items: baseline;
+}
+.state span {
+  color: var(--quiet);
+  flex: none;
+}
+.state b {
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.guide details {
+  padding: 0 4px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.guide summary {
+  cursor: pointer;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.guide details[open] summary {
+  color: var(--green);
+}
+.guide code {
+  display: block;
+  margin-top: 6px;
+}
+.switcher {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #20322b;
+  color: #fff;
+  border-radius: 40px;
+  display: flex;
+  align-items: center;
+  padding: 5px 6px;
+  gap: 4px;
+  box-shadow: 0 4px 18px #182b2233;
+  z-index: 15;
+  white-space: nowrap;
+}
+.switcher button {
+  border-radius: 32px;
+  min-width: 39px;
+  height: 39px;
+}
+.switcher .choice {
+  padding: 0 13px;
+  font-size: 13px;
+  color: #d1dace;
+}
+.switcher .choice.on {
+  background: var(--lime);
+  color: #192b18;
+  font-weight: 700;
+}
+.switcher .choice:not(.on) span {
+  display: none;
+}
+.mobile {
+  display: none;
+}
+.mobile select {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px;
+}
+@media (min-width: 881px) and (max-height: 805px) {
+  header > div {
+    height: 54px;
+  }
+  main {
+    padding-top: 19px;
+  }
+  .phone {
+    height: calc(100dvh - 160px);
+    min-height: 505px;
+  }
+  .stage .scroll {
+    gap: 7px;
+  }
+  .phone .current {
+    padding-block: 8px 4px;
+  }
+  .phone .current .icon {
+    height: 36px;
+    min-height: 36px;
+  }
+  .phone .line {
+    padding-block: 7px;
+  }
+  .phone .current {
+    gap: 3px;
+  }
+  .bar {
+    padding-block: 0;
+  }
+  .phone .tabs button {
+    min-height: 34px;
+  }
+  .status {
+    padding-block: 6px 2px;
+  }
+  nav {
+    margin-top: 12px;
+  }
+  nav button {
+    min-height: 37px;
+    padding-block: 6px;
+  }
+  .navgroup {
+    margin-top: 12px;
+  }
+  aside,
+  .guide {
+    padding-top: 7px;
+  }
+  .guide {
+    gap: 12px;
+  }
+  .guide .info {
+    padding: 15px;
+  }
+  .guide .step {
+    padding: 6px 0;
+  }
+}
+@media (max-width: 1050px) {
+  main {
+    grid-template-columns: 190px minmax(365px, 1fr) 240px;
+    gap: 18px;
+  }
+  .guide .info {
+    padding: 14px;
+  }
+  .phone {
+    width: min(100% - 18px, 392px);
+  }
+}
+@media (max-width: 880px) {
+  main {
+    grid-template-columns: 1fr 270px;
+    max-width: 730px;
+  }
+  aside,
+  .cap {
+    display: none;
+  }
+  .mobile {
+    display: block;
+  }
+  .tools button {
+    font-size: 0;
+    gap: 0;
+  }
+  .brand {
+    font-size: 16px;
+  }
+  .build {
+    display: none;
+  }
+  .stage:before {
+    width: 100%;
+  }
+}
+@media (max-width: 690px) {
+  main {
+    display: block;
+    width: 100%;
+    padding: 0 0 86px;
+  }
+  .phone {
+    width: min(100%, 430px);
+    height: calc(100dvh - 120px);
+    min-height: 480px;
+    box-shadow: none;
+    border-radius: 0;
+  }
+  .guide {
+    padding: 20px;
+    max-width: 450px;
+    margin: auto;
+  }
+  .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  header > div {
+    height: 54px;
+  }
+  .status,
+  .handle {
+    display: none;
+  }
+  .stage:before {
+    display: none;
+  }
+  .switcher {
+    bottom: 9px;
+  }
+  .tools {
+    gap: 5px;
+  }
+  .tools button {
+    padding: 8px;
+  }
+  .switcher .choice {
+    padding: 0 9px;
+  }
+}
+@media (max-width: 360px) {
+  .phone .scope,
+  .phone .toggle {
+    font-size: 12px;
+  }
+  .phone .scope {
+    gap: 3px;
+  }
+  .phone .item {
+    gap: 7px;
+  }
+  .phone .tiny {
+    padding: 5px;
+  }
+  .scroll {
+    padding-inline: 11px;
+  }
+  .switcher {
+    gap: 0;
+  }
+  .switcher .choice {
+    padding: 0 7px;
+  }
+}
+</style></head>
+<body><header><div class="between" id="head"></div></header>
+<main><aside><div class="kicker">V1.3　/　UI PROTOTYPE</div><h1>学歌与词库</h1><p>从一句歌词出发，看看词库、学习范围与背词如何联动。</p><nav id="nav"></nav></aside>
+<div class="stage"><section class="phone" aria-label="Android 交互演示" id="phone"></section></div>
+<section class="guide" id="guide"></section></main>
+<div class="switcher" id="switcher" aria-label="切换歌词布局"></div>
+<script type="module">
+const $ = (id) => document.getElementById(id),
+  icons = {
+    logo: 'M2 12v1m4-6v10m4-14v18m4-14v10m4-12v14m4-9v4',
+    back: 'M20 12H4m7-7-7 7 7 7',
+    next: 'm9 6 6 6-6 6',
+    prev: 'm15 6-6 6 6 6',
+    more: 'M12 5h.01M12 12h.01M12 19h.01',
+    search: 'M19 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-2.5 6.5L22 22',
+    book: 'M3 4h6l3 2 3-2h6v16h-6l-3 2-3-2H3ZM12 6v16',
+    song: 'M9 18V5l12-3v13M9 18a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0Zm12-3a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0ZM9 9l12-3',
+    scope: 'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm6 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
+    import: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+    check: 'M4 12l5 5L20 6',
+    close: 'M5 5l14 14M19 5 5 19',
+    review: 'M4 10V4l6 0M4 10a8.5 8.5 0 1 1 1 7M12 7v5l4 2',
+    sync: 'M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6M21 14a9 9 0 0 1-16 4l-2-3m0 6v-6h6',
+    moon: 'M20 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11Z',
+    sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+    backup: 'M3 6h18v4H3zM5 10v10h14V10M10 14h4',
+    plus: 'M12 4v16M4 12h16',
+    edit: 'M4 16 17 3l4 4L8 20H4zM14 6l4 4',
+    play: 'M7 4v16l13-8z',
+    pause: 'M6 5h4v14H6zm8 0h4v14h-4z',
+    code: 'm7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
+    signal: 'M3 19v-2m5 2v-6m5 6V9m5 10V5',
+    battery: 'M2 7h18v10H2zm20 3v4M5 10h11v4H5z',
+    note: 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 8h8m-8 4h8m-8 4h5',
+    copy: 'M9 8h12v13H9zM5 16H3V3h12v2',
+    list: 'M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1',
+    library: 'M4 5v15M9 4v16m5-15 5 15M4 8h5',
+    down: 'm6 9 6 6 6-6',
+  }
+const ic = (k) =>
+  `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[k]}" style="${['play', 'pause'].includes(k) ? 'fill:currentColor;stroke:none' : k === 'more' ? 'stroke-width:3.6' : ''}"/></svg>`
+const esc = (t) =>
+  String(t ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+const btn = (a, t, c = '', ex = '') => `<button type="button" data-a="${esc(a)}" class="${c}" ${ex}>${t}</button>`,
+  ib = (a, k, name, c = '') => btn(a, ic(k), 'icon ' + c, `title="${name}" aria-label="${name}"`)
+const box = (c, t) => `<div class="${c}">${t}</div>`,
+  row = (t) => box('row', t),
+  between = (t) => box('between', t),
+  stack = (t) => box('stack', t),
+  card = (t) => box('card stack', t),
+  grow = (t) => box('grow', t),
+  sub = (t) => box('sub', t),
+  badge = (t, y = false) => `<span class="badge ${y ? 'hi' : ''}">${t}</span>`,
+  h = (t) => `<h3>${t}</h3>`,
+  sm = (t) => `<small>${t}</small>`,
+  muted = (t) => box('muted', t),
+  hr = box('divider', '')
+const item = (a, t, d = '', k = '', r = ic('next'), c = '') =>
+  btn(a, (k ? ic(k) : '') + grow('<b>' + t + '</b>' + (d ? sm(d) : '')) + r, 'item ' + c)
+const toggle = (a, t, y) =>
+  btn(a, t + `<span class="switch ${y ? 'y' : ''}"></span>`, 'toggle', `role="switch" aria-checked="${y}"`)
+const tabs = (a, arr, idx) =>
+  box(
+    'tabs',
+    arr.map((t, i) => btn(a + ':' + i, t, i === idx ? 'sel' : '', `aria-pressed="${i === idx}"`)).join(''),
+  )
+const top = (t, back = 'back', end = '') =>
+  box('bar row', (back ? ib(back, 'back', '返回') : '') + grow(box('title', t)) + end)
+const summary = (arr) => box('summary', arr.map(([n, t]) => box('', '<b>' + n + '</b>' + sm(t))).join(''))
+const select = (key, opts, i) =>
+  `<select aria-label="${key}" data-change="${key}">${opts.map((v, j) => `<option value="${j}" ${i === j ? 'selected' : ''}>${v}</option>`).join('')}</select>`
+const cover = `<svg viewBox="0 0 100 100" class="art" aria-hidden="true"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#428986"/><stop offset=".6" stop-color="#ffdba1"/><stop offset="1" stop-color="#e5956e"/></linearGradient></defs><path fill="url(#sky)" d="M0 0h100v100H0z"/><circle cx="65" cy="40" r="16" fill="#fff3ba"/><path fill="#739e88" d="M0 39 26 49 36 40 55 54 82 41 100 46V80H0"/><path fill="#326b68" d="M0 28 16 37 35 59 50 65 74 49 100 37V74H0"/><path fill="#19494c" d="M0 45 25 58 47 68 58 68 100 49V100H0"/><path fill="#f6ca8f" d="M36 67h46l-30 6 13 4-22 1 35 12-53-12 33-2-12-3 19-4z"/><path fill="#102f36" d="M0 54 26 68 18 72 39 83 84 92 100 87V100H0"/><path stroke="#284c43" d="m18 22 5 2 4-3m5 8 3 1 3-2"/></svg>`
+const names = ['英语', '日语'],
+  choices = ['跟随分组', '强制学习', '忽略'],
+  fams = ['未知', '学习中', '已掌握'],
+  layoutNames = { A: '逐句卡片', B: '沉浸歌词', C: '词条并读' }
+const data = {
+  happy: [0, '/ˈhæp.i/', 'adj. 快乐的，幸福的', ['IELTS', 'CET-4'], 'new'],
+  rain: [0, '/reɪn/', 'n. 雨，雨水', ['CET-4'], 'new'],
+  harbor: [0, '/ˈhɑːr.bɚ/', 'n. 港口，避风港', ['IELTS', 'CET-6'], 'due'],
+  light: [0, '/laɪt/', 'n. 光，灯火', ['CET-4'], 'new'],
+  dream: [0, '/driːm/', 'n. 梦，梦想', ['CET-4'], 'new'],
+  fade: [0, '/feɪd/', 'v. 逐渐消失', ['IELTS'], 'future'],
+  quiet: [0, '/ˈkwaɪ.ət/', 'adj. 安静的', ['IELTS'], 'new'],
+  silver: [0, '/ˈsɪl.vɚ/', 'adj. 银色的', ['CET-6'], 'new'],
+  harmony: [0, '/ˈhɑːr.mə.ni/', 'n. 和声，和谐', [], 'ref'],
+  habit: [0, '/ˈhæb.ɪt/', 'n. 习惯', ['IELTS'], 'ref'],
+  half: [0, '/hæf/', 'n. 一半', ['CET-4'], 'ref'],
+  haven: [0, '/ˈheɪ.vən/', 'n. 避风港', ['IELTS'], 'ref'],
+  夜: [1, 'よる', '名词 · 夜晚', ['N5'], 'new'],
+  心: [1, 'こころ', '名词 · 心', ['N4'], 'due'],
+  空: [1, 'そら', '名词 · 天空', ['N5'], 'new'],
+  心臓: [1, 'しんぞう', '名词 · 心脏', ['N2'], 'ref'],
+}
+const songs = ['After the Rain', '夜の空']
+const lines = [
+  [
+    ['Happy in the quiet rain', '在静静的雨里感到快乐'],
+    ['The harbor light is fading', '港口的灯火渐渐暗去'],
+    ['A silver rain is falling', '银色的雨正落下'],
+    ['Your dream is in my dream', '你的梦在我梦里'],
+    ['Happy by the harbor light', '在港口的灯下欢喜'],
+    ['The quiet hours fade away', '寂静时光渐渐消逝'],
+  ],
+  [
+    ['夜の空', '夜晚的天空'],
+    ['心臓の音', '心跳的声音'],
+    ['夜の心', '夜之心'],
+  ],
+]
+const init = () => ({
+  page: 'song',
+  lang: 0,
+  song: 0,
+  line: 0,
+  marks: true,
+  translation: true,
+  play: false,
+  tab: 0,
+  selected: [['IELTS'], ['N5', 'N4']],
+  all: [false, false],
+  pref: {},
+  fam: { quiet: 2 },
+  edits: {},
+  removed: [false, false],
+  added: false,
+  addedGroup: false,
+  extracted: false,
+  filter: 1,
+  manual: [],
+  q: 'ha',
+  pending: null,
+  queue: null,
+  stats: {},
+  include: true,
+  groups: [
+    ['IELTS', 'CET-4', 'CET-6', 'TOEFL'],
+    ['N5', 'N4', 'N3', 'N2', 'N1'],
+  ],
+  cleared: [[], []],
+  modal: '',
+  history: [],
+  word: 'happy',
+  notice: '',
+  progress: 0,
+})
+let s = init(),
+  url = new URL(location.href),
+  variant = Object.hasOwn(layoutNames, url.searchParams.get('variant')) ? url.searchParams.get('variant') : 'A',
+  light = false,
+  timer,
+  toastTimer
+const keys = () => Object.keys(data),
+  language = (w) => data[w][0],
+  groups = (w) => [
+    ...new Set(
+      data[w][3]
+        .filter((g) => !s.cleared[language(w)].includes(g))
+        .concat(s.addedGroup && ['happy', 'rain', 'habit', 'harmony'].includes(w) ? ['通勤词汇'] : []),
+    ),
+  ],
+  enc = (w) => data[w][4] !== 'ref' || (w === '心臓' && s.extracted)
+const vocab = (l) => keys().filter((w) => language(w) === l && enc(w)),
+  current = () => lines[s.song][s.line],
+  pref = (w) => s.pref[w] || 0,
+  fam = (w) => s.fam[w] || 0
+function scope(w, draft = false) {
+  let l = language(w),
+    all = draft ? s.dAll : s.all[l],
+    sel = draft ? s.dSel : s.selected[l]
+  return enc(w) && (pref(w) === 1 || (pref(w) === 0 && (all || groups(w).some((g) => sel.includes(g)))))
+}
+const marked = (w) => scope(w) && fam(w) !== 2,
+  due = (w) => scope(w) && (s.stats[w] || data[w][4]) === 'due',
+  fresh = (w) => marked(w) && (s.stats[w] || data[w][4]) === 'new'
+const imported = (w) => ['harmony', 'habit', 'half', 'haven', '心臓'].includes(w),
+  available = (w) => enc(w) || (!s.removed[language(w)] && imported(w) && (w !== 'harmony' || s.added))
+function values(w) {
+  let imp = imported(w),
+    gone = imp && s.removed[language(w)],
+    updated = s.added && w === 'habit'
+  return [
+    s.edits[w]?.read || (gone ? '' : data[w][1]),
+    s.edits[w]?.mean || (gone ? '' : updated ? 'n. 习惯，惯常行为' : data[w][2]),
+  ]
+}
+const source = (w, k) =>
+  s.edits[w]?.[k] ? '我的纠正' : imported(w) ? (s.removed[language(w)] ? '暂无数据' : '导入词典') : '内置词典'
+const match = (t, i = -1) => {
+    let w = t.toLowerCase()
+    if (w === 'fading') w = 'fade'
+    if (w === '心臓' && !s.extracted) w = '心'
+    return encSafe(w) ? w : ''
+  },
+  encSafe = (w) => Object.hasOwn(data, w) && enc(w)
+function tokens(l, i) {
+  return lines[l][i][0]
+    .split(/([a-zA-Z]+|心臓|心|夜|空)/g)
+    .filter(Boolean)
+    .map((t, j) => [t, match(t), i + '-' + j])
+}
+const contexts = (w) =>
+  lines[language(w)].map((_, i) => i).filter((i) => tokens(language(w), i).some((t) => t[1] === w))
+const stamp = (i) => '00:' + String(8 + i * 6).padStart(2, '0')
+function lyric(i, lookup = false) {
+  return tokens(s.song, i)
+    .map(([t, w]) => {
+      if (!w) return t
+      const x = t === '心臓' && w === '心' ? '心' : t,
+        c = s.marks && marked(w) ? 'mark' : ''
+      return (lookup ? btn('word:' + w, x, 'word ' + c) : `<span class="${c}">${x}</span>`) + (x === t ? '' : '臓')
+    })
+    .join('')
+}
+const scenes = [
+  ['song', 'song', '歌曲详情', '在当前句点词查义，观察学习下划线和播放高亮。', 'TrackDetailUi · activeVersionUuid'],
+  [
+    'scope',
+    'scope',
+    '学习范围',
+    '按语言设置。预览显示应用前后的词条数，确认后跨歌曲生效。',
+    'vocabulary_language_state · vocabulary_groups',
+  ],
+  [
+    'word',
+    'book',
+    '词条详情',
+    '学习偏好、熟悉度和词典纠正各自独立。点歌词可以回到原句。',
+    'user_overrides · lexeme_study_preferences',
+  ],
+  [
+    'search',
+    'search',
+    '全局搜索',
+    '先看当前歌词里出现过的词。无歌曲的结果仍能查到词义。',
+    'SearchDao · SearchRepository',
+  ],
+  [
+    'manage',
+    'library',
+    '词库管理',
+    '每种语言有一个导入词典。分组关系可以单独保留。',
+    'vocabulary_entries · vocabulary_memberships',
+  ],
+  [
+    'import',
+    'import',
+    '导入预览',
+    '调整列映射，查看增量更新及错误行。只有确认后才写入。',
+    'vocabulary_senses · apply(plan)',
+  ],
+  [
+    'extract',
+    'sync',
+    '重新提取',
+    '词典更新后，先检查原有位置和练习片段，再决定是否应用。',
+    'LexemeExtractionService · occurrences',
+  ],
+  [
+    'review',
+    'review',
+    '背词队列',
+    '当前学习范围决定候选词，到期时间决定何时出现。',
+    'study-projection.sql · ReviewQueueState',
+  ],
+  [
+    'prompt',
+    'note',
+    '外部标注',
+    '学习范围和未掌握是两种不同的筛选。重复出现的位置分别保留。',
+    'ExternalAnnotationPrompt · marked',
+  ],
+  [
+    'backup',
+    'backup',
+    '数据与备份',
+    '参考词典可以单独排除，个人纠正、分组与学习记录始终保留。',
+    'MigrationSections · v3',
+  ],
+]
+const safeScene = (p) => scenes.some((r) => r[0] === p),
+  scene = () => scenes.find((r) => r[0] === s.page) || scenes[0],
+  scenesOpt = () => scenes.map((a) => a[2])
+const goBtn = (p, t, c = '') => btn('go:' + p, t, c)
+function waveform() {
+  const pos = 8 + s.line * 6 + s.progress
+  return box(
+    'row seek',
+    `<time>00:${String(pos).padStart(2, '0')}</time><div class="wave">${Array.from({ length: 65 }, (_, i) => `<i class="${i / 65 < pos / (8 + lines[s.song].length * 6) ? 'done' : ''}" style="height:${14 + Math.abs(Math.sin(i * 7.76) + Math.cos(i * 0.25)) * 39}%"></i>`).join('')}<input type="range" aria-label="播放进度" data-change="seek" min="8" max="${7 + lines[s.song].length * 6}" value="${pos}"></div><time>${stamp(lines[s.song].length)}</time>`,
+  )
+}
+const play = () => ib('play', s.play ? 'pause' : 'play', s.play ? '暂停' : '模拟播放', 'primary play')
+const player = () =>
+  card(
+    row(
+      cover +
+        grow(h(s.song ? 'Mio' : 'Lin Yue') + sub(names[s.song] + ' · ' + (s.play ? '正在播放' : '整曲播放'))) +
+        play(),
+    ) + waveform(),
+  )
+const scopeRow = () =>
+  between(
+    btn(
+      'go:scope',
+      ic('scope') +
+        (s.all[s.song] ? '全部词条' : esc(s.selected[s.song].join(' + ') || '未选分组')) +
+        ' · ' +
+        vocab(s.song).filter((w) => scope(w)).length +
+        ' 词 ' +
+        ic('down'),
+      'scope',
+    ) + toggle('marks', '学习标记', s.marks),
+  )
+const translator = () => toggle('trans', '译文', s.translation)
+const transport = () =>
+  between(
+    ib('step:-1', 'prev', '上一句') +
+      btn('listen', ic('logo') + '精听本句', 'tiny accent') +
+      ib('step:1', 'next', '下一句'),
+  )
+const nowText = () => box('lyr', lyric(s.line, true)) + (s.translation ? sub(current()[1]) : '')
+const nowCard = () =>
+  box(
+    'card stack current',
+    between(box('eyebrow', '当前句　' + stamp(s.line)) + sm('点词查义')) + nowText() + transport(),
+  )
+function verses() {
+  return box(
+    '',
+    between(h('全部歌词') + translator()) +
+      lines[s.song]
+        .map((l, i) =>
+          btn(
+            'line:' + i,
+            `<time>${stamp(i)}</time><span>${lyric(i)}${s.translation ? `<span class="sub">${l[1]}</span>` : ''}</span>`,
+            'line ' + (i === s.line ? 'sel' : ''),
+          ),
+        )
+        .join(''),
+  )
+}
+const wordRow = (w) =>
+  item(
+    'word:' + w,
+    w,
+    esc(values(w)[1] || '暂无释义'),
+    '',
+    badge(fam(w) === 2 ? '已掌握' : pref(w) ? choices[pref(w)] : scope(w) ? '范围内' : '范围外', marked(w)),
+    'entry',
+  )
+const sectionTabs = () => tabs('tab', ['逐句', '词条 · ' + vocab(s.song).length], s.tab)
+function VariantA() {
+  return (
+    player() + sectionTabs() + scopeRow() + (s.tab ? vocab(s.song).map(wordRow).join('') : nowCard() + verses())
+  )
+}
+function VariantB() {
+  return (
+    scopeRow() +
+    box(
+      'immersive stack',
+      cover +
+        box('eyebrow', songs[s.song] + '　/　' + (s.line + 1) + ' / ' + lines[s.song].length) +
+        (s.line ? btn('step:-1', lyric(s.line - 1), 'line') : '') +
+        nowText() +
+        (s.line + 1 < lines[s.song].length ? btn('step:1', lyric(s.line + 1), 'line') : '') +
+        waveform() +
+        row(ib('step:-1', 'prev', '上一句') + play() + ib('step:1', 'next', '下一句')),
+    ) +
+    sectionTabs() +
+    (s.tab ? vocab(s.song).map(wordRow).join('') : verses())
+  )
+}
+function VariantC() {
+  let ww = [
+    ...new Set(
+      tokens(s.song, s.line)
+        .map((t) => t[1])
+        .filter(Boolean),
+    ),
+  ]
+  return (
+    scopeRow() +
+    between(h('本句词条') + btn('tab:1', '本曲全部 ' + ic('next'), 'tiny accent')) +
+    box(
+      'rails',
+      ww
+        .map((w) =>
+          btn(
+            'word:' + w,
+            '<b class="' + (marked(w) ? 'accent' : '') + '">' + w + '</b>' + sm(esc(values(w)[0])),
+            'tagword',
+          ),
+        )
+        .join(''),
+    ) +
+    nowText() +
+    hr +
+    (s.tab ? btn('tab:0', '返回歌词', 'outline') + vocab(s.song).map(wordRow).join('') : verses())
+  )
+}
+function song() {
+  return screen(
+    top(songs[s.song], 'go:home', ib('go:search', 'search', '搜索') + ib('songMenu', 'more', '歌曲菜单')),
+    { A: VariantA, B: VariantB, C: VariantC }[variant](),
+    variant === 'C' ? play() + grow(waveform()) + ib('listen', 'logo', '精听') : '',
+  )
+}
+function home() {
+  return screen(
+    top('学歌', null, ib('go:search', 'search', '搜索') + ib('menu', 'more', '更多操作')),
+    sub('我的歌曲 · 2 首') +
+      songs
+        .map((t, i) =>
+          btn(
+            'song:' + i,
+            cover + grow(h(t) + sub((i ? 'Mio' : 'Lin Yue') + ' · ' + names[i])) + ic('next'),
+            'item',
+          ),
+        )
+        .join(''),
+    bottom(0),
+  )
+}
+const bottom = (i) => tabs('main', ['学歌', '背词'], i)
+function screen(bar, body, foot = '') {
+  return bar + box('scroll stack', body) + (foot ? box('foot', foot) : '')
+}
+function scopePage() {
+  let l = s.lang,
+    count = vocab(l).filter((w) => scope(w, true)).length
+  return screen(
+    top('学习范围'),
+    tabs('language', names, l) +
+      card(
+        between(
+          h('本语言可学习词条') + box('title accent', vocab(l).filter((w) => scope(w)).length + ' → ' + count),
+        ) + sub('应用到所有' + names[l] + '歌曲与背词，下次复习生效。'),
+      ) +
+      tabs('all', ['全部词条', '选定分组'], +!s.dAll) +
+      (s.dAll
+        ? sub('包含歌曲中遇到过的词条，保留个人例外。')
+        : box(
+            '',
+            s.groups[l]
+              .map((g, i) =>
+                item(
+                  'group:' + i,
+                  esc(g),
+                  vocab(l).filter((w) => groups(w).includes(g)).length + ' 个已遇到的词条',
+                  '',
+                  badge(s.dSel.includes(g) ? ic('check') : '＋', s.dSel.includes(g)),
+                  'entry',
+                ),
+              )
+              .join(''),
+          ) +
+          (!s.dSel.length
+            ? box('warn', '未选择分组，仅保留强制学习的词条。')
+            : sub('选中分组取并集，重复词条只计一次。'))),
+    btn('back', '取消', 'outline') + btn('saveScope', '应用范围 · ' + count + ' 词', 'primary grow'),
+  )
+}
+function wordPage() {
+  let w = s.word,
+    [read, mean] = values(w),
+    is = enc(w),
+    g = groups(w)
+  return screen(
+    top('词条详情', 'back', is ? ib('edit', 'edit', '纠正释义与读音') : ''),
+    between(box('xl', w) + badge(names[language(w)])) +
+      box('row wrap', g.map((x) => badge(esc(x), true)).join('') || sm('暂无分组')) +
+      card(
+        between(muted(esc(read || '暂无读音')) + sm(source(w, 'read'))) +
+          hr +
+          between(grow(h(esc(mean || '暂无释义'))) + sm(source(w, 'mean'))) +
+          (w === 'habit' && s.added ? sub('n. 服装，装束 · 导入词典') : '') +
+          (w === 'happy' && s.added ? sub('其他释义 · adj. 愉快的（导入词典）') : '') +
+          (is ? btn('edit', ic('edit') + '纠正释义与读音', 'outline wide') : ''),
+      ) +
+      (is
+        ? h('学习偏好') +
+          tabs('pref', choices, pref(w)) +
+          sub(
+            pref(w) === 2
+              ? '已忽略，保留原有记录与播放。'
+              : scope(w)
+                ? pref(w) === 1
+                  ? '强制纳入学习范围，保留原到期日。'
+                  : '符合当前学习范围。'
+                : '当前分组未包含这个词。',
+          ) +
+          h('熟悉度') +
+          tabs('fam', fams, fam(w)) +
+          (fam(w) === 2 ? sm('跳过新词引入，保留已有的到期复习。') : '')
+        : '') +
+      between(h('歌词语境') + sm(contexts(w).length + ' 处')) +
+      (contexts(w)
+        .map((i) =>
+          item(
+            'context:' + i,
+            lines[language(w)][i][0],
+            songs[language(w)] + ' · ' + stamp(i),
+            '',
+            ic('play'),
+            'entry',
+          ),
+        )
+        .join('') || card(sub('暂无歌曲收录这个词。查词不会加入复习。'))),
+  )
+}
+function hits() {
+  let q = s.q.trim().toLowerCase(),
+    rank = (w) => (w === q ? 0 : w.startsWith(q) ? 1 : 2)
+  let a = keys()
+    .filter((w) => available(w) && q && [w, ...values(w)].join(' ').toLowerCase().includes(q))
+    .sort(
+      (x, y) => Number(enc(y)) - Number(enc(x)) || rank(x) - rank(y) || x.length - y.length || x.localeCompare(y),
+    )
+  return a.length
+    ? sub('词条 · ' + a.length + ' 个结果') +
+        a
+          .map((w) =>
+            item(
+              'word:' + w,
+              w,
+              esc(values(w)[1] || '暂无释义'),
+              '',
+              enc(w) ? badge(ic('song') + '1 首歌曲', true) : sm('无歌曲'),
+              'entry ' + (!enc(w) ? 'fade' : ''),
+            ),
+          )
+          .join('')
+    : card(sub(q ? '没有匹配的词条，试试 ha 或 雨。' : '输入词头、释义或假名。'))
+}
+function search() {
+  return screen(
+    top('搜索'),
+    box(
+      'search row',
+      ic('search') +
+        `<input aria-label="搜索词条" id="query" value="${esc(s.q)}" placeholder="输入词条或释义">` +
+        ib('clearQ', 'close', '清空'),
+    ) + box('', `<div id="hits">${hits()}</div>`),
+  )
+}
+function manage() {
+  let l = s.lang
+  return screen(
+    top('词库管理'),
+    tabs('language', names, l) +
+      card(
+        between(h('导入词典') + badge(l ? 'JA' : 'EN')) +
+          box('xl', s.removed[l] ? '暂无数据' : (l ? '1' : s.added ? '5' : '3') + ' 个词头') +
+          sub('内置词典保留，按词头增量更新。') +
+          row(
+            btn('go:import', ic('import') + '导入文件', 'primary grow') +
+              (!s.removed[l] ? btn('remove', '移除', 'danger') : ''),
+          ),
+      ) +
+      item('go:scope', '学习范围', s.all[l] ? '全部词条' : esc(s.selected[l].join('、') || '仅强制学习'), 'scope') +
+      between(h('学习分组') + btn('newGroup', '＋ 自定义', 'tiny accent')) +
+      box(
+        '',
+        s.groups[l]
+          .map((g, i) =>
+            item(
+              'manageGroup:' + i,
+              esc(g),
+              keys().filter((w) => (w !== 'harmony' || s.addedGroup) && language(w) === l && groups(w).includes(g))
+                .length + ' 个样例词头',
+              '',
+              s.selected[l].includes(g) && !s.all[l] ? badge('已选', true) : ic('next'),
+              'entry',
+            ),
+          )
+          .join(''),
+      ) +
+      item('go:extract', '重新提取词条', '预览已有歌曲的变化', 'sync'),
+  )
+}
+function importPage() {
+  let ja = s.lang === 1,
+    bad = s.delim !== Number(ja) || s.mapping !== 0 || (!s.ref && !s.grp)
+  return screen(
+    top('导入预览'),
+    item('files', ja ? '日本語例词.tsv' : 'commute.csv', '本地样例 · UTF-8 · 更换文件', 'import') +
+      between(toggle('ref', '参考词典', s.ref) + toggle('grp', '分组词表', s.grp)) +
+      card(
+        `<label><span>分隔符</span>${select('分隔符', ['逗号 CSV', '制表符 TSV'], s.delim)}</label><label><span>词头列</span>${select('词头列', ['A · headword', 'B · meaning'], s.mapping)}</label>` +
+          sub('默认语言 · ' + names[s.lang] + '　首行为列名') +
+          sub('B → 释义　C → ' + (ja ? '假名' : 'IPA') + (s.grp ? '　D → 分组' : '')),
+      ) +
+      (bad
+        ? box('warn', '无法匹配样例列，请检查分隔符、词头列或导入用途。')
+        : summary([
+            [ja ? 1 : 4, '有效行'],
+            [ja ? 0 : 1, '错误行'],
+            [s.grp ? 1 : 0, '目标分组'],
+          ]) +
+          box(
+            '',
+            ja
+              ? item('rowInfo', '心臓　しんぞう', '心脏 · N2', '', badge('匹配'))
+              : item(
+                  'rowInfo',
+                  'harmony　和声',
+                  s.grp ? '通勤词汇' : '仅词典',
+                  '',
+                  badge(s.ref && !s.added ? '新增' : '匹配', true),
+                  'entry',
+                ) +
+                  item(
+                    'rowInfo',
+                    'happy　愉快的',
+                    '保留内置释义与个人纠正',
+                    '',
+                    badge(!s.ref || s.added ? '匹配' : '冲突'),
+                    'entry',
+                  ) +
+                  item(
+                    'rowInfo',
+                    'habit　习惯，惯常行为',
+                    'IPA 留空，保留旧值',
+                    '',
+                    badge(!s.ref || s.added ? '匹配' : '更新', true),
+                    'entry',
+                  ) +
+                  item(
+                    'rowInfo',
+                    'rain　雨',
+                    s.grp ? '通勤词汇 · 词条已存在' : '词条已存在',
+                    '',
+                    badge('匹配'),
+                    'entry',
+                  ) +
+                  box('warn rule', '第 6 行缺少词头，整行跳过。'),
+          ) +
+          (!ja ? toggle('skip', '我确认跳过 1 个错误行', s.skip) : '') +
+          sm('不会新建复习卡。未列出的词与分组成员全部保留。')),
+    btn('back', '取消', 'outline') +
+      btn(
+        'applyImport',
+        !ja && !s.skip ? '请先确认跳过错误行' : '确认导入',
+        'primary grow',
+        bad || (!ja && !s.skip) ? 'disabled' : '',
+      ),
+  )
+}
+function extract() {
+  let done = s.extracted,
+    missing = s.removed[1]
+  return screen(
+    top('重新提取词条'),
+    sub('日语 · 已选 1 首歌曲 · 仅当前歌词版本') +
+      card(row(cover + grow(h('夜の空') + sub('Mio　/　原文与译文')) + ic('check'))) +
+      (missing
+        ? card(
+            h('日语词典已移除') +
+              sub('保留已有歌词位置，导入词典后再检查。') +
+              btn('jaFile', '导入日语样例', 'primary'),
+          )
+        : done
+          ? card(
+              h('没有新的变化') +
+                sub('「心臓」已关联第 2 句。再次提取不会重复建卡。') +
+                btn('song:1', '查看日语歌曲', 'primary'),
+            )
+          : summary([
+              [0, '新增位置'],
+              [1, '替换位置'],
+              [0, '歧义'],
+            ]) +
+            card(
+              between(h('第 2 句') + sm('00:14')) +
+                sub('当前') +
+                box('title', '<span class="badge">心</span>臓の音') +
+                sub('确认后') +
+                box('title', '<span class="badge hi">心臓</span>の音') +
+                sub('しんぞう · 心脏 · 导入词典'),
+            ) +
+            card(
+              h('1 个精听片段受影响') +
+                sub('保留原文、时间和录音，解除旧位置关联。「心」的笔记与复习记录留在原词条上。'),
+            )),
+    !done && !missing ? btn('back', '取消', 'outline') + btn('doExtract', '确认替换 1 处', 'primary grow') : '',
+  )
+}
+function review() {
+  let q = s.queue,
+    w = q?.[0]
+  if (q) {
+    if (!w)
+      return screen(
+        top('本轮结束', 'finish'),
+        card(h('已完成本轮复习') + sub('新的学习范围将在下一轮使用。') + btn('finish', '回到背词', 'primary')),
+      )
+    return screen(
+      top('复习中', 'finish', ib('go:scope', 'scope', '调整学习范围')),
+      between(sm(names[language(w)]) + sm('本轮剩余 ' + q.length + ' 词')) +
+        box(
+          'card stack',
+          `<div class="xl" style="padding:47px 0;text-align:center">${w}</div>` +
+            (s.pending
+              ? stack(
+                  h(esc(values(w)[0])) +
+                    muted(esc(values(w)[1])) +
+                    sub('当前判断 · ' + s.pending) +
+                    btn('rerate', '改判', 'outline') +
+                    contexts(w)
+                      .map((i) => item('context:' + i, lines[language(w)][i][0], stamp(i), 'song'))
+                      .join(''),
+                )
+              : sm('先回想含义，再选择熟悉程度。')),
+        ),
+      s.pending
+        ? btn('advance', '下一词', 'primary grow')
+        : ['忘记', '模糊', '认识'].map((t) => btn('rate:' + t, t, 'grow outline')).join(''),
+    )
+  }
+  let n = keys().filter((w) => fresh(w) || due(w)).length
+  return screen(
+    top('背词', null, ib('go:search', 'search', '搜索') + ib('menu', 'more', '更多操作')),
+    h('今日复习') +
+      sub('只包含学习范围内的新词和到期词条。') +
+      names
+        .map((name, i) => {
+          let a = vocab(i),
+            d = a.filter(due).length,
+            f = a.filter(fresh).length
+          return card(
+            between(h(name) + btn('scopeFor:' + i, ic('scope') + '范围', 'tiny accent')) +
+              summary([
+                [d, '到期'],
+                [f, '新词'],
+                [a.filter((w) => scope(w)).length, '范围内'],
+              ]) +
+              btn(
+                'start:' + i,
+                d + f ? '开始复习 · ' + (d + f) + ' 词' : '暂无待复习词条',
+                'secondary wide',
+                d + f ? '' : 'disabled',
+              ),
+          )
+        })
+        .join('') +
+      btn('start:2', '全部语言混合复习 · ' + n + ' 词', 'primary', !n ? 'disabled' : '') +
+      sm('已掌握的词跳过新词引入，到期复习仍保留。'),
+    bottom(1),
+  )
+}
+function targetRows() {
+  let all = []
+  lines[s.song].forEach((l, i) =>
+    tokens(s.song, i).forEach(([t, w, id]) => {
+      if (
+        w &&
+        (s.filter === 0 ||
+          (s.filter === 1 && scope(w)) ||
+          (s.filter === 2 && marked(w)) ||
+          (s.filter === 3 && s.manual.includes(id)))
+      )
+        all.push({ i, t: t === '心臓' && w === '心' ? w : t, id })
+    }),
+  )
+  return all
+}
+function promptPage() {
+  let a = targetRows()
+  return screen(
+    top('外部标注'),
+    h(songs[s.song]) +
+      sub('选择本曲标注目标 · 只匹配原文') +
+      box(
+        'grid',
+        ['全部原文', '当前学习范围', '尚未掌握', '手动选择']
+          .map((v, i) => btn('filter:' + i, v, s.filter === i ? 'sel' : 'outline'))
+          .join(''),
+      ) +
+      (s.filter === 3
+        ? box(
+            'row wrap',
+            lines[s.song]
+              .flatMap((l, i) =>
+                tokens(s.song, i)
+                  .filter((t) => t[1])
+                  .map(([t, w, id]) =>
+                    btn('manual:' + id, i + 1 + ' · ' + t, s.manual.includes(id) ? 'sel tiny' : 'outline tiny'),
+                  ),
+              )
+              .join(''),
+          )
+        : '') +
+      card(
+        h(s.filter === 0 ? '全部原文 · ' + lines[s.song].length + ' 句' : '匹配位置 · ' + a.length + ' 处') +
+          (s.filter === 0
+            ? lines[s.song].map((l, i) => row(sm('#' + (i + 1)) + l[0])).join('')
+            : a.length
+              ? a.map(({ i, t }) => row(sm('#' + (i + 1) + '　' + stamp(i)) + t)).join('')
+              : sub('没有匹配位置，请调整筛选条件。')),
+      ) +
+      sm('不包含分组、评分、笔记、文件路径或录音。'),
+    btn('copy', '仅复制提示词', 'outline grow', !a.length && s.filter ? 'disabled' : '') +
+      btn('full', '附完整歌词复制', 'primary grow', !a.length && s.filter ? 'disabled' : ''),
+  )
+}
+function backup() {
+  return screen(
+    top('数据与备份'),
+    h('导出完整备份') +
+      card(
+        row(ic('backup') + h('本机曲库')) +
+          sub('2 首歌曲 · 2 种语言') +
+          hr +
+          between(h('包含导入词典') + toggle('include', '', s.include)) +
+          sub(s.include ? '可在新设备继续查词、更新和移除词典。' : '不包含导入词典，恢复后可重新导入。'),
+      ) +
+      h('始终保留') +
+      ['歌曲、歌词版本与练习片段', '学习分组与成员', '学习范围与词条偏好', '释义、读音纠正与复习记录']
+        .map((v) => row(ic('check') + v))
+        .join(''),
+    btn('export', '导出备份', 'primary wide'),
+  )
+}
+function sheet() {
+  let l = s.lang,
+    w = s.word,
+    g = s.groups[l][s.groupIdx],
+    content = {
+      menu: () =>
+        item('go:manage', '词库管理', '词典、分组与导入', 'library') +
+        item('go:backup', '数据与备份', '', 'backup'),
+      songMenu: () =>
+        item('go:scope', '学习范围', '', 'scope') +
+        item('go:prompt', '外部标注', '', 'note') +
+        item('go:extract', '重新提取词条', '演示日语样例', 'sync') +
+        item('go:home', '返回歌曲库', '', 'song'),
+      edit: () =>
+        sub('按字段保存。恢复默认后显示当前的词典值。') +
+        `<label><span>${language(w) ? '假名' : 'IPA'}</span><input id="read" value="${esc(values(w)[0])}"></label>` +
+        btn('resetField:read', '恢复默认读音', 'tiny accent') +
+        `<label><span>释义</span><input id="mean" value="${esc(values(w)[1])}"></label>` +
+        btn('resetField:mean', '恢复默认释义', 'tiny accent') +
+        btn('saveEdit', '保存纠正', 'primary'),
+      files: () =>
+        item('file:0', 'commute.csv', '英语 · 4 行有效，1 行错误', 'note') +
+        item('file:1', '日本語例词.tsv', '日语 · 1 行有效', 'note'),
+      rowInfo: () =>
+        sub('样例按语言和词头匹配。保留空字段的旧值，个人纠正优先。确认前不会更改词库。') +
+        btn('close', '知道了', 'primary'),
+      remove: () =>
+        sub('只移除' + names[l] + '导入词典，分组、已确认的歌词位置与个人学习记录都会保留。') +
+        btn('doRemove', '确认移除', 'outline danger'),
+      group: () =>
+        sub('仅清空「' + esc(g) + '」的成员，保留词典、个人标签与复习记录。') +
+        btn('clearGroup', '清空分组', 'outline danger'),
+      newGroup: () =>
+        '<input aria-label="分组名" id="groupName" placeholder="例如  电影原声" maxlength="18">' +
+        btn('addGroup', '创建分组', 'primary'),
+      listen: () =>
+        card(
+          h(current()[0]) +
+            sub(stamp(s.line) + ' – ' + stamp(s.line + 1) + ' · 保留原精听选词操作') +
+            btn('audition', ic('play') + '试听本句 · 模拟', 'secondary'),
+        ),
+      export: () =>
+        sub('已生成模拟备份清单，' + (s.include ? '包含导入词典。' : '已排除导入词典。') + '未写入真实文件。') +
+        btn('close', '完成', 'primary'),
+      copy: () =>
+        sub('仅模拟复制，未修改系统剪贴板。') +
+        card(box('mono', esc(s.copied).replaceAll('\n', '<br>'))) +
+        btn('close', '完成', 'primary'),
+    }
+  if (!content[s.modal]) return ''
+  return `<div class="overlay"><div role="dialog" class="sheet stack">${between(h({ menu: '更多操作', songMenu: '歌曲操作', edit: '纠正词条 · ' + w, files: '选择样例文件', rowInfo: '导入规则', remove: '移除导入词典？', group: '清空成员？', newGroup: '自定义分组', listen: '单句精听', copy: '复制内容预览', export: '备份清单' }[s.modal]) + ib('close', 'close', '关闭'))}${content[s.modal]()}</div></div>`
+}
+const tasks = {
+  song: [
+    ['word:happy', '查看 happy 的词条详情'],
+    ['go:scope', '切换分组，比较学习标记'],
+    ['marks', '切换下划线，保留播放高亮'],
+  ],
+  scope: [
+    ['language:0', '查看英语分组'],
+    ['all:1', '预览选定分组模式'],
+    ['saveScope', '应用并回到上一页'],
+  ],
+  word: [
+    ['pref:1', '强制学习，突破分组限制'],
+    ['fam:2', '标为已掌握，观察学习标记'],
+    ['edit', '纠正读音或释义'],
+  ],
+  search: [
+    ['example', '输入 ha，比较有无歌词的词'],
+    ['word:happy', '从 happy 查看歌词语境'],
+    ['go:manage', '查看词库管理入口'],
+  ],
+  manage: [
+    ['go:home', '返回学歌，从右上角进入词库'],
+    ['go:import', '试用 CSV 增量导入'],
+    ['go:scope', '按语言设置学习范围'],
+  ],
+  import: [
+    ['files', '选择英语或日语样例'],
+    ['rowInfo', '查看字段更新规则'],
+    ['go:manage', '返回词库，不写入数据'],
+  ],
+  extract: [
+    ['song:1', '查看日语原句与选词'],
+    ['go:extract', '检查「心」与「心臓」的差异'],
+    ['go:review', '检查旧词学习记录'],
+  ],
+  review: [
+    ['go:scope', '修改下一轮学习范围'],
+    ['go:search', '查词不会触发评分'],
+    ['go:manage', '打开词库管理'],
+  ],
+  prompt: [
+    ['filter:1', '匹配当前学习范围'],
+    ['filter:2', '排除已掌握的词条'],
+    ['filter:3', '按出现位置手动选择'],
+  ],
+  backup: [
+    ['include', '切换是否包含导入词典'],
+    ['export', '预览模拟备份清单'],
+  ],
+  home: [
+    ['menu', '展开右上角菜单'],
+    ['go:search', '搜索有歌词的词'],
+    ['song:0', '打开英文歌曲'],
+  ],
+}
+function guide() {
+  let [p, k, t, d, ref] = scene(),
+    l = s.lang
+  let list = tasks[s.page] || tasks.song
+  if (s.page === 'home') {
+    t = '歌曲库'
+    d = '学歌和背词共用顶栏，词库管理在右上角的更多操作里。'
+    ref = 'LyricAutopsyApp · PrimaryDestination'
+  }
+  if (s.page === 'word' && !enc(s.word))
+    list = [
+      ['go:search', '回到搜索'],
+      ['go:manage', '查看导入词典'],
+    ]
+  if (p === 'song' && s.song)
+    list = [
+      ['word:夜', '查看「夜」的读音与释义'],
+      ['go:scope', '预览日语学习范围'],
+      ['go:extract', '查看重新提取结果'],
+    ]
+  if (p === 'song')
+    d = {
+      A: '当前句和全部歌词放在同一页，保留原来的选句手势。',
+      B: '让当前句居中，适合边听边读。往下滚动查看全部歌词。',
+      C: '先展示本句词头和读音，底部固定播放器，方便连续查词。',
+    }[variant]
+  let st = [
+    ['当前语言', names[l]],
+    ['学习范围', s.all[l] ? '全部词条' : esc(s.selected[l].join(' + ') || '仅强制学习')],
+    ['范围内 / 未掌握', vocab(l).filter((w) => scope(w)).length + ' / ' + vocab(l).filter(marked).length],
+    ['到期 / 新词', vocab(l).filter(due).length + ' / ' + vocab(l).filter(fresh).length],
+  ]
+  if (p === 'song')
+    st.push(
+      ['学习标记', s.marks ? '显示' : '隐藏'],
+      ['当前句', stamp(s.line) + ' · ' + (s.line + 1) + ' / ' + lines[s.song].length],
+    )
+  if (p === 'scope') st.push(['候选范围', s.dAll ? '全部词条' : esc(s.dSel.join(' + ') || '仅强制学习')])
+  if (p === 'word') st.push([s.word, enc(s.word) ? choices[pref(s.word)] + ' / ' + fams[fam(s.word)] : '仅查词'])
+  if (p === 'review') st.push(['本轮剩余', s.queue?.length ?? '未开始'], ['待确认评分', s.pending || '无'])
+  if (p === 'extract') st.push(['日语位置', s.extracted ? '心臓 · 已更新' : '心 · 原位置'])
+  if (p === 'import')
+    st.push(['更新用途', [s.ref ? '词典' : '', s.grp ? '分组' : ''].filter(Boolean).join(' + ') || '未选择'])
+  if (p === 'prompt') st.push(['匹配位置', targetRows().length])
+  if (p === 'backup') st.push(['导入词典', s.include ? '包含' : '排除'])
+  const opened = document.querySelector('details[open]')
+  $('guide').innerHTML =
+    box(
+      'info',
+      box(
+        'kicker',
+        '交互指引　/　' + (s.page === 'home' ? '00' : String(scenes.indexOf(scene()) + 1).padStart(2, '0')),
+      ) +
+        `<h2>${t}</h2><p>${d}</p><hr>` +
+        list.map(([a, t], i) => btn(a, `<i>${i + 1}</i>${grow(t)}${ic('next')}`, 'step')).join(''),
+    ) +
+    box(
+      'state',
+      row(ic('logo') + '<b>实时状态</b>') +
+        st.map(([k, v]) => between('<span>' + k + '</span><b>' + v + '</b>')).join(''),
+    ) +
+    `<details ${opened ? 'open' : ''}><summary>${ic('code')} 实现参考　＋</summary><code>${ref}</code><p>参考 <a href="spec.md">spec.md</a> 与 <a href="database.md">database.md</a>。手机外的导航、说明和切换器仅用于演示。</p></details>` +
+    sm('离线原型 · 数据只保留在本页。播放、导入、备份及复制均为模拟。用 ← → 比较三种歌词布局。')
+}
+function render(preserve = false) {
+  let y = document.querySelector('.scroll')?.scrollTop || 0
+  $('head').innerHTML =
+    row(
+      box('row brand', '<span>' + ic('logo') + '</span>LyricAutopsy') +
+        box('build', 'V1.3') +
+        box('cap', '交互原型'),
+    ) +
+    box('mobile', select('场景', scenesOpt(), scenes.indexOf(scene()))) +
+    box(
+      'tools',
+      btn('light', ic(light ? 'moon' : 'sun') + (light ? '深色' : '浅色') + '模式', '', 'aria-label="切换主题"') +
+        btn('reset', ic('sync') + '重置演示', '', 'aria-label="重置演示"'),
+    )
+  $('nav').innerHTML = scenes
+    .map(
+      ([p, k, t], i) =>
+        (({ 0: box('navgroup', '学歌与查词'), 4: box('navgroup', '管理词库'), 7: box('navgroup', '学习与数据') })[
+          i
+        ] || '') +
+        btn(
+          'scene:' + p,
+          ic(k) + grow(t) + '<code>' + String(i + 1).padStart(2, '0') + '</code>',
+          'left ' + (p === s.page ? 'on' : ''),
+        ),
+    )
+    .join('')
+  $('phone').className = 'phone' + (light ? ' light' : '')
+  $('phone').innerHTML =
+    box('status between', '09:41' + box('row compact', ic('signal') + ic('battery'))) +
+    {
+      song,
+      home,
+      scope: scopePage,
+      manage,
+      word: wordPage,
+      import: importPage,
+      search,
+      extract,
+      review,
+      prompt: promptPage,
+      backup,
+    }[s.page]() +
+    box('handle', '') +
+    sheet()
+  if (preserve) document.querySelector('.scroll').scrollTop = y
+  $('switcher').innerHTML =
+    ib('cycle:-1', 'prev', '上一个布局') +
+    Object.entries(layoutNames)
+      .map(([k, t]) =>
+        btn(
+          'variant:' + k,
+          k + '<span>　' + t + '</span>',
+          'choice ' + (k === variant ? 'on' : ''),
+          `aria-pressed="${k === variant}"`,
+        ),
+      )
+      .join('') +
+    ib('cycle:1', 'next', '下一个布局')
+  guide()
+  url.searchParams.set('variant', variant)
+  url.searchParams.set('scene', s.page)
+  try {
+    history.replaceState(null, '', url)
+  } catch {}
+}
+function toast(t) {
+  clearTimeout(toastTimer)
+  document.querySelector('.toast')?.remove()
+  $('phone').insertAdjacentHTML('beforeend', `<div class="toast" role="status">${esc(t)}</div>`)
+  toastTimer = setTimeout(() => document.querySelector('.toast')?.remove(), 2500)
+}
+function draft() {
+  s.dAll = s.all[s.lang]
+  s.dSel = [...s.selected[s.lang]]
+}
+function loadFile(i) {
+  s.lang = i
+  s.delim = i
+  s.mapping = 0
+  s.ref = true
+  s.grp = true
+  s.skip = false
+}
+function enter(p, remember = true) {
+  if (remember && p !== s.page) s.history.push({ page: s.page, lang: s.lang, word: s.word })
+  s.modal = ''
+  s.page = p
+  s.play = false
+  clearInterval(timer)
+  if (['song', 'prompt'].includes(p)) s.lang = s.song
+  if (p === 'search') s.lang = /[a-z]/i.test(s.q) ? 0 : s.song
+  if (p === 'scope') draft()
+  if (p === 'import') loadFile(s.lang)
+  if (p === 'extract') s.lang = 1
+  if (p === 'word') {
+    if (!available(s.word)) s.word = 'happy'
+    s.lang = language(s.word)
+  }
+  if (p === 'review' && s.queue?.length) s.lang = language(s.queue[0])
+}
+function back() {
+  let v = s.history.pop()
+  if (v) {
+    Object.assign(s, v)
+    enter(s.page, false)
+  } else enter(s.page === 'song' ? 'home' : 'song', false)
+}
+function jump(i, j) {
+  s.song = i
+  s.line = j ?? (i ? 1 : 0)
+  s.tab = 0
+  s.progress = 0
+  enter('song')
+}
+function toggleIn(a, v) {
+  let i = a.indexOf(v)
+  if (i < 0) a.push(v)
+  else a.splice(i, 1)
+}
+function act(a) {
+  let [k, v] = a.split(':'),
+    i = Number(v),
+    p = s.page,
+    msg = '',
+    keep = true,
+    l = s.lang,
+    w = s.word
+  if (['menu', 'songMenu', 'newGroup', 'listen', 'export', 'files', 'rowInfo', 'edit', 'remove'].includes(k)) {
+    s.modal = k
+    s.play = false
+    clearInterval(timer)
+  } else
+    switch (k) {
+      case 'go':
+        enter(v)
+        keep = false
+        break
+      case 'scene':
+        s.history = []
+        enter(v, false)
+        keep = false
+        break
+      case 'variant':
+        variant = v
+        if (s.page !== 'song') enter('song')
+        s.tab = 0
+        keep = false
+        break
+      case 'cycle':
+        return act('variant:' + 'ABC'[('ABC'.indexOf(variant) + i + 3) % 3])
+      case 'reset':
+        clearInterval(timer)
+        s = init()
+        keep = false
+        msg = '已恢复初始样例'
+        break
+      case 'light':
+        light = !light
+        break
+      case 'close':
+        s.modal = ''
+        break
+      case 'back':
+        back()
+        break
+      case 'main':
+        enter(i ? 'review' : 'home')
+        break
+      case 'line':
+        s.line = i
+        s.progress = 0
+        keep = false
+        msg = '已选第 ' + (i + 1) + ' 句'
+        break
+      case 'step':
+        s.line = (s.line + i + lines[s.song].length) % lines[s.song].length
+        s.progress = 0
+        break
+      case 'song':
+        jump(i)
+        break
+      case 'context':
+        jump(language(p === 'review' ? s.queue[0] : w), i)
+        msg = '已定位原句，点播放试听'
+        break
+      case 'tab':
+        s.tab = i
+        keep = false
+        break
+      case 'play':
+        s.play = !s.play
+        clearInterval(timer)
+        if (s.play) {
+          msg = '模拟播放 · 无音频'
+          timer = setInterval(() => {
+            s.progress++
+            if (s.progress === 6) {
+              s.progress = 0
+              s.line = (s.line + 1) % lines[s.song].length
+            }
+            render(true)
+          }, 1000)
+        }
+        break
+      case 'audition':
+        msg = '模拟试听 ' + stamp(s.line) + ' – ' + stamp(s.line + 1)
+        break
+      case 'marks':
+      case 'include':
+      case 'ref':
+      case 'grp':
+      case 'skip':
+        s[k] = !s[k]
+        break
+      case 'trans':
+        s.translation = !s.translation
+        break
+      case 'word':
+        enter('word')
+        s.word = v
+        s.lang = language(v)
+        break
+      case 'pref':
+        s.pref[w] = i
+        msg = choices[i] + ' · 已应用到所有歌曲'
+        break
+      case 'fam':
+        s.fam[w] = i
+        msg = '熟悉度已更新，原排期保留'
+        break
+      case 'resetField':
+        if (s.edits[w]) delete s.edits[w][v]
+        s.modal = ''
+        msg = '已恢复当前词典值'
+        break
+      case 'saveEdit': {
+        let old = values(w)
+        s.edits[w] ??= {}
+        ;['read', 'mean'].forEach((key, n) => {
+          let val = $(key).value.trim()
+          if (val && val !== old[n]) s.edits[w][key] = val
+        })
+        s.modal = ''
+        msg = '已保存个人纠正'
+        break
+      }
+      case 'language':
+        s.lang = i
+        draft()
+        break
+      case 'scopeFor':
+        enter('scope')
+        s.lang = i
+        draft()
+        break
+      case 'all':
+        s.dAll = i === 0
+        break
+      case 'group':
+        toggleIn(s.dSel, s.groups[l][i])
+        break
+      case 'saveScope':
+        s.all[l] = s.dAll
+        s.selected[l] = s.dSel.slice()
+        back()
+        msg = names[l] + '学习范围已更新'
+        break
+      case 'example':
+        s.q = 'ha'
+        break
+      case 'clearQ':
+        s.q = ''
+        break
+      case 'manageGroup':
+        s.groupIdx = i
+        s.modal = 'group'
+        break
+      case 'clearGroup': {
+        let g = s.groups[l][s.groupIdx]
+        if (!s.cleared[l].includes(g)) s.cleared[l].push(g)
+        if (g === '通勤词汇') s.addedGroup = false
+        s.modal = ''
+        msg = '已清空成员，保留学习记录'
+        break
+      }
+      case 'addGroup': {
+        let g = $('groupName').value.trim()
+        if (!g || s.groups[l].some((x) => x.toLowerCase() === g.toLowerCase()))
+          return toast('请填写不重复的分组名称')
+        s.groups[l].push(g)
+        s.modal = ''
+        msg = '已创建 ' + g
+        break
+      }
+      case 'file':
+        loadFile(i)
+        s.modal = ''
+        break
+      case 'jaFile':
+        enter('import')
+        loadFile(1)
+        break
+      case 'applyImport':
+        if (s.ref) {
+          s.removed[l] = false
+          if (!l) s.added = true
+        }
+        if (s.grp) {
+          let g = l ? 'N2' : '通勤词汇'
+          s.cleared[l] = s.cleared[l].filter((x) => x !== g)
+          if (!l) {
+            s.addedGroup = true
+            if (!s.groups[l].includes(g)) s.groups[l].push(g)
+          }
+        }
+        if (s.history.at(-1)?.page === 'manage') s.history.pop()
+        enter('manage', false)
+        s.lang = l
+        msg = '已更新' + names[l] + '词库，新增复习卡 0 张'
+        break
+      case 'doRemove':
+        s.removed[l] = true
+        if (!l) s.added = false
+        s.modal = ''
+        msg = '已移除导入词典，学习记录保留'
+        break
+      case 'doExtract':
+        s.extracted = true
+        msg = '已更新 1 处，精听时间保持不变'
+        break
+      case 'start':
+        s.queue = keys().filter((w) => (i === 2 || language(w) === i) && (due(w) || fresh(w)))
+        s.lang = language(s.queue[0])
+        s.pending = null
+        keep = false
+        break
+      case 'finish':
+        s.queue = null
+        s.pending = null
+        break
+      case 'rate':
+        s.pending = v
+        break
+      case 'rerate':
+        s.pending = null
+        break
+      case 'advance':
+        s.stats[s.queue.shift()] = 'future'
+        s.pending = null
+        if (s.queue.length) s.lang = language(s.queue[0])
+        keep = false
+        break
+      case 'filter':
+        s.filter = i
+        break
+      case 'manual':
+        toggleIn(s.manual, v)
+        break
+      case 'copy':
+      case 'full':
+        s.copied =
+          '请标注以下原文位置的时间。\n' +
+          (s.filter === 0
+            ? '目标为全部原文'
+            : targetRows()
+                .map((t) => '#' + (t.i + 1) + ' ' + t.t)
+                .join('\n')) +
+          (k === 'full'
+            ? '\n\n完整歌词\n' + lines[s.song].map((x, j) => '#' + (j + 1) + ' ' + x[0]).join('\n')
+            : '')
+        s.modal = 'copy'
+        break
+    }
+  render(keep && p === s.page)
+  if (k === 'clearQ') $('query').focus()
+  if (msg) toast(msg)
+}
+document.addEventListener('click', (e) => {
+  let b = e.target.closest('button[data-a]')
+  if (b) act(b.dataset.a)
+  else if (e.target.classList.contains('overlay')) act('close')
+})
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'query') {
+    s.q = e.target.value
+    s.lang = /[ぁ-鿿]/.test(s.q) ? 1 : 0
+    $('hits').innerHTML = hits()
+    guide()
+  }
+})
+document.addEventListener('change', (e) => {
+  let k = e.target.dataset.change,
+    i = +e.target.value
+  if (!k) return
+  if (k === '场景') return act('scene:' + scenes[i][0])
+  if (k === '分隔符') s.delim = i
+  if (k === '词头列') s.mapping = i
+  if (k === 'seek') {
+    s.line = Math.floor((i - 8) / 6)
+    s.progress = (i - 8) % 6
+  }
+  render(true)
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') return act(s.modal ? 'close' : 'back')
+  if (e.target.closest('input,textarea,select,[contenteditable]') || e.altKey || e.ctrlKey || e.metaKey) return
+  if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+    e.preventDefault()
+    act('cycle:' + (e.key === 'ArrowLeft' ? -1 : 1))
+  }
+})
+const first = url.searchParams.get('scene')
+if (safeScene(first) || first === 'home') enter(first, false)
+render()
+</script></body></html>
