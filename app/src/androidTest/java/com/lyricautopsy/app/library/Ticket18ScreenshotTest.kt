@@ -16,6 +16,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso
+import androidx.test.espresso.action.ViewActions.closeSoftKeyboard
+import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.data.LyricLineContext
@@ -243,8 +246,16 @@ class Ticket18ScreenshotTest {
     @Test
     fun captureS404RenameDialog() {
         openRenameDialog()
-        // Capture the dialog itself without the soft keyboard covering it.
-        Espresso.closeSoftKeyboard()
+        // Target the rename dialog's own window so dismissal cannot send Back
+        // to the dialog when the IME is already hidden (for example with a
+        // hardware keyboard attached).
+        composeRule.onNodeWithTag("lyric_version_rename_input").performClick()
+        Espresso.onView(isRoot()).inRoot(isDialog()).perform(closeSoftKeyboard())
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("lyric_version_rename_dialog"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
         capture("S4-04-rename-dialog")
     }
 

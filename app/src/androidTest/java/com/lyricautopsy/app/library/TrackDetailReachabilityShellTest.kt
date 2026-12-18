@@ -111,12 +111,23 @@ class TrackDetailReachabilityShellTest {
                 shell("settings put system font_scale $scale")
                 shell("cmd uimode night $nightMode")
                 composeRule.waitUntil(timeoutMillis = 10_000) {
+                    val configuration = composeRule.activity.resources.configuration
                     kotlin.math.abs(
-                        composeRule.activity.resources.configuration.fontScale - scale.toFloat(),
-                    ) < 0.01f
+                        configuration.fontScale - scale.toFloat(),
+                    ) < 0.01f &&
+                        ((configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                            if (nightMode == "yes") {
+                                android.content.res.Configuration.UI_MODE_NIGHT_YES
+                            } else {
+                                android.content.res.Configuration.UI_MODE_NIGHT_NO
+                            })
                 }
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("destination_SongLearning").performClick()
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    composeRule.onAllNodesWithTag("open_track_$testTrackId")
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
                 composeRule.onNodeWithTag("open_track_$testTrackId").performScrollTo()
                 composeRule.onNodeWithTag("open_track_$testTrackId").performClick()
 

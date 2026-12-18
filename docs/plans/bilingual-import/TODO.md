@@ -643,14 +643,16 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 25f — Synchronize screen tests with the active window and loaded Song
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 18, Ticket 25c
 - **Reference:** S3.01, S3.05–06, S4.04 · Stories 24, 33–34, 39–44 · Database §§4–6
 
+- **Evidence:** S3.01, S3.05–06, S4.04 · Stories 24, 33–34, 39–44 · Database §§4–6. Espresso targeted the unfocused base window. Keyboard dismissal now targets the rename dialog. Verified the focused field and both actions are visible without a keyboard in ../LA_screenshot/ticket-25f/S4-04-rename-dialog_450dp_dark_1.0x.png. The shell now waits for night mode, font scale and the seeded Song before scrolling. MuMu V2241A API 35 (127.0.0.1:16384), .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.library.Ticket18ScreenshotTest,com.lyricautopsy.app.library.TrackDetailReachabilityShellTest,com.lyricautopsy.app.review.ReviewRecallUiTest" passed all 17 tests, including the review class interrupted by an Android system_server SIGSEGV. Restored 900×1600, font scale 1.0 and night mode yes.
+
 ### Acceptance criteria
-- [ ] Fix the rename capture focus failure in Ticket18ScreenshotTest. Verify the dialog is visible without the IME covering it and retain the real screenshot.
-- [ ] Wait for the actual configuration and seeded Song before interacting in TrackDetailReachabilityShellTest. Preserve the 1.0× and 1.3×, light/dark and navigation checks. No fixed sleeps or swallowed errors.
-- [ ] Rerun both classes on MuMu and verify restored device settings.
+- [x] Fix the rename capture focus failure in Ticket18ScreenshotTest. Verify the dialog is visible without the IME covering it and retain the real screenshot.
+- [x] Wait for the actual configuration and seeded Song before interacting in TrackDetailReachabilityShellTest. Preserve the 1.0× and 1.3×, light/dark and navigation checks. No fixed sleeps or swallowed errors.
+- [x] Rerun both classes on MuMu and verify restored device settings.
 
 ---
 
