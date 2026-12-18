@@ -17,6 +17,9 @@ _Avoid_: 单词 as the general name, Surface
 **词头（Headword）**:
 The form that names a lexeme, such as `残る` for the sung form `残って`. The same spelling in different languages names separate lexemes.
 
+**词头读音（Headword reading）**:
+The pronunciation of a lexeme's headword, such as `のこる` for `残る`. It is independent of how a particular lyric is sung.
+
 **参考词典（Reference dictionary）**:
 A source of headwords, meanings, parts of speech and pronunciations for lookup and lyric recognition. Several entries can describe the same lexeme without creating separate learning histories.
 
