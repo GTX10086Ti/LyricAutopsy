@@ -601,13 +601,15 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 25c — Restore access to Lexemes at enlarged text sizes
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 11
 - **Reference:** S3.01, S3.05–06 · Stories 24, 39–40, 43–44 · Database §§4–6
 
+- **Evidence:** Scrolling to the first list item left part of its oversized header offscreen. The shell test now scrolls to the actual Lexeme control, verifies visibility, clicks it and checks selection. Passed last-line navigation and mode switching at 1.0× and 1.3× in both themes. Four captures in ../LA_screenshot/ticket-25c/lexeme-control-*.png. MuMu API 35 (127.0.0.1:16384), .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.library.TrackDetailReachabilityShellTest" passed.
+
 ### Acceptance criteria
-- [ ] Resolve TrackDetailReachabilityShellTest failing to display mode_lexemes after returning to the top. Demonstrate real access to the last line and navigation at 1.0× and 1.3× and restore device settings.
-- [ ] Run the affected class on MuMu and record the diagnosis, regression coverage and result.
+- [x] Resolve TrackDetailReachabilityShellTest failing to display mode_lexemes after returning to the top. Demonstrate real access to the last line and navigation at 1.0× and 1.3× and restore device settings.
+- [x] Run the affected class on MuMu and record the diagnosis, regression coverage and result.
 
 ---
 
