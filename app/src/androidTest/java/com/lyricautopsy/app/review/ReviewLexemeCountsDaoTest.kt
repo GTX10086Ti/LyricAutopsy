@@ -14,6 +14,7 @@ import com.lyricautopsy.app.data.UserLexemeContentEntity
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
+import com.lyricautopsy.app.data.PendingLexemeExtractionEntity
 import com.lyricautopsy.app.data.TrackDao
 import com.lyricautopsy.app.data.TrackEntity
 import com.lyricautopsy.app.lexicon.DefaultLibraryLexemeBackfill
@@ -169,6 +170,13 @@ class ReviewLexemeCountsDaoTest {
                     validityState = LyricLineValidityState.VALID.storageKey,
                 )
             },
+        )
+        // Ticket 02: these fixtures represent newly imported Songs, so the new
+        // version owns pending first-recognition work for its original languages.
+        val versionUuid = requireNotNull(trackDao.activeVersionUuidFor(trackId))
+        lexemeDao.insertPendingExtractions(
+            lines.map { PendingLexemeExtractionEntity(versionUuid, it.second) }
+                .distinctBy { it.language },
         )
     }
 

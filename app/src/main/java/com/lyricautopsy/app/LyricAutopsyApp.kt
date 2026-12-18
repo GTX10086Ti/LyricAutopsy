@@ -885,12 +885,14 @@ fun LyricAutopsyApp(
                             importRoutePreferencesStore = importRoutePreferencesStore,
                             lyricImportPreferencesStore = lyricImportPreferencesStore,
                             onVersionActivated = { activatedTrackId, versionUuid ->
-                                // Ticket 20: version-specific extraction starts
-                                // only after the add/switch transaction commits.
+                                // Ticket 20/02: only outstanding first-pass work
+                                // for the activated version is consumed after the
+                                // add/switch transaction commits. Switching to an
+                                // existing version with no pending row does nothing.
                                 lexemeExtractionService?.let { extraction ->
                                     appScope.launch {
                                         runCatching {
-                                            extraction.extractTrack(activatedTrackId, versionUuid)
+                                            extraction.finishInitialPass(activatedTrackId, versionUuid)
                                         }
                                     }
                                 }
@@ -929,7 +931,7 @@ fun LyricAutopsyApp(
                         lexemeExtractionService?.let { extraction ->
                             appScope.launch {
                                 runCatching {
-                                    extraction.extractTrack(activatedTrackId, versionUuid)
+                                    extraction.finishInitialPass(activatedTrackId, versionUuid)
                                 }
                             }
                         }

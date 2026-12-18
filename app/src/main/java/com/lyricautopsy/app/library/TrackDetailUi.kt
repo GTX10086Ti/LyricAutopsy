@@ -1231,10 +1231,11 @@ fun TrackDetailScreen(
         }
     }
 
-    // Extraction is idempotent, so opening the song or switching its active
-    // version is a sufficient trigger. Ticket 11: the target is the exact
-    // (Song, version) pair; a late write for a superseded/deleted version is
-    // rejected without touching Occurrences.
+    // Ticket 02: opening the song or switching its active version processes
+    // only outstanding pending first-pass work for that exact version. A
+    // previously upgraded, restored or completed version has no pending row
+    // and is left unchanged; the service rechecks ownership and active state
+    // inside the writer transaction.
     var extractionResult by remember(track.trackId) {
         mutableStateOf<LexemeExtractionResult?>(null)
     }
@@ -1288,7 +1289,7 @@ fun TrackDetailScreen(
     LaunchedEffect(track.trackId, workVersion, lexemeExtraction) {
         extractionResult = null
         val version = workVersion ?: return@LaunchedEffect
-        extractionResult = lexemeExtraction?.extractTrack(track.trackId, version)
+        extractionResult = lexemeExtraction?.finishInitialPass(track.trackId, version)
     }
 
     // One flat, already ordered projection for the whole song. It is collected

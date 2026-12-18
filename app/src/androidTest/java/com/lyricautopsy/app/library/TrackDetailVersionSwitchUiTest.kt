@@ -23,6 +23,7 @@ import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.MediaSourceEntity
+import com.lyricautopsy.app.data.PendingLexemeExtractionEntity
 import com.lyricautopsy.app.data.TrackDao
 import com.lyricautopsy.app.data.TrackEntity
 import com.lyricautopsy.app.data.TrackLyricStateDao
@@ -337,6 +338,14 @@ class TrackDetailVersionSwitchUiTest {
                 line(trackId, versionB, keysB[0], 1, "B first", 2_000L),
                 line(trackId, versionB, keysB[1], 2, "B second", 7_000L),
                 line(trackId, versionB, keysB[2], 3, "B third", 11_000L),
+            ),
+        )
+        // Ticket 02: these fixtures represent newly created versions, so each
+        // owns a pending first-recognition row for its original language.
+        lexemeDao.insertPendingExtractions(
+            listOf(
+                PendingLexemeExtractionEntity(versionA, "en"),
+                PendingLexemeExtractionEntity(versionB, "en"),
             ),
         )
         return SongFixture(

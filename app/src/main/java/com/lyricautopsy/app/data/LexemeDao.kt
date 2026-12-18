@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.review.LexemeCountByLanguage
 import com.lyricautopsy.app.review.ReviewLexemeContext
 import com.lyricautopsy.app.review.ReviewLexemeDataSource
@@ -93,6 +94,35 @@ sealed interface LexemeWriteOutcome {
     data class Written(val newOccurrences: Int) : LexemeWriteOutcome
 
     data class Rejected(val reason: LexemeWriteRejectionReason) : LexemeWriteOutcome
+}
+
+/**
+ * Ticket 02: one ready language's tokenized first-pass result plus the
+ * dictionary revision it was computed against. The pending row is consumed in
+ * the same transaction as [writes].
+ */
+data class PendingInitialExtractionWrite(
+    val language: String,
+    val dictionaryRevision: Long,
+    val writes: List<LexemeWrite>,
+)
+
+/** Why a pending first-pass transaction refused to commit; nothing was written. */
+enum class PendingExtractionRejectionReason {
+    VERSION_NOT_ACTIVE,
+    INPUT_CHANGED,
+    DICTIONARY_CHANGED,
+    LINE_NOT_IN_VERSION,
+}
+
+/** Outcome of consuming pending first-pass rows together with their Occurrences. */
+sealed interface PendingExtractionWriteOutcome {
+    data class Applied(
+        val newOccurrences: Int,
+        val appliedLanguages: Set<String>,
+    ) : PendingExtractionWriteOutcome
+
+    data class Rejected(val reason: PendingExtractionRejectionReason) : PendingExtractionWriteOutcome
 }
 
 /** Read seam for the detail screen; projections are flat and offset ordered. */
@@ -307,6 +337,36 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
     )
     suspend fun isVersionActive(trackId: Long, versionUuid: String): Boolean
 
+    /** Ticket 02: pending first-pass languages for exactly one new Lyric version. */
+    @Query(
+        "SELECT language FROM pending_lexeme_extractions " +
+            "WHERE versionUuid = :versionUuid ORDER BY language ASC",
+    )
+    suspend fun pendingExtractionLanguages(versionUuid: String): List<String>
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM pending_lexeme_extractions " +
+            "WHERE versionUuid = :versionUuid AND language = :language)",
+    )
+    suspend fun hasPendingExtraction(versionUuid: String, language: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPendingExtractions(pending: List<PendingLexemeExtractionEntity>)
+
+    @Query(
+        "DELETE FROM pending_lexeme_extractions " +
+            "WHERE versionUuid = :versionUuid AND language = :language",
+    )
+    suspend fun deletePendingExtraction(versionUuid: String, language: String): Int
+
+    /** Missing state means revision 0, the same default as an unset language. */
+    @Query("SELECT dictionaryRevision FROM vocabulary_language_state WHERE language = :language LIMIT 1")
+    suspend fun dictionaryRevisionFor(language: String): Long?
+
+    /** Only imported dictionary heads are recognition candidates; memberships are not. */
+    @Query("SELECT normalizedForm FROM vocabulary_entries WHERE language = :language ORDER BY normalizedForm ASC")
+    suspend fun importedHeadwordsFor(language: String): List<String>
+
     /** Counts how many of [lyricLineIds] really belong to the target Song version. */
     @Query(
         "SELECT COUNT(*) FROM lyric_lines WHERE trackId = :trackId " +
@@ -381,42 +441,149 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
                 LexemeWriteRejectionReason.LINE_NOT_IN_VERSION,
             )
         }
-
-        // A local helper keeps the conflict handling next to its only caller.
-        // A reused row gets its dictionary fields refreshed, so a pack upgrade is
-        // visible without re-importing songs; when the insert hits the unique
-        // index (a concurrent run won the race) the stored row is re-read by key.
-        suspend fun resolveLexemeId(lexeme: LexemeEntity): Long {
-            val existing = findLexeme(lexeme.language, lexeme.normalizedForm)
-            if (existing != null) {
-                refreshLexemeDictionaryFields(
-                    lexemeId = existing.lexemeId,
-                    displayForm = lexeme.displayForm,
-                    partOfSpeech = lexeme.partOfSpeech,
-                    ipa = lexeme.ipa,
-                    reading = lexeme.reading,
-                    baseMeaning = lexeme.baseMeaning,
-                    meaningSource = lexeme.meaningSource,
-                )
-                return existing.lexemeId
-            }
-            val insertedId = insertLexeme(lexeme)
-            if (insertedId > 0L) return insertedId
-            return findLexeme(lexeme.language, lexeme.normalizedForm)?.lexemeId ?: 0L
-        }
-
-        var inserted = 0
-        for (write in writes) {
-            val lexemeId = resolveLexemeId(write.lexeme)
-            if (write.occurrences.isEmpty()) continue
-            // An unresolvable row is skipped instead of being written with a
-            // dangling foreign key.
-            if (lexemeId <= 0L) continue
-            val rowIds = insertOccurrences(
-                write.occurrences.map { it.copy(lexemeId = lexemeId) },
-            )
-            inserted += rowIds.count { it != -1L }
-        }
-        return LexemeWriteOutcome.Written(inserted)
+        return LexemeWriteOutcome.Written(applyLexemeWrites(writes))
     }
+
+    /**
+     * Ticket 02: consumes outstanding first-pass work and persists its
+     * Occurrences in one transaction. Inside the transaction it rechecks:
+     * - the target version is still the Song's active owned version;
+     * - the confirmed original lines are unchanged;
+     * - each ready language still has its pending row and unchanged dictionary
+     *   revision (a competing caller that consumed it is skipped without
+     *   duplicating writes);
+     * - occurrence spans and languages remain valid for those lines.
+     *
+     * A rejected transaction writes nothing and deletes no pending row, so a
+     * retry sees the same outstanding work. On success every consumed language
+     * deletes its pending row in this same transaction, even with zero hits.
+     */
+    @Transaction
+    suspend fun applyPendingLexemeExtractions(
+        trackId: Long,
+        versionUuid: String,
+        expectedLines: List<LyricLineEntity>,
+        batches: List<PendingInitialExtractionWrite>,
+    ): PendingExtractionWriteOutcome {
+        if (versionUuid.isBlank() || !isVersionActive(trackId, versionUuid)) {
+            return PendingExtractionWriteOutcome.Rejected(
+                PendingExtractionRejectionReason.VERSION_NOT_ACTIVE,
+            )
+        }
+        if (lyricLinesForVersion(trackId, versionUuid) != expectedLines) {
+            return PendingExtractionWriteOutcome.Rejected(
+                PendingExtractionRejectionReason.INPUT_CHANGED,
+            )
+        }
+        val linesById = expectedLines.associateBy { it.lyricLineId }
+        val applicable = mutableListOf<PendingInitialExtractionWrite>()
+        for (batch in batches) {
+            // A competing caller may already have consumed this language.
+            if (!hasPendingExtraction(versionUuid, batch.language)) continue
+            if ((dictionaryRevisionFor(batch.language) ?: 0L) != batch.dictionaryRevision) {
+                return PendingExtractionWriteOutcome.Rejected(
+                    PendingExtractionRejectionReason.DICTIONARY_CHANGED,
+                )
+            }
+            if (!batch.writesMatchLines(linesById)) {
+                return PendingExtractionWriteOutcome.Rejected(
+                    PendingExtractionRejectionReason.INPUT_CHANGED,
+                )
+            }
+            applicable += batch
+        }
+        if (applicable.isEmpty()) {
+            return PendingExtractionWriteOutcome.Applied(0, emptySet())
+        }
+        val lineIds = applicable
+            .flatMap { batch -> batch.writes.flatMap { it.occurrences } }
+            .map { it.lyricLineId }
+            .distinct()
+        if (lineIds.isNotEmpty() &&
+            countLyricLinesInVersion(trackId, versionUuid, lineIds) != lineIds.size
+        ) {
+            return PendingExtractionWriteOutcome.Rejected(
+                PendingExtractionRejectionReason.LINE_NOT_IN_VERSION,
+            )
+        }
+        var inserted = 0
+        val appliedLanguages = mutableSetOf<String>()
+        for (batch in applicable) {
+            inserted += applyLexemeWrites(batch.writes)
+            deletePendingExtraction(versionUuid, batch.language)
+            appliedLanguages += batch.language
+        }
+        return PendingExtractionWriteOutcome.Applied(inserted, appliedLanguages)
+    }
+}
+
+/**
+ * Shared write body for both explicit extraction and the transactional pending
+ * pass: reuse the unique `(language, normalizedForm)` lexeme, insert a new one
+ * when absent, and insert occurrences with IGNORE identity semantics.
+ *
+ * A null incoming dictionary field never clears a stored value: imported and
+ * built-in data stay separated and a weaker refresh cannot erase what an
+ * earlier run stored.
+ */
+private suspend fun LexemeDao.applyLexemeWrites(writes: List<LexemeWrite>): Int {
+    suspend fun resolveLexemeId(lexeme: LexemeEntity): Long {
+        val existing = findLexeme(lexeme.language, lexeme.normalizedForm)
+        if (existing != null) {
+            refreshLexemeDictionaryFields(
+                lexemeId = existing.lexemeId,
+                displayForm = lexeme.displayForm,
+                partOfSpeech = lexeme.partOfSpeech ?: existing.partOfSpeech,
+                ipa = lexeme.ipa ?: existing.ipa,
+                reading = lexeme.reading ?: existing.reading,
+                baseMeaning = lexeme.baseMeaning ?: existing.baseMeaning,
+                meaningSource = if (lexeme.baseMeaning != null) {
+                    lexeme.meaningSource ?: existing.meaningSource
+                } else {
+                    existing.meaningSource
+                },
+            )
+            return existing.lexemeId
+        }
+        val insertedId = insertLexeme(lexeme)
+        if (insertedId > 0L) return insertedId
+        return findLexeme(lexeme.language, lexeme.normalizedForm)?.lexemeId ?: 0L
+    }
+
+    var inserted = 0
+    for (write in writes) {
+        val lexemeId = resolveLexemeId(write.lexeme)
+        if (write.occurrences.isEmpty()) continue
+        // An unresolvable row is skipped instead of being written with a
+        // dangling foreign key.
+        if (lexemeId <= 0L) continue
+        val rowIds = insertOccurrences(
+            write.occurrences.map { it.copy(lexemeId = lexemeId) },
+        )
+        inserted += rowIds.count { it != -1L }
+    }
+    return inserted
+}
+
+private fun PendingInitialExtractionWrite.writesMatchLines(
+    linesById: Map<Long, LyricLineEntity>,
+): Boolean {
+    for (write in writes) {
+        if (write.lexeme.language != language) return false
+        for (occurrence in write.occurrences) {
+            val line = linesById[occurrence.lyricLineId] ?: return false
+            if (SupportedLanguage.fromTag(line.language)?.tag != language) return false
+            if (occurrence.language != language) return false
+            if (occurrence.utf16Start < 0 ||
+                occurrence.utf16End <= occurrence.utf16Start ||
+                occurrence.utf16End > line.normalizedText.length
+            ) {
+                return false
+            }
+            if (line.normalizedText.substring(occurrence.utf16Start, occurrence.utf16End) != occurrence.surface) {
+                return false
+            }
+        }
+    }
+    return true
 }

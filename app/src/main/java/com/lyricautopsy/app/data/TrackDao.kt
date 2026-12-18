@@ -361,6 +361,17 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
         if (lyricLines.isNotEmpty()) {
             insertLyricLinesForVersionInternal(trackId, resolvedVersion.versionUuid, lyricLines)
         }
+        val pendingLanguages = pendingRecognitionLanguages(lyricLines)
+        if (pendingLanguages.isNotEmpty()) {
+            insertPendingExtractions(
+                pendingLanguages.map { language ->
+                    PendingLexemeExtractionEntity(
+                        versionUuid = resolvedVersion.versionUuid,
+                        language = language,
+                    )
+                },
+            )
+        }
         insertTrackLyricState(
             TrackLyricStateEntity(
                 trackId = trackId,
@@ -440,6 +451,13 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTrackLyricState(state: TrackLyricStateEntity)
+
+    /**
+     * Ticket 02: first recognition work for a brand-new Lyric version, written
+     * in the same transaction that inserts its confirmed original lines.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPendingExtractions(pending: List<PendingLexemeExtractionEntity>)
 
     @Query(
         "UPDATE tracks SET primaryLanguage = :primaryLanguage, isMixedLanguage = :isMixedLanguage " +

@@ -13,6 +13,7 @@ import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.OccurrenceEntity
+import com.lyricautopsy.app.data.PendingLexemeExtractionEntity
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.review.LexemeCountByLanguage
 import com.lyricautopsy.app.review.ReviewLexemeContext
@@ -373,6 +374,25 @@ class LexemeExtractionVersionTest {
             val state = tracks[trackId] ?: return false
             return state.activeVersion == versionUuid && versionUuid in state.versions
         }
+
+        private val pendingRows = mutableSetOf<Pair<String, String>>()
+
+        override suspend fun pendingExtractionLanguages(versionUuid: String): List<String> =
+            pendingRows.filter { it.first == versionUuid }.map { it.second }.sorted()
+
+        override suspend fun hasPendingExtraction(versionUuid: String, language: String): Boolean =
+            (versionUuid to language) in pendingRows
+
+        override suspend fun insertPendingExtractions(pending: List<PendingLexemeExtractionEntity>) {
+            pending.forEach { pendingRows += it.versionUuid to it.language }
+        }
+
+        override suspend fun deletePendingExtraction(versionUuid: String, language: String): Int =
+            if (pendingRows.remove(versionUuid to language)) 1 else 0
+
+        override suspend fun dictionaryRevisionFor(language: String): Long? = 0L
+
+        override suspend fun importedHeadwordsFor(language: String): List<String> = emptyList()
 
         override suspend fun countLyricLinesInVersion(
             trackId: Long,

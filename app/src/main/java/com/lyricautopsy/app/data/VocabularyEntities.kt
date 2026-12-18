@@ -9,6 +9,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import com.lyricautopsy.app.model.SupportedLanguage
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "vocabulary_entries", primaryKeys = ["language", "normalizedForm"], indices = [Index(value = ["language", "searchKey"])])
@@ -40,6 +41,21 @@ data class LexemeStudyPreferenceEntity(@PrimaryKey val lexemeId: Long, val prefe
 
 @Entity(tableName = "pending_lexeme_extractions", primaryKeys = ["versionUuid", "language"], foreignKeys = [ForeignKey(entity = LyricVersionEntity::class, parentColumns = ["versionUuid"], childColumns = ["versionUuid"], onDelete = ForeignKey.CASCADE)])
 data class PendingLexemeExtractionEntity(val versionUuid: String, val language: String)
+
+/**
+ * Ticket 02: languages present among confirmed original lines that still owe a
+ * first recognition pass for a newly created Lyric version.
+ *
+ * Only the line's own original `language` participates; optional paired
+ * translations never create work. Distinct supported tags are deterministic so
+ * a version schedules one pending row per language.
+ */
+fun pendingRecognitionLanguages(lines: List<LyricLineEntity>): List<String> =
+    lines.asSequence()
+        .mapNotNull { line -> SupportedLanguage.fromTag(line.language)?.tag }
+        .distinct()
+        .sorted()
+        .toList()
 
 data class VocabularyGroupSummary(
     val groupKey: String,

@@ -35,7 +35,7 @@
 
 ## Ticket 02 — Run first recognition once per new Lyric version and language
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 01
 - **What to build:** Let learners reopen or switch existing lyrics without revising saved Occurrences. Finish interrupted first recognition for newly imported lyrics using the existing language packs.
 - **Storyboard:** 01 song, 07 extract
@@ -43,10 +43,12 @@
 
 ### Acceptance criteria
 
-- [ ] First Song import, adding a Lyric version and reparsing schedule initial recognition alongside the new confirmed originals. Translation text contributes no work.
-- [ ] Startup, detail entry and version activation process only outstanding work for the active version. Upgraded and restored versions, including those with no hits, stay unchanged.
-- [ ] A successful pass with zero hits completes. An unavailable pack leaves only its language pending. A failed transaction can retry without duplicates.
-- [ ] Simulate competing callers and a version switch before commit. Only the current owner may commit the new Occurrences and complete the corresponding work together. Old clip pointers and schedules survive reopening.
+- [x] First Song import, adding a Lyric version and reparsing schedule initial recognition alongside the new confirmed originals. Translation text contributes no work.
+- [x] Startup, detail entry and version activation process only outstanding work for the active version. Upgraded and restored versions, including those with no hits, stay unchanged.
+- [x] A successful pass with zero hits completes. An unavailable pack leaves only its language pending. A failed transaction can retry without duplicates.
+- [x] Simulate competing callers and a version switch before commit. Only the current owner may commit the new Occurrences and complete the corresponding work together. Old clip pointers and schedules survive reopening.
+
+**Verification** — Gradle compileDebugKotlin, lintDebug and testDebugUnitTest passed (1183 tests). MuMu API 35 connectedDebugAndroidTest passed LexemeFirstRecognitionTest and LexemeExtractionServiceTest (22 tests). Covered fresh/add/reparse pending scheduling, completed zero-hit and upgraded/restored versions untouched, unavailable packs, rollback retry, competing callers and version switch, and preserved clips/schedules. UI evidence in LexemeFirstRecognitionTest and TrackDetailVersionSwitchUiTest; no separate screenshot.
 
 ---
 
