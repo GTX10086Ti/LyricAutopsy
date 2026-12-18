@@ -236,6 +236,7 @@ fun LyricAutopsyApp(
     // Explains a global search hit that has no active Song context to open.
     var searchNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var dataSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var vocabularyManagementOpen by rememberSaveable { mutableStateOf(false) }
     var topBarMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
     var diagnosticsTracks by remember { mutableStateOf<List<LibraryTrack>>(emptyList()) }
@@ -640,6 +641,7 @@ fun LyricAutopsyApp(
     }
 
     BackHandler(enabled = dataSheetOpen) { dataSheetOpen = false }
+    BackHandler(enabled = vocabularyManagementOpen) { vocabularyManagementOpen = false }
     BackHandler(enabled = searchOpen) {
         searchNotice = null
         searchOpen = false
@@ -704,6 +706,10 @@ fun LyricAutopsyApp(
                                     topBarMenuExpanded = false
                                     diagnosticsExpanded = false
                                     dataSheetOpen = true
+                                },
+                                onOpenVocabulary = {
+                                    topBarMenuExpanded = false
+                                    vocabularyManagementOpen = true
                                 },
                             )
                         }
@@ -1079,6 +1085,10 @@ fun LyricAutopsyApp(
         }
     }
 
+    if (vocabularyManagementOpen) {
+        VocabularyManagementScreen(database?.vocabularyDao()) { vocabularyManagementOpen = false }
+    }
+
     LaunchedEffect(dataSheetOpen, diagnosticsExpanded, trackLibraryDataSource) {
         val source = trackLibraryDataSource
         if (!dataSheetOpen || !diagnosticsExpanded || source == null) {
@@ -1100,6 +1110,7 @@ private fun BoxTopBarOverflow(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onOpenData: () -> Unit,
+    onOpenVocabulary: () -> Unit,
 ) {
     androidx.compose.foundation.layout.Box {
         IconButton(
@@ -1111,6 +1122,7 @@ private fun BoxTopBarOverflow(
             Text("⋯", style = MaterialTheme.typography.titleLarge)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
+            DropdownMenuItem(text = { Text("词库管理") }, onClick = onOpenVocabulary, modifier = Modifier.testTag("open_vocabulary_management"))
             DropdownMenuItem(
                 text = { Text("数据与备份") },
                 onClick = onOpenData,

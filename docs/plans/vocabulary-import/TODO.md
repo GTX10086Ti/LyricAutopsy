@@ -15,7 +15,7 @@
 
 ## Ticket 01 — Open vocabulary management and upgrade an existing library
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Open vocabulary management from either main destination, inspect the English and Japanese catalogs and create a custom group without disturbing an existing library.
 - **Storyboard:** 05 manage
@@ -23,11 +23,13 @@
 
 ### Acceptance criteria
 
-- [ ] Both 学歌 and 背词 expose 词库管理 beside 数据与备份 in the overflow menu. Back returns to the caller. There is no new main destination.
-- [ ] Switch 英语 / 日语 and see the appropriate dictionary count or empty state, scope summary, named exam groups and custom groups. Presets have no bundled memberships.
-- [ ] Create a custom group, reopen and find it only in the chosen language. Reject blank and equivalent names after whitespace and case normalization. A personal tag of the same name stays independent.
-- [ ] Own the complete Room 14 → 15 change from the database guide, including the seven added tables, two secondary indexes, registered migration and generated schema. Fresh install and populated upgrades open successfully with foreign keys intact.
-- [ ] Compare a populated upgrade with its prior snapshot. Preserve IDs, active Lyric versions, Occurrences, practice clips, notes, corrections, Familiarity, hidden flags, review events and due dates. Default to all encountered Lexemes and follow-group behavior. Verify failed upgrade rollback.
+- [x] Both 学歌 and 背词 expose 词库管理 beside 数据与备份 in the overflow menu. Back returns to the caller. There is no new main destination.
+- [x] Switch 英语 / 日语 and see the appropriate dictionary count or empty state, scope summary, named exam groups and custom groups. Presets have no bundled memberships.
+- [x] Create a custom group, reopen and find it only in the chosen language. Reject blank and equivalent names after whitespace and case normalization. A personal tag of the same name stays independent.
+- [x] Own the complete Room 14 → 15 change from the database guide, including the seven added tables, two secondary indexes, registered migration and generated schema. Fresh install and populated upgrades open successfully with foreign keys intact.
+- [x] Compare a populated upgrade with its prior snapshot. Preserve IDs, active Lyric versions, Occurrences, practice clips, notes, corrections, Familiarity, hidden flags, review events and due dates. Default to all encountered Lexemes and follow-group behavior. Verify failed upgrade rollback.
+
+**Verification** — Gradle compileDebugKotlin, lintDebug and testDebugUnitTest passed during development. MuMu API 35 connectedDebugAndroidTest passed 11 checks after aligning fresh and upgraded defaults (MainActivityTest vocabulary flow, Migration13To14Test, Migration14To15Test, ReviewStateMigrationTest). verify-migration.ps1 passed 11 checks. UI evidence in MainActivityTest, no separate screenshot.
 
 ---
 

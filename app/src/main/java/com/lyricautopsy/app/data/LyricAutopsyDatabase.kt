@@ -54,8 +54,15 @@ import com.lyricautopsy.app.search.SearchDao
         LyricVersionEntity::class,
         LyricVersionSourceEntity::class,
         TrackLyricStateEntity::class,
+        VocabularyEntryEntity::class,
+        VocabularySenseEntity::class,
+        VocabularyGroupEntity::class,
+        VocabularyMembershipEntity::class,
+        VocabularyLanguageStateEntity::class,
+        LexemeStudyPreferenceEntity::class,
+        PendingLexemeExtractionEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {
@@ -116,4 +123,6 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** T17 read/write gateway: identity reads for preview, one transaction for confirm. */
     abstract fun migrationImportDao(): MigrationImportDao
+
+    abstract fun vocabularyDao(): VocabularyDao
 }
