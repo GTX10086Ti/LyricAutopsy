@@ -10,6 +10,12 @@ import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.LyricVersionDao
 import com.lyricautopsy.app.data.LyricVersionEntity
+import com.lyricautopsy.app.data.TrackLyricStateEntity
+import com.lyricautopsy.app.data.GrammarPackEntity
+import com.lyricautopsy.app.data.HiddenGrammarPointEntity
+import com.lyricautopsy.app.data.LexemeEntity
+import com.lyricautopsy.app.data.UserLexemeContentEntity
+import com.lyricautopsy.app.data.ReviewStateEntity
 import com.lyricautopsy.app.data.TrackEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -62,6 +68,74 @@ class LyricVersionManagementSourceDeviceTest {
 
     private fun newFileDatabaseName(): String =
         "ticket18-management-${UUID.randomUUID()}.db".also { files += it }
+
+    @Test
+    fun deleteInactiveVersionCleansOnlyItsGrammarAndReopensWithActiveAndOtherVersionIntact() = runBlocking {
+        val name = newFileDatabaseName()
+        var db = openDatabase(name)
+        val song = insertSong(db, "delete-song", "Song", 1L)
+        insertVersion(db, song, "active", "Active", null, 1L)
+        insertVersion(db, song, "delete-me", "Old", "old.lrc", 2L)
+        insertVersion(db, song, "other", "Other", null, 3L)
+        assertEquals(1, db.trackLyricStateDao().activate(song, "delete-song", "active"))
+        val lexemeId = db.lexemeDao().insertLexeme(LexemeEntity(externalUuid = "shared-lexeme", language = "en",
+            normalizedForm = "home", displayForm = "home", partOfSpeech = "NOUN", ipa = null,
+            baseMeaning = "家", meaningSource = "DICTIONARY", createdAt = 1L))
+        db.userContentDao().upsertContent(UserLexemeContentEntity(lexemeId, note = "learner note", updatedAt = 2L))
+        db.reviewStateDao().upsertState(ReviewStateEntity(lexemeId, "KNOW", 10L, 20L, 3, 10L))
+        for (version in listOf("delete-me", "other")) {
+            db.grammarPackDao().insertPack(GrammarPackEntity(trackExternalUuid = "delete-song", schemaVersion = 1,
+                source = "test", model = null, promptVersion = null, explanationLanguage = "en", lyricsFingerprint = "l",
+                trackFingerprint = "t", primaryLanguage = "en", batchIndex = null, batchTotal = null,
+                packGeneratedAt = null, importedAt = 1L, versionUuid = version))
+            db.userContentDao().insertHiddenGrammarPoint(HiddenGrammarPointEntity(trackExternalUuid = "delete-song",
+                lineKey = "en|line|1", pointKey = "p", createdAt = 1L, versionUuid = version))
+        }
+        val source = RoomLyricVersionManagementSource(db.lyricVersionDao(), db.trackLyricStateDao(), db)
+        assertEquals(LyricVersionDeleteOutcome.Deleted, source.deleteVersion(song, "active", "delete-me"))
+        assertNull(db.lyricVersionDao().versionFor(song, "delete-me"))
+        assertEquals("active", db.trackLyricStateDao().stateFor(song)?.activeVersionUuid)
+        db.close(); opened.remove(db)
+        db = openDatabase(name)
+        assertNull(db.lyricVersionDao().versionFor(song, "delete-me"))
+        assertEquals(listOf("active", "delete-song", "other"), db.lyricVersionDao().versionsForTrack(song).map { it.versionUuid }.sorted())
+        assertEquals(1, db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM grammar_packs WHERE versionUuid='other'").use { it.moveToFirst(); it.getInt(0) })
+        assertEquals(0, db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM grammar_packs WHERE versionUuid='delete-me'").use { it.moveToFirst(); it.getInt(0) })
+        assertEquals(1, db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM hidden_grammar_points WHERE versionUuid='other'").use { it.moveToFirst(); it.getInt(0) })
+        assertEquals(0, db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM hidden_grammar_points WHERE versionUuid='delete-me'").use { it.moveToFirst(); it.getInt(0) })
+        assertEquals("learner note", db.userContentDao().content(lexemeId)?.note)
+        assertEquals(3, db.reviewStateDao().stateFor(lexemeId)?.reviewCount)
+    }
+
+    @Test
+    fun staleActivationAndFailureAfterGrammarCleanupLeaveAllRowsAfterReopen() = runBlocking {
+        val name = newFileDatabaseName()
+        var db = openDatabase(name)
+        val song = insertSong(db, "rollback-song", "Song", 1L)
+        insertVersion(db, song, "active", "Active", null, 1L)
+        insertVersion(db, song, "target", "Target", null, 2L)
+        assertEquals(1, db.trackLyricStateDao().activate(song, "rollback-song", "active"))
+        db.grammarPackDao().insertPack(GrammarPackEntity(trackExternalUuid = "rollback-song", schemaVersion = 1,
+            source = "test", model = null, promptVersion = null, explanationLanguage = "en", lyricsFingerprint = "l",
+            trackFingerprint = "t", primaryLanguage = "en", batchIndex = null, batchTotal = null,
+            packGeneratedAt = null, importedAt = 1L, versionUuid = "target"))
+        db.userContentDao().insertHiddenGrammarPoint(HiddenGrammarPointEntity(trackExternalUuid = "rollback-song",
+            lineKey = "en|line|1", pointKey = "p", createdAt = 1L, versionUuid = "target"))
+        val source = RoomLyricVersionManagementSource(db.lyricVersionDao(), db.trackLyricStateDao(), db)
+        assertEquals(1, db.trackLyricStateDao().activate(song, "active", "target"))
+        assertEquals(LyricVersionDeleteOutcome.Rejected(LYRIC_VERSION_DELETE_STALE_ERROR), source.deleteVersion(song, "active", "target"))
+        assertEquals(1, db.trackLyricStateDao().activate(song, "target", "active"))
+        db.openHelper.writableDatabase.execSQL("CREATE TRIGGER ticket22_fail_delete BEFORE DELETE ON lyric_versions WHEN OLD.versionUuid='target' BEGIN SELECT RAISE(ABORT, 'injected'); END")
+        var failed = false
+        try { source.deleteVersion(song, "active", "target") } catch (_: Exception) { failed = true }
+        assertTrue(failed)
+        db.close(); opened.remove(db)
+        db = openDatabase(name)
+        assertEquals("active", db.trackLyricStateDao().stateFor(song)?.activeVersionUuid)
+        assertEquals("target", db.lyricVersionDao().versionFor(song, "target")?.versionUuid)
+        assertEquals(1, db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM grammar_packs WHERE versionUuid='target'").use { it.moveToFirst(); it.getInt(0) })
+        assertEquals(1, db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM hidden_grammar_points WHERE versionUuid='target'").use { it.moveToFirst(); it.getInt(0) })
+    }
 
     private suspend fun insertSong(
         database: LyricAutopsyDatabase,

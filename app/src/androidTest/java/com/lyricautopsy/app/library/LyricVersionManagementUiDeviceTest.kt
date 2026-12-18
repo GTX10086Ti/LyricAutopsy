@@ -28,8 +28,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.audioimport.assertMinTouchTarget
 import com.lyricautopsy.app.ui.LyricAutopsyTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -40,6 +43,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 /**
  * Ticket 18 · S4.02–04 · Stories 30, 33–34, 46 · Database §§2, 5–6.
@@ -91,6 +95,7 @@ class LyricVersionManagementUiDeviceTest {
                     }
                 }
             }
+        val deleteCalls = mutableListOf<Triple<Long, String, String>>()
 
         override fun observeVersions(trackId: Long): Flow<List<LyricVersionSummary>> = versions
 
@@ -110,6 +115,15 @@ class LyricVersionManagementUiDeviceTest {
         ): LyricVersionSwitchOutcome {
             switchCalls += Triple(trackId, expectedActiveVersionUuid, targetVersionUuid)
             return switchHandler(trackId, expectedActiveVersionUuid, targetVersionUuid)
+        }
+
+        override suspend fun deleteVersion(trackId: Long, expectedActiveVersionUuid: String, targetVersionUuid: String): LyricVersionDeleteOutcome {
+            deleteCalls += Triple(trackId, expectedActiveVersionUuid, targetVersionUuid)
+            if (versions.value.none { it.versionUuid == targetVersionUuid && !it.isActive }) {
+                return LyricVersionDeleteOutcome.Rejected(LYRIC_VERSION_DELETE_STALE_ERROR)
+            }
+            versions.value = versions.value.filterNot { it.versionUuid == targetVersionUuid }
+            return LyricVersionDeleteOutcome.Deleted
         }
     }
 
@@ -389,14 +403,41 @@ class LyricVersionManagementUiDeviceTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("lyric_version_menu_rename_v1").assertDoesNotExist()
 
-        // Inactive version can also be reparsed; deletion is owned by Ticket 22.
+        // Inactive version can also be reparsed and deleted.
         composeRule.onNodeWithTag("lyric_version_overflow_v2").performClick()
         awaitTag("lyric_version_menu_rename_v2")
-        composeRule.onNodeWithTag("lyric_version_menu_delete_v2").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_version_menu_delete_v2").assertIsDisplayed()
         composeRule.onNodeWithTag("lyric_version_menu_delete_protected_v2").assertDoesNotExist()
         composeRule.onNodeWithTag("lyric_version_menu_reparse_v2").assertIsEnabled()
         Espresso.pressBack()
         composeRule.waitForIdle()
+    }
+
+    @Test
+    fun inactiveDeleteExplainsLossAndCancelPreservesVersionThenConfirmDeletes() {
+        val source = FakeManagementSource(threeVersions())
+        render(source)
+        awaitTag("lyric_version_row_v2")
+        composeRule.onNodeWithTag("lyric_version_overflow_v2").performClick()
+        awaitTag("lyric_version_menu_delete_v2")
+        composeRule.onNodeWithTag("lyric_version_menu_delete_v2").performClick()
+        awaitTag("lyric_version_delete_dialog")
+        composeRule.onNodeWithTag("lyric_version_delete_dialog").captureToImage().asAndroidBitmap().let { bitmap ->
+            val file = File(InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null), "ticket22-delete-confirmation.png")
+            file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        composeRule.onNodeWithText("删除「晚风 · 校订版」的歌词和标注？保存的练习片段会保留。").assertIsDisplayed()
+        composeRule.onNodeWithText("取消").performClick()
+        composeRule.waitForIdle()
+        assert(source.versions.value.any { it.versionUuid == "v2" })
+        composeRule.onNodeWithTag("lyric_version_overflow_v2").performClick()
+        awaitTag("lyric_version_menu_delete_v2")
+        composeRule.onNodeWithTag("lyric_version_menu_delete_v2").performClick()
+        awaitTag("lyric_version_delete_confirm")
+        composeRule.onNodeWithTag("lyric_version_delete_confirm").performClick()
+        composeRule.waitForIdle()
+        assert(source.versions.value.none { it.versionUuid == "v2" })
+        assertEquals(Triple(7L, "v1", "v2"), source.deleteCalls.last())
     }
 
     @Test

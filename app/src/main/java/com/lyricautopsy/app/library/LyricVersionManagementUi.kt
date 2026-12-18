@@ -93,7 +93,7 @@ private const val LYRIC_VERSION_SAVE_FAILED_PREFIX = "保存失败："
  * 导入歌词 entry, which opens the lyrics-only flow with the displayed active
  * version captured as the expected selection; exact matches are offered for
  * reuse and new versions are saved with 保存并启用. Reparse and guarded
- * deletion belong to Tickets 21–22 and are not shown as placeholders. The
+ * deletion is confirmed and guarded by the captured active selection. The
  * current and sole version expose delete protection in their row menu
  * (disabled 删除版本 with the reason).
  */
@@ -136,6 +136,10 @@ fun LyricVersionManagementScreen(
     var renameDraftName by rememberSaveable(trackId) { mutableStateOf("") }
     var renameError by remember(trackId) { mutableStateOf<String?>(null) }
     var renameSaving by remember(trackId) { mutableStateOf(false) }
+    var deleteTargetUuid by rememberSaveable(trackId) { mutableStateOf<String?>(null) }
+    var deleteExpectedActiveUuid by rememberSaveable(trackId) { mutableStateOf<String?>(null) }
+    var deleteError by remember(trackId) { mutableStateOf<String?>(null) }
+    var deleteSaving by remember(trackId) { mutableStateOf(false) }
     // Ticket 19: the switch in flight, its S4.09 notice and any rejection or
     // storage failure. Success also arrives through the observed list (the
     // 当前 marker moves); these states only explain what happened.
@@ -297,6 +301,26 @@ fun LyricVersionManagementScreen(
             when (outcome) {
                 is LyricVersionRenameOutcome.Renamed -> closeRenameDialog(restoreFocus = true)
                 is LyricVersionRenameOutcome.Rejected -> renameError = outcome.message
+            }
+        }
+    }
+
+    fun submitDelete() {
+        val target = deleteTargetUuid ?: return
+        val expected = deleteExpectedActiveUuid ?: return
+        if (deleteSaving) return
+        deleteSaving = true
+        deleteError = null
+        scope.launch {
+            val outcome = try { source.deleteVersion(trackId, expected, target) }
+            catch (cancellation: CancellationException) { throw cancellation }
+            catch (error: Exception) {
+                LyricVersionDeleteOutcome.Rejected(LYRIC_VERSION_DELETE_FAILED_PREFIX + (error.message ?: "本机数据不可用"))
+            }
+            deleteSaving = false
+            when (outcome) {
+                LyricVersionDeleteOutcome.Deleted -> { deleteTargetUuid = null; restoreFocusUuid = null }
+                is LyricVersionDeleteOutcome.Rejected -> deleteError = outcome.message
             }
         }
     }
@@ -474,6 +498,11 @@ fun LyricVersionManagementScreen(
                                 reparseLoading = true
                             },
                             reparseEnabled = !reparseLoading,
+                            onDelete = {
+                                deleteTargetUuid = version.versionUuid
+                                deleteExpectedActiveUuid = versions.firstOrNull { it.isActive }?.versionUuid
+                                deleteError = null
+                            },
                         )
                     }
                     Text(
@@ -532,6 +561,22 @@ fun LyricVersionManagementScreen(
             onConfirm = { submitRename() },
         )
     }
+    val deleteTarget = versions?.firstOrNull { it.versionUuid == deleteTargetUuid }
+    if (deleteTarget != null) {
+        Dialog(onDismissRequest = { if (!deleteSaving) { deleteTargetUuid = null; deleteError = null; restoreFocusUuid = deleteTarget.versionUuid } }) {
+            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.testTag("lyric_version_delete_dialog")) {
+                Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("删除版本", style = MaterialTheme.typography.titleLarge)
+                    Text("删除「${deleteTarget.displayName}」的歌词和标注？保存的练习片段会保留。")
+                    deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(enabled = !deleteSaving, onClick = { deleteTargetUuid = null; deleteError = null; restoreFocusUuid = deleteTarget.versionUuid }) { Text("取消") }
+                        TextButton(enabled = !deleteSaving, onClick = { submitDelete() }, modifier = Modifier.testTag("lyric_version_delete_confirm")) { Text("删除") }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -545,6 +590,7 @@ private fun LyricVersionRow(
     onRename: () -> Unit,
     onReparse: () -> Unit,
     reparseEnabled: Boolean,
+    onDelete: () -> Unit,
 ) {
     val active = version.isActive
     val colors = MaterialTheme.colorScheme
@@ -682,11 +728,6 @@ private fun LyricVersionRow(
                         enabled = reparseEnabled,
                         modifier = Modifier.testTag("lyric_version_menu_reparse_${version.versionUuid}"),
                     )
-                    // Ticket 22 owns guarded deletion. Until it lands, only the
-                    // protected states are exposed: the current and last
-                    // remaining version show a disabled 删除版本 with the A
-                    // explanation. Deletable inactive rows show no delete
-                    // placeholder at all.
                     if (deleteProtection != null) {
                         DropdownMenuItem(
                             text = {
@@ -705,6 +746,9 @@ private fun LyricVersionRow(
                                 .heightIn(min = 48.dp)
                                 .testTag("lyric_version_menu_delete_protected_${version.versionUuid}"),
                         )
+                    } else {
+                        DropdownMenuItem(text = { Text("删除版本") }, onClick = onDelete,
+                            modifier = Modifier.testTag("lyric_version_menu_delete_${version.versionUuid}"))
                     }
                 }
             }

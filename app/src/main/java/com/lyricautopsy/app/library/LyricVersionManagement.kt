@@ -60,6 +60,14 @@ const val LYRIC_VERSION_RENAME_MISSING_ERROR =
     "未能保存名称：该歌词版本不存在或不属于这首歌"
 const val LYRIC_VERSION_CURRENT_PROTECTED_MESSAGE = "当前版本受保护，请先切换"
 const val LYRIC_VERSION_SOLE_PROTECTED_MESSAGE = "当前且唯一的歌词版本受保护，无法删除"
+const val LYRIC_VERSION_DELETE_STALE_ERROR = "未能删除：当前歌词版本已变化，请重试"
+const val LYRIC_VERSION_DELETE_MISSING_ERROR = "未能删除：该歌词版本不存在或不属于这首歌"
+const val LYRIC_VERSION_DELETE_FAILED_PREFIX = "删除失败："
+
+sealed interface LyricVersionDeleteOutcome {
+    data object Deleted : LyricVersionDeleteOutcome
+    data class Rejected(val message: String) : LyricVersionDeleteOutcome
+}
 
 /**
  * Ticket 19 · S4.09 · Stories 27–28, 43–44 · Database §§5–6.
@@ -236,6 +244,12 @@ interface LyricVersionManagementSource {
         LYRIC_VERSION_SWITCH_UNAVAILABLE_ERROR,
     )
 
+    suspend fun deleteVersion(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        targetVersionUuid: String,
+    ): LyricVersionDeleteOutcome = LyricVersionDeleteOutcome.Rejected(LYRIC_VERSION_DELETE_MISSING_ERROR)
+
     /**
      * Ticket 20 · Database §4–5 Add: compare [reviewed]'s `lyrics-v1` digest
      * against every version of this Song (including inactive ones), verify
@@ -370,6 +384,35 @@ class RoomLyricVersionManagementSource @Inject constructor(
             LyricVersionActivationResult.TARGET_NOT_OWNED,
             LyricVersionActivationResult.MISSING_STATE,
             -> LyricVersionSwitchOutcome.Rejected(LYRIC_VERSION_SWITCH_MISSING_ERROR)
+        }
+    }
+
+    override suspend fun deleteVersion(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        targetVersionUuid: String,
+    ): LyricVersionDeleteOutcome {
+        val db = database ?: return LyricVersionDeleteOutcome.Rejected(LYRIC_VERSION_DELETE_MISSING_ERROR)
+        if (trackId <= 0L || expectedActiveVersionUuid.isBlank() || targetVersionUuid.isBlank() ||
+            targetVersionUuid == expectedActiveVersionUuid
+        ) return LyricVersionDeleteOutcome.Rejected(LYRIC_VERSION_DELETE_MISSING_ERROR)
+        return db.withTransaction {
+            val owner = versionDao.trackExternalUuid(trackId)
+                ?: return@withTransaction LyricVersionDeleteOutcome.Rejected(LYRIC_VERSION_DELETE_MISSING_ERROR)
+            val state = stateDao.stateFor(trackId)
+                ?: return@withTransaction LyricVersionDeleteOutcome.Rejected(LYRIC_VERSION_DELETE_MISSING_ERROR)
+            if (state.activeVersionUuid != expectedActiveVersionUuid) {
+                return@withTransaction LyricVersionDeleteOutcome.Rejected(LYRIC_VERSION_DELETE_STALE_ERROR)
+            }
+            if (versionDao.versionFor(trackId, targetVersionUuid) == null || versionDao.countForTrack(trackId) <= 1) {
+                return@withTransaction LyricVersionDeleteOutcome.Rejected(LYRIC_VERSION_DELETE_MISSING_ERROR)
+            }
+            db.userContentDao().deleteHiddenGrammarPointsForVersion(owner, targetVersionUuid)
+            db.grammarPackDao().deletePackForVersion(owner, targetVersionUuid)
+            check(versionDao.deleteInactive(trackId, targetVersionUuid) == 1) {
+                "Inactive version changed while deleting $targetVersionUuid"
+            }
+            LyricVersionDeleteOutcome.Deleted
         }
     }
 

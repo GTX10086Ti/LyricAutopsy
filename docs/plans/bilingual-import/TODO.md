@@ -504,16 +504,18 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 22 — Delete only an inactive version and keep saved practice
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 19
 - **What to build:** Confirm deletion of an old version, keep the currently studied Song intact and continue playing saved intervals or reviewing a Lexeme whose last active example has disappeared.
 - **Reference:** S4.03, S4.08, S6.01–04 · Stories 41–42, 45–47, 52 · Database §§2, 5–6, 8
 
+- **Evidence:** S4.03, S4.08, S6.01–04 · Stories 41–42, 45–47, 52 · Database §§2, 5–6, 8. MuMu API 35 (127.0.0.1:16384), .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.library.LyricVersionManagementUiDeviceTest,com.lyricautopsy.app.library.LyricVersionManagementSourceDeviceTest,com.lyricautopsy.app.library.PracticeClipVersionIsolationDeviceTest,com.lyricautopsy.app.review.ReviewContinuityDaoTest,com.lyricautopsy.app.review.ReviewDetailContextsUiTest" passed (35 tests), repeated for com.lyricautopsy.app.review.ReviewContinuityUiTest (1 passed). Cancel/confirm, active protection, activation during dialog, abort trigger after grammar cleanup, exact owner cleanup and reopen with notes and schedule. Separate clip isolation and review continuity fixtures cover detached playback requests, learner state and empty reveal. Capture ../LA_screenshot/ticket-22/ticket22-delete-confirmation.png. No manual screen reader or audible verification.
+
 ### Acceptance criteria
-- [ ] Show the short A confirmation explaining loss of this version's lyrics and annotations. Cancel leaves every row untouched. Disable deletion of the active or last version and recheck ownership and current state at commit.
-- [ ] Delete only the exact external Song/version pair's markers and pack, then perform the guarded inactive delete. Require one affected row. Test a target activated during confirmation and an injected failure after grammar cleanup. Roll back the entire operation on either failure.
-- [ ] Verify source, lines and their Occurrences disappear. Surviving versions with identical keys and their grammar remain. Saved clips retain origin UUID, snapshot fields and endpoints with live links set null. Play them without contributing timing to a different version.
-- [ ] Keep Lexemes, notes, tags, ratings, schedules and overrides. Reopen, reveal an answer with no active context and verify subsequent review remains possible.
+- [x] Show the short A confirmation explaining loss of this version's lyrics and annotations. Cancel leaves every row untouched. Disable deletion of the active or last version and recheck ownership and current state at commit.
+- [x] Delete only the exact external Song/version pair's markers and pack, then perform the guarded inactive delete. Require one affected row. Test a target activated during confirmation and an injected failure after grammar cleanup. Roll back the entire operation on either failure.
+- [x] Verify source, lines and their Occurrences disappear. Surviving versions with identical keys and their grammar remain. Saved clips retain origin UUID, snapshot fields and endpoints with live links set null. Play them without contributing timing to a different version.
+- [x] Keep Lexemes, notes, tags, ratings, schedules and overrides. Reopen, reveal an answer with no active context and verify subsequent review remains possible.
 
 ---
 
