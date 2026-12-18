@@ -17,12 +17,15 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -62,6 +65,8 @@ import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.lyricimport.ReviewedLyricsBuilder
 import com.lyricautopsy.app.ui.LyricAutopsyTheme
 import java.util.UUID
+import java.io.File
+import java.io.FileOutputStream
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -265,6 +270,14 @@ class LyricVersionAddFlowUiDeviceTest {
     }
 
     private fun versionCount(): Int = runBlocking { database.lyricVersionDao().countForTrack(trackId) }
+
+    private fun captureTicket21(label: String) {
+        val directory = File(context.getExternalFilesDir(null), "ticket21").apply { mkdirs() }
+        FileOutputStream(File(directory, "$label.png")).use { stream ->
+            composeRule.onRoot().captureToImage().asAndroidBitmap()
+                .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
+        }
+    }
 
     private fun activeVersionUuid(): String? =
         runBlocking { database.trackLyricStateDao().activeVersionUuid(trackId) }
@@ -510,6 +523,57 @@ class LyricVersionAddFlowUiDeviceTest {
         assertEquals(2, versionCount())
         assertEquals(listOf(trackId to existingUuid), activated)
         assertEquals(LYRIC_SPLIT_RULE_TAB, ruleStore.preferences.value.splitRule)
+    }
+
+    @Test
+    fun reparseInactiveVersionPreviewsSavedSourceAndOffersReuseWithoutDuplicate() {
+        ruleStore = InMemoryLyricImportPreferencesStore(
+            LyricImportPreferences(splitRule = LYRIC_SPLIT_RULE_SPACES, separator = "  "),
+        )
+        val storedUuid = seedReviewedVersion()
+        runBlocking {
+            assertEquals(
+                LyricVersionSwitchOutcome.Switched(external, "原有歌词"),
+                realSource.switchVersion(trackId, storedUuid, external),
+            )
+        }
+        render()
+        composeRule.onNodeWithTag("lyric_version_overflow_$storedUuid").performClick()
+        composeRule.waitForTag("lyric_version_menu_reparse_$storedUuid")
+        composeRule.onNodeWithTag("lyric_version_menu_reparse_$storedUuid").performClick()
+        composeRule.waitForTag("add_lyrics_flow")
+        composeRule.onNodeWithTag("add_lyrics_toolbar_title").assertTextEquals("重新解析")
+        composeRule.waitForTag("check_lrc_name")
+        captureTicket21("S4-05-reparse-preview")
+        composeRule.onNodeWithTag("confirm_language").performClick()
+        composeRule.waitForTag("save_add_version")
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("已有版本.lrc")
+        composeRule.onNodeWithTag("save_add_version").performClick()
+        composeRule.waitForTag("lyric_reuse_offer_dialog")
+        assertEquals(2, versionCount())
+        assertEquals(external, activeVersionUuid())
+        composeRule.onNodeWithTag("lyric_reuse_confirm").performClick()
+        composeRule.waitUntilGone("add_lyrics_flow")
+        assertEquals(storedUuid, activeVersionUuid())
+        assertEquals(2, versionCount())
+    }
+
+    @Test
+    fun legacyVersionWithoutSourceRequiresSelectingLrcAgain() {
+        render()
+        composeRule.onNodeWithTag("lyric_version_overflow_$external").performClick()
+        composeRule.waitForTag("lyric_version_menu_reparse_$external")
+        composeRule.onNodeWithTag("lyric_version_menu_reparse_$external").performClick()
+        composeRule.waitForTag("add_lyrics_flow")
+        composeRule.onNodeWithTag("add_lyrics_toolbar_title").assertTextEquals("重新解析")
+        composeRule.onNodeWithTag("select_lrc_lyrics").assertIsDisplayed()
+        captureTicket21("S4-06-legacy-reselect-lrc")
+        registry.lrcResults.addLast(lrcSelection("content://fixture/lrc/legacy-reparse", READ_ONLY_GRANT))
+        composeRule.onNodeWithTag("select_lrc_lyrics").performClick()
+        composeRule.waitForTag("check_lrc_name")
+        composeRule.onNodeWithTag("check_lrc_name").assertTextEquals("fixture.lrc")
+        assertEquals(1, versionCount())
+        assertEquals(external, activeVersionUuid())
     }
 
     @Test

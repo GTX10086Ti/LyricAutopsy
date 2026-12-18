@@ -207,6 +207,9 @@ const val SAVE_AND_ACTIVATE_LABEL = "保存并启用"
 interface LyricVersionManagementSource {
     fun observeVersions(trackId: Long): Flow<List<LyricVersionSummary>>
 
+    /** Reparse input is scoped to an explicitly selected owned version. */
+    suspend fun reparseSource(trackId: Long, versionUuid: String): ReparseLyricSource? = null
+
     /**
      * Trim and persist a nonblank display name for exactly one owned version.
      * A DAO row count other than 1 is a rejection, never a silent success;
@@ -251,7 +254,25 @@ interface LyricVersionManagementSource {
     ): LyricVersionAddOutcome = LyricVersionAddOutcome.Rejected(
         LYRIC_VERSION_ADD_UNAVAILABLE_ERROR,
     )
+
+    /** Same add contract, with an explicit reparse source identity snapshot. */
+    suspend fun reparseVersion(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        sourceSnapshot: ReparseLyricSource,
+        reviewed: ReviewedLyrics,
+    ): LyricVersionAddOutcome = addVersion(trackId, expectedActiveVersionUuid, reviewed)
 }
+
+data class ReparseLyricSource(
+    val versionUuid: String,
+    val fileName: String?,
+    val sourceText: String?,
+    val splitRule: String,
+    val separator: String?,
+    val primaryLanguage: String?,
+    val isMixedLanguage: Boolean,
+)
 
 /**
  * Room-backed implementation over the same database for list, rename, guarded
@@ -270,6 +291,15 @@ class RoomLyricVersionManagementSource @Inject constructor(
      */
     private val database: LyricAutopsyDatabase? = null,
 ) : LyricVersionManagementSource {
+    override suspend fun reparseSource(trackId: Long, versionUuid: String): ReparseLyricSource? {
+        if (trackId <= 0L || versionUuid.isBlank()) return null
+        val db = database ?: return null
+        val version = versionDao.versionFor(trackId, versionUuid) ?: return null
+        val source = db.lyricVersionSourceDao().readSource(versionUuid)
+        require(source == null || source.isNotBlank()) { "Stored lyric source is empty or unreadable" }
+        return ReparseLyricSource(versionUuid, version.fileName, source, version.splitRule,
+            version.separator, version.primaryLanguage, version.isMixedLanguage)
+    }
     override fun observeVersions(trackId: Long): Flow<List<LyricVersionSummary>> =
         combine(
             versionDao.observeVersionSummaries(trackId),
@@ -347,6 +377,13 @@ class RoomLyricVersionManagementSource @Inject constructor(
         trackId: Long,
         expectedActiveVersionUuid: String,
         reviewed: ReviewedLyrics,
+    ): LyricVersionAddOutcome = addVersionInternal(trackId, expectedActiveVersionUuid, reviewed, null)
+
+    private suspend fun addVersionInternal(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        reviewed: ReviewedLyrics,
+        reparseSnapshot: ReparseLyricSource?,
     ): LyricVersionAddOutcome {
         val db = database
             ?: return LyricVersionAddOutcome.Rejected(LYRIC_VERSION_ADD_UNAVAILABLE_ERROR)
@@ -363,6 +400,13 @@ class RoomLyricVersionManagementSource @Inject constructor(
             ?: return LyricVersionAddOutcome.Rejected(LYRIC_VERSION_ADD_MISSING_ERROR)
         if (state.activeVersionUuid != expectedActiveVersionUuid) {
             return LyricVersionAddOutcome.Rejected(LYRIC_VERSION_ADD_STALE_ERROR)
+        }
+        if (reparseSnapshot != null) {
+            val selected = versionDao.versionFor(trackId, reparseSnapshot.versionUuid)
+                ?: return LyricVersionAddOutcome.Rejected(LYRIC_VERSION_ADD_MISSING_ERROR)
+            if (selected.trackId != trackId ||
+                db.lyricVersionSourceDao().readSource(reparseSnapshot.versionUuid) != reparseSnapshot.sourceText
+            ) return LyricVersionAddOutcome.Rejected(LYRIC_VERSION_ADD_STALE_ERROR)
         }
         findVerifiedMatch(db, trackId, reviewed)?.let { match ->
             return LyricVersionAddOutcome.ReuseOffered(
@@ -382,6 +426,15 @@ class RoomLyricVersionManagementSource @Inject constructor(
                 ?: return@withTransaction LyricVersionAddOutcome.Rejected(
                     LYRIC_VERSION_ADD_MISSING_ERROR,
                 )
+            if (reparseSnapshot != null) {
+                val selected = versionDao.versionFor(trackId, reparseSnapshot.versionUuid)
+                    ?: return@withTransaction LyricVersionAddOutcome.Rejected(LYRIC_VERSION_ADD_MISSING_ERROR)
+                val expectedBytes = reparseSnapshot.sourceText?.toByteArray(Charsets.UTF_8)?.size?.toLong()
+                val currentBytes = db.lyricVersionSourceDao().sourceByteLength(reparseSnapshot.versionUuid)
+                if (selected.trackId != trackId || currentBytes != expectedBytes) {
+                    return@withTransaction LyricVersionAddOutcome.Rejected(LYRIC_VERSION_ADD_STALE_ERROR)
+                }
+            }
             if (current.activeVersionUuid != expectedActiveVersionUuid) {
                 return@withTransaction LyricVersionAddOutcome.Rejected(
                     LYRIC_VERSION_ADD_STALE_ERROR,
@@ -449,6 +502,15 @@ class RoomLyricVersionManagementSource @Inject constructor(
             )
         }
     }
+
+    override suspend fun reparseVersion(
+        trackId: Long,
+        expectedActiveVersionUuid: String,
+        sourceSnapshot: ReparseLyricSource,
+        reviewed: ReviewedLyrics,
+    ): LyricVersionAddOutcome = addVersionInternal(
+        trackId, expectedActiveVersionUuid, reviewed, sourceSnapshot,
+    )
 
     /**
      * Database §4: scan all versions of this Song (including inactive ones)

@@ -111,6 +111,37 @@ class LyricVersionAddSourceDeviceTest {
         separator = separator,
     )
 
+    @Test
+    fun reparseLoadsExactStoredSourceAndSettingsAfterReopenAndLegacyHasNoSource() = runBlocking {
+        val name = newFileDatabaseName()
+        var db = openDatabase(name)
+        val song = seedSong(db, external = "reparse-source-song")
+        // Exceeds the 256 KiB DAO byte chunk, with multi-byte characters
+        // crossing chunk boundaries. The saved source must not be truncated.
+        val originalSource = "\uFEFF[00:01.00]${"你".repeat(300_000)}\t你好\r\n"
+        val added = roomSource(db).addVersion(song, "reparse-source-song", reviewed(
+            source = originalSource,
+            fileName = "saved.lrc",
+            rule = LYRIC_SPLIT_RULE_TAB,
+            language = "en",
+            mixed = true,
+        )) as LyricVersionAddOutcome.Added
+        val legacy = roomSource(db).reparseSource(song, "reparse-source-song")
+        assertNotNull(legacy)
+        assertNull(legacy!!.sourceText)
+        assertEquals("LEGACY", legacy.splitRule)
+        db.close()
+        opened.remove(db)
+        db = openDatabase(name)
+        val reparse = roomSource(db).reparseSource(song, added.versionUuid)
+        assertNotNull(reparse)
+        assertEquals(originalSource, reparse!!.sourceText)
+        assertEquals("saved.lrc", reparse.fileName)
+        assertEquals(LYRIC_SPLIT_RULE_TAB, reparse.splitRule)
+        assertEquals("en", reparse.primaryLanguage)
+        assertTrue(reparse.isMixedLanguage)
+    }
+
     private fun legacyLine(
         order: Int = 1,
         text: String = "Legacy line",

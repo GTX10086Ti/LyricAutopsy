@@ -365,7 +365,7 @@ class LyricVersionManagementUiDeviceTest {
     }
 
     @Test
-    fun rowOverflowRenamesAndProtectsCurrentVersionDeleteWithoutImplementingIt() {
+    fun rowOverflowOffersRenameReparseAndProtectsCurrentVersionDelete() {
         val source = FakeManagementSource(threeVersions())
         render(source)
         awaitTag("lyric_version_row_v1")
@@ -377,22 +377,24 @@ class LyricVersionManagementUiDeviceTest {
             .assertIsEnabled()
         composeRule.assertMinTouchTarget("lyric_version_menu_rename_v1")
         composeRule.assertMinTouchTarget("lyric_version_overflow_v1")
-        // Current version: delete is disabled with A's protection wording and
-        // there is no reparse placeholder until Ticket 21.
+        // Current version: reparse is available while delete remains protected.
+        composeRule.onNodeWithTag("lyric_version_menu_reparse_v1")
+            .assertTextContains("重新解析")
+            .assertIsEnabled()
+        composeRule.assertMinTouchTarget("lyric_version_menu_reparse_v1")
         composeRule.onNodeWithTag("lyric_version_menu_delete_protected_v1").assertIsNotEnabled()
         composeRule.onNodeWithText("删除版本").assertIsDisplayed()
         composeRule.onNodeWithText("当前版本受保护，请先切换").assertIsDisplayed()
-        composeRule.onNodeWithTag("lyric_version_menu_reparse_v1").assertDoesNotExist()
         Espresso.pressBack()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("lyric_version_menu_rename_v1").assertDoesNotExist()
 
-        // Inactive version: rename only. No functional delete placeholder.
+        // Inactive version can also be reparsed; deletion is owned by Ticket 22.
         composeRule.onNodeWithTag("lyric_version_overflow_v2").performClick()
         awaitTag("lyric_version_menu_rename_v2")
         composeRule.onNodeWithTag("lyric_version_menu_delete_v2").assertDoesNotExist()
         composeRule.onNodeWithTag("lyric_version_menu_delete_protected_v2").assertDoesNotExist()
-        composeRule.onNodeWithTag("lyric_version_menu_reparse_v2").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_version_menu_reparse_v2").assertIsEnabled()
         Espresso.pressBack()
         composeRule.waitForIdle()
     }

@@ -125,6 +125,11 @@ fun LyricVersionManagementScreen(
     var addExpectedActiveVersionUuid by rememberSaveable(trackId) {
         mutableStateOf<String?>(null)
     }
+    var reparseTargetUuid by rememberSaveable(trackId) { mutableStateOf<String?>(null) }
+    var reparseInput by remember(trackId) { mutableStateOf<ReparseLyricSource?>(null) }
+    var reparseLoadedUuid by remember(trackId) { mutableStateOf<String?>(null) }
+    var reparseExpectedSelection by rememberSaveable(trackId) { mutableStateOf<String?>(null) }
+    var reparseLoading by remember(trackId) { mutableStateOf(false) }
 
     // Dialog state survives rotation: target UUID and the edited draft name.
     var renameTargetUuid by rememberSaveable(trackId) { mutableStateOf<String?>(null) }
@@ -146,6 +151,27 @@ fun LyricVersionManagementScreen(
     // The management screen owns system Back while no dialog and no add flow
     // is open; the dialog window and the lyrics-only flow handle their own.
     BackHandler(enabled = addExpectedActiveVersionUuid == null, onBack = onBack)
+
+    LaunchedEffect(reparseTargetUuid, source, trackId) {
+        val target = reparseTargetUuid ?: return@LaunchedEffect
+        reparseLoading = true
+        try {
+            reparseInput = source.reparseSource(trackId, target)
+                ?: error("Selected lyric version is no longer available")
+            // A null source row is the legacy/missing-source case and opens
+            // the shared flow at the LRC picker. Database read errors instead
+            // keep the saved Song untouched and return to management.
+            reparseLoadedUuid = target
+            reparseLoading = false
+        } catch (failure: Exception) {
+            reparseLoading = false
+            reparseTargetUuid = null
+            reparseExpectedSelection = null
+            reparseInput = null
+            reparseLoadedUuid = null
+            switchError = "无法读取已保存的歌词，请重新打开后重试"
+        }
+    }
 
     LaunchedEffect(versions, renameTargetUuid) {
         val list = versions
@@ -276,6 +302,34 @@ fun LyricVersionManagementScreen(
     }
 
     val addExpectedActive = addExpectedActiveVersionUuid
+    val reparseExpectedActive = reparseExpectedSelection
+    if (reparseTargetUuid != null && reparseLoadedUuid == reparseTargetUuid &&
+        !reparseLoading && lrcImportInteractor != null
+    ) {
+        val expected = reparseExpectedActive
+        if (expected != null) {
+            AddLyricsFlowView(
+                source = source, trackId = trackId, trackTitle = trackTitle,
+                expectedActiveVersionUuid = expected, initialReparse = reparseInput,
+                reparseMode = true,
+                lrcImportInteractor = lrcImportInteractor,
+                lyricImportPreferencesStore = lyricImportPreferencesStore,
+                importRoutePreferencesStore = importRoutePreferencesStore,
+                pickerRouteResolver = pickerRouteResolver,
+                lrcRegistryProvider = lrcRegistryProvider,
+                onVersionActivated = onVersionActivated,
+                onClose = { notice ->
+                    reparseTargetUuid = null
+                    reparseInput = null
+                    reparseExpectedSelection = null
+                    reparseLoadedUuid = null
+                    if (notice != null) { switchError = null; switchNotice = notice }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            return
+        }
+    }
     if (addExpectedActive != null && lrcImportInteractor != null) {
         AddLyricsFlowView(
             source = source,
@@ -410,6 +464,16 @@ fun LyricVersionManagementScreen(
                                 overflowFocusStates[version.versionUuid] = focused
                             },
                             onRename = { openRenameDialog(version) },
+                            onReparse = {
+                                val activeUuid = versions.firstOrNull { it.isActive }?.versionUuid
+                                    ?: return@LyricVersionRow
+                                reparseInput = null
+                                reparseLoadedUuid = null
+                                reparseExpectedSelection = activeUuid
+                                reparseTargetUuid = version.versionUuid
+                                reparseLoading = true
+                            },
+                            reparseEnabled = !reparseLoading,
                         )
                     }
                     Text(
@@ -479,6 +543,8 @@ private fun LyricVersionRow(
     overflowFocusRequester: FocusRequester,
     onOverflowFocusChanged: (Boolean) -> Unit,
     onRename: () -> Unit,
+    onReparse: () -> Unit,
+    reparseEnabled: Boolean,
 ) {
     val active = version.isActive
     val colors = MaterialTheme.colorScheme
@@ -609,6 +675,12 @@ private fun LyricVersionRow(
                             onRename()
                         },
                         modifier = Modifier.testTag("lyric_version_menu_rename_${version.versionUuid}"),
+                    )
+                    DropdownMenuItem(
+                        text = { Text("重新解析") },
+                        onClick = { menuExpanded = false; onReparse() },
+                        enabled = reparseEnabled,
+                        modifier = Modifier.testTag("lyric_version_menu_reparse_${version.versionUuid}"),
                     )
                     // Ticket 22 owns guarded deletion. Until it lands, only the
                     // protected states are exposed: the current and last

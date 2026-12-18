@@ -130,6 +130,8 @@ internal fun AddLyricsFlowView(
     trackId: Long,
     trackTitle: String?,
     expectedActiveVersionUuid: String,
+    initialReparse: ReparseLyricSource? = null,
+    reparseMode: Boolean = initialReparse != null,
     lrcImportInteractor: LrcImportInteractor,
     lyricImportPreferencesStore: LyricImportPreferencesStore? = null,
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
@@ -164,16 +166,37 @@ internal fun AddLyricsFlowView(
     } ?: PickerRoute.SYSTEM
 
     val initialRule = remember(ruleStore) { ruleStore.preferences.value }
-    var draft by remember(trackId, expectedActiveVersionUuid) {
+    var draft by remember(trackId, expectedActiveVersionUuid, initialReparse) {
         mutableStateOf(
             SingleSongImportDraft(
-                step = SingleSongImportStep.LYRICS,
+                step = if (initialReparse?.sourceText != null) {
+                    SingleSongImportStep.REVIEW
+                } else {
+                    SingleSongImportStep.LYRICS
+                },
                 lyricsOnlyTarget = LyricsOnlyTarget(
                     trackId = trackId,
                     songTitle = trackTitle,
                     expectedActiveVersionUuid = expectedActiveVersionUuid,
                 ),
-            ).withRememberedRule(initialRule.splitRule, initialRule.separator),
+            ).withRememberedRule(
+                initialReparse?.splitRule?.takeUnless { it == "LEGACY" }
+                    ?: if (initialReparse != null) "NONE" else initialRule.splitRule,
+                initialReparse?.separator ?: initialRule.separator,
+            ).copy(
+                lrcRawText = initialReparse?.sourceText,
+                lrcFileName = initialReparse?.fileName,
+                languageTag = initialReparse?.primaryLanguage,
+                mixedLanguage = initialReparse?.isMixedLanguage ?: false,
+                languageConfirmed = false,
+                // A stored null separator is a deliberate rule value. Never
+                // borrow the last-import CUSTOM separator when reparsing.
+                customSeparator = if (initialReparse != null) {
+                    initialReparse.separator.orEmpty()
+                } else {
+                    initialRule.separator.orEmpty()
+                },
+            ),
         )
     }
     var reuseOffer by remember { mutableStateOf<ReuseOfferUi?>(null) }
@@ -439,11 +462,20 @@ internal fun AddLyricsFlowView(
         saveJob = scope.launch {
             try {
                 val outcome = when (val tracked = activeGate.runTracked {
-                    source.addVersion(
-                        trackId = target.trackId,
-                        expectedActiveVersionUuid = target.expectedActiveVersionUuid,
-                        reviewed = reviewedForSave,
-                    )
+                    if (reparseMode && initialReparse != null) {
+                        source.reparseVersion(
+                            trackId = target.trackId,
+                            expectedActiveVersionUuid = target.expectedActiveVersionUuid,
+                            sourceSnapshot = initialReparse,
+                            reviewed = reviewedForSave,
+                        )
+                    } else {
+                        source.addVersion(
+                            trackId = target.trackId,
+                            expectedActiveVersionUuid = target.expectedActiveVersionUuid,
+                            reviewed = reviewedForSave,
+                        )
+                    }
                 }) {
                     ImportWriteOutcome.CancelledBeforeWrite -> return@launch
                     is ImportWriteOutcome.CancelledAfterCommit -> return@launch
@@ -592,7 +624,7 @@ internal fun AddLyricsFlowView(
                 )
             }
             Text(
-                text = ADD_LYRICS_TITLE,
+                text = if (reparseMode) "重新解析" else ADD_LYRICS_TITLE,
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier
                     .weight(1f)

@@ -488,15 +488,17 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 21 — Reparse preserved lyrics without overwriting a version
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 20
 - **What to build:** Choose 重新解析, correct a file-wide rule and save the result independently. Re-select the original LRC when a legacy version has no full source.
 - **Reference:** S4.05–07, S4.09, S6.06 · Stories 32, 35–38, 52 · Database §§2, 4–5
 
+- **Evidence:** S4.05–07, S4.09, S6.06 · Stories 32, 35–38, 52 · Database §§2, 4–5. MuMu API 35 (127.0.0.1:16384), .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.library.LyricVersionAddSourceDeviceTest,com.lyricautopsy.app.library.LyricVersionManagementUiDeviceTest,com.lyricautopsy.app.library.LyricVersionAddFlowUiDeviceTest" passed (27 device tests). Inactive source → preview → reconfirm → reuse with no new row, legacy reselect, large multibyte text and settings after reopen, shared save path for changed versions and isolation. Captures in ../LA_screenshot/ticket-21/. Picker cancellation and rollback covered via shared flow, no dedicated concurrent same-length source mutation test or manual accessibility pass. Earlier focus flake passed on reruns.
+
 ### Acceptance criteria
-- [ ] Read the explicitly selected version's complete source and stored rule, literal separator and language choices. Keep source identity separate from the expected active version. Use the same preview and reconfirmation as add-version.
-- [ ] An absent source requires selecting an LRC again. Never reconstruct it from normalized lines. Cancellation, rejection and incomplete reads leave the original and current choice intact.
-- [ ] Verify an unchanged reparse offers reuse without writing. A changed translation or split creates a new active version, preserves old line keys and annotations on their owner, and leaves the original available after restart. Exercise a legacy Song and a large stored source.
+- [x] Read the explicitly selected version's complete source and stored rule, literal separator and language choices. Keep source identity separate from the expected active version. Use the same preview and reconfirmation as add-version.
+- [x] An absent source requires selecting an LRC again. Never reconstruct it from normalized lines. Cancellation, rejection and incomplete reads leave the original and current choice intact.
+- [x] Verify an unchanged reparse offers reuse without writing. A changed translation or split creates a new active version, preserves old line keys and annotations on their owner, and leaves the original available after restart. Exercise a legacy Song and a large stored source.
 
 ---
 
