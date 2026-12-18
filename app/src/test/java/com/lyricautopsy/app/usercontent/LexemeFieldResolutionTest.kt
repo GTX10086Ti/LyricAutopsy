@@ -253,6 +253,39 @@ class LexemeFieldResolutionTest {
     }
 
     @Test
+    fun `imported summary keeps ordered paired alternatives beside the first values`() {
+        val rows = listOf(
+            VocabularyImportedSenseRow("noun", "银行", "/bæŋk/", null),
+            VocabularyImportedSenseRow("noun", "河岸", "/bæŋk/", null),
+            VocabularyImportedSenseRow("verb", "存款", null, null),
+        )
+        val fields = importedLexemeFields(rows)!!
+        assertEquals("noun", fields.partOfSpeech)
+        assertEquals("银行", fields.meaning)
+        assertEquals("/bæŋk/", fields.ipa)
+        assertEquals(3, fields.senses.size)
+        assertEquals(ImportedLexemeSense("noun", "银行", "/bæŋk/", null), fields.senses[0])
+        assertEquals(ImportedLexemeSense("noun", "河岸", "/bæŋk/", null), fields.senses[1])
+        assertEquals(ImportedLexemeSense("verb", "存款", null, null), fields.senses[2])
+
+        val japanese = importedLexemeFields(
+            listOf(
+                VocabularyImportedSenseRow("名詞", "明天", null, "あす"),
+                VocabularyImportedSenseRow("副詞", "将来", null, "あした"),
+            ),
+        )!!
+        assertEquals("あす", japanese.reading)
+        assertEquals("明天", japanese.meaning)
+        assertEquals(
+            listOf(
+                ImportedLexemeSense("名詞", "明天", null, "あす"),
+                ImportedLexemeSense("副詞", "将来", null, "あした"),
+            ),
+            japanese.senses,
+        )
+    }
+
+    @Test
     fun `blank corrections are not corrections`() {
         val resolved = resolveLexemeField(correction = "   ", builtIn = "逗留", imported = null)
         assertEquals("逗留", resolved.value)

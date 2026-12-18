@@ -72,6 +72,21 @@ interface VocabularyDictionaryDao {
     @Query("SELECT * FROM vocabulary_entries WHERE language = :language ORDER BY normalizedForm ASC")
     suspend fun entriesForLanguage(language: String): List<VocabularyEntryEntity>
 
+    /**
+     * Ticket 07: candidate heads whose stored folded `searchKey` matches one of
+     * the incoming Japanese folded keys. Used only for uncertain-binding
+     * inspection; never as an identity join.
+     */
+    @Query(
+        "SELECT * FROM vocabulary_entries " +
+            "WHERE language = :language AND searchKey IN (:searchKeys) " +
+            "ORDER BY normalizedForm ASC",
+    )
+    suspend fun entriesBySearchKeys(
+        language: String,
+        searchKeys: List<String>,
+    ): List<VocabularyEntryEntity>
+
     @Query(
         "SELECT * FROM vocabulary_senses WHERE language = :language " +
             "ORDER BY normalizedForm ASC, senseOrder ASC",

@@ -44,6 +44,7 @@ import com.lyricautopsy.app.fileimport.ImportFileKind
 import com.lyricautopsy.app.fileimport.InMemoryImportRoutePreferencesStore
 import com.lyricautopsy.app.fileimport.PickerRouteHandler
 import com.lyricautopsy.app.fileimport.PickerRouteResolver
+import com.lyricautopsy.app.library.LexemeLookup
 import com.lyricautopsy.app.library.TrackDetailIdentity
 import com.lyricautopsy.app.library.TrackDetailScreen
 import com.lyricautopsy.app.model.SupportedLanguage
@@ -541,7 +542,351 @@ class VocabularyDictionaryImportUiDeviceTest {
         }
     }
 
+    @Test
+    fun uncertainJapaneseBindingIsShownAndLeavesUnresolvedHeadUnapplied() {
+        val registry = DictRegistry()
+        val environment = DictEnvironment(
+            mapOf(
+                "content://fixture/dict/folded" to (
+                    "folded.csv" to
+                        "headword,language,pos,meaning,kana\nふぃるむ,ja,名詞,胶卷,ふぃるむ\n"
+                    ),
+            ),
+        )
+        renderImportScreen(registry, environment, RoomVocabularyDictionaryImportRepository(database))
+        chooseAndMapJapaneseFoldedFile(registry, "content://fixture/dict/folded")
+
+        composeRule.onNodeWithTag("vocabulary_plan_summary_ja")
+            .performScrollTo()
+            .assertTextContains("待确认 1", substring = true)
+        composeRule.onNodeWithTag("vocabulary_binding_ja_ふぃるむ")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("vocabulary_binding_candidates_ja_ふぃるむ")
+            .assertTextContains("フィルム（内置词典）", substring = true)
+        composeRule.onNodeWithTag("vocabulary_binding_state_ja_ふぃるむ")
+            .assertTextContains("尚未选择", substring = true)
+        composeRule.onNodeWithTag("vocabulary_plan_unresolved_ja")
+            .performScrollTo()
+            .assertTextContains("需确认绑定目标", substring = true)
+
+        // No explicit choice: confirmation leaves the uncertain head unapplied.
+        composeRule.waitUntil(DICT_TIMEOUT) {
+            runCatching {
+                composeRule.onNodeWithTag("vocabulary_import_confirm").performScrollTo().assertIsEnabled()
+            }.isSuccess
+        }
+        composeRule.onNodeWithTag("vocabulary_import_confirm").performScrollTo().performClick()
+        waitForTag("vocabulary_applied_summary")
+        composeRule.onNodeWithTag("vocabulary_applied_skipped")
+            .performScrollTo()
+            .assertTextContains("未应用待确认 1 条", substring = true)
+        assertEquals(0, dictionaryEntryCount("ja"))
+        assertEquals(0L, runBlocking { database.lexemeDao().dictionaryRevisionFor("ja") } ?: 0L)
+    }
+
+    @Test
+    fun uncertainJapaneseBindingCanBeResolvedExplicitlyToCandidateOrOwnHead() {
+        val registry = DictRegistry()
+        val environment = DictEnvironment(
+            mapOf(
+                "content://fixture/dict/folded2" to (
+                    "folded2.csv" to
+                        "headword,language,pos,meaning,kana\nふぃるむ,ja,名詞,胶卷,ふぃるむ\n"
+                    ),
+            ),
+        )
+        renderImportScreen(registry, environment, RoomVocabularyDictionaryImportRepository(database))
+        chooseAndMapJapaneseFoldedFile(registry, "content://fixture/dict/folded2")
+
+        // Choosing "import separately" updates the plan to an addition of its own K.
+        composeRule.onNodeWithTag("vocabulary_binding_separate_ja_ふぃるむ")
+            .performScrollTo()
+            .performClick()
+        waitForText("已选择：作为独立词头导入")
+        composeRule.waitUntil(DICT_TIMEOUT) {
+            composeRule.onAllNodes(hasText("待确认 0", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("vocabulary_binding_state_ja_ふぃるむ")
+            .performScrollTo()
+            .assertTextContains("已选择：作为独立词头导入", substring = true)
+
+        // Then choose the canonical candidate binding (built-in フィルム).
+        composeRule.onNodeWithTag("vocabulary_binding_candidate_ja_ふぃるむ_フィルム")
+            .performScrollTo()
+            .performClick()
+        waitForText("已选择：绑定到 フィルム")
+        composeRule.waitUntil(DICT_TIMEOUT) {
+            composeRule.onAllNodes(hasText("新增词头 1 个", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("vocabulary_binding_state_ja_ふぃるむ")
+            .performScrollTo()
+            .assertTextContains("已选择：绑定到 フィルム", substring = true)
+        composeRule.waitUntil(DICT_TIMEOUT) {
+            runCatching {
+                composeRule.onNodeWithTag("vocabulary_import_confirm").performScrollTo().assertIsEnabled()
+            }.isSuccess
+        }
+        composeRule.onNodeWithTag("vocabulary_import_confirm").performScrollTo().performClick()
+        waitForTag("vocabulary_applied_summary")
+        assertEquals(1, dictionaryEntryCount("ja"))
+        runBlocking {
+            val dao = database.vocabularyDictionaryDao()
+            assertTrue(dao.entry("ja", "ふぃるむ") == null)
+            val stored = dao.senses("ja", "フィルム").single()
+            assertEquals("名詞", stored.partOfSpeech)
+            assertEquals("胶卷", stored.meaning)
+            assertEquals("ふぃるむ", stored.reading)
+            assertEquals(1L, database.lexemeDao().dictionaryRevisionFor("ja"))
+        }
+    }
+
+    @Test
+    fun ambiguousSenseReplacementShowsOldSensesAndPatchesOnlyChosenOne() {
+        runBlocking {
+            importDictionary(
+                "headword,language,pos,meaning,ipa,kana\n" +
+                    "bank,en,noun,银行,/bæŋk/,\n" +
+                    "bank,en,noun,河岸,/bæŋk/,\n",
+            )
+        }
+        val registry = DictRegistry()
+        val environment = DictEnvironment(
+            mapOf(
+                "content://fixture/dict/ambiguous" to (
+                    "ambiguous.csv" to
+                        "headword,pos,meaning,ipa\nbank,noun,储蓄,\n"
+                    ),
+            ),
+        )
+        renderImportScreen(registry, environment, RoomVocabularyDictionaryImportRepository(database))
+        chooseAndMapDictionaryFile(registry, "content://fixture/dict/ambiguous")
+
+        composeRule.onNodeWithTag("vocabulary_plan_unresolved_en")
+            .performScrollTo()
+            .assertTextContains("待确认", substring = true)
+        composeRule.onNodeWithTag("vocabulary_ambiguous_old_en_bank")
+            .performScrollTo()
+            .assertTextContains("银行", substring = true)
+        composeRule.onNodeWithTag("vocabulary_ambiguous_old_en_bank")
+            .assertTextContains("河岸", substring = true)
+        composeRule.onNodeWithTag("vocabulary_ambiguous_entry_en_bank_0")
+            .assertTextContains("储蓄", substring = true)
+
+        composeRule.onNodeWithTag("vocabulary_sense_patch_en_bank_0_1")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitUntil(DICT_TIMEOUT) {
+            composeRule.onAllNodes(hasText("匹配 1 个（更新 1，保留 0）", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitUntil(DICT_TIMEOUT) {
+            runCatching {
+                composeRule.onNodeWithTag("vocabulary_import_confirm").performScrollTo().assertIsEnabled()
+            }.isSuccess
+        }
+        composeRule.onNodeWithTag("vocabulary_import_confirm").performScrollTo().performClick()
+        waitForTag("vocabulary_applied_summary")
+        runBlocking {
+            val dao = database.vocabularyDictionaryDao()
+            val stored = dao.senses("en", "bank")
+            assertEquals("银行", stored[0].meaning)
+            assertEquals("储蓄", stored[1].meaning)
+            assertEquals("/bæŋk/", stored[0].ipa)
+            assertEquals("/bæŋk/", stored[1].ipa)
+            assertEquals(2L, database.lexemeDao().dictionaryRevisionFor("en"))
+        }
+    }
+
+    @Test
+    fun lexemeDetailShowsOrderedImportedAlternativesWithSources() {
+        runBlocking {
+            seedBankSongWithLexeme()
+            importDictionary(
+                "headword,language,pos,meaning,ipa,kana\n" +
+                    "bank,en,noun,银行,/bæŋk/,\n" +
+                    "bank,en,noun,河岸,/bæŋk/,\n" +
+                    "bank,en,verb,存款,/bæŋk/,\n",
+            )
+        }
+        val lexemeId = runBlocking { database.lexemeDao().findByExternalUuid(BANK_UUID)!!.lexemeId }
+        composeRule.setContent {
+            MaterialTheme {
+                LexemeLookup(lexemeId, database.lexemeDao(), null, null, null, userContentRepository) {}
+            }
+        }
+        waitForTag("lexeme_detail_meaning")
+        composeRule.onNodeWithTag("lexeme_detail_meaning")
+            .assertTextContains("银行 · 导入词典", substring = true)
+        composeRule.onNodeWithTag("lexeme_detail_pronunciation")
+            .assertTextContains("/bæŋk/ · 导入词典", substring = true)
+        composeRule.onNodeWithTag("lexeme_detail_part_of_speech")
+            .assertTextContains("noun · 导入词典", substring = true)
+        composeRule.onNodeWithTag("lexeme_alternatives")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("lexeme_alternative_imported_0")
+            .assertTextContains("导入词典 · 释义 1：noun · 银行 · IPA：/bæŋk/", substring = true)
+        composeRule.onNodeWithTag("lexeme_alternative_imported_1")
+            .assertTextContains("导入词典 · 释义 2：noun · 河岸 · IPA：/bæŋk/", substring = true)
+        composeRule.onNodeWithTag("lexeme_alternative_imported_2")
+            .assertTextContains("导入词典 · 释义 3：verb · 存款 · IPA：/bæŋk/", substring = true)
+        composeRule.onNodeWithTag("lexeme_alternative_builtin").assertDoesNotExist()
+        composeRule.onNodeWithTag("lexeme_detail_edit").assertIsDisplayed()
+        // The imported data stayed out of built-in columns.
+        runBlocking {
+            val stored = database.lexemeDao().findByExternalUuid(BANK_UUID)!!
+            assertEquals(null, stored.baseMeaning)
+            assertEquals(null, stored.ipa)
+        }
+    }
+
+    @Test
+    fun dictionaryOnlyDetailIsReadOnlyAndShowsJapaneseReadingAlternatives() {
+        runBlocking {
+            importDictionary(
+                "headword,language,pos,meaning,ipa,kana\n" +
+                    "明日,ja,名詞,明天,,あす\n" +
+                    "明日,ja,副詞,将来,,あした\n",
+            )
+        }
+        composeRule.setContent {
+            MaterialTheme {
+                LexemeLookup(
+                    language = "ja",
+                    normalizedForm = "明日",
+                    displayForm = "明日",
+                    dao = database.lexemeDao(),
+                    onBack = {},
+                )
+            }
+        }
+        waitForTag("lexeme_detail_meaning")
+        composeRule.onNodeWithTag("lexeme_detail_dictionary_only")
+            .assertTextContains("只读", substring = true)
+        composeRule.onNodeWithTag("lexeme_detail_meaning")
+            .assertTextContains("明天 · 导入词典", substring = true)
+        composeRule.onNodeWithTag("lexeme_detail_pronunciation")
+            .assertTextContains("あす · 导入词典", substring = true)
+        composeRule.onNodeWithTag("lexeme_detail_edit").assertDoesNotExist()
+        composeRule.onNodeWithTag("lexeme_detail_correct").assertDoesNotExist()
+        composeRule.onNodeWithTag("lexeme_alternative_imported_0")
+            .performScrollTo()
+            .assertTextContains("名詞 · 明天 · 读音（假名）：あす", substring = true)
+        composeRule.onNodeWithTag("lexeme_alternative_imported_1")
+            .assertTextContains("副詞 · 将来 · 读音（假名）：あした", substring = true)
+    }
+
     // --- fixtures -----------------------------------------------------------
+
+    private fun chooseAndMapJapaneseFoldedFile(
+        registry: DictRegistry,
+        uri: String,
+    ) {
+        registry.results.addLast(VocabularySelectionResult(uri, DICT_READ_GRANT))
+        composeRule.onNodeWithTag("select_vocabulary_file").performScrollTo().performClick()
+        waitForTag("vocabulary_file_name")
+        mapColumn("headword", 0)
+        mapColumn("language", 1)
+        mapColumn("pos", 2)
+        mapColumn("meaning", 3)
+        mapColumn("kana", 4)
+        waitForTag("vocabulary_dictionary_plan")
+    }
+
+    private suspend fun importDictionary(source: String) {
+        val rows = previewVocabularyImport(
+            source,
+            VocabularyImportConfiguration(
+                delimiter = VocabularyImportDelimiter.CSV,
+                hasHeaders = true,
+                uses = VocabularyImportUses(dictionary = true, membership = false),
+                mapping = VocabularyColumnMapping(
+                    headword = 0,
+                    language = 1,
+                    partOfSpeech = 2,
+                    meaning = 3,
+                    ipa = 4,
+                    kana = 5,
+                ),
+            ),
+        ).validRows
+        val repo = RoomVocabularyDictionaryImportRepository(database)
+        val plan = repo.plan(rows)
+        assertTrue(repo.apply(plan) is VocabularyDictionaryApplyOutcome.Applied)
+    }
+
+    private suspend fun seedBankSongWithLexeme() {
+        val text = "I sat by the bank."
+        val trackId = database.trackDao().insertTrack(
+            TrackEntity(
+                externalUuid = "bank-track-uuid",
+                title = "River Bank",
+                artist = null,
+                durationMs = null,
+                primaryLanguage = "en",
+                sourceFingerprint = "bank-fingerprint",
+                createdAt = DICT_NOW,
+            ),
+        )
+        database.trackDao().insertLyricLines(
+            listOf(
+                LyricLineEntity(
+                    trackId = trackId,
+                    lineOrder = 1,
+                    rawStartTimeMs = 1_000L,
+                    rawEndTimeMs = null,
+                    rawLineNumber = 1,
+                    rawText = text,
+                    startTimeMs = 1_000L,
+                    endTimeMs = 3_000L,
+                    timingSource = LyricTimingSource.DERIVED.storageKey,
+                    normalizedText = text,
+                    language = "en",
+                    inlineTimingMs = null,
+                    validityState = LyricLineValidityState.VALID.storageKey,
+                ),
+            ),
+        )
+        val line = database.trackDao().observeLyricLines(trackId).first().single()
+        database.lexemeDao().upsertLexemesForVersion(
+            trackId,
+            line.versionUuid,
+            listOf(
+                LexemeWrite(
+                    lexeme = com.lyricautopsy.app.data.LexemeEntity(
+                        externalUuid = BANK_UUID,
+                        language = "en",
+                        normalizedForm = "bank",
+                        displayForm = "bank",
+                        partOfSpeech = null,
+                        ipa = null,
+                        reading = null,
+                        baseMeaning = null,
+                        meaningSource = null,
+                        createdAt = DICT_NOW,
+                    ),
+                    occurrences = listOf(
+                        OccurrenceEntity(
+                            lexemeId = 0L,
+                            lyricLineId = line.lyricLineId,
+                            language = "en",
+                            surface = "bank",
+                            utf16Start = 13,
+                            utf16End = 17,
+                            contextualMeaning = null,
+                            provenance = null,
+                            createdAt = DICT_NOW,
+                        ),
+                    ),
+                ),
+            ),
+        )
+    }
+
+
 
     private suspend fun seedDictionaryViaRepository() {
         val rows = previewVocabularyImport(
@@ -675,5 +1020,6 @@ class VocabularyDictionaryImportUiDeviceTest {
     private companion object {
         const val DICT_NOW = 1_700_000_000_000L
         const val DICT_UUID = "55555555-aaaa-bbbb-cccc-444444444444"
+        const val BANK_UUID = "55555555-bbbb-cccc-dddd-444444444444"
     }
 }

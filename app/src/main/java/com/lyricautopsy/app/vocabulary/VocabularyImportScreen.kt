@@ -204,6 +204,8 @@ internal fun VocabularyImportScreen(
     var dictionaryPlan by remember { mutableStateOf<VocabularyDictionaryPlan?>(null) }
     var membershipPlan by remember { mutableStateOf<VocabularyMembershipPlan?>(null) }
     var plannedRows by remember { mutableStateOf<List<VocabularyValidRow>?>(null) }
+    var resolutions by remember { mutableStateOf(VocabularyImportResolutions()) }
+    var plannedResolutions by remember { mutableStateOf(VocabularyImportResolutions()) }
     var planLoading by remember { mutableStateOf(false) }
     var planRefreshToken by remember { mutableIntStateOf(0) }
     var planError by remember { mutableStateOf<String?>(null) }
@@ -220,9 +222,17 @@ internal fun VocabularyImportScreen(
         appliedSkippedRows = 0
         stalePlanMessage = null
         applyErrorMessage = null
+        resolutions = VocabularyImportResolutions()
+        plannedResolutions = VocabularyImportResolutions()
     }
 
-    LaunchedEffect(preview, dictionaryImportRepository, membershipImportRepository, planRefreshToken) {
+    LaunchedEffect(
+        preview,
+        dictionaryImportRepository,
+        membershipImportRepository,
+        planRefreshToken,
+        resolutions,
+    ) {
         stalePlanMessage = null
         applyErrorMessage = null
         val current = preview
@@ -239,6 +249,7 @@ internal fun VocabularyImportScreen(
             dictionaryPlan = null
             membershipPlan = null
             plannedRows = null
+            plannedResolutions = VocabularyImportResolutions()
             planLoading = false
             planError = null
             return@LaunchedEffect
@@ -250,13 +261,16 @@ internal fun VocabularyImportScreen(
         plannedRows = null
         try {
             if (dictionaryMode) {
-                val plan = withContext(Dispatchers.IO) { dictionaryRepo!!.plan(current.validRows) }
+                val plan = withContext(Dispatchers.IO) {
+                    dictionaryRepo!!.plan(current.validRows, resolutions)
+                }
                 dictionaryPlan = plan
             } else {
                 val plan = withContext(Dispatchers.IO) { membershipRepo!!.plan(current.validRows) }
                 membershipPlan = plan
             }
             plannedRows = current.validRows
+            plannedResolutions = resolutions
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (exception: RuntimeException) {
@@ -285,6 +299,11 @@ internal fun VocabularyImportScreen(
             return
         }
         if (plannedRows != current.validRows) return
+        if (dictionaryMode &&
+            (dictionaryPlan == null || plannedResolutions != resolutions)
+        ) {
+            return
+        }
         if (!current.canConfirm(draft.errorsAcknowledged)) return
         if (dictionaryMode) {
             val repository = dictionaryImportRepository ?: return
@@ -918,7 +937,8 @@ internal fun VocabularyImportScreen(
                 val dictionaryOnlyUse = uses.dictionary && !uses.membership
                 val membershipOnlyUse = uses.membership && !uses.dictionary
                 val combinedUses = uses.dictionary && uses.membership
-                val planMatchesPreview = plannedRows == preview.validRows
+                val planMatchesPreview = plannedRows == preview.validRows &&
+                    plannedResolutions == resolutions
                 val readyDictionaryPlan = if (dictionaryOnlyUse && planMatchesPreview) {
                     dictionaryPlan
                 } else {
@@ -979,7 +999,19 @@ internal fun VocabularyImportScreen(
                 }
 
                 if (readyDictionaryPlan != null) {
-                    DictionaryPlanSection(plan = readyDictionaryPlan)
+                    DictionaryPlanSection(
+                        plan = readyDictionaryPlan,
+                        onBindingResolution = { identity, resolution ->
+                            resolutions = resolutions.copy(
+                                bindings = resolutions.bindings + (identity to resolution),
+                            )
+                        },
+                        onSenseResolution = { key, resolution ->
+                            resolutions = resolutions.copy(
+                                senses = resolutions.senses + (key to resolution),
+                            )
+                        },
+                    )
                 }
                 if (readyMembershipPlan != null) {
                     MembershipPlanSection(plan = readyMembershipPlan)
@@ -1088,6 +1120,7 @@ internal fun VocabularyImportScreen(
                     appliedSummary == null &&
                     membershipAppliedSummary == null &&
                     plannedRows == preview.validRows &&
+                    plannedResolutions == resolutions &&
                     preview.canConfirm(draft.errorsAcknowledged)
                 PrimaryStudyButton(
                     onClick = { confirmImport() },
@@ -1177,6 +1210,8 @@ private fun limitedList(items: List<String>): String =
 @Composable
 private fun DictionaryPlanSection(
     plan: VocabularyDictionaryPlan,
+    onBindingResolution: (VocabularyHeadIdentity, VocabularyBindingResolution) -> Unit,
+    onSenseResolution: (VocabularySenseResolutionKey, VocabularySenseResolution) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     StudySectionCard(modifier = modifier.testTag("vocabulary_dictionary_plan")) {
@@ -1193,10 +1228,14 @@ private fun DictionaryPlanSection(
             modifier = Modifier.testTag("vocabulary_plan_totals"),
         )
         plan.languages.forEach { languagePlan ->
-            DictionaryLanguagePlanSection(languagePlan)
+            DictionaryLanguagePlanSection(
+                languagePlan = languagePlan,
+                onBindingResolution = onBindingResolution,
+                onSenseResolution = onSenseResolution,
+            )
         }
         Text(
-            text = "仅对无歧义词头自动应用；待确认的歧义释义保留原值，不猜测词头身份或配对读音。",
+            text = "仅对无歧义词头自动应用；待确认的歧义释义或词头绑定保留原值，不猜测词头身份或配对读音。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("vocabulary_plan_note"),
@@ -1205,7 +1244,11 @@ private fun DictionaryPlanSection(
 }
 
 @Composable
-private fun DictionaryLanguagePlanSection(languagePlan: VocabularyLanguageDictionaryPlan) {
+private fun DictionaryLanguagePlanSection(
+    languagePlan: VocabularyLanguageDictionaryPlan,
+    onBindingResolution: (VocabularyHeadIdentity, VocabularyBindingResolution) -> Unit,
+    onSenseResolution: (VocabularySenseResolutionKey, VocabularySenseResolution) -> Unit,
+) {
     val language = languagePlan.language
     val name = languageLabel(language)
     Column(
@@ -1260,6 +1303,175 @@ private fun DictionaryLanguagePlanSection(languagePlan: VocabularyLanguageDictio
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.testTag("vocabulary_plan_unresolved_$language"),
+            )
+        }
+        val bindingHeads = languagePlan.heads.filter { it.bindingCandidates.isNotEmpty() }
+        if (bindingHeads.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vocabulary_binding_section_$language"),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "不确定的日语词头绑定（假名候选仅供参考，未选择时不写入）",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                bindingHeads.forEach { head ->
+                    BindingResolutionControls(
+                        head = head,
+                        onBindingResolution = onBindingResolution,
+                    )
+                }
+            }
+        }
+        val ambiguousHeads = languagePlan.ambiguousSenseHeads
+        if (ambiguousHeads.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vocabulary_ambiguous_sense_section_$language"),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "歧义释义替换（旧释义全部保留，等待明确选择）",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                ambiguousHeads.forEach { head ->
+                    AmbiguousSenseControls(
+                        head = head,
+                        onSenseResolution = onSenseResolution,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BindingResolutionControls(
+    head: VocabularyDictionaryHeadPlan,
+    onBindingResolution: (VocabularyHeadIdentity, VocabularyBindingResolution) -> Unit,
+) {
+    val source = head.sourceIdentity
+    val suffix = "${source.language}_${source.normalizedForm}"
+    val resolution = head.bindingResolution
+    val candidateLines = head.bindingCandidates.joinToString("、") {
+        "${it.displayForm}（${it.source.label}）"
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vocabulary_binding_$suffix"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "词头「${source.normalizedForm}」可能对应：$candidateLines",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("vocabulary_binding_candidates_$suffix"),
+        )
+        Text(
+            text = when (resolution) {
+                null, VocabularyBindingResolution.Unresolved ->
+                    "尚未选择：此词头暂不写入。请选择绑定目标、作为独立词头导入，或不应用。"
+                VocabularyBindingResolution.KeepSeparate -> "已选择：作为独立词头导入"
+                VocabularyBindingResolution.LeaveUnapplied -> "已选择：不应用此词头"
+                is VocabularyBindingResolution.BindTo ->
+                    "已选择：绑定到 ${resolution.identity.normalizedForm}"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("vocabulary_binding_state_$suffix"),
+        )
+        head.bindingCandidates.forEach { candidate ->
+            val selected = (resolution as? VocabularyBindingResolution.BindTo)
+                ?.identity == candidate.identity
+            StudyChoiceChip(
+                label = "绑定到 ${candidate.displayForm}（${candidate.source.label}）",
+                selected = selected,
+                onClick = { onBindingResolution(source, VocabularyBindingResolution.BindTo(candidate.identity)) },
+                modifier = Modifier.testTag(
+                    "vocabulary_binding_candidate_${suffix}_${candidate.identity.normalizedForm}",
+                ),
+            )
+        }
+        StudyChoiceChip(
+            label = "作为独立词头导入",
+            selected = resolution == VocabularyBindingResolution.KeepSeparate,
+            onClick = { onBindingResolution(source, VocabularyBindingResolution.KeepSeparate) },
+            modifier = Modifier.testTag("vocabulary_binding_separate_$suffix"),
+        )
+        StudyChoiceChip(
+            label = "不应用此词头",
+            selected = resolution == VocabularyBindingResolution.LeaveUnapplied,
+            onClick = { onBindingResolution(source, VocabularyBindingResolution.LeaveUnapplied) },
+            modifier = Modifier.testTag("vocabulary_binding_skip_$suffix"),
+        )
+    }
+}
+
+@Composable
+private fun AmbiguousSenseControls(
+    head: VocabularyDictionaryHeadPlan,
+    onSenseResolution: (VocabularySenseResolutionKey, VocabularySenseResolution) -> Unit,
+) {
+    val suffix = "${head.language}_${head.normalizedForm}"
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vocabulary_ambiguous_senses_$suffix"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "词头「${head.proposedDisplayForm}」现有释义：" +
+                head.priorSenses.mapIndexed { index, tuple -> "${index + 1}. ${tuple.label()}" }
+                    .joinToString("；"),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("vocabulary_ambiguous_old_$suffix"),
+        )
+        head.ambiguousSenses.forEachIndexed { ambiguousIndex, ambiguous ->
+            val key = VocabularySenseResolutionKey(head.identity, ambiguous.incoming)
+            Text(
+                text = "待确认「${ambiguous.incoming.label()}」：${ambiguous.reason}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag(
+                    "vocabulary_ambiguous_entry_${suffix}_$ambiguousIndex",
+                ),
+            )
+            ambiguous.candidateSenseIndexes.forEach { senseIndex ->
+                val old = head.priorSenses.getOrNull(senseIndex)
+                StudyChoiceChip(
+                    label = "更新第 ${senseIndex + 1} 条：${old?.label() ?: "旧释义"}",
+                    selected = false,
+                    onClick = {
+                        onSenseResolution(
+                            key,
+                            VocabularySenseResolution.PatchExisting(senseIndex),
+                        )
+                    },
+                    modifier = Modifier.testTag(
+                        "vocabulary_sense_patch_${suffix}_${ambiguousIndex}_$senseIndex",
+                    ),
+                )
+            }
+            StudyChoiceChip(
+                label = "新增为独立释义：${ambiguous.incoming.label()}",
+                selected = false,
+                onClick = { onSenseResolution(key, VocabularySenseResolution.AddNew) },
+                modifier = Modifier.testTag(
+                    "vocabulary_sense_add_${suffix}_$ambiguousIndex",
+                ),
+            )
+            StudyChoiceChip(
+                label = "不应用这条释义",
+                selected = false,
+                onClick = { onSenseResolution(key, VocabularySenseResolution.LeaveUnapplied) },
+                modifier = Modifier.testTag(
+                    "vocabulary_sense_skip_${suffix}_$ambiguousIndex",
+                ),
             )
         }
     }

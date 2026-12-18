@@ -632,6 +632,330 @@ class VocabularyDictionaryImportRepositoryTest {
     }
 
     @Test
+    fun importsMultipleSensesOfBankDeduplicatesDuplicatesAndReplaysAsNoOp() = runBlocking {
+        val rows = dictionaryRows(
+            "headword,language,pos,meaning,ipa,kana\n" +
+                "bank,en,noun,银行,/bæŋk/,\n" +
+                "bank,en,noun,河岸,/bæŋk/,\n" +
+                "bank,en,noun,银行,/bæŋk/,\n" +
+                "bank,en,verb,存款,/bæŋk/,\n",
+            enMapping,
+        )
+        val repo = repository()
+        val plan = repo.plan(rows)
+        assertEquals(1, plan.additions)
+        assertEquals(3, plan.addedSenses)
+        assertEquals(0, plan.unresolved)
+        assertTrue(repo.apply(plan) is VocabularyDictionaryApplyOutcome.Applied)
+        assertEquals(1L, lexemeDao.dictionaryRevisionFor("en"))
+
+        reopen()
+        val dao = database.vocabularyDictionaryDao()
+        val stored = dao.senses("en", "bank")
+        assertEquals(listOf(0, 1, 2), stored.map { it.senseOrder })
+        assertEquals(listOf("银行", "河岸", "存款"), stored.map { it.meaning })
+        assertEquals(listOf("noun", "noun", "verb"), stored.map { it.partOfSpeech })
+        assertEquals(listOf("/bæŋk/", "/bæŋk/", "/bæŋk/"), stored.map { it.ipa })
+
+        val imported = importedLexemeFields(
+            lexemeDao.observeImportedSenseRows("en", "bank").first(),
+        )!!
+        assertEquals("银行", imported.meaning)
+        assertEquals("noun", imported.partOfSpeech)
+        assertEquals("/bæŋk/", imported.ipa)
+        assertEquals(3, imported.senses.size)
+        assertEquals("河岸", imported.senses[1].meaning)
+        assertEquals("verb", imported.senses[2].partOfSpeech)
+        assertEquals("存款", imported.senses[2].meaning)
+
+        val replayRows = dictionaryRows(
+            "headword,language,pos,meaning,ipa,kana\n" +
+                "bank,en,verb,存款,/bæŋk/,\n" +
+                "bank,en,noun,银行,/bæŋk/,\n" +
+                "bank,en,noun,河岸,/bæŋk/,\n" +
+                "bank,en,noun,银行,/bæŋk/,\n",
+            enMapping,
+        )
+        val replayPlan = repository().plan(replayRows)
+        assertFalse(replayPlan.hasChanges)
+        assertEquals(0, replayPlan.addedSenses)
+        assertTrue(repository().apply(replayPlan) is VocabularyDictionaryApplyOutcome.Applied)
+        assertEquals(3, database.vocabularyDictionaryDao().senses("en", "bank").size)
+        assertEquals(1L, lexemeDao.dictionaryRevisionFor("en"))
+    }
+
+    @Test
+    fun foldedKanaBindingStaysUnappliedUntilExplicitlyBoundOrKeptSeparate() = runBlocking {
+        val rows = dictionaryRows(
+            "headword,language,pos,meaning,ipa,kana\nふぃるむ,ja,名詞,胶卷,,ふぃるむ\n",
+            enMapping,
+        )
+        val source = VocabularyHeadIdentity("ja", "ふぃるむ")
+        val repo = repository()
+        val unresolved = repo.plan(rows)
+        val unresolvedHead = unresolved.languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.UNRESOLVED, unresolvedHead.status)
+        assertTrue(unresolvedHead.bindingUnresolved)
+        assertEquals(
+            listOf("フィルム"),
+            unresolvedHead.bindingCandidates.map { it.identity.normalizedForm },
+        )
+        assertTrue(repo.apply(unresolved) is VocabularyDictionaryApplyOutcome.Applied)
+        assertNull(database.vocabularyDictionaryDao().entry("ja", "ふぃるむ"))
+        assertNull(database.vocabularyDictionaryDao().entry("ja", "フィルム"))
+        assertEquals(0L, lexemeDao.dictionaryRevisionFor("ja") ?: 0L)
+
+        // Explicit KeepSeparate writes the row under its own spelling.
+        val keepRows = dictionaryRows(
+            "headword,language,pos,meaning,ipa,kana\nふぃるむ,ja,名詞,胶片,,ふぃるむ\n",
+            enMapping,
+        )
+        val keptPlan = repository().plan(
+            keepRows,
+            VocabularyImportResolutions(
+                bindings = mapOf(source to VocabularyBindingResolution.KeepSeparate),
+            ),
+        )
+        val keptHead = keptPlan.languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.ADDITION, keptHead.status)
+        assertEquals("ふぃるむ", keptHead.normalizedForm)
+        assertTrue(repository().apply(keptPlan) is VocabularyDictionaryApplyOutcome.Applied)
+        assertEquals("胶片", database.vocabularyDictionaryDao().senses("ja", "ふぃるむ").single().meaning)
+        assertNull(database.vocabularyDictionaryDao().entry("ja", "フィルム"))
+        assertEquals(1L, lexemeDao.dictionaryRevisionFor("ja"))
+
+        // Once ふぃるむ exists, an incoming フィルム is ambiguous with it; BindTo
+        // updates the chosen existing head and never creates the other spelling.
+        val katakanaRows = dictionaryRows(
+            "headword,language,pos,meaning,ipa,kana\nフィルム,ja,名詞,底片,,ふぃるむ\n",
+            enMapping,
+        )
+        val katakanaSource = VocabularyHeadIdentity("ja", "フィルム")
+        val katakanaPlan = repository().plan(katakanaRows)
+        val katakanaHead = katakanaPlan.languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.UNRESOLVED, katakanaHead.status)
+        assertEquals(
+            listOf("ふぃるむ"),
+            katakanaHead.bindingCandidates.map { it.identity.normalizedForm },
+        )
+        val boundPlan = repository().plan(
+            katakanaRows,
+            VocabularyImportResolutions(
+                bindings = mapOf(
+                    katakanaSource to VocabularyBindingResolution.BindTo(source),
+                ),
+            ),
+        )
+        val boundHead = boundPlan.languages.single().heads.single()
+        assertEquals("ふぃるむ", boundHead.normalizedForm)
+        assertEquals(katakanaSource, boundHead.sourceIdentity)
+        assertTrue(repository().apply(boundPlan) is VocabularyDictionaryApplyOutcome.Applied)
+        assertNull(database.vocabularyDictionaryDao().entry("ja", "フィルム"))
+        val rebound = database.vocabularyDictionaryDao().senses("ja", "ふぃるむ").single()
+        assertEquals("底片", rebound.meaning)
+        assertEquals("ふぃるむ", rebound.reading)
+        assertEquals(2L, lexemeDao.dictionaryRevisionFor("ja"))
+    }
+
+    @Test
+    fun foldedKanaBindToBuiltInCanonicalHeadAddsCanonicalEntry() = runBlocking {
+        val rows = dictionaryRows(
+            "headword,language,pos,meaning,ipa,kana\nふぃるむ,ja,名詞,胶卷,,ふぃるむ\n",
+            enMapping,
+        )
+        val source = VocabularyHeadIdentity("ja", "ふぃるむ")
+        val plan = repository().plan(
+            rows,
+            VocabularyImportResolutions(
+                bindings = mapOf(
+                    source to VocabularyBindingResolution.BindTo(
+                        VocabularyHeadIdentity("ja", "フィルム"),
+                    ),
+                ),
+            ),
+        )
+        val bound = plan.languages.single().heads.single()
+        assertEquals("フィルム", bound.normalizedForm)
+        assertEquals("フィルム", bound.proposedDisplayForm)
+        assertEquals(VocabularyDictionaryHeadStatus.ADDITION, bound.status)
+        assertTrue(repository().apply(plan) is VocabularyDictionaryApplyOutcome.Applied)
+        val dao = database.vocabularyDictionaryDao()
+        assertNull(dao.entry("ja", "ふぃるむ"))
+        val stored = dao.senses("ja", "フィルム").single()
+        assertEquals("名詞", stored.partOfSpeech)
+        assertEquals("胶卷", stored.meaning)
+        assertEquals("ふぃるむ", stored.reading)
+        assertEquals(1L, lexemeDao.dictionaryRevisionFor("ja"))
+    }
+
+    @Test
+    fun japaneseKanaReadingNeverBecomesKanjiIdentityOnImport() = runBlocking {
+        seedEntry("ja", "心", "心", sense("名詞", "内心", null, "こころ"))
+        val rows = dictionaryRows(
+            "headword,language,pos,meaning,ipa,kana\nこころ,ja,名詞,心,,こころ\n",
+            enMapping,
+        )
+        val plan = repository().plan(rows)
+        val head = plan.languages.single().heads.single()
+        assertEquals("こころ", head.normalizedForm)
+        assertEquals(VocabularyDictionaryHeadStatus.ADDITION, head.status)
+        assertTrue(head.bindingCandidates.isEmpty())
+        assertFalse(head.hasUnresolved)
+        assertTrue(repository().apply(plan) is VocabularyDictionaryApplyOutcome.Applied)
+        val dao = database.vocabularyDictionaryDao()
+        assertEquals("内心", dao.senses("ja", "心").single().meaning)
+        assertEquals("こころ", dao.senses("ja", "心").single().reading)
+        val kana = dao.senses("ja", "こころ").single()
+        assertEquals("心", kana.meaning)
+        assertEquals("こころ", kana.reading)
+        assertEquals(listOf("こころ", "心"), dao.entriesForLanguage("ja").map { it.normalizedForm })
+        assertEquals(1L, lexemeDao.dictionaryRevisionFor("ja"))
+    }
+
+    @Test
+    fun reorderedFilePatchesOneReadingAndPreservesOmittedSensesAndLearningHistory() = runBlocking {
+        val repo = repository()
+        val initial = repo.plan(
+            dictionaryRows(
+                "headword,language,pos,meaning,ipa,kana\n" +
+                    "明日,ja,名詞,明天,,あす\n" +
+                    "明日,ja,副詞,将来,,あした\n",
+                enMapping,
+            ),
+        )
+        assertTrue(repo.apply(initial) is VocabularyDictionaryApplyOutcome.Applied)
+
+        val line = seedTrackAndLine("明日の空", language = "ja", trackUuid = "ja-history")
+        val lexemeId = seedLexeme(
+            line = line,
+            form = "明日",
+            language = "ja",
+            uuid = JA_UUID,
+            baseMeaning = "明天",
+            reading = "あす",
+        )
+        repository.setNote(lexemeId, "保留笔记")
+        repository.addTag(lexemeId, "重点")
+        repository.setFamiliarity(lexemeId, Familiarity.LEARNING)
+        val dueAt = 1_900_000_000_000L
+        reviewStateDao.upsertState(
+            ReviewStateEntity(
+                lexemeId = lexemeId,
+                lastRating = "KNOWN",
+                lastReviewedAt = NOW,
+                dueAt = dueAt,
+                reviewCount = 2,
+                updatedAt = NOW,
+            ),
+        )
+        val lexemeBefore = lexemeDao.findByExternalUuid(JA_UUID)!!
+        val occurrencesBefore = lexemeDao.occurrences()
+        val countsBefore = libraryCounts()
+
+        // Reordered file patches only the noun reading's meaning and omits IPA;
+        // unrelated adverb sense, other fields and learner history stay.
+        val reorderedAndPatched = dictionaryRows(
+            "headword,language,pos,meaning,ipa,kana\n" +
+                "明日,ja,副詞,将来,,あした\n" +
+                "明日,ja,名詞,明天,,\n",
+            enMapping,
+        )
+        val patchPlan = repository().plan(reorderedAndPatched)
+        val patchHead = patchPlan.languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.RETAINED, patchHead.status)
+        assertFalse(patchHead.hasChanges)
+        assertTrue(patchHead.unresolvedReasons.isEmpty())
+
+        val meaningPatch = dictionaryRows(
+            "headword,language,pos,meaning,ipa,kana\n明日,ja,副詞,将来,,あした\n明日,ja,名詞,明天的,,あす\n",
+            enMapping,
+        )
+        val meaningPlan = repository().plan(meaningPatch)
+        val meaningHead = meaningPlan.languages.single().heads.single()
+        assertEquals(1, meaningPlan.updated)
+        assertEquals(
+            listOf(
+                sense("名詞", "明天的", null, "あす"),
+                sense("副詞", "将来", null, "あした"),
+            ),
+            meaningHead.proposedSenses,
+        )
+        assertEquals(
+            listOf(VocabularyDictionaryFieldChange(0, VocabularyDictionaryField.MEANING, "明天", "明天的")),
+            meaningHead.fieldChanges,
+        )
+        assertTrue(repository().apply(meaningPlan) is VocabularyDictionaryApplyOutcome.Applied)
+
+        reopen()
+        val stored = database.vocabularyDictionaryDao().senses("ja", "明日")
+        assertEquals("明天的", stored[0].meaning)
+        assertEquals("あす", stored[0].reading)
+        assertEquals("将来", stored[1].meaning)
+        assertEquals("あした", stored[1].reading)
+        assertEquals(2L, lexemeDao.dictionaryRevisionFor("ja"))
+
+        assertEquals(lexemeBefore, lexemeDao.findByExternalUuid(JA_UUID))
+        assertEquals(occurrencesBefore, lexemeDao.occurrences())
+        assertEquals(countsBefore, libraryCounts())
+        assertEquals("保留笔记", repository.observeContent(lexemeId).first()!!.note)
+        assertEquals(listOf("重点"), repository.observeTags(lexemeId).first())
+        assertEquals(dueAt, reviewStateDao.stateFor(lexemeId)!!.dueAt)
+        assertEquals(2, reviewStateDao.stateFor(lexemeId)!!.reviewCount)
+        assertNull(repository.observeOverride(lexemeId, UserOverrideField.MEANING).first())
+
+        // Repeating the accepted file is a no-op.
+        val replayPlan = repository().plan(meaningPatch)
+        assertFalse(replayPlan.hasChanges)
+        assertTrue(repository().apply(replayPlan) is VocabularyDictionaryApplyOutcome.Applied)
+        assertEquals(2L, lexemeDao.dictionaryRevisionFor("ja"))
+        assertEquals(2, database.vocabularyDictionaryDao().senses("ja", "明日").size)
+    }
+
+    @Test
+    fun ambiguousSenseReplacementStaysUnappliedThenExplicitPatchApplies() = runBlocking {
+        seedEntry(
+            "en",
+            "bank",
+            "bank",
+            sense("noun", "银行", "/bæŋk/"),
+            sense("noun", "河岸", "/bæŋk/"),
+        )
+        val rows = dictionaryRows(
+            "headword,language,pos,meaning,ipa,kana\nbank,en,noun,储蓄,,\n",
+            enMapping,
+        )
+        val identity = VocabularyHeadIdentity("en", "bank")
+        val repo = repository()
+        val ambiguousPlan = repo.plan(rows)
+        val ambiguousHead = ambiguousPlan.languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.RETAINED, ambiguousHead.status)
+        assertFalse(ambiguousHead.hasChanges)
+        assertEquals(listOf(0, 1), ambiguousHead.ambiguousSenses.single().candidateSenseIndexes)
+        assertTrue(repo.apply(ambiguousPlan) is VocabularyDictionaryApplyOutcome.Applied)
+        assertEquals("银行", database.vocabularyDictionaryDao().senses("en", "bank")[0].meaning)
+        assertEquals("河岸", database.vocabularyDictionaryDao().senses("en", "bank")[1].meaning)
+        assertEquals(0L, lexemeDao.dictionaryRevisionFor("en") ?: 0L)
+
+        val key = VocabularySenseResolutionKey(identity, sense("noun", "储蓄"))
+        val patchPlan = repository().plan(
+            rows,
+            VocabularyImportResolutions(
+                senses = mapOf(key to VocabularySenseResolution.PatchExisting(1)),
+            ),
+        )
+        val patchHead = patchPlan.languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.UPDATED, patchHead.status)
+        assertTrue(patchHead.ambiguousSenses.isEmpty())
+        assertTrue(repository().apply(patchPlan) is VocabularyDictionaryApplyOutcome.Applied)
+        val stored = database.vocabularyDictionaryDao().senses("en", "bank")
+        assertEquals("银行", stored[0].meaning)
+        assertEquals("/bæŋk/", stored[0].ipa)
+        assertEquals("储蓄", stored[1].meaning)
+        assertEquals("/bæŋk/", stored[1].ipa)
+        assertEquals(1L, lexemeDao.dictionaryRevisionFor("en"))
+    }
+
+    @Test
     fun japaneseImportedKanaFillsMissingReadingWhileBuiltInMeaningWins() = runBlocking {
         val line = seedTrackAndLine("心臓の音がする。", language = "ja", trackUuid = "ja-song")
         seedLexeme(

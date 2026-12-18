@@ -29,7 +29,10 @@ import com.lyricautopsy.app.review.ReviewLexemeContext
 import com.lyricautopsy.app.review.observeReviewUserContent
 import com.lyricautopsy.app.usercontent.FieldOrigin
 import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
+import com.lyricautopsy.app.usercontent.ImportedLexemeFields
+import com.lyricautopsy.app.usercontent.LexemeUserContent
 import com.lyricautopsy.app.usercontent.ResolvedLexemeField
+import com.lyricautopsy.app.usercontent.ResolvedLexemeFields
 import com.lyricautopsy.app.usercontent.RoomImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import com.lyricautopsy.app.usercontent.importedLexemeFields
@@ -149,33 +152,29 @@ internal fun LexemeLookup(
                 item {
                     TextButton(onClick = close) { Text("返回") }
                     Text("词条详情", style = MaterialTheme.typography.titleMedium)
-                    Text(word.normalizedForm, style = MaterialTheme.typography.headlineLarge)
+                    Text(
+                        word.normalizedForm,
+                        style = MaterialTheme.typography.headlineLarge,
+                        modifier = Modifier.testTag("lexeme_detail_headword"),
+                    )
                     Text((if (word.language == "ja") "日语" else "英语") + " · 暂无分组")
                 }
                 item {
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = detailFieldText(resolved.pronunciation, "暂无读音"),
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.testTag("lexeme_detail_pronunciation"),
-                            )
-                            resolved.partOfSpeech.value?.let { partOfSpeech ->
-                                Text(
-                                    text = "词性：$partOfSpeech" +
-                                        resolved.partOfSpeech.origin.label
-                                            ?.let { " · $it" }.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.testTag("lexeme_detail_part_of_speech"),
-                                )
-                            }
-                            Text(
-                                text = detailFieldText(resolved.meaning, "暂无释义"),
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.testTag("lexeme_detail_meaning"),
-                            )
-                        }
-                    }
+                    LexemeDetailSummaryCard(
+                        language = word.language,
+                        resolved = resolved,
+                    )
+                }
+                item {
+                    LexemeAlternativesCard(
+                        language = word.language,
+                        builtInMeaning = word.baseMeaning,
+                        builtInIpa = word.ipa,
+                        builtInReading = word.reading,
+                        builtInPartOfSpeech = word.partOfSpeech,
+                        content = content,
+                        imported = importedFields,
+                    )
                 }
                 if (actions != null) {
                     item {
@@ -252,6 +251,205 @@ internal fun LexemeLookup(
         }
     }
 }
+
+/**
+ * Ticket 07: read-only detail for an imported dictionary head that has no
+ * learning record (dictionary-only). It resolves effective fields from the
+ * ordered imported senses and shows every alternative with its source, but
+ * omits editing, preference and review controls per spec 03.
+ */
+@Composable
+internal fun LexemeLookup(
+    language: String,
+    normalizedForm: String,
+    displayForm: String,
+    dao: LexemeDao,
+    onBack: () -> Unit,
+) {
+    val importedFields by remember(language, normalizedForm, dao) {
+        dao.observeImportedSenseRows(language, normalizedForm)
+            .map { rows -> importedLexemeFields(rows) }
+    }.collectAsState(initial = null)
+    val resolved = resolveLexemeFields(
+        language = language,
+        builtInMeaning = null,
+        builtInIpa = null,
+        builtInReading = null,
+        builtInPartOfSpeech = null,
+        meaningOverride = null,
+        ipaOverride = null,
+        readingOverride = null,
+        imported = importedFields,
+    )
+    Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    TextButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("lexeme_detail_back"),
+                    ) { Text("返回") }
+                    Text("词条详情", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        displayForm,
+                        style = MaterialTheme.typography.headlineLarge,
+                        modifier = Modifier.testTag("lexeme_detail_headword"),
+                    )
+                    Text((if (language == "ja") "日语" else "英语") + " · 暂无分组")
+                    Text(
+                        text = "仅导入词典数据，没有学习记录；此处只读，不提供纠正、偏好或复习操作。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lexeme_detail_dictionary_only"),
+                    )
+                }
+                item {
+                    LexemeDetailSummaryCard(
+                        language = language,
+                        resolved = resolved,
+                    )
+                }
+                item {
+                    LexemeAlternativesCard(
+                        language = language,
+                        builtInMeaning = null,
+                        builtInIpa = null,
+                        builtInReading = null,
+                        builtInPartOfSpeech = null,
+                        content = null,
+                        imported = importedFields,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Effective pronunciation, part of speech and meaning card with provenance. */
+@Composable
+private fun LexemeDetailSummaryCard(
+    language: String,
+    resolved: ResolvedLexemeFields,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = detailFieldText(resolved.pronunciation, "暂无读音"),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("lexeme_detail_pronunciation"),
+            )
+            resolved.partOfSpeech.value?.let { partOfSpeech ->
+                Text(
+                    text = "词性：$partOfSpeech" +
+                        resolved.partOfSpeech.origin.label
+                            ?.let { " · $it" }.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("lexeme_detail_part_of_speech"),
+                )
+            }
+            Text(
+                text = detailFieldText(resolved.meaning, "暂无释义"),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("lexeme_detail_meaning"),
+            )
+        }
+    }
+}
+
+/** Ordered alternatives from built-in, learner corrections and imported senses. */
+@Composable
+private fun LexemeAlternativesCard(
+    language: String,
+    builtInMeaning: String?,
+    builtInIpa: String?,
+    builtInReading: String?,
+    builtInPartOfSpeech: String?,
+    content: LexemeUserContent?,
+    imported: ImportedLexemeFields?,
+) {
+    val builtInSummary = alternativeSummary(
+        language = language,
+        partOfSpeech = builtInPartOfSpeech,
+        meaning = builtInMeaning,
+        ipa = builtInIpa,
+        reading = builtInReading,
+    )
+    val correctionSummary = alternativeSummary(
+        language = language,
+        partOfSpeech = null,
+        meaning = content?.meaningOverride,
+        ipa = content?.ipaOverride,
+        reading = content?.readingOverride,
+    )
+    val importedSenses = imported?.senses.orEmpty()
+    if (builtInSummary == null && correctionSummary == null && importedSenses.isEmpty()) return
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("lexeme_alternatives"),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "全部释义与读音",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            builtInSummary?.let { summary ->
+                Text(
+                    text = "内置词典：$summary",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("lexeme_alternative_builtin"),
+                )
+            }
+            correctionSummary?.let { summary ->
+                Text(
+                    text = "我的纠正：$summary",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("lexeme_alternative_correction"),
+                )
+            }
+            importedSenses.forEachIndexed { index, sense ->
+                val summary = alternativeSummary(
+                    language = language,
+                    partOfSpeech = sense.partOfSpeech,
+                    meaning = sense.meaning,
+                    ipa = sense.ipa,
+                    reading = sense.reading,
+                ) ?: "（无内容）"
+                Text(
+                    text = "导入词典 · 释义 ${index + 1}：$summary",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("lexeme_alternative_imported_$index"),
+                )
+            }
+        }
+    }
+}
+
+private fun alternativeSummary(
+    language: String,
+    partOfSpeech: String?,
+    meaning: String?,
+    ipa: String?,
+    reading: String?,
+): String? {
+    val parts = buildList {
+        presentValue(partOfSpeech)?.let { add(it) }
+        presentValue(meaning)?.let { add(it) }
+        val pronunciation = if (language == "ja") {
+            presentValue(reading)?.let { "读音（假名）：$it" }
+        } else {
+            presentValue(ipa)?.let { "IPA：$it" }
+        }
+        pronunciation?.let { add(it) }
+    }
+    return parts.joinToString(" · ").takeIf { it.isNotEmpty() }
+}
+
+private fun presentValue(value: String?): String? =
+    value?.trim()?.takeIf { it.isNotEmpty() }
 
 /** Effective field with its source, or the explicit missing label. */
 private fun detailFieldText(field: ResolvedLexemeField, missingLabel: String): String =

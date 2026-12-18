@@ -37,16 +37,33 @@ data class ResolvedLexemeField(
 }
 
 /**
+ * One ordered imported sense tuple exactly as paired in storage. The detail
+ * view lists these alternatives with their source; the effective summary still
+ * takes the first nonblank value per field from the ordered list.
+ */
+data class ImportedLexemeSense(
+    val partOfSpeech: String? = null,
+    val meaning: String? = null,
+    val ipa: String? = null,
+    val reading: String? = null,
+) {
+    val isBlank: Boolean
+        get() = partOfSpeech == null && meaning == null && ipa == null && reading == null
+}
+
+/**
  * Imported dictionary fields passed into the resolver by a later ticket.
  *
  * No dictionary table is read here; callers that have imported senses supply
  * the applicable fallback values. Passing `null` keeps built-in behavior.
+ * [senses] preserves the full ordered paired tuples for detail displays.
  */
 data class ImportedLexemeFields(
     val meaning: String? = null,
     val ipa: String? = null,
     val reading: String? = null,
     val partOfSpeech: String? = null,
+    val senses: List<ImportedLexemeSense> = emptyList(),
 )
 
 /**
@@ -76,9 +93,20 @@ fun importedLexemeFields(rows: List<VocabularyImportedSenseRow>): ImportedLexeme
         reading = first { it.reading },
         partOfSpeech = first { it.partOfSpeech },
     )
-    return fields.takeIf {
-        it.meaning != null || it.ipa != null || it.reading != null || it.partOfSpeech != null
+    if (fields.meaning == null && fields.ipa == null && fields.reading == null &&
+        fields.partOfSpeech == null
+    ) {
+        return null
     }
+    val senses = rows.map { row ->
+        ImportedLexemeSense(
+            partOfSpeech = present(row.partOfSpeech),
+            meaning = present(row.meaning),
+            ipa = present(row.ipa),
+            reading = present(row.reading),
+        )
+    }.filter { !it.isBlank }
+    return fields.copy(senses = senses)
 }
 
 /** Room-backed [ImportedFieldsLookup] over the shared lexeme/dictionary DAO. */

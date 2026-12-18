@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.lyricautopsy.app.data.LyricAutopsyDatabase
 import com.lyricautopsy.app.data.VocabularyEntryEntity
 import com.lyricautopsy.app.data.VocabularySenseEntity
+import com.lyricautopsy.app.model.SupportedLanguage
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -16,7 +17,10 @@ import kotlinx.coroutines.CancellationException
  * per affected language and rolls the whole transaction back on any failure.
  */
 interface VocabularyDictionaryImportRepository {
-    suspend fun plan(validRows: List<VocabularyValidRow>): VocabularyDictionaryPlan
+    suspend fun plan(
+        validRows: List<VocabularyValidRow>,
+        resolutions: VocabularyImportResolutions = VocabularyImportResolutions(),
+    ): VocabularyDictionaryPlan
 
     suspend fun apply(plan: VocabularyDictionaryPlan): VocabularyDictionaryApplyOutcome
 }
@@ -32,7 +36,10 @@ class RoomVocabularyDictionaryImportRepository(
 ) : VocabularyDictionaryImportRepository {
     private val dao get() = database.vocabularyDictionaryDao()
 
-    override suspend fun plan(validRows: List<VocabularyValidRow>): VocabularyDictionaryPlan {
+    override suspend fun plan(
+        validRows: List<VocabularyValidRow>,
+        resolutions: VocabularyImportResolutions,
+    ): VocabularyDictionaryPlan {
         val identities = validRows
             .map { VocabularyHeadIdentity(it.language.tag, it.normalizedForm) }
             .distinct()
@@ -44,9 +51,54 @@ class RoomVocabularyDictionaryImportRepository(
             val stored = readEntry(identity)
             if (stored != null) entries[identity] = stored
         }
+        val bindingCandidates =
+            LinkedHashMap<VocabularyFoldKey, MutableList<VocabularyBindingCandidate>>()
+        val japaneseFoldKeys = validRows.asSequence()
+            .filter { it.language == SupportedLanguage.JAPANESE }
+            .mapNotNull { row ->
+                VocabularyHeadwordNormalizer.foldedCandidateForm(
+                    SupportedLanguage.JAPANESE,
+                    row.normalizedForm,
+                )
+            }
+            .distinct()
+            .toList()
+        for (chunk in japaneseFoldKeys.chunked(CANDIDATE_QUERY_CHUNK)) {
+            val candidatesByKey = HashMap<String, MutableList<VocabularyBindingCandidate>>()
+            for (entry in dao.entriesBySearchKeys("ja", chunk)) {
+                val key = entry.searchKey.ifBlank {
+                    vocabularySearchKey(SupportedLanguage.JAPANESE, entry.normalizedForm)
+                }
+                if (key !in chunk) continue
+                val identity = VocabularyHeadIdentity(entry.language, entry.normalizedForm)
+                val senses = dao.senses(entry.language, entry.normalizedForm).map { sense ->
+                    VocabularySenseTuple.normalized(
+                        partOfSpeech = sense.partOfSpeech,
+                        meaning = sense.meaning,
+                        ipa = sense.ipa,
+                        reading = sense.reading,
+                    )
+                }
+                candidatesByKey.getOrPut(key) { mutableListOf() } += VocabularyBindingCandidate(
+                    identity = identity,
+                    displayForm = entry.displayForm,
+                    source = VocabularyBindingCandidateSource.IMPORTED,
+                    priorSenses = senses,
+                )
+            }
+            for ((key, candidates) in candidatesByKey) {
+                bindingCandidates.getOrPut(VocabularyFoldKey("ja", key)) { mutableListOf() } +=
+                    candidates
+            }
+        }
         return buildVocabularyDictionaryPlan(
             validRows = validRows,
-            snapshot = VocabularyDictionarySnapshot(entries = entries, revisions = revisions),
+            snapshot = VocabularyDictionarySnapshot(
+                entries = entries,
+                revisions = revisions,
+                bindingCandidates = bindingCandidates.mapValues { it.value.toList() },
+            ),
+            resolutions = resolutions,
         )
     }
 
@@ -151,5 +203,6 @@ class RoomVocabularyDictionaryImportRepository(
 
     private companion object {
         const val STALE_REASON = "词库内容在预览后已发生变化，请刷新预览后重试。"
+        const val CANDIDATE_QUERY_CHUNK = 400
     }
 }

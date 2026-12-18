@@ -133,7 +133,7 @@
 
 ## Ticket 07 — Resolve headword ambiguity and preserve multiple senses
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 06
 - **What to build:** Inspect alternative meanings, parts of speech and readings on a single Lexeme and decide how an uncertain dictionary match should be applied.
 - **Storyboard:** 03 word, 06 import
@@ -141,10 +141,12 @@
 
 ### Acceptance criteria
 
-- [ ] Normalize English case, spacing and apostrophes without applying lyric lemmatization to imported heads. The noun saw never silently becomes see.
-- [ ] Match compatible Japanese head spellings across width variants. Fold kana for candidate lookup without using a pronunciation as a kanji identity. Show uncertain bindings and leave unresolved ones unapplied.
-- [ ] Import multiple senses of bank, distinct readings and an identical duplicate. Retain distinct paired values, deduplicate identical tuples and show alternatives with their sources on one detail view.
-- [ ] Reorder the file and patch only one unambiguous sense. Preserve omitted data, unrelated senses and the shared learning history. Repeating a confirmed plan has no further effect.
+- [x] Normalize English case, spacing and apostrophes without applying lyric lemmatization to imported heads. The noun saw never silently becomes see.
+- [x] Match compatible Japanese head spellings across width variants. Fold kana for candidate lookup without using a pronunciation as a kanji identity. Show uncertain bindings and leave unresolved ones unapplied.
+- [x] Import multiple senses of bank, distinct readings and an identical duplicate. Retain distinct paired values, deduplicate identical tuples and show alternatives with their sources on one detail view.
+- [x] Reorder the file and patch only one unambiguous sense. Preserve omitted data, unrelated senses and the shared learning history. Repeating a confirmed plan has no further effect.
+
+**Verification** — Gradle compileDebugKotlin, lintDebug (0 errors, 37 warnings) and testDebugUnitTest passed (1236 tests). MuMu API 35 connectedDebugAndroidTest passed VocabularyDictionaryImportRepositoryTest (13) and VocabularyDictionaryImportUiDeviceTest (10), 23 tests. Global search navigation into dictionary-only detail remains Ticket 12. UI evidence in VocabularyDictionaryImportUiDeviceTest and LexemeLookup tests; no separate screenshot.
 
 ---
 

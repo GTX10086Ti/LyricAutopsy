@@ -542,6 +542,385 @@ class VocabularyDictionaryPlanTest {
     }
 
     @Test
+    fun `english heads normalize case spacing apostrophes and saw never lemmatizes to see`() {
+        assertEquals(
+            "don't stop",
+            VocabularyHeadwordNormalizer.normalize(
+                SupportedLanguage.ENGLISH,
+                "  DON’T   STOP  ",
+            ),
+        )
+        assertEquals(
+            "saw",
+            VocabularyHeadwordNormalizer.normalize(SupportedLanguage.ENGLISH, " Saw "),
+        )
+        assertEquals(
+            "saw",
+            VocabularyHeadwordNormalizer.displayAndNormalize(
+                SupportedLanguage.ENGLISH,
+                "Saw",
+            )?.normalizedForm,
+        )
+        assertFalse(
+            "noun saw must never silently become see",
+            VocabularyHeadwordNormalizer.normalize(SupportedLanguage.ENGLISH, "saw") == "see",
+        )
+
+        val rows = validRows(
+            "headword,language,pos,meaning,ipa\n" +
+                "Saw,en,noun,锯,/sɔː/\n" +
+                "don’t,en,verb,不要,/doʊnt/\n",
+            VocabularyColumnMapping(headword = 0, language = 1, partOfSpeech = 2, meaning = 3, ipa = 4),
+        )
+        val plan = buildVocabularyDictionaryPlan(rows, VocabularyDictionarySnapshot.EMPTY)
+        val heads = plan.languages.single().heads
+        assertEquals(
+            listOf("saw", "don't"),
+            heads.map { it.normalizedForm },
+        )
+        assertEquals(
+            listOf("Saw", "don’t"),
+            heads.map { it.proposedDisplayForm },
+        )
+        assertTrue(heads.none { it.normalizedForm == "see" })
+        assertEquals(VocabularyDictionaryHeadStatus.ADDITION, heads.first().status)
+        assertEquals(listOf(sense("noun", "锯", "/sɔː/")), heads.first().proposedSenses)
+    }
+
+    @Test
+    fun `japanese width variants canonicalize and folded kana only suggests candidates`() {
+        assertEquals(
+            "フィルム",
+            VocabularyHeadwordNormalizer.normalize(SupportedLanguage.JAPANESE, "ﾌｨﾙﾑ"),
+        )
+        assertEquals(
+            "フィルム",
+            VocabularyHeadwordNormalizer.normalize(SupportedLanguage.JAPANESE, "フィルム"),
+        )
+        assertEquals(
+            "ふぃるむ",
+            VocabularyHeadwordNormalizer.foldedCandidateForm(
+                SupportedLanguage.JAPANESE,
+                "フィルム",
+            ),
+        )
+        // A reading/kana spelling is not a kanji identity.
+        assertEquals(
+            "こころ",
+            VocabularyHeadwordNormalizer.normalize(SupportedLanguage.JAPANESE, "こころ"),
+        )
+        assertFalse(
+            VocabularyHeadwordNormalizer.normalize(SupportedLanguage.JAPANESE, "こころ") == "心",
+        )
+
+        val jaMapping = VocabularyColumnMapping(
+            headword = 0,
+            language = 1,
+            partOfSpeech = 2,
+            meaning = 3,
+            kana = 4,
+        )
+        val prior = snapshot(
+            revisions = mapOf("ja" to 2L),
+            entries = listOf(
+                entry(
+                    "ja",
+                    "心",
+                    senses = arrayOf(sense("名詞", "内心", null, "こころ")),
+                ),
+            ),
+        )
+        val kanaHeadRows = validRows(
+            "headword,language,pos,meaning,kana\nこころ,ja,名詞,心,こころ\n",
+            jaMapping,
+        )
+        val kanaHead = buildVocabularyDictionaryPlan(kanaHeadRows, prior)
+            .languages.single().heads.single()
+        // The reading matches 心's reading but never binds to the kanji head.
+        assertEquals("こころ", kanaHead.normalizedForm)
+        assertEquals(VocabularyDictionaryHeadStatus.ADDITION, kanaHead.status)
+        assertTrue(kanaHead.bindingCandidates.isEmpty())
+        assertFalse(kanaHead.hasUnresolved)
+
+        // A hiragana spelling of the pack's katakana head is a folded candidate
+        // only: it stays unapplied until resolved explicitly.
+        val foldedRows = validRows(
+            "headword,language,pos,meaning,kana\nふぃるむ,ja,名詞,胶卷,ふぃるむ\n",
+            jaMapping,
+        )
+        val unresolvedPlan = buildVocabularyDictionaryPlan(
+            foldedRows,
+            VocabularyDictionarySnapshot.EMPTY,
+        )
+        val unresolved = unresolvedPlan.languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.UNRESOLVED, unresolved.status)
+        assertFalse(unresolved.hasChanges)
+        assertTrue(unresolved.proposedSenses.isEmpty())
+        assertTrue(unresolved.bindingUnresolved)
+        assertTrue(unresolved.unresolvedReasons.isNotEmpty())
+        assertEquals(0, unresolvedPlan.additions)
+        assertEquals(1, unresolvedPlan.unresolved)
+        assertEquals(
+            listOf("フィルム"),
+            unresolved.bindingCandidates.map { it.identity.normalizedForm },
+        )
+        assertEquals(
+            VocabularyBindingCandidateSource.BUILT_IN,
+            unresolved.bindingCandidates.single().source,
+        )
+        assertFalse(unresolvedPlan.hasChanges)
+
+        val source = VocabularyHeadIdentity("ja", "ふぃるむ")
+        val keepSeparate = buildVocabularyDictionaryPlan(
+            foldedRows,
+            VocabularyDictionarySnapshot.EMPTY,
+            VocabularyImportResolutions(
+                bindings = mapOf(source to VocabularyBindingResolution.KeepSeparate),
+            ),
+        ).languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.ADDITION, keepSeparate.status)
+        assertEquals("ふぃるむ", keepSeparate.normalizedForm)
+        assertTrue(keepSeparate.hasChanges)
+        assertEquals(
+            listOf(sense("名詞", "胶卷", null, "ふぃるむ")),
+            keepSeparate.proposedSenses,
+        )
+
+        val skipped = buildVocabularyDictionaryPlan(
+            foldedRows,
+            VocabularyDictionarySnapshot.EMPTY,
+            VocabularyImportResolutions(
+                bindings = mapOf(source to VocabularyBindingResolution.LeaveUnapplied),
+            ),
+        ).languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.SKIPPED, skipped.status)
+        assertFalse(skipped.hasChanges)
+        assertFalse(skipped.hasUnresolved)
+
+        val bound = buildVocabularyDictionaryPlan(
+            foldedRows,
+            VocabularyDictionarySnapshot.EMPTY,
+            VocabularyImportResolutions(
+                bindings = mapOf(
+                    source to VocabularyBindingResolution.BindTo(
+                        VocabularyHeadIdentity("ja", "フィルム"),
+                    ),
+                ),
+            ),
+        ).languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.ADDITION, bound.status)
+        assertEquals("フィルム", bound.normalizedForm)
+        assertTrue(bound.hasChanges)
+        assertEquals(source, bound.sourceIdentity)
+        assertEquals("フィルム", bound.proposedDisplayForm)
+        assertEquals(
+            listOf(sense("名詞", "胶卷", null, "ふぃるむ")),
+            bound.proposedSenses,
+        )
+    }
+
+    @Test
+    fun `multiple folded kana candidates are all reported until explicitly resolved`() {
+        val rows = validRows(
+            "headword,language,pos,meaning,kana\nふぃるむ,ja,名詞,胶卷,ふぃるむ\n",
+            VocabularyColumnMapping(headword = 0, language = 1, partOfSpeech = 2, meaning = 3, kana = 4),
+        )
+        val source = VocabularyHeadIdentity("ja", "ふぃるむ")
+        val candidateA = VocabularyBindingCandidate(
+            identity = VocabularyHeadIdentity("ja", "フィルム"),
+            displayForm = "フィルム",
+            source = VocabularyBindingCandidateSource.IMPORTED,
+            priorSenses = listOf(sense("名詞", "胶片", null, "ふぃるむ")),
+        )
+        val candidateB = VocabularyBindingCandidate(
+            identity = VocabularyHeadIdentity("ja", "ふいるむ"),
+            displayForm = "ふいるむ",
+            source = VocabularyBindingCandidateSource.IMPORTED,
+            priorSenses = listOf(sense("名詞", "底片", null, "ふいるむ")),
+        )
+        val prior = VocabularyDictionarySnapshot(
+            revisions = mapOf("ja" to 4L),
+            bindingCandidates = mapOf(
+                VocabularyFoldKey("ja", "ふぃるむ") to listOf(candidateA, candidateB),
+            ),
+        )
+        val plan = buildVocabularyDictionaryPlan(rows, prior)
+        val head = plan.languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.UNRESOLVED, head.status)
+        assertEquals(2, head.bindingCandidates.size)
+        assertTrue(head.unresolvedReasons.single().contains("多个现有词头"))
+        assertFalse(plan.hasChanges)
+        assertEquals(1, plan.unresolvedBindings)
+
+        val bound = buildVocabularyDictionaryPlan(
+            rows,
+            prior,
+            VocabularyImportResolutions(
+                bindings = mapOf(
+                    source to VocabularyBindingResolution.BindTo(candidateB.identity),
+                ),
+            ),
+        ).languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.UPDATED, bound.status)
+        assertEquals("ふいるむ", bound.normalizedForm)
+        // One existing sense is patched with the supplied nonblank fields.
+        assertEquals(
+            listOf(sense("名詞", "胶卷", null, "ふぃるむ")),
+            bound.proposedSenses,
+        )
+    }
+
+    @Test
+    fun `multi sense bank deduplicates exact tuples keeps paired values and replay is no-op`() {
+        val rows = validRows(
+            "headword,language,pos,meaning,ipa\n" +
+                "bank,en,noun,银行,/bæŋk/\n" +
+                "bank,en,noun,河岸,/bæŋk/\n" +
+                "bank,en,noun,银行,/bæŋk/\n" +
+                "bank,en,verb,存款,/bæŋk/\n",
+            VocabularyColumnMapping(headword = 0, language = 1, partOfSpeech = 2, meaning = 3, ipa = 4),
+        )
+        val addition = buildVocabularyDictionaryPlan(
+            rows,
+            VocabularyDictionarySnapshot.EMPTY,
+        ).languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.ADDITION, addition.status)
+        assertEquals(
+            listOf(
+                sense("noun", "银行", "/bæŋk/"),
+                sense("noun", "河岸", "/bæŋk/"),
+                sense("verb", "存款", "/bæŋk/"),
+            ),
+            addition.proposedSenses,
+        )
+        assertEquals(4, addition.sourceRowNumbers.size)
+
+        val prior = snapshot(
+            revisions = mapOf("en" to 3L),
+            entries = listOf(
+                entry(
+                    "en",
+                    "bank",
+                    display = "bank",
+                    senses = arrayOf(
+                        sense("noun", "银行", "/bæŋk/"),
+                        sense("noun", "河岸", "/bæŋk/"),
+                        sense("verb", "存款", "/bæŋk/"),
+                    ),
+                ),
+            ),
+        )
+        val replayRows = validRows(
+            "headword,language,pos,meaning,ipa\n" +
+                "bank,en,verb,存款,/bæŋk/\n" +
+                "bank,en,noun,银行,/bæŋk/\n" +
+                "bank,en,noun,河岸,/bæŋk/\n" +
+                "bank,en,noun,银行,/bæŋk/\n",
+            VocabularyColumnMapping(headword = 0, language = 1, partOfSpeech = 2, meaning = 3, ipa = 4),
+        )
+        val replayPlan = buildVocabularyDictionaryPlan(replayRows, prior)
+        val replayHead = replayPlan.languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.RETAINED, replayHead.status)
+        assertFalse(replayHead.hasChanges)
+        assertTrue(replayHead.ambiguousSenses.isEmpty())
+        assertFalse(replayPlan.hasChanges)
+        assertEquals(
+            listOf(
+                sense("noun", "银行", "/bæŋk/"),
+                sense("noun", "河岸", "/bæŋk/"),
+                sense("verb", "存款", "/bæŋk/"),
+            ),
+            replayHead.proposedSenses,
+        )
+    }
+
+    @Test
+    fun `ambiguous sense replacement is deferred and explicit resolutions patch add or skip`() {
+        val prior = snapshot(
+            revisions = mapOf("en" to 1L),
+            entries = listOf(
+                entry(
+                    "en",
+                    "bank",
+                    senses = arrayOf(
+                        sense("noun", "银行", "/bæŋk/"),
+                        sense("noun", "河岸", "/bæŋk/"),
+                    ),
+                ),
+            ),
+        )
+        val rows = validRows(
+            "headword,language,pos,meaning,ipa\nbank,en,noun,储蓄,\n",
+            VocabularyColumnMapping(headword = 0, language = 1, partOfSpeech = 2, meaning = 3, ipa = 4),
+        )
+        val identity = VocabularyHeadIdentity("en", "bank")
+        val plan = buildVocabularyDictionaryPlan(rows, prior)
+        val head = plan.languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.RETAINED, head.status)
+        assertFalse(head.hasChanges)
+        assertEquals(listOf(0, 1), head.ambiguousSenses.single().candidateSenseIndexes)
+        assertEquals(sense("noun", "储蓄"), head.ambiguousSenses.single().incoming)
+        assertTrue(head.unresolvedReasons.isNotEmpty())
+
+        val key = VocabularySenseResolutionKey(identity, sense("noun", "储蓄"))
+        val patched = buildVocabularyDictionaryPlan(
+            rows,
+            prior,
+            VocabularyImportResolutions(
+                senses = mapOf(key to VocabularySenseResolution.PatchExisting(1)),
+            ),
+        ).languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.UPDATED, patched.status)
+        assertTrue(patched.ambiguousSenses.isEmpty())
+        assertTrue(patched.unresolvedReasons.isEmpty())
+        assertEquals(
+            listOf(
+                sense("noun", "银行", "/bæŋk/"),
+                sense("noun", "储蓄", "/bæŋk/"),
+            ),
+            patched.proposedSenses,
+        )
+        assertEquals(
+            listOf(
+                VocabularyDictionaryFieldChange(1, VocabularyDictionaryField.MEANING, "河岸", "储蓄"),
+            ),
+            patched.fieldChanges,
+        )
+        // Omitted IPA stays on the matched tuple and is reported retained.
+        assertTrue(patched.retainedValues.any { it.senseIndex == 1 && it.field == VocabularyDictionaryField.IPA })
+
+        val added = buildVocabularyDictionaryPlan(
+            rows,
+            prior,
+            VocabularyImportResolutions(
+                senses = mapOf(key to VocabularySenseResolution.AddNew),
+            ),
+        ).languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.UPDATED, added.status)
+        assertEquals(
+            listOf(
+                sense("noun", "银行", "/bæŋk/"),
+                sense("noun", "河岸", "/bæŋk/"),
+                sense("noun", "储蓄"),
+            ),
+            added.proposedSenses,
+        )
+        assertEquals(listOf(sense("noun", "储蓄")), added.addedSenses)
+
+        val skipped = buildVocabularyDictionaryPlan(
+            rows,
+            prior,
+            VocabularyImportResolutions(
+                senses = mapOf(key to VocabularySenseResolution.LeaveUnapplied),
+            ),
+        ).languages.single().heads.single()
+        assertEquals(VocabularyDictionaryHeadStatus.RETAINED, skipped.status)
+        assertFalse(skipped.hasChanges)
+        assertTrue(skipped.unresolvedReasons.isEmpty())
+        assertTrue(skipped.ambiguousSenses.isEmpty())
+    }
+
+    @Test
     fun `blank existing sense fields are treated as absent`() {
         val prior = snapshot(
             revisions = mapOf("ja" to 1L),

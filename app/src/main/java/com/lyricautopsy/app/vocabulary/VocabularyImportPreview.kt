@@ -56,6 +56,19 @@ object VocabularyHeadwordNormalizer {
             JapaneseLanguagePack.INSTANCE.canonicalHeadForm(raw.trim())
     }
 
+    /**
+     * Ticket 07: kana-folded key used only to look up candidate existing heads.
+     * English has no folded candidate key (its identity is already normalized).
+     * A Japanese reading or kana spelling produces a candidate at most; it never
+     * becomes a kanji identity on its own.
+     */
+    fun foldedCandidateForm(language: SupportedLanguage, normalizedOrRaw: String): String? =
+        when (language) {
+            SupportedLanguage.ENGLISH -> null
+            SupportedLanguage.JAPANESE ->
+                JapaneseLanguagePack.INSTANCE.normalize(normalizedOrRaw.trim())
+        }
+
     fun displayAndNormalize(language: SupportedLanguage, raw: String): VocabularyHeadwordForm? {
         val display = displayForm(raw)
         if (display.isEmpty()) return null

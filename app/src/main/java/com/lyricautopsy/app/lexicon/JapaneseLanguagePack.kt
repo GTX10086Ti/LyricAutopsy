@@ -69,6 +69,21 @@ class JapaneseLanguagePack internal constructor() : LanguagePack {
         return CANONICAL_HEADS_NFKC[nfkc] ?: nfkc
     }
 
+    /**
+     * Ticket 07: canonical pack head surfaces whose folded kana (`normalize`)
+     * equals [folded]. This is a candidate lookup only: a kana spelling or
+     * reading is never promoted to a kanji identity by this method.
+     */
+    fun headCandidatesForFoldedKana(folded: String): List<String> {
+        val key = normalizeJapanese(folded)
+        if (key.isEmpty()) return emptyList()
+        return ENTRIES.asSequence()
+            .map { it.surface }
+            .filter { normalizeJapanese(it) == key }
+            .distinct()
+            .toList()
+    }
+
     override fun tokenize(text: String): List<TokenSpan> {
         if (text.isEmpty()) return emptyList()
         val spans = mutableListOf<TokenSpan>()
