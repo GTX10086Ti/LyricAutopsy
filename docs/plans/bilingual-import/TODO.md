@@ -615,13 +615,15 @@ Tickets 20a–20h cover the nine review findings and the failing permission test
 
 ## Ticket 25d — Prevent database closure during version-switch observation
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 19
 - **Reference:** S3.01–06, S4.09 · Stories 39–44 · Database §§5–6, 8
 
+- **Evidence:** S3.01–06, S4.09 · Stories 39–44 · Database §§5–6, 8. Reproduced the pool closure on the equal-key switch. JUnit @After ran before Compose rule teardown. The outer RuleChain now closes Room in finally after screen and collector disposal, including on failure. No production changes, sleeps or exception suppression. MuMu V2241A API 35 (127.0.0.1:16384), .\gradlew.bat :app:compileDebugKotlin :app:lintDebug :app:testDebugUnitTest :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.library.TrackDetailVersionSwitchUiTest" passed all three device cases (equal/different keys, highlight changes, stale deep link). Focused device repeats passed twice, hit a Compose measure/layout exception once, then passed again before the independent run. No pool closure after the fix.
+
 ### Acceptance criteria
-- [ ] Investigate the intermittent closed connection pool in TrackDetailVersionSwitchUiTest. Ensure observers finish before database teardown. Repeat switch and highlight checks without suppressing exceptions or adding sleeps.
-- [ ] Run the affected class on MuMu and record the diagnosis, regression coverage and result.
+- [x] Investigate the intermittent closed connection pool in TrackDetailVersionSwitchUiTest. Ensure observers finish before database teardown. Repeat switch and highlight checks without suppressing exceptions or adding sleeps.
+- [x] Run the affected class on MuMu and record the diagnosis, regression coverage and result.
 
 ---
 

@@ -36,13 +36,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
+import org.junit.runner.Description
 import org.junit.runner.RunWith
+import org.junit.runners.model.Statement
 
 /**
  * Ticket 11 / S3.01, S3.05–06, S4.09: while Song detail stays open, a guarded
@@ -53,8 +56,12 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class TrackDetailVersionSwitchUiTest {
+    private val composeRule = createComposeRule()
+
     @get:Rule
-    val composeRule = createComposeRule()
+    val databaseAfterComposeRule: TestRule = RuleChain
+        .outerRule(DatabaseClosingRule())
+        .around(composeRule)
 
     private lateinit var database: LyricAutopsyDatabase
     private lateinit var trackDao: TrackDao
@@ -80,11 +87,6 @@ class TrackDetailVersionSwitchUiTest {
             registry = LanguagePackRegistry(),
         )
         controller = VersionPlaybackController()
-    }
-
-    @After
-    fun closeDatabase() {
-        database.close()
     }
 
     @Test
@@ -373,6 +375,20 @@ class TrackDetailVersionSwitchUiTest {
 
     private object EmptyMediaSourceDataSource : TrackMediaSourceDataSource {
         override fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?> = flowOf(null)
+    }
+
+    /** Closes Room only after Compose has disposed the screen and its collectors. */
+    private inner class DatabaseClosingRule : TestRule {
+        override fun apply(base: Statement, description: Description): Statement =
+            object : Statement() {
+                override fun evaluate() {
+                    try {
+                        base.evaluate()
+                    } finally {
+                        if (::database.isInitialized) database.close()
+                    }
+                }
+            }
     }
 
     private class VersionPlaybackController : PlaybackController {
