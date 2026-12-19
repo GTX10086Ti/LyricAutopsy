@@ -211,7 +211,7 @@
 
 ## Ticket 11 — Remove an imported dictionary without losing learner data
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 06, Ticket 10
 - **What to build:** Remove the selected language’s imported dictionary and immediately see the remaining values and their sources on existing cards.
 - **Storyboard:** 03 word, 05 manage
@@ -219,10 +219,12 @@
 
 ### Acceptance criteria
 
-- [ ] Show the language and consequences before confirming 移除. Dismissal preserves the dictionary. Confirmation returns that language to its empty imported state.
-- [ ] Check fallback to a correction, a built-in value and a missing value in three examples. Resetting a surviving correction cannot resurrect removed data.
-- [ ] After reopening, the other language, group memberships, personal content, history, due dates, current lyric spans and clips remain intact. The removed dictionary contributes no future lookup or recognition candidates.
-- [ ] Simulate failure and verify rollback. Re-importing data later fills gaps without duplicating learning records.
+- [x] Show the language and consequences before confirming 移除. Dismissal preserves the dictionary. Confirmation returns that language to its empty imported state.
+- [x] Check fallback to a correction, a built-in value and a missing value in three examples. Resetting a surviving correction cannot resurrect removed data.
+- [x] After reopening, the other language, group memberships, personal content, history, due dates, current lyric spans and clips remain intact. The removed dictionary contributes no future lookup or recognition candidates.
+- [x] Simulate failure and verify rollback. Re-importing data later fills gaps without duplicating learning records.
+
+**Verification** — Gradle compileDebugKotlin, lintDebug (0 errors, 30 warnings) and testDebugUnitTest passed (1245 tests). Emulator API 32 connectedDebugAndroidTest passed VocabularyDictionaryRemovalRepositoryTest (6), VocabularyDictionaryRemovalUiDeviceTest (3) and the dictionary/membership/import suites (43 total in the focused run). Removal runs in one transaction, cascades only to senses, bumps `dictionaryRevision` once for that language and rolls back on injected failure; UI evidence in VocabularyDictionaryRemovalUiDeviceTest, no separate screenshot.
 
 ---
 

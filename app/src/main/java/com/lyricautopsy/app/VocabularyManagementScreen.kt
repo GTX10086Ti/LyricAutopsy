@@ -27,6 +27,7 @@ import com.lyricautopsy.app.study.LearningScopeScreen
 import com.lyricautopsy.app.ui.SecondaryStudyButton
 import com.lyricautopsy.app.vocabulary.VocabularyCombinedImportRepository
 import com.lyricautopsy.app.vocabulary.VocabularyDictionaryImportRepository
+import com.lyricautopsy.app.vocabulary.VocabularyDictionaryRemoveOutcome
 import com.lyricautopsy.app.vocabulary.VocabularyGroupClearOutcome
 import com.lyricautopsy.app.vocabulary.VocabularyGroupPolicy
 import com.lyricautopsy.app.vocabulary.VocabularyImportInteractor
@@ -156,7 +157,12 @@ internal fun VocabularyManagementScreen(
                         CircularProgressIndicator()
                     } else {
                         key(dao, language) {
-                            VocabularyCatalog(dao, language, membershipRepository)
+                            VocabularyCatalog(
+                                dao = dao,
+                                language = language,
+                                membershipRepository = membershipRepository,
+                                dictionaryImportRepository = dictionaryImportRepository,
+                            )
                         }
                     }
                 }
@@ -170,6 +176,7 @@ private fun VocabularyCatalog(
     dao: VocabularyDao,
     language: String,
     membershipRepository: VocabularyMembershipRepository?,
+    dictionaryImportRepository: VocabularyDictionaryImportRepository?,
 ) {
     val groups by remember { dao.observeGroups(language) }.collectAsState(initial = emptyList())
     val entries by remember { dao.observeEntryCount(language) }.collectAsState(initial = 0)
@@ -180,14 +187,42 @@ private fun VocabularyCatalog(
     var showCreate by rememberSaveable { mutableStateOf(false) }
     var clearingGroup by remember { mutableStateOf<VocabularyGroupSummary?>(null) }
     var clearNotice by remember { mutableStateOf<String?>(null) }
+    var removingDictionary by remember { mutableStateOf(false) }
+    var removeNotice by remember { mutableStateOf<String?>(null) }
 
     Column(
         Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(if (entries == 0) "词典为空" else "词典词头：$entries")
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (entries == 0) "词典为空" else "词典词头：$entries",
+                modifier = Modifier.weight(1f),
+            )
+            if (dictionaryImportRepository != null && entries > 0) {
+                TextButton(
+                    onClick = {
+                        removeNotice = null
+                        removingDictionary = true
+                    },
+                    modifier = Modifier.testTag("remove_dictionary"),
+                ) { Text("移除") }
+            }
+        }
         val scope = if (selectedScope) "已选分组（${groups.count { it.selected }}）" else "全部词条"
         Text("范围：$scope · 分组成员：${groups.sumOf { it.memberCount }}")
+        removeNotice?.let { notice ->
+            Text(
+                text = notice,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("vocabulary_remove_notice"),
+            )
+        }
         clearNotice?.let { notice ->
             Text(
                 text = notice,
@@ -242,6 +277,106 @@ private fun VocabularyCatalog(
             )
         }
     }
+    if (removingDictionary) {
+        val repository = dictionaryImportRepository
+        if (repository != null) {
+            RemoveDictionaryDialog(
+                language = language,
+                entryCount = entries,
+                repository = repository,
+                onDismiss = { removingDictionary = false },
+                onRemoved = { removed ->
+                    removeNotice = "已移除${languageDisplayName(language)}导入词典（${removed.removedEntries} 个词头）；其他数据保持不变"
+                    removingDictionary = false
+                },
+            )
+        }
+    }
+}
+
+private fun languageDisplayName(language: String): String =
+    if (language == "en") "英语" else "日语"
+
+@Composable
+private fun RemoveDictionaryDialog(
+    language: String,
+    entryCount: Int,
+    repository: VocabularyDictionaryImportRepository,
+    onDismiss: () -> Unit,
+    onRemoved: (VocabularyDictionaryRemoveOutcome.Removed) -> Unit,
+) {
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val languageName = languageDisplayName(language)
+
+    fun remove() {
+        if (saving) return
+        saving = true
+        error = null
+        scope.launch {
+            val outcome = try {
+                withContext(Dispatchers.IO) { repository.remove(language) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (exception: RuntimeException) {
+                VocabularyDictionaryRemoveOutcome.Failed(
+                    "移除词典失败，未修改任何内容：${
+                        exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"
+                    }",
+                )
+            }
+            when (outcome) {
+                is VocabularyDictionaryRemoveOutcome.Removed -> onRemoved(outcome)
+                is VocabularyDictionaryRemoveOutcome.Failed -> {
+                    error = outcome.reason.ifBlank { "移除词典失败，未修改任何内容。" }
+                    saving = false
+                }
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        modifier = Modifier.testTag("remove_dictionary_dialog"),
+        title = { Text("移除导入词典") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "确认移除${languageName}导入词典的 $entryCount 个词头？",
+                    modifier = Modifier.testTag("remove_dictionary_dialog_name"),
+                )
+                Text(
+                    text = "移除后将失去${languageName}的导入查词数据和后续识别候选；内置词典、所有分组成员、其他语言，以及已有的歌词位置、练习片段、纠正、笔记、标签、学习偏好、评分和复习计划都会保留。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("remove_dictionary_consequences"),
+                )
+                error?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("remove_dictionary_error"),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { remove() },
+                enabled = !saving,
+                modifier = Modifier.testTag("remove_dictionary_confirm"),
+            ) { Text(if (saving) "正在移除…" else "确认移除") }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !saving,
+                modifier = Modifier.testTag("remove_dictionary_cancel"),
+            ) { Text("取消") }
+        },
+    )
 }
 
 @Composable

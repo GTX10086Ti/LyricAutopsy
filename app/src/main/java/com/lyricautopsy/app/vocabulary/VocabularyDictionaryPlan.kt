@@ -389,6 +389,17 @@ sealed interface VocabularyDictionaryApplyOutcome {
     data class Failed(val reason: String) : VocabularyDictionaryApplyOutcome
 }
 
+/** Result of removing one language's imported dictionary (Ticket 11). */
+sealed interface VocabularyDictionaryRemoveOutcome {
+    data class Removed(
+        val language: String,
+        val removedEntries: Int,
+        val dictionaryRevision: Long,
+    ) : VocabularyDictionaryRemoveOutcome
+
+    data class Failed(val reason: String) : VocabularyDictionaryRemoveOutcome
+}
+
 /**
  * Search key stored beside a head for indexed prefix lookup: English folds
  * case/apostrophes, Japanese folds width and kana for candidates only. Identity

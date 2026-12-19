@@ -416,12 +416,13 @@ class VocabularyDictionaryImportRepositoryTest {
         assertEquals("/ˈlɪŋɡə/", corrected.pronunciation.value)
         assertEquals(FieldOrigin.IMPORTED, corrected.pronunciation.origin)
 
-        // Removal fallback (prepared for Ticket 11): deleting the dictionary
-        // row removes the imported fallback; the surviving correction still
+        // Ticket 11 removal fallback: removing the language's dictionary
+        // removes the imported fallback; the surviving correction still
         // shows, and resetting it reveals the built-in value, never old import.
-        // Simulates the Ticket 11 removal path at the table level: deleting the
-        // entry cascades to its senses only.
-        database.openHelper.writableDatabase.execSQL("DELETE FROM vocabulary_entries WHERE language = 'en'")
+        val removal = repository().remove("en")
+        assertTrue(removal is VocabularyDictionaryRemoveOutcome.Removed)
+        assertEquals(2, (removal as VocabularyDictionaryRemoveOutcome.Removed).removedEntries)
+        assertEquals(2L, lexemeDao.dictionaryRevisionFor("en"))
         val importedAfterRemoval = importedLexemeFields(
             lexemeDao.observeImportedSenseRows("en", "linger").first(),
         )

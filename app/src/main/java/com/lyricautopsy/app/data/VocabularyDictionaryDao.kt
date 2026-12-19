@@ -72,6 +72,18 @@ interface VocabularyDictionaryDao {
     @Query("SELECT * FROM vocabulary_entries WHERE language = :language ORDER BY normalizedForm ASC")
     suspend fun entriesForLanguage(language: String): List<VocabularyEntryEntity>
 
+    @Query("SELECT COUNT(*) FROM vocabulary_entries WHERE language = :language")
+    suspend fun countEntriesForLanguage(language: String): Int
+
+    /**
+     * Ticket 11: removes only that language's imported dictionary heads. The
+     * foreign-key cascade deletes each head's `vocabulary_senses` rows and
+     * nothing else; lexemes, occurrences, groups, memberships, personal
+     * content, review states and schedules are never referenced here.
+     */
+    @Query("DELETE FROM vocabulary_entries WHERE language = :language")
+    suspend fun deleteEntriesForLanguage(language: String): Int
+
     /**
      * Ticket 07: candidate heads whose stored folded `searchKey` matches one of
      * the incoming Japanese folded keys. Used only for uncertain-binding

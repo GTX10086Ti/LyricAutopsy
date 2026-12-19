@@ -23,6 +23,13 @@ interface VocabularyDictionaryImportRepository {
     ): VocabularyDictionaryPlan
 
     suspend fun apply(plan: VocabularyDictionaryPlan): VocabularyDictionaryApplyOutcome
+
+    /**
+     * Ticket 11: removes only [language]'s imported dictionary (entries cascade
+     * to senses), bumps that language's `dictionaryRevision` once and keeps the
+     * language's scope state, other languages and every learner record intact.
+     */
+    suspend fun remove(language: String): VocabularyDictionaryRemoveOutcome
 }
 
 /**
@@ -123,6 +130,39 @@ class RoomVocabularyDictionaryImportRepository(
         } catch (exception: RuntimeException) {
             VocabularyDictionaryApplyOutcome.Failed(
                 "保存词库失败，未写入任何更改：${exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"}",
+            )
+        }
+    }
+
+    override suspend fun remove(language: String): VocabularyDictionaryRemoveOutcome {
+        return try {
+            database.withTransaction {
+                val removed = dao.deleteEntriesForLanguage(language)
+                if (removed == 0) {
+                    return@withTransaction VocabularyDictionaryRemoveOutcome.Removed(
+                        language = language,
+                        removedEntries = 0,
+                        dictionaryRevision = dao.dictionaryRevision(language) ?: 0L,
+                    )
+                }
+                // Failure injection point: entries/senses are deleted, the
+                // revision is not bumped yet. Throwing rolls back the deletion.
+                failureHook()
+                // Never rewrite an existing scope row; only create the default
+                // ALL state when the language has none yet.
+                dao.ensureLanguageState(language)
+                dao.bumpDictionaryRevision(language)
+                VocabularyDictionaryRemoveOutcome.Removed(
+                    language = language,
+                    removedEntries = removed,
+                    dictionaryRevision = dao.dictionaryRevision(language) ?: 0L,
+                )
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (exception: RuntimeException) {
+            VocabularyDictionaryRemoveOutcome.Failed(
+                "移除词典失败，未修改任何内容：${exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"}",
             )
         }
     }
