@@ -15,7 +15,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -29,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -94,6 +97,9 @@ fun SearchScreen(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var retryToken by remember { mutableIntStateOf(0) }
+    // Ticket 12: opening a result keeps this screen composed beneath the
+    // detail overlay, so Back restores the same query and list position.
+    val listState = rememberLazyListState()
     var state by remember { mutableStateOf<SearchScreenState>(SearchScreenState.Loading) }
     val libraryTracks = library?.collectAsState(initial = emptyList())?.value.orEmpty()
     val tracksById = remember(libraryTracks) { libraryTracks.associateBy { it.trackId } }
@@ -264,9 +270,10 @@ fun SearchScreen(
                             .weight(1f)
                             .fillMaxWidth()
                             .testTag("search_results"),
+                        state = listState,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(items = results, key = { it.kind.name to it.uniqueId }) { result ->
+                        items(items = results, key = { it.kind.name to it.cardId }) { result ->
                             SearchResultCard(
                                 result = result,
                                 query = query,
@@ -287,15 +294,30 @@ private fun SearchResultCard(
     onOpen: () -> Unit,
 ) {
     val kindTag = result.kind.name.lowercase(Locale.ROOT)
+    val cardId = result.cardId
+    val isVocabulary = result.kind == SearchResultKind.LEXEME
+    val songCount = result.activeSongCount
+    // Ticket 12: a context-free vocabulary hit stays readable but quieter.
+    val quietVocabulary = isVocabulary && songCount == 0
+    val emphasisColor = if (quietVocabulary) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
     val highlightColor = MaterialTheme.colorScheme.primary
     val highlighted = remember(result.title, query, highlightColor) {
         highlightTitle(result.title, query, highlightColor)
     }
     Card(
+        colors = if (quietVocabulary) {
+            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        } else {
+            CardDefaults.cardColors()
+        },
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClickLabel = "打开搜索结果", onClick = onOpen)
-            .testTag("search_result_${kindTag}_${result.uniqueId}"),
+            .testTag("search_result_${kindTag}_$cardId"),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -304,19 +326,19 @@ private fun SearchResultCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = result.kind.label,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = emphasisColor,
                     modifier = Modifier
                         .padding(horizontal = 8.dp, vertical = 2.dp)
-                        .testTag("search_result_kind_${result.uniqueId}"),
+                        .testTag("search_result_kind_$cardId"),
                 )
                 TextButton(
                     onClick = onOpen,
-                    modifier = Modifier.testTag("search_open_${kindTag}_${result.uniqueId}"),
+                    modifier = Modifier.testTag("search_open_${kindTag}_$cardId"),
                 ) {
                     Text("打开")
                 }
@@ -324,14 +346,39 @@ private fun SearchResultCard(
             Text(
                 text = highlighted,
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.testTag("search_result_title_${result.uniqueId}"),
+                color = if (quietVocabulary) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.testTag("search_result_title_$cardId"),
             )
             Text(
                 text = result.detail,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("search_result_detail_${result.uniqueId}"),
+                modifier = Modifier.testTag("search_result_detail_$cardId"),
             )
+            if (isVocabulary) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.testTag("search_result_context_$cardId"),
+                ) {
+                    Text(
+                        text = "♫",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = emphasisColor,
+                        modifier = Modifier.semantics { contentDescription = "歌曲" },
+                    )
+                    Text(
+                        text = if (songCount > 0) "$songCount 首歌曲" else "无歌曲",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = emphasisColor,
+                        modifier = Modifier.testTag("search_result_song_count_$cardId"),
+                    )
+                }
+            }
         }
     }
 }

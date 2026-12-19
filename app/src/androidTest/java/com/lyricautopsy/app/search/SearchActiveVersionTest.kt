@@ -44,6 +44,9 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
+/** Cold-start on the full-suite device run can exceed 10s before first content. */
+private const val COMPOSE_COLD_START_TIMEOUT_MS = 30_000L
+
 /**
  * Ticket 12 AC1 at the Room search seam: every search query (line hits, nested
  * first-hit lexeme projections, the surface OR branch and user notes/tags) reads
@@ -70,11 +73,13 @@ class SearchActiveVersionTest {
             )
             requireNotNull(lexemeDao.findLexeme("en", "linger")).lexemeId
         }
+        val seededContexts = runBlocking { lexemeDao.observeLexemeContexts(id, "en").first() }
+        assertEquals("contexts before UI", 2, seededContexts.size)
         compose.setContent {
             LexemeLookup(id, lexemeDao, trackDao, null, null, null) {}
         }
         fun awaitText(text: String) {
-            compose.waitUntil(5000) {
+            compose.waitUntil(COMPOSE_COLD_START_TIMEOUT_MS) {
                 compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
             }
         }
@@ -86,7 +91,11 @@ class SearchActiveVersionTest {
         runBlocking { stateDao.activate(song.trackId, song.versionA, song.versionB) }
         awaitText("暂无歌词语境")
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("逗留", substring = true))
-        compose.onNodeWithText("逗留", substring = true).assertIsDisplayed()
+        // The meaning appears in the summary and the built-in alternatives card;
+        // assert the summary card by its stable tag instead of an ambiguous text match.
+        compose.onNodeWithTag("lexeme_detail_meaning")
+            .assertIsDisplayed()
+            .assertTextContains("逗留", substring = true)
         compose.onNodeWithText("Every lingered lingered", substring = true).assertDoesNotExist()
     }
 

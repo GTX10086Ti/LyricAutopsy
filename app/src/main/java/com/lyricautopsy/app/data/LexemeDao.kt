@@ -366,6 +366,23 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
         normalizedForm: String,
     ): Flow<List<VocabularyImportedSenseRow>>
 
+    /**
+     * Ticket 12: imported group badges for one vocabulary head K. A read-only
+     * join of memberships and group definitions; headers that were never placed
+     * in a group show 暂无分组 in the UI.
+     */
+    @Query(
+        "SELECT g.displayName FROM vocabulary_memberships AS m " +
+            "INNER JOIN vocabulary_groups AS g " +
+            "ON g.language = m.language AND g.groupKey = m.groupKey " +
+            "WHERE m.language = :language AND m.normalizedForm = :normalizedForm " +
+            "ORDER BY g.displayName ASC, g.groupKey ASC",
+    )
+    fun observeHeadwordGroups(
+        language: String,
+        normalizedForm: String,
+    ): Flow<List<String>>
+
     /** Counts how many of [lyricLineIds] really belong to the target Song version. */
     @Query(
         "SELECT COUNT(*) FROM lyric_lines WHERE trackId = :trackId " +

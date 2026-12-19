@@ -140,6 +140,208 @@ class SearchRepositoryTest {
         assertEquals("local database unavailable", failure?.message)
     }
 
+    @Test
+    fun vocabularyContextPartitionsFirstAndKeepsOtherKindsOrderAndDefaultRank() {
+        val ranked = rankResults(
+            listOf(
+                SearchHit(SearchResult(TRACK, "ha", "", 1L), SearchMatchRank.PREFIX),
+                SearchHit(
+                    SearchResult(LYRIC_LINE, "ha line", "", 2L, lyricLineId = 22L),
+                    SearchMatchRank.PREFIX,
+                ),
+                SearchHit(
+                    SearchResult(
+                        kind = LEXEME,
+                        title = "ha",
+                        detail = "",
+                        trackId = 0L,
+                        lexemeId = 20L,
+                        language = "en",
+                        normalizedForm = "ha",
+                    ),
+                    SearchMatchRank.EXACT,
+                ),
+                SearchHit(
+                    SearchResult(
+                        kind = LEXEME,
+                        title = "harbor",
+                        detail = "",
+                        trackId = 5L,
+                        lexemeId = 21L,
+                        language = "en",
+                        normalizedForm = "harbor",
+                        songCount = 2,
+                    ),
+                    SearchMatchRank.CONTAINS,
+                ),
+                SearchHit(
+                    SearchResult(
+                        kind = LEXEME,
+                        title = "half",
+                        detail = "",
+                        trackId = 0L,
+                        lexemeId = 10L,
+                        language = "en",
+                        normalizedForm = "half",
+                    ),
+                    SearchMatchRank.PREFIX,
+                ),
+                SearchHit(
+                    SearchResult(NOTE, "ha note", "", 3L, lexemeId = 30L),
+                    SearchMatchRank.PREFIX,
+                ),
+                SearchHit(
+                    SearchResult(
+                        kind = LEXEME,
+                        title = "happy",
+                        detail = "",
+                        trackId = 6L,
+                        lexemeId = 11L,
+                        language = "en",
+                        normalizedForm = "happy",
+                        songCount = 1,
+                    ),
+                    SearchMatchRank.PREFIX,
+                ),
+            ),
+        )
+
+        // Contextual vocabulary slots come first (happy, harbor preserve their
+        // default order; ha, half keep theirs); non-vocabulary kinds keep
+        // their relative order and slots.
+        assertEquals(
+            listOf(
+                "happy" to LEXEME,
+                "ha" to TRACK,
+                "ha line" to LYRIC_LINE,
+                "harbor" to LEXEME,
+                "ha" to LEXEME,
+                "ha note" to NOTE,
+                "half" to LEXEME,
+            ),
+            ranked.map { it.title to it.kind },
+        )
+    }
+
+    @Test
+    fun mergeLexemeAndDictionaryHitsByLanguageAndHeadword() = runBlocking {
+        val dao = FakeSearchDao(
+            lexemes = listOf(
+                LexemeHit(
+                    lexemeId = 30L,
+                    trackId = 10L,
+                    lyricLineId = 20L,
+                    lemma = "happy",
+                    displayForm = "happy",
+                    reading = null,
+                    surface = "happier",
+                    meaning = "高兴",
+                    language = "en",
+                    songCount = 1,
+                ),
+            ),
+            dictionary = listOf(
+                DictionaryHit(
+                    language = "en",
+                    normalizedForm = "happy",
+                    displayForm = "happy",
+                    lexemeId = 30L,
+                    trackId = 10L,
+                    lyricLineId = 20L,
+                    surface = "happier",
+                    reading = null,
+                    meaning = "高兴",
+                    songCount = 1,
+                ),
+                DictionaryHit(
+                    language = "en",
+                    normalizedForm = "habit",
+                    displayForm = "habit",
+                    lexemeId = null,
+                    trackId = 0L,
+                    lyricLineId = 0L,
+                    surface = "",
+                    reading = null,
+                    meaning = "习惯",
+                    songCount = 0,
+                ),
+            ),
+        )
+
+        val results = SearchRepositoryImpl(dao).search("ha").first()
+
+        assertEquals(2, results.size)
+        val happy = results.single { it.normalizedForm == "happy" }
+        assertEquals(LEXEME, happy.kind)
+        assertEquals(30L, happy.lexemeId)
+        assertEquals(10L, happy.trackId)
+        assertEquals(1, happy.songCount)
+        assertEquals(1, happy.activeSongCount)
+        val habit = results.single { it.normalizedForm == "habit" }
+        assertEquals(LEXEME, habit.kind)
+        assertEquals(null, habit.lexemeId)
+        assertEquals(0L, habit.trackId)
+        assertEquals("habit", habit.displayForm)
+        assertEquals(0, habit.songCount)
+        assertTrue(habit.isDictionaryOnly)
+        assertEquals(SearchOpenTarget.DictionaryEntry("en", "habit", "habit"), searchOpenTarget(habit))
+        assertEquals(
+            listOf("happy", "habit"),
+            results.filter { it.kind == LEXEME }.map { it.normalizedForm },
+        )
+    }
+
+    @Test
+    fun dictionaryHitMatchedByImportedMeaningBecomesLexemeBackedWhenARecordExists() = runBlocking {
+        val dao = FakeSearchDao(
+            dictionary = listOf(
+                DictionaryHit(
+                    language = "en",
+                    normalizedForm = "habit",
+                    displayForm = "habit",
+                    lexemeId = 77L,
+                    trackId = 9L,
+                    lyricLineId = 91L,
+                    surface = "habits",
+                    reading = null,
+                    meaning = "习惯",
+                    songCount = 2,
+                ),
+            ),
+        )
+
+        val result = SearchRepositoryImpl(dao).search("习惯").first().single()
+
+        assertEquals(LEXEME, result.kind)
+        assertEquals(77L, result.lexemeId)
+        assertEquals(9L, result.trackId)
+        assertEquals(91L, result.lyricLineId)
+        assertEquals(2, result.songCount)
+        assertEquals(2, result.activeSongCount)
+        assertEquals("habits · 习惯", result.detail)
+        assertTrue(!result.isDictionaryOnly)
+    }
+
+    @Test
+    fun exclusivePrefixUpperBoundUsesExclusiveUnicodeSuccessor() {
+        assertEquals("hb", exclusivePrefixUpperBound("ha"))
+        assertEquals("ac", exclusivePrefixUpperBound("ab"))
+        assertEquals("b", exclusivePrefixUpperBound("a"))
+        assertEquals(String(Character.toChars('明'.code + 1)), exclusivePrefixUpperBound("明"))
+        assertEquals(null, exclusivePrefixUpperBound(""))
+        assertEquals(
+            String(Character.toChars(0x10000)),
+            exclusivePrefixUpperBound("\uFFFF"),
+        )
+        assertEquals(
+            null,
+            exclusivePrefixUpperBound(String(Character.toChars(Character.MAX_CODE_POINT))),
+        )
+        val supplementary = String(Character.toChars(0x1F600))
+        val successor = exclusivePrefixUpperBound(supplementary)
+        assertEquals(String(Character.toChars(0x1F601)), successor)
+    }
+
     private fun hit(
         kind: SearchResultKind,
         title: String,
@@ -161,6 +363,7 @@ class SearchRepositoryTest {
         private val tracks: List<TrackHit> = emptyList(),
         private val lines: List<LyricLineHit> = emptyList(),
         private val lexemes: List<LexemeHit> = emptyList(),
+        private val dictionary: List<DictionaryHit> = emptyList(),
         private val userHits: List<UserContentHit> = emptyList(),
         private val fail: Boolean = false,
     ) : SearchDao {
@@ -183,6 +386,18 @@ class SearchRepositoryTest {
         ): Flow<List<LexemeHit>> {
             calls++
             return rows(lexemes)
+        }
+
+        override fun observeDictionaryHits(
+            enPrefix: String,
+            enUpper: String?,
+            jaPrefix: String,
+            jaUpper: String?,
+            pattern: String,
+            foldedPattern: String,
+        ): Flow<List<DictionaryHit>> {
+            calls++
+            return rows(dictionary)
         }
 
         override fun observeUserContentHits(pattern: String): Flow<List<UserContentHit>> {

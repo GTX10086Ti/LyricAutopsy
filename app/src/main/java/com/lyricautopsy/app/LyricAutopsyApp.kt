@@ -247,6 +247,11 @@ fun LyricAutopsyApp(
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     // Explains a global search hit that has no active Song context to open.
     var searchNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    // Ticket 12: dictionary-only 词条详情 keyed by K, over the still-composed
+    // search screen so Back restores its query and list position.
+    var dictionaryLookupLanguage by rememberSaveable { mutableStateOf<String?>(null) }
+    var dictionaryLookupForm by rememberSaveable { mutableStateOf<String?>(null) }
+    var dictionaryLookupDisplay by rememberSaveable { mutableStateOf<String?>(null) }
     var dataSheetOpen by rememberSaveable { mutableStateOf(false) }
     var vocabularyManagementOpen by rememberSaveable { mutableStateOf(false) }
     var topBarMenuExpanded by rememberSaveable { mutableStateOf(false) }
@@ -652,6 +657,18 @@ fun LyricAutopsyApp(
             return
         }
         when (val target = searchOpenTarget(result)) {
+            is SearchOpenTarget.DictionaryEntry -> {
+                // A dictionary-only head has no learning record and no Song to
+                // open; show the read-only 词条详情 keyed by K and write nothing.
+                searchNotice = null
+                if (lookupDao == null) {
+                    searchNotice = SEARCH_NO_CURRENT_CONTEXT_MESSAGE
+                } else {
+                    dictionaryLookupLanguage = target.language
+                    dictionaryLookupForm = target.normalizedForm
+                    dictionaryLookupDisplay = target.displayForm
+                }
+            }
             SearchOpenTarget.NoCurrentContext -> {
                 // A global headword/note/tag can outlive its last active lyric
                 // example. There is no Song to land on, so stay in search and
@@ -682,6 +699,9 @@ fun LyricAutopsyApp(
     BackHandler(enabled = vocabularyManagementOpen) { vocabularyManagementOpen = false }
     BackHandler(enabled = searchOpen) {
         searchNotice = null
+        dictionaryLookupLanguage = null
+        dictionaryLookupForm = null
+        dictionaryLookupDisplay = null
         searchOpen = false
     }
     // System back leaves the detail screen instead of finishing the activity.
@@ -1065,6 +1085,9 @@ fun LyricAutopsyApp(
                     onOpenResult = { result -> openSearchResult(result) },
                     onBack = {
                         searchNotice = null
+                        dictionaryLookupLanguage = null
+                        dictionaryLookupForm = null
+                        dictionaryLookupDisplay = null
                         searchOpen = false
                     },
                     showHeader = false,
@@ -1085,6 +1108,22 @@ fun LyricAutopsyApp(
                 playbackController, userContentRepository,
             ) { lookupId = null }
         }
+    }
+
+    val dictionaryLanguage = dictionaryLookupLanguage
+    val dictionaryForm = dictionaryLookupForm
+    if (dictionaryLanguage != null && dictionaryForm != null && lookupDao != null) {
+        com.lyricautopsy.app.library.LexemeLookup(
+            language = dictionaryLanguage,
+            normalizedForm = dictionaryForm,
+            displayForm = dictionaryLookupDisplay ?: dictionaryForm,
+            dao = lookupDao,
+            onBack = {
+                dictionaryLookupLanguage = null
+                dictionaryLookupForm = null
+                dictionaryLookupDisplay = null
+            },
+        )
     }
 
     if (dataSheetOpen) {

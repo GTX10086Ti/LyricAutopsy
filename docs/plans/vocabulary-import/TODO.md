@@ -230,7 +230,7 @@
 
 ## Ticket 12 — Find words with active lyric context first
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 06
 - **What to build:** Search across encountered Lexemes and imported dictionary entries. Reach the right Song first while keeping dictionary-only results readable and useful.
 - **Storyboard:** 04 search, 03 word
@@ -238,10 +238,12 @@
 
 ### Acceptance criteria
 
-- [ ] Searching ha places happy and harbor before half, habit and haven in the fixture. Rank by active context first within vocabulary results, then keep default order. Do not promote by frequency. Preserve the relative order of other search kinds.
-- [ ] Combine source hits by language and Headword. Show a distinct Song count or a legible muted 无歌曲 label. Open dictionary-only detail without edit, preference or review actions. Back restores query and position.
-- [ ] Encounter habit in a Song, then switch away from that Lyric version. The same head gains a real context and later loses that context without losing its learning record or becoming read-only again.
-- [ ] Exercise clear, empty query, no results, retry, existing surface and reading searches, and a large prefix match. Apply context priority before limiting results. A later contextual hit remains visible ahead of dictionary-only pages.
+- [x] Searching ha places happy and harbor before half, habit and haven in the fixture. Rank by active context first within vocabulary results, then keep default order. Do not promote by frequency. Preserve the relative order of other search kinds.
+- [x] Combine source hits by language and Headword. Show a distinct Song count or a legible muted 无歌曲 label. Open dictionary-only detail without edit, preference or review actions. Back restores query and position.
+- [x] Encounter habit in a Song, then switch away from that Lyric version. The same head gains a real context and later loses that context without losing its learning record or becoming read-only again.
+- [x] Exercise clear, empty query, no results, retry, existing surface and reading searches, and a large prefix match. Apply context priority before limiting results. A later contextual hit remains visible ahead of dictionary-only pages.
+
+**Verification** — Gradle compileDebugKotlin, lintDebug (0 errors, 30 warnings) and testDebugUnitTest passed (1250 tests). Emulator API 32 connectedDebugAndroidTest passed the search suite (35 tests: SearchDaoTest, SearchActiveVersionTest, SearchUiTest, SearchNavigationUiTest, SearchOfflineTest, SearchGrammarExportEntryTest, SearchVocabularyContextTest, SearchVocabularyShellTest), rerun green after hoisting LexemeLookup flow collection out of Dialog content and keying list items. Vocabulary contextual-first partition, K merge, song counts and read-only dictionary detail verified; UI evidence in SearchVocabularyContextTest and SearchVocabularyShellTest, no separate screenshot.
 
 ---
 

@@ -37,6 +37,7 @@ import com.lyricautopsy.app.usercontent.RoomImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import com.lyricautopsy.app.usercontent.importedLexemeFields
 import com.lyricautopsy.app.usercontent.resolveLexemeFields
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -55,6 +56,27 @@ internal fun LexemeLookup(
     val content by remember(id, userContentRepository) {
         observeReviewUserContent(userContentRepository, id)
     }.collectAsState(null)
+    // Observe the dictionary fallback and active contexts in this screen's own
+    // composition rather than inside the Dialog content: a Dialog window may be
+    // composed before it receives frames on a freshly focused test window, so
+    // effects started inside it could otherwise wait forever for their first
+    // Room emission.
+    val wordRecord = record
+    val importedFields by remember(id, dao, wordRecord?.language, wordRecord?.normalizedForm) {
+        if (wordRecord == null) {
+            flowOf<ImportedLexemeFields?>(null)
+        } else {
+            dao.observeImportedSenseRows(wordRecord.language, wordRecord.normalizedForm)
+                .map { rows -> importedLexemeFields(rows) }
+        }
+    }.collectAsState(initial = null)
+    val examples by remember(id, dao, wordRecord?.language) {
+        if (wordRecord == null) {
+            flowOf<List<ReviewLexemeContext>?>(null)
+        } else {
+            dao.observeLexemeContexts(id, wordRecord.language)
+        }
+    }.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
     val actions = remember(userContentRepository, scope) {
         userContentRepository?.let { repository ->
@@ -103,13 +125,6 @@ internal fun LexemeLookup(
             // Ticket 06: imported dictionary fallback observed separately from
             // built-in columns and learner corrections; import/removal updates
             // the effective fields without moving any study record.
-            val importedFields by remember(id, dao, word.language, word.normalizedForm) {
-                dao.observeImportedSenseRows(word.language, word.normalizedForm)
-                    .map { rows -> importedLexemeFields(rows) }
-            }.collectAsState(initial = null)
-            val examples by remember(id, dao, word.language) {
-                dao.observeLexemeContexts(id, word.language)
-            }.collectAsState(null)
             val target = examples?.firstOrNull { it.occurrenceId == selected }
             LaunchedEffect(target, examples) {
                 if (examples != null && target == null) selected = null
@@ -149,7 +164,11 @@ internal fun LexemeLookup(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item {
+                // Explicit keys keep the lazy list stable when the observed
+                // context rows arrive after the first measure (mixing keyed
+                // occurrence rows with unkeyed header items could otherwise
+                // measure one item past a stale 3-item interval list).
+                item(key = "lexeme_header") {
                     TextButton(onClick = close) { Text("返回") }
                     Text("词条详情", style = MaterialTheme.typography.titleMedium)
                     Text(
@@ -159,13 +178,13 @@ internal fun LexemeLookup(
                     )
                     Text((if (word.language == "ja") "日语" else "英语") + " · 暂无分组")
                 }
-                item {
+                item(key = "lexeme_summary") {
                     LexemeDetailSummaryCard(
                         language = word.language,
                         resolved = resolved,
                     )
                 }
-                item {
+                item(key = "lexeme_alternatives") {
                     LexemeAlternativesCard(
                         language = word.language,
                         builtInMeaning = word.baseMeaning,
@@ -177,7 +196,7 @@ internal fun LexemeLookup(
                     )
                 }
                 if (actions != null) {
-                    item {
+                    item(key = "lexeme_actions") {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -202,11 +221,11 @@ internal fun LexemeLookup(
                 }
                 val rows = examples
                 if (rows != null) {
-                    item {
+                    item(key = "lexeme_contexts_header") {
                         Text("歌词语境（${rows.size} 处）", style = MaterialTheme.typography.titleMedium)
                         if (rows.isEmpty()) Text("暂无歌词语境。当前歌词版本中没有这个词，学习记录已保留。")
                     }
-                    items(rows, key = { it.occurrenceId }) { example ->
+                    items(rows, key = { "lexeme_context_${it.occurrenceId}" }) { example ->
                         ExampleCard(example, media, playback, onPreview = { previewLine = example.lyricLineId }) {
                             if (lyrics != null) selected = example.occurrenceId
                         }
@@ -266,6 +285,9 @@ internal fun LexemeLookup(
     dao: LexemeDao,
     onBack: () -> Unit,
 ) {
+    val groups by remember(language, normalizedForm, dao) {
+        dao.observeHeadwordGroups(language, normalizedForm)
+    }.collectAsState(initial = emptyList())
     val importedFields by remember(language, normalizedForm, dao) {
         dao.observeImportedSenseRows(language, normalizedForm)
             .map { rows -> importedLexemeFields(rows) }
@@ -298,12 +320,39 @@ internal fun LexemeLookup(
                         style = MaterialTheme.typography.headlineLarge,
                         modifier = Modifier.testTag("lexeme_detail_headword"),
                     )
-                    Text((if (language == "ja") "日语" else "英语") + " · 暂无分组")
+                    Text(
+                        text = languageLabel(language) + " · " + groupLabel(groups),
+                        modifier = Modifier.testTag("lexeme_detail_groups"),
+                    )
                     Text(
                         text = "仅导入词典数据，没有学习记录；此处只读，不提供纠正、偏好或复习操作。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("lexeme_detail_dictionary_only"),
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.testTag("lexeme_detail_song_context"),
+                    ) {
+                        Text(
+                            text = "♫",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.semantics { contentDescription = "歌曲" },
+                        )
+                        Text(
+                            text = "无歌曲",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("lexeme_detail_song_count"),
+                        )
+                    }
+                    Text(
+                        text = "当前没有任何歌曲的当前歌词版本包含该词条，暂无歌词语境。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lexeme_detail_no_context"),
                     )
                 }
                 item {
@@ -457,6 +506,12 @@ private fun detailFieldText(field: ResolvedLexemeField, missingLabel: String): S
         field.origin == FieldOrigin.MISSING || field.value == null -> missingLabel
         else -> "${field.value} · ${field.origin.label}"
     }
+
+private fun languageLabel(language: String): String =
+    if (language == "ja") "日语" else "英语"
+
+private fun groupLabel(groups: List<String>): String =
+    groups.filter { it.isNotBlank() }.joinToString("、").ifBlank { "暂无分组" }
 
 @Composable
 private fun ExampleCard(
