@@ -49,7 +49,7 @@ class MigrationExportController @Inject constructor(
     private var pending: Pending? = null
     private var lastRequest: Request? = null
 
-    override fun prepare(policy: MigrationMediaPolicy) {
+    override fun prepare(policy: MigrationMediaPolicy, includeDictionaries: Boolean) {
         stopActive()
         val run = startRun()
         lastRequest = null
@@ -67,12 +67,12 @@ class MigrationExportController @Inject constructor(
         )
         job = scope.launch {
             try {
-                val assembly = assemble(policy, run)
-                pending = Pending(policy, assembly)
+                val assembly = assemble(policy, includeDictionaries, run)
+                pending = Pending(policy, includeDictionaries, assembly)
                 publishState(
                     MigrationExportUiState(
                         phase = MigrationExportPhase.READY,
-                        preview = previewOf(policy, assembly),
+                        preview = previewOf(policy, includeDictionaries, assembly),
                     ),
                 )
             } catch (failure: Throwable) {
@@ -81,18 +81,25 @@ class MigrationExportController @Inject constructor(
         }
     }
 
-    override fun start(policy: MigrationMediaPolicy, destination: MigrationExportDestination) {
+    override fun start(
+        policy: MigrationMediaPolicy,
+        destination: MigrationExportDestination,
+        includeDictionaries: Boolean,
+    ) {
         stopActive()
         val run = startRun()
-        lastRequest = Request(policy, destination)
+        lastRequest = Request(policy, includeDictionaries, destination)
         job = scope.launch {
             var temp: File? = null
             try {
                 val assembly = pending
-                    ?.takeIf { it.policy == policy }
+                    ?.takeIf {
+                        it.policy == policy && it.includeDictionaries == includeDictionaries
+                    }
                     ?.assembly
-                    ?: assemble(policy, run).also { pending = Pending(policy, it) }
-                val preview = previewOf(policy, assembly)
+                    ?: assemble(policy, includeDictionaries, run)
+                        .also { pending = Pending(policy, includeDictionaries, it) }
+                val preview = previewOf(policy, includeDictionaries, assembly)
                 publishState(
                     MigrationExportUiState(
                         phase = MigrationExportPhase.PREPARING,
@@ -149,7 +156,7 @@ class MigrationExportController @Inject constructor(
 
     override fun retry() {
         val request = lastRequest ?: return
-        start(request.policy, request.destination)
+        start(request.policy, request.destination, request.includeDictionaries)
     }
 
     private fun startRun(): RunGate = RunGate().also { gate = it }
@@ -172,11 +179,13 @@ class MigrationExportController @Inject constructor(
 
     private suspend fun assemble(
         policy: MigrationMediaPolicy,
+        includeDictionaries: Boolean,
         run: RunGate,
     ): MigrationPackageAssembly {
         checkCancelled(run)
         val result = assembler.assemble(
             policy = policy,
+            includeDictionaries = includeDictionaries,
             onProgress = { label, completed, total ->
                 checkCancelled(run)
                 publishState(
@@ -310,11 +319,13 @@ class MigrationExportController @Inject constructor(
 
     private fun previewOf(
         policy: MigrationMediaPolicy,
+        includeDictionaries: Boolean,
         assembly: MigrationPackageAssembly,
     ): MigrationExportPreview = MigrationExportPreview(
         policy = policy,
         summary = assembly.packageValue.manifest.dataSummary,
         audioEstimate = assembly.audio.estimate,
+        includeDictionaries = includeDictionaries,
     )
 
     private fun progress(
@@ -374,11 +385,13 @@ class MigrationExportController @Inject constructor(
 
     private data class Pending(
         val policy: MigrationMediaPolicy,
+        val includeDictionaries: Boolean,
         val assembly: MigrationPackageAssembly,
     )
 
     private data class Request(
         val policy: MigrationMediaPolicy,
+        val includeDictionaries: Boolean,
         val destination: MigrationExportDestination,
     )
 }

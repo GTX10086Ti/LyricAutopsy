@@ -12,6 +12,7 @@ import com.lyricautopsy.app.migration.ExportedPracticeClip
 import com.lyricautopsy.app.migration.ExportedUserContent
 import com.lyricautopsy.app.migration.LocalImmutableLyricLine
 import com.lyricautopsy.app.migration.LocalLyricVersionContent
+import com.lyricautopsy.app.migration.MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION
 import com.lyricautopsy.app.migration.MigrationImportLibrarySnapshot
 import com.lyricautopsy.app.migration.MigrationImportMerge
 import com.lyricautopsy.app.migration.MigrationLexemeIdentity
@@ -599,6 +600,11 @@ interface MigrationImportDao : TrackLyricStateDao {
         relinkReasons: Map<String, String>,
         expectedActiveVersions: Map<String, String?> = emptyMap(),
     ): MigrationImportResult {
+        val schemaVersion = snapshot.packageValue.manifest.schemaVersion
+        if (schemaVersion > MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION) {
+            // Ticket 21 reads v3 packages but Ticket 22 owns applying them.
+            error("v$schemaVersion 备份还原尚未提供，本机数据未发生变化")
+        }
         MigrationImportMerge.blockingRejection(snapshot, librarySnapshot())?.let { reason ->
             error("迁移包与本机内容冲突，导入已取消：$reason")
         }

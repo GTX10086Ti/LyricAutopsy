@@ -27,6 +27,11 @@ data class MigrationDataSummary(
     val lyricVersions: Int = 0,
     val unboundGrammarMarkers: Int = 0,
     val practiceClips: Int = 0,
+    val vocabularySettings: Int = 0,
+    val vocabularyGroups: Int = 0,
+    val vocabularyMemberships: Int = 0,
+    val vocabularyEntries: Int = 0,
+    val studyPreferences: Int = 0,
 ) {
     /** True only when every section is declared to have no entries. */
     fun isEmpty(): Boolean = allCounts().all { it == 0 }
@@ -46,10 +51,15 @@ data class MigrationDataSummary(
         MigrationSections.AUDIO_FILES -> audioFiles
         MigrationSections.USER_CONTENT -> userContent
         MigrationSections.LANGUAGE_PACKS -> languagePacks
+        MigrationSections.VOCABULARY_SETTINGS -> vocabularySettings
+        MigrationSections.VOCABULARY_GROUPS -> vocabularyGroups
+        MigrationSections.VOCABULARY_MEMBERSHIPS -> vocabularyMemberships
+        MigrationSections.VOCABULARY_ENTRIES -> vocabularyEntries
+        MigrationSections.STUDY_PREFERENCES -> studyPreferences
         else -> null
     }
 
-    /** Fixed-order v2 counts, also used for the stable JSON key order. */
+    /** Fixed-order v3 counts, also used for the stable JSON key order. */
     fun allCounts(): List<Int> = listOf(
         tracks,
         lyricVersions,
@@ -64,9 +74,14 @@ data class MigrationDataSummary(
         audioFiles,
         userContent,
         languagePacks,
+        vocabularySettings,
+        vocabularyGroups,
+        vocabularyMemberships,
+        vocabularyEntries,
+        studyPreferences,
     )
 
-    /** Fixed-order counts for [schemaVersion]; v1 keeps its original ten keys. */
+    /** Fixed-order counts for [schemaVersion]; older versions keep their original keys. */
     fun countsFor(schemaVersion: Int): List<Int> = when (schemaVersion) {
         MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION -> listOf(
             tracks,
@@ -76,6 +91,21 @@ data class MigrationDataSummary(
             reviewStates,
             reviewEvents,
             grammarPacks,
+            audioFiles,
+            userContent,
+            languagePacks,
+        )
+        MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION -> listOf(
+            tracks,
+            lyricVersions,
+            lyricLines,
+            lexemes,
+            occurrences,
+            reviewStates,
+            reviewEvents,
+            grammarPacks,
+            unboundGrammarMarkers,
+            practiceClips,
             audioFiles,
             userContent,
             languagePacks,
@@ -162,6 +192,11 @@ data class MigrationDataSummary(
                 lyricVersions = counts[MigrationSections.LYRIC_VERSIONS] ?: 0,
                 unboundGrammarMarkers = counts[MigrationSections.UNBOUND_GRAMMAR_MARKERS] ?: 0,
                 practiceClips = counts[MigrationSections.PRACTICE_CLIPS] ?: 0,
+                vocabularySettings = counts[MigrationSections.VOCABULARY_SETTINGS] ?: 0,
+                vocabularyGroups = counts[MigrationSections.VOCABULARY_GROUPS] ?: 0,
+                vocabularyMemberships = counts[MigrationSections.VOCABULARY_MEMBERSHIPS] ?: 0,
+                vocabularyEntries = counts[MigrationSections.VOCABULARY_ENTRIES] ?: 0,
+                studyPreferences = counts[MigrationSections.STUDY_PREFERENCES] ?: 0,
             )
         }
     }

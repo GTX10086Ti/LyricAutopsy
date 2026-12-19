@@ -187,13 +187,16 @@ class MigrationImportDeviceContractTest {
                 ),
             ),
         )
-        val summary = MigrationDataSummary.fromSections(sections)
-            ?: throw AssertionError("fixture sections are not arrays")
+        val summary = MigrationDataSummary.fromSections(
+            sections,
+            MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION,
+        ) ?: throw AssertionError("fixture sections are not arrays")
         val packageValue = MigrationPackage(
             MigrationManifest(
                 exportedAt = 1L, appVersionName = "device-import", appVersionCode = 1L,
                 checksums = MigrationChecksums.compute(sections),
                 dataSummary = summary, mediaPolicy = MigrationMediaPolicy.METADATA_ONLY,
+                schemaVersion = MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION,
             ),
             sections,
         )

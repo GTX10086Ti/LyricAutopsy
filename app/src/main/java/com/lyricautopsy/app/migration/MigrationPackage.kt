@@ -14,16 +14,21 @@ const val MIGRATION_PACKAGE_FORMAT = "lyricautopsy-migration-package"
  * Shape version of the migration package document written by this build.
  *
  * v2 (Ticket 16) adds version-scoped lyrics, sources, occurrence identities,
- * grammar packs, unbound hidden markers and practice clips. v1 stays readable
- * through its own unchanged section/field contract.
+ * grammar packs, unbound hidden markers and practice clips. v3 (Ticket 21)
+ * appends vocabulary settings, groups, memberships, imported dictionary entries
+ * and effective study preferences. v1 and v2 stay readable through their own
+ * unchanged section/field contracts.
  *
  * Unknown versions are rejected rather than guessed: a misread backup could
  * silently drop review history or attach audio to the wrong track.
  */
-const val MIGRATION_PACKAGE_SCHEMA_VERSION = 2
+const val MIGRATION_PACKAGE_SCHEMA_VERSION = 3
 
 /** The original package shape, still read and restored by Ticket 15's path. */
 const val MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION = 1
+
+/** The v2 package shape, still read and restored by the existing restore path. */
+const val MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION = 2
 
 /**
  * Canonical section names. Each section is an independent JSON *array* stored
@@ -45,6 +50,13 @@ object MigrationSections {
     /** Reserved for T16.4/T17; counted now so old backups can be absorbed later. */
     const val USER_CONTENT = "userContent"
     const val LANGUAGE_PACKS = "languagePacks"
+
+    /** v3 (Ticket 21) portable vocabulary and study settings. */
+    const val VOCABULARY_SETTINGS = "vocabularySettings"
+    const val VOCABULARY_GROUPS = "vocabularyGroups"
+    const val VOCABULARY_MEMBERSHIPS = "vocabularyMemberships"
+    const val VOCABULARY_ENTRIES = "vocabularyEntries"
+    const val STUDY_PREFERENCES = "studyPreferences"
 
     /** Original v1 section list and order; required verbatim when reading v1. */
     val ALL_V1: List<String> = listOf(
@@ -77,21 +89,32 @@ object MigrationSections {
         LANGUAGE_PACKS,
     )
 
-    /** Current canonical sections; v1 packages are checked against [ALL_V1]. */
-    val ALL: List<String> = ALL_V2
+    /** Current v3 section list and order: v2 plus the five portable vocabulary sections. */
+    val ALL_V3: List<String> = ALL_V2 + listOf(
+        VOCABULARY_SETTINGS,
+        VOCABULARY_GROUPS,
+        VOCABULARY_MEMBERSHIPS,
+        VOCABULARY_ENTRIES,
+        STUDY_PREFERENCES,
+    )
+
+    /** Current canonical sections; v1/v2 packages are checked against [ALL_V1]/[ALL_V2]. */
+    val ALL: List<String> = ALL_V3
 
     /** Sections belonging to [schemaVersion], or null for an unsupported one. */
     fun forSchemaVersion(schemaVersion: Int): List<String>? = when (schemaVersion) {
         MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION -> ALL_V1
-        MIGRATION_PACKAGE_SCHEMA_VERSION -> ALL_V2
+        MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION -> ALL_V2
+        MIGRATION_PACKAGE_SCHEMA_VERSION -> ALL_V3
         else -> null
     }
 
     /** Canonical section order for the given supported [schemaVersion]. */
     fun orderFor(schemaVersion: Int): List<String> = when (schemaVersion) {
-        MIGRATION_PACKAGE_SCHEMA_VERSION -> ALL_V2
+        MIGRATION_PACKAGE_SCHEMA_VERSION -> ALL_V3
+        MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION -> ALL_V2
         MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION -> ALL_V1
-        else -> ALL_V2
+        else -> ALL_V3
     }
 }
 
@@ -125,8 +148,10 @@ data class MigrationPackage(
      *
      * validateAgainst 已校验每段摘要计数与 JSON 数组实际条目数一致，因此摘要全零即权威空包判定，
      * 不再重复解析 JSON 文本语义（"[ ]"、"[\n]" 等合法空白数组同样是空包）。
+     * v3 的语言设置总是为每个支持的语言写一行，因此只有设置、没有任何个人或词典数据时仍视为空包。
      */
-    fun isEmpty(): Boolean = manifest.dataSummary.isEmpty()
+    fun isEmpty(): Boolean =
+        manifest.dataSummary.copy(vocabularySettings = 0).isEmpty()
 }
 
 /** Result of reading a package. [Rejected] always carries a Chinese, learner-facing reason. */

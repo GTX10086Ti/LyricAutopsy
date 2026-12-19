@@ -33,13 +33,18 @@ object MigrationImportReader {
             packageValue.manifest.schemaVersion,
         )
 
+        val restoreUnsupported = restoreUnsupportedConflicts(packageValue.manifest.schemaVersion)
         val decoded = runCatching { decodeSnapshot(packageValue) }
         if (decoded.isFailure) {
             if (duplicateConflicts.isNotEmpty()) {
                 // The duplicate rows are already visible as a blocking conflict;
                 // cancel is the only legal action, so no typed rows are needed.
                 return MigrationImportRead.Ready(
-                    preview = previewOf(verified, duplicateConflicts, audio = emptyList()),
+                    preview = previewOf(
+                        verified,
+                        duplicateConflicts + restoreUnsupported,
+                        audio = emptyList(),
+                    ),
                     snapshot = emptySnapshot(packageValue),
                 )
             }
@@ -53,7 +58,8 @@ object MigrationImportReader {
         if (structural != null) return MigrationImportRead.Rejected(structural)
 
         val audio = audioPreview(snapshot, verified, packageValue.manifest.mediaPolicy)
-        val conflicts = duplicateConflicts + MigrationImportMerge.conflicts(snapshot, local)
+        val conflicts = duplicateConflicts + restoreUnsupported +
+            MigrationImportMerge.conflicts(snapshot, local)
         return MigrationImportRead.Ready(
             preview = previewOf(verified, conflicts, audio),
             snapshot = snapshot,
@@ -62,6 +68,27 @@ object MigrationImportReader {
             },
         )
     }
+
+    /**
+     * Ticket 21 reads and validates v3 packages through the same section and
+     * reference checks, but restoring v3 vocabulary belongs to Ticket 22. A v3
+     * preview stays visible with a blocking conflict so no caller can report a
+     * v3 restore success before that apply path exists.
+     */
+    private fun restoreUnsupportedConflicts(schemaVersion: Int): List<MigrationImportConflict> =
+        if (schemaVersion > MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION) {
+            listOf(
+                MigrationImportConflict(
+                    kind = MigrationImportConflictKind.RESTORE_VERSION_NOT_SUPPORTED,
+                    identity = "schemaVersion=$schemaVersion",
+                    detail = "此备份为 v$schemaVersion 格式，包含词汇与学习设置；" +
+                        "当前版本尚不能还原 v$schemaVersion 备份，本机数据不会改变",
+                    blocking = true,
+                ),
+            )
+        } else {
+            emptyList()
+        }
 
     /**
      * A package is only normalized after its format marker, schema version,
@@ -79,7 +106,8 @@ object MigrationImportReader {
         val schemaVersion = manifest.schemaVersion
         val expectedSections = MigrationSections.forSchemaVersion(schemaVersion)
             ?: return "不支持的迁移包 schemaVersion：$schemaVersion，" +
-                "仅支持 $MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION 或 " +
+                "仅支持 $MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION、" +
+                "$MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION 或 " +
                 MIGRATION_PACKAGE_SCHEMA_VERSION
         val label = "v$schemaVersion"
         val missing = expectedSections.filterNot { it in sections }
@@ -134,6 +162,11 @@ object MigrationImportReader {
             MigrationPracticeClipExport.decodeSnapshot(sections).clips
         }
         val audio = MigrationAudioExport.decodeSection(sections)
+        val vocabulary = MigrationVocabularyExport.decodeSnapshot(
+            sections = sections,
+            schemaVersion = schemaVersion,
+            lexemeUuids = lexemeSnapshot.lexemes.map { it.externalUuid }.toSet(),
+        )
         return MigrationImportSnapshot(
             packageValue = packageValue,
             tracks = tracks,
@@ -149,6 +182,11 @@ object MigrationImportReader {
             lyricVersions = lyricVersions,
             unboundGrammarMarkers = grammar.unboundMarkers,
             practiceClips = practiceClips,
+            vocabularySettings = vocabulary.settings,
+            vocabularyGroups = vocabulary.groups,
+            vocabularyMemberships = vocabulary.memberships,
+            vocabularyEntries = vocabulary.entries,
+            studyPreferences = vocabulary.studyPreferences,
         )
     }
 
@@ -215,6 +253,13 @@ object MigrationImportReader {
                 practiceClips = snapshot.practiceClips,
                 userContent = snapshot.userContent,
                 audioFiles = snapshot.audioFiles,
+                vocabularySettings = snapshot.vocabularySettings,
+                vocabularyGroups = snapshot.vocabularyGroups,
+                vocabularyMemberships = snapshot.vocabularyMemberships,
+                vocabularyEntries = snapshot.vocabularyEntries,
+                studyPreferences = snapshot.studyPreferences,
+                vocabularyRequired = snapshot.packageValue.manifest.schemaVersion >
+                    MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION,
             ),
         )
 

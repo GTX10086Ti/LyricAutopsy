@@ -19,6 +19,7 @@ import com.lyricautopsy.app.migration.MigrationPracticeClipExportSource
 import com.lyricautopsy.app.migration.MigrationReviewExportSource
 import com.lyricautopsy.app.migration.MigrationTrackExportSource
 import com.lyricautopsy.app.migration.MigrationUserContentExportSource
+import com.lyricautopsy.app.migration.MigrationVocabularyExportSource
 import com.lyricautopsy.app.migration.RoomMigrationAudioExportSource
 import com.lyricautopsy.app.migration.RoomMigrationGrammarExportSource
 import com.lyricautopsy.app.migration.RoomMigrationLexemeExportSource
@@ -26,6 +27,7 @@ import com.lyricautopsy.app.migration.RoomMigrationPracticeClipExportSource
 import com.lyricautopsy.app.migration.RoomMigrationReviewExportSource
 import com.lyricautopsy.app.migration.RoomMigrationTrackExportSource
 import com.lyricautopsy.app.migration.RoomMigrationUserContentExportSource
+import com.lyricautopsy.app.migration.RoomMigrationVocabularyExportSource
 import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewEventWriterImpl
 import com.lyricautopsy.app.review.ReviewLexemeDataSource
@@ -171,6 +173,13 @@ abstract class DatabaseModule {
     abstract fun bindMigrationAudioExportSource(
         implementation: RoomMigrationAudioExportSource,
     ): MigrationAudioExportSource
+
+    /** Ticket 21: read-only vocabulary snapshot for the v3 package sections. */
+    @Binds
+    @Singleton
+    abstract fun bindMigrationVocabularyExportSource(
+        implementation: RoomMigrationVocabularyExportSource,
+    ): MigrationVocabularyExportSource
 
     @Binds
     @Singleton
@@ -334,6 +343,12 @@ abstract class DatabaseModule {
         fun provideMigrationAudioExportDao(
             database: LyricAutopsyDatabase,
         ): MigrationAudioExportDao = database.migrationAudioExportDao()
+
+        @Provides
+        @Singleton
+        fun provideMigrationVocabularyExportDao(
+            database: LyricAutopsyDatabase,
+        ): MigrationVocabularyExportDao = database.migrationVocabularyExportDao()
 
         /** T17: import gateway; writes only after an explicit confirmation. */
         @Provides

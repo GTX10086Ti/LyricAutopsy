@@ -27,6 +27,13 @@ object MigrationPackageValidation {
         val practiceClips: List<ExportedPracticeClip>,
         val userContent: List<ExportedUserContent>,
         val audioFiles: List<ExportedAudioFile>,
+        val vocabularySettings: List<ExportedVocabularySettings> = emptyList(),
+        val vocabularyGroups: List<ExportedVocabularyGroup> = emptyList(),
+        val vocabularyMemberships: List<ExportedVocabularyMembership> = emptyList(),
+        val vocabularyEntries: List<ExportedVocabularyEntry> = emptyList(),
+        val studyPreferences: List<ExportedStudyPreference> = emptyList(),
+        /** True for v3 packages: every supported language's settings must exist. */
+        val vocabularyRequired: Boolean = false,
     )
 
     fun rejection(content: Content): String? {
@@ -65,6 +72,18 @@ object MigrationPackageValidation {
         }.toSet()
         val lexemeUuids = content.lexemes.map { it.externalUuid }.toSet()
         val lexemeLanguages = content.lexemes.associate { it.externalUuid to it.language }
+        val vocabulary = MigrationVocabularyExportSnapshot(
+            settings = content.vocabularySettings,
+            groups = content.vocabularyGroups,
+            memberships = content.vocabularyMemberships,
+            entries = content.vocabularyEntries,
+            studyPreferences = content.studyPreferences,
+        )
+        MigrationVocabularyExport.rejectionReason(
+            snapshot = vocabulary,
+            lexemeUuids = lexemeUuids,
+            vocabularyRequired = content.vocabularyRequired || !vocabulary.isEmpty(),
+        )?.let { return it }
         val occurrenceIdentities = content.occurrences.map {
             listOf(it.trackUuid, it.versionUuid, it.lineKey, it.lexemeUuid, it.utf16Start)
         }.toSet()

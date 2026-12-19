@@ -237,7 +237,10 @@ class MigrationPackageExportContractTest {
         assertTrue("real reason: ${tampered.reason}", tampered.reason.contains("校验和"))
 
         val incompatible = MigrationPackageVerifier.verify(
-            metadata.packageText.replaceFirst("\"schemaVersion\":2", "\"schemaVersion\":99"),
+            metadata.packageText.replaceFirst(
+                Regex("\"schemaVersion\":\\d+"),
+                "\"schemaVersion\":99",
+            ),
         ) as? MigrationPackageVerification.Rejected
             ?: throw AssertionError("incompatible schema was accepted")
         assertTrue("real reason: ${incompatible.reason}", incompatible.reason.contains("schemaVersion"))

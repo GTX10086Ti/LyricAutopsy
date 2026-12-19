@@ -405,7 +405,7 @@
 
 ## Ticket 21 — Export a v3 backup and keep older packages readable
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 07, Ticket 10, Ticket 14
 - **What to build:** Export a portable library with the imported dictionaries included by default or deliberately omitted, while always retaining personal vocabulary data.
 - **Storyboard:** 10 backup
@@ -413,11 +413,13 @@
 
 ### Acceptance criteria
 
-- [ ] From 数据与备份 show 包含导入词典 enabled by default and explain what remains when disabled. Keep media choices independent. Cancellation and destination failures leave the library usable.
-- [ ] Produce a consistent v3 snapshot with language settings, empty and populated groups, unmatched members, effective Study preferences and all personal corrections, including pronunciation-only edits. Preserve existing Song, clip, review and learner sections.
-- [ ] Include all ordered senses by default. Distinguish an omitted dictionary from an included empty one. Exclude local IDs, file locators for vocabulary sources, revisions, pending jobs and derived lookup overlays. Resolve or report incomplete initial passes.
-- [ ] Verify section order, counts, checksums and portable references through the package reader. Corrupt, incomplete and unsupported packages fail clearly. Keep v1 and v2 fixtures readable with versioned lyrics and clips intact where present.
-- [ ] Exercise existing older-package restore paths after the version bump. Do not report v3 restore success until Ticket 22 can apply it.
+- [x] From 数据与备份 show 包含导入词典 enabled by default and explain what remains when disabled. Keep media choices independent. Cancellation and destination failures leave the library usable.
+- [x] Produce a consistent v3 snapshot with language settings, empty and populated groups, unmatched members, effective Study preferences and all personal corrections, including pronunciation-only edits. Preserve existing Song, clip, review and learner sections.
+- [x] Include all ordered senses by default. Distinguish an omitted dictionary from an included empty one. Exclude local IDs, file locators for vocabulary sources, revisions, pending jobs and derived lookup overlays. Resolve or report incomplete initial passes.
+- [x] Verify section order, counts, checksums and portable references through the package reader. Corrupt, incomplete and unsupported packages fail clearly. Keep v1 and v2 fixtures readable with versioned lyrics and clips intact where present.
+- [x] Exercise existing older-package restore paths after the version bump. Do not report v3 restore success until Ticket 22 can apply it.
+
+**Verification** — Added v3 portable package schema (vocabularySettings, vocabularyGroups, vocabularyMemberships, vocabularyEntries with ordered senses, studyPreferences), default-on 包含导入词典 export choice with explanation, v3 reader validation with an explicit blocking RESTORE_VERSION_NOT_SUPPORTED conflict until Ticket 22, and preserved v1/v2 readability and restore paths. Incomplete initial passes are reported and block export. Gradle compileDebugKotlin, compileDebugAndroidTestKotlin, lintDebug (0 errors, 38 warnings) and testDebugUnitTest passed (1305 tests, including 11 MigrationV3VocabularyExportTest tests). MigrationV3VocabularyDeviceTest compiles; connected execution could not run on this host because no Android 8.0+ device or emulator is attached (Nox is API 25, below minSdk 26). UI evidence in MigrationExportUiDeviceTest; no separate screenshot.
 
 ---
 

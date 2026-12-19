@@ -24,7 +24,7 @@ class MigrationV2ContractTest {
         val verified = MigrationImportFixtures.verified()
         val packageValue = verified.packageValue
 
-        assertEquals(MIGRATION_PACKAGE_SCHEMA_VERSION, packageValue.manifest.schemaVersion)
+        assertEquals(MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION, packageValue.manifest.schemaVersion)
         assertEquals(MigrationSections.ALL_V2, verified.sections.map { it.name })
         assertEquals(MigrationSections.ALL_V2.toSet(), packageValue.manifest.checksums.keys)
         assertEquals(4, packageValue.manifest.dataSummary.lyricVersions)
@@ -141,8 +141,11 @@ class MigrationV2ContractTest {
 
         // A v2 manifest cannot smuggle the v1 section list.
         val v2Manifest = packageValue.manifest.copy(
-            schemaVersion = MIGRATION_PACKAGE_SCHEMA_VERSION,
-            dataSummary = MigrationDataSummary.fromSections(sections)!!,
+            schemaVersion = MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION,
+            dataSummary = MigrationDataSummary.fromSections(
+                sections,
+                MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION,
+            )!!,
         )
         val v2Text = (MigrationManifestCodec.encode(
             packageValue.copy(manifest = v2Manifest),
