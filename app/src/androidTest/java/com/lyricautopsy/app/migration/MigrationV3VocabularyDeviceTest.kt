@@ -15,7 +15,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -23,9 +22,9 @@ import org.junit.runner.RunWith
 import java.io.InputStream
 
 /**
- * Ticket 21 device seam: the production Room vocabulary export source feeds a
- * real v3 package that the verifier and package reader accept, while the v3
- * restore path stays explicitly blocked until Ticket 22 implements apply.
+ * Ticket 21/22 device seam: the production Room vocabulary export source feeds
+ * a real v3 package that the verifier and package reader accept, and the v3
+ * restore path applies it idempotently.
  */
 @RunWith(AndroidJUnit4::class)
 class MigrationV3VocabularyDeviceTest {
@@ -143,7 +142,7 @@ class MigrationV3VocabularyDeviceTest {
         assertEquals(listOf("READING"), jaContent.overrides.map { it.field })
         assertEquals("のこる", jaContent.overrides.single().value)
 
-        // The reader understands v3 but refuses to apply it before Ticket 22.
+        // The reader accepts v3 for restore without the temporary block.
         val read = MigrationImportReader.read(verified, MigrationImportLibrarySnapshot())
         val ready = read as? MigrationImportRead.Ready
             ?: throw AssertionError("v3 preview was rejected: $read")
@@ -152,24 +151,23 @@ class MigrationV3VocabularyDeviceTest {
         assertEquals(memberships, ready.snapshot.vocabularyMemberships)
         assertEquals(entries, ready.snapshot.vocabularyEntries)
         assertEquals(preferences, ready.snapshot.studyPreferences)
-        assertTrue(ready.preview.isBlocked)
-        assertNotNull(
-            ready.preview.conflicts.firstOrNull {
-                it.kind == MigrationImportConflictKind.RESTORE_VERSION_NOT_SUPPORTED && it.blocking
+        assertFalse(ready.preview.isBlocked)
+        assertTrue(
+            ready.preview.conflicts.none {
+                it.kind == MigrationImportConflictKind.RESTORE_VERSION_NOT_SUPPORTED
             },
         )
 
+        // Re-applying the same package into its own source library is a no-op.
         val before = rowCounts()
-        val directApply = runCatching {
-            database.migrationImportDao().applyImport(
-                ready.snapshot,
-                MigrationImportMode.REPLACE,
-                emptyMap(),
-                emptyMap(),
-            )
-        }.exceptionOrNull()
-        assertTrue(directApply is IllegalStateException)
-        assertTrue(directApply!!.message.orEmpty().contains("还原尚未提供"))
+        val result = database.migrationImportDao().applyImport(
+            ready.snapshot,
+            MigrationImportMode.MERGE,
+            emptyMap(),
+            emptyMap(),
+        )
+        assertEquals(0, result.insertedTracks)
+        assertEquals(0, result.insertedLexemes)
         assertEquals(before, rowCounts())
         val overrides = database.userContentDao().overrides()
         assertEquals("/ˈlɪŋɡə/", overrides.single { it.field == "IPA" }.value)

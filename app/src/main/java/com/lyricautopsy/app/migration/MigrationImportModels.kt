@@ -138,6 +138,8 @@ data class MigrationImportLibrarySnapshot(
     val lexemeIdentities: Map<String, MigrationLexemeIdentity> = emptyMap(),
     /** Immutable content for each locally known lyric version UUID. */
     val lyricVersions: Map<String, LocalLyricVersionContent> = emptyMap(),
+    /** Local vocabulary, scope and study preferences used by v3 preview/restore. */
+    val vocabulary: LocalVocabularySnapshot = LocalVocabularySnapshot(),
 )
 
 /**
@@ -177,6 +179,8 @@ sealed interface MigrationImportRead {
         val snapshot: MigrationImportSnapshot,
         /** Active choices observed when this preview was built; null means no local state row. */
         val expectedActiveVersions: Map<String, String?> = emptyMap(),
+        /** Local vocabulary observed when this preview was built (stale v3 guard). */
+        val expectedVocabulary: LocalVocabularySnapshot = LocalVocabularySnapshot(),
     ) : MigrationImportRead
 
     data class Rejected(val reason: String) : MigrationImportRead

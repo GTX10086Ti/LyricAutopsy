@@ -9,10 +9,18 @@ import androidx.room.Transaction
 import com.lyricautopsy.app.migration.ExportedGrammarPack
 import com.lyricautopsy.app.migration.ExportedLanguagePack
 import com.lyricautopsy.app.migration.ExportedPracticeClip
+import com.lyricautopsy.app.migration.ExportedStudyPreference
 import com.lyricautopsy.app.migration.ExportedUserContent
+import com.lyricautopsy.app.migration.ExportedVocabularyEntry
+import com.lyricautopsy.app.migration.ExportedVocabularyGroup
+import com.lyricautopsy.app.migration.ExportedVocabularyMembership
+import com.lyricautopsy.app.migration.ExportedVocabularySense
 import com.lyricautopsy.app.migration.LocalImmutableLyricLine
 import com.lyricautopsy.app.migration.LocalLyricVersionContent
-import com.lyricautopsy.app.migration.MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION
+import com.lyricautopsy.app.migration.LocalVocabularyEntrySnapshot
+import com.lyricautopsy.app.migration.LocalVocabularySnapshot
+import com.lyricautopsy.app.migration.LocalVocabularyStateSnapshot
+import com.lyricautopsy.app.migration.MIGRATION_PACKAGE_SCHEMA_VERSION
 import com.lyricautopsy.app.migration.MigrationImportLibrarySnapshot
 import com.lyricautopsy.app.migration.MigrationImportMerge
 import com.lyricautopsy.app.migration.MigrationLexemeIdentity
@@ -20,6 +28,12 @@ import com.lyricautopsy.app.migration.MigrationImportMode
 import com.lyricautopsy.app.migration.MigrationImportResult
 import com.lyricautopsy.app.migration.MigrationImportSnapshot
 import com.lyricautopsy.app.migration.MigrationPracticeClipExport
+import com.lyricautopsy.app.migration.MigrationVocabularyRestore
+import com.lyricautopsy.app.migration.StudyPreferenceRestoreAction
+import com.lyricautopsy.app.migration.VocabularyDictionaryRestoreAction
+import com.lyricautopsy.app.migration.VocabularyRestorePlan
+import com.lyricautopsy.app.study.StudyPreference
+import com.lyricautopsy.app.vocabulary.vocabularySearchKey
 
 /** Flat track identity projection; local row ids are never exported or imported. */
 data class LocalTrackIdentity(
@@ -133,6 +147,26 @@ data class LocalPracticeClipRow(
     )
 }
 
+/** One persisted vocabulary language state row (scope mode only). */
+data class LocalVocabularyStateRow(
+    @ColumnInfo(name = "language") val language: String,
+    @ColumnInfo(name = "scopeMode") val scopeMode: String,
+)
+
+/** One imported dictionary head with its locally derived search key. */
+data class LocalVocabularyEntryRow(
+    @ColumnInfo(name = "language") val language: String,
+    @ColumnInfo(name = "normalizedForm") val normalizedForm: String,
+    @ColumnInfo(name = "displayForm") val displayForm: String,
+    @ColumnInfo(name = "searchKey") val searchKey: String,
+)
+
+/** One sparse study preference resolved to its stable lexeme UUID. */
+data class LocalStudyPreferenceRow(
+    @ColumnInfo(name = "lexemeUuid") val lexemeUuid: String,
+    @ColumnInfo(name = "preference") val preference: String,
+)
+
 /**
  * T17's local data gateway.
  *
@@ -224,6 +258,100 @@ interface MigrationImportDao : TrackLyricStateDao {
     @Query("SELECT trackExternalUuid || '|' || versionUuid FROM grammar_packs")
     suspend fun grammarPackScopes(): List<String>
 
+    @Query("SELECT language, scopeMode FROM vocabulary_language_state ORDER BY language ASC")
+    suspend fun localVocabularyStates(): List<LocalVocabularyStateRow>
+
+    @Query(
+        "SELECT language, groupKey, displayName, selected FROM vocabulary_groups " +
+            "ORDER BY language ASC, groupKey ASC",
+    )
+    suspend fun localVocabularyGroups(): List<VocabularyGroupEntity>
+
+    @Query(
+        "SELECT language, groupKey, normalizedForm FROM vocabulary_memberships " +
+            "ORDER BY language ASC, groupKey ASC, normalizedForm ASC",
+    )
+    suspend fun localVocabularyMemberships(): List<VocabularyMembershipEntity>
+
+    @Query(
+        "SELECT language, normalizedForm, displayForm, searchKey FROM vocabulary_entries " +
+            "ORDER BY language ASC, normalizedForm ASC",
+    )
+    suspend fun localVocabularyEntries(): List<LocalVocabularyEntryRow>
+
+    @Query(
+        "SELECT language, normalizedForm, senseOrder, partOfSpeech, meaning, ipa, reading " +
+            "FROM vocabulary_senses " +
+            "ORDER BY language ASC, normalizedForm ASC, senseOrder ASC",
+    )
+    suspend fun localVocabularySenses(): List<MigrationVocabularySenseRow>
+
+    @Query(
+        "SELECT l.externalUuid AS lexemeUuid, p.preference AS preference " +
+            "FROM lexeme_study_preferences p JOIN lexemes l ON l.id = p.lexemeId " +
+            "ORDER BY l.externalUuid ASC",
+    )
+    suspend fun localStudyPreferences(): List<LocalStudyPreferenceRow>
+
+    @Query(
+        "INSERT OR IGNORE INTO vocabulary_language_state (language, scopeMode, dictionaryRevision) " +
+            "VALUES (:language, :scopeMode, 0)",
+    )
+    suspend fun insertVocabularyStateIfAbsent(language: String, scopeMode: String)
+
+    @Query("UPDATE vocabulary_language_state SET scopeMode = :scopeMode WHERE language = :language")
+    suspend fun updateVocabularyScopeMode(language: String, scopeMode: String): Int
+
+    @Query(
+        "INSERT OR IGNORE INTO vocabulary_language_state (language, scopeMode, dictionaryRevision) " +
+            "VALUES (:language, 'ALL', 0)",
+    )
+    suspend fun ensureVocabularyState(language: String)
+
+    @Query(
+        "UPDATE vocabulary_language_state SET dictionaryRevision = dictionaryRevision + 1 " +
+            "WHERE language = :language",
+    )
+    suspend fun bumpVocabularyDictionaryRevision(language: String): Int
+
+    @Query(
+        "INSERT OR IGNORE INTO vocabulary_groups (language, groupKey, displayName, selected) " +
+            "VALUES (:language, :groupKey, :displayName, :selected)",
+    )
+    suspend fun insertVocabularyGroupIfAbsent(
+        language: String,
+        groupKey: String,
+        displayName: String,
+        selected: Boolean,
+    )
+
+    @Query("DELETE FROM vocabulary_memberships WHERE language = :language")
+    suspend fun deleteVocabularyMembershipsForLanguage(language: String): Int
+
+    @Query("DELETE FROM vocabulary_groups WHERE language = :language")
+    suspend fun deleteVocabularyGroupsForLanguage(language: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertVocabularyMemberships(memberships: List<VocabularyMembershipEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertVocabularyEntries(entries: List<VocabularyEntryEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVocabularySenses(senses: List<VocabularySenseEntity>)
+
+    @Query("DELETE FROM vocabulary_entries WHERE language = :language")
+    suspend fun deleteVocabularyEntriesForLanguage(language: String): Int
+
+    @Query("DELETE FROM lexeme_study_preferences WHERE lexemeId = :lexemeId")
+    suspend fun deleteStudyPreferenceRow(lexemeId: Long): Int
+
+    @Query(
+        "INSERT OR REPLACE INTO lexeme_study_preferences (lexemeId, preference) " +
+            "VALUES (:lexemeId, :preference)",
+    )
+    suspend fun upsertStudyPreferenceRow(lexemeId: Long, preference: String)
+
     /** Loads one stored version source through bounded UTF-8 chunks (never truncated). */
     suspend fun readVersionSource(versionUuid: String): String? {
         val chunkSize = LYRIC_SOURCE_READ_CHUNK_BYTES
@@ -243,7 +371,9 @@ interface MigrationImportDao : TrackLyricStateDao {
     }
 
     /** All local identity reads used by the preview, in one call. */
-    suspend fun librarySnapshot(): MigrationImportLibrarySnapshot {
+    suspend fun librarySnapshot(
+        includeVocabulary: Boolean = true,
+    ): MigrationImportLibrarySnapshot {
         val tracks = trackIdentities()
         val lexemes = lexemeIdentities()
         val lineRowsByVersion = lyricLineRows().groupBy { it.versionUuid }
@@ -280,7 +410,48 @@ interface MigrationImportDao : TrackLyricStateDao {
             practiceClipUuids = clipContents.keys,
             practiceClipContents = clipContents,
             lyricVersions = versionContents,
+            vocabulary = if (includeVocabulary) {
+                readLocalVocabularySnapshot()
+            } else {
+                LocalVocabularySnapshot()
+            },
         )
+    }
+
+    private suspend fun readLocalVocabularySnapshot(): LocalVocabularySnapshot {
+        val sensesByHead = localVocabularySenses().groupBy { it.language to it.normalizedForm }
+        return LocalVocabularySnapshot(
+            states = localVocabularyStates().map {
+                LocalVocabularyStateSnapshot(it.language, it.scopeMode)
+            },
+            groups = localVocabularyGroups().map {
+                ExportedVocabularyGroup(it.language, it.groupKey, it.displayName, it.selected)
+            },
+            memberships = localVocabularyMemberships().map {
+                ExportedVocabularyMembership(it.language, it.groupKey, it.normalizedForm)
+            },
+            entries = localVocabularyEntries().map { row ->
+                LocalVocabularyEntrySnapshot(
+                    language = row.language,
+                    normalizedForm = row.normalizedForm,
+                    displayForm = row.displayForm,
+                    searchKey = row.searchKey,
+                    senses = sensesByHead[row.language to row.normalizedForm].orEmpty()
+                        .sortedBy { it.senseOrder }
+                        .map { sense ->
+                            ExportedVocabularySense(
+                                partOfSpeech = sense.partOfSpeech,
+                                meaning = sense.meaning,
+                                ipa = sense.ipa,
+                                reading = sense.reading,
+                            )
+                        },
+                )
+            },
+            preferences = localStudyPreferences().map {
+                ExportedStudyPreference(it.lexemeUuid, it.preference)
+            },
+        ).normalized()
     }
 
     @Query("SELECT id FROM tracks WHERE externalUuid = :uuid LIMIT 1")
@@ -599,14 +770,38 @@ interface MigrationImportDao : TrackLyricStateDao {
         audioLocators: Map<String, String>,
         relinkReasons: Map<String, String>,
         expectedActiveVersions: Map<String, String?> = emptyMap(),
+        expectedVocabulary: LocalVocabularySnapshot? = null,
     ): MigrationImportResult {
         val schemaVersion = snapshot.packageValue.manifest.schemaVersion
-        if (schemaVersion > MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION) {
-            // Ticket 21 reads v3 packages but Ticket 22 owns applying them.
-            error("v$schemaVersion 备份还原尚未提供，本机数据未发生变化")
+        val supportsVocabulary = schemaVersion >= MIGRATION_PACKAGE_SCHEMA_VERSION
+        val liveSnapshot = librarySnapshot(includeVocabulary = supportsVocabulary)
+        if (supportsVocabulary) {
+            MigrationVocabularyRestore.validate(snapshot)?.let { reason ->
+                error("迁移包词汇与学习设置无效，导入已取消：$reason")
+            }
         }
-        MigrationImportMerge.blockingRejection(snapshot, librarySnapshot())?.let { reason ->
+        MigrationImportMerge.blockingRejection(snapshot, liveSnapshot)?.let { reason ->
             error("迁移包与本机内容冲突，导入已取消：$reason")
+        }
+        val vocabularyPlan: VocabularyRestorePlan = if (supportsVocabulary) {
+            val plan = MigrationVocabularyRestore.plan(snapshot, liveSnapshot.vocabulary, mode)
+            if (expectedVocabulary != null) {
+                val incoming = MigrationVocabularyRestore.vocabularySnapshotOf(snapshot)
+                val expected = MigrationVocabularyRestore.relevantLocalSnapshot(
+                    incoming,
+                    expectedVocabulary,
+                ).normalized()
+                val live = MigrationVocabularyRestore.relevantLocalSnapshot(
+                    incoming,
+                    liveSnapshot.vocabulary,
+                ).normalized()
+                if (expected != live && plan.hasChanges) {
+                    error("词汇或学习设置在预览后已发生变化，导入已取消，请重新预览")
+                }
+            }
+            plan
+        } else {
+            VocabularyRestorePlan()
         }
 
         var insertedTracks = 0
@@ -960,6 +1155,9 @@ interface MigrationImportDao : TrackLyricStateDao {
         for (pack in snapshot.languagePacks) {
             applyLanguagePack(pack, mode)
         }
+        if (vocabularyPlan.hasChanges) {
+            applyVocabularyPlan(vocabularyPlan)
+        }
 
         return MigrationImportResult(
             mode = mode,
@@ -973,6 +1171,104 @@ interface MigrationImportDao : TrackLyricStateDao {
                 audioLocators[it.externalUuid] == null && it.mediaSources.isNotEmpty()
             },
         )
+    }
+
+    /**
+     * Ticket 22: applies the pure v3 vocabulary plan inside the restore
+     * transaction. Groups are written before members, dictionary revisions bump
+     * only when the language dictionary actually changed, and represented
+     * preferences are written after every package lexeme has been resolved.
+     */
+    private suspend fun applyVocabularyPlan(plan: VocabularyRestorePlan) {
+        for (languagePlan in plan.languages) {
+            val language = languagePlan.language
+            if (languagePlan.replaceGroupSnapshot) {
+                deleteVocabularyMembershipsForLanguage(language)
+                deleteVocabularyGroupsForLanguage(language)
+            }
+            for (group in languagePlan.groupsToInsert) {
+                insertVocabularyGroupIfAbsent(
+                    language = language,
+                    groupKey = group.groupKey,
+                    displayName = group.displayName,
+                    selected = group.selected,
+                )
+            }
+            languagePlan.membershipsToInsert
+                .map { VocabularyMembershipEntity(it.language, it.groupKey, it.normalizedForm) }
+                .chunked(200)
+                .forEach { chunk -> insertVocabularyMemberships(chunk) }
+
+            when (val dictionary = languagePlan.dictionary) {
+                VocabularyDictionaryRestoreAction.None -> Unit
+                is VocabularyDictionaryRestoreAction.AddEntries -> writeVocabularyEntries(
+                    language = language,
+                    entries = dictionary.entries,
+                )
+                is VocabularyDictionaryRestoreAction.ReplaceEntries -> {
+                    deleteVocabularyEntriesForLanguage(language)
+                    writeVocabularyEntries(language = language, entries = dictionary.entries)
+                }
+            }
+
+            languagePlan.scopeModeToSet?.let { scopeMode ->
+                insertVocabularyStateIfAbsent(language, scopeMode)
+                val updated = updateVocabularyScopeMode(language, scopeMode)
+                check(updated == 1) { "语言 $language 的学习范围更新失败，导入已取消" }
+            }
+            if (languagePlan.bumpDictionaryRevision) {
+                ensureVocabularyState(language)
+                val bumped = bumpVocabularyDictionaryRevision(language)
+                check(bumped == 1) { "语言 $language 的词典版本号更新失败，导入已取消" }
+            }
+        }
+        for (action in plan.preferences) {
+            applyStudyPreference(action)
+        }
+    }
+
+    private suspend fun writeVocabularyEntries(
+        language: String,
+        entries: List<ExportedVocabularyEntry>,
+    ) {
+        if (entries.isEmpty()) return
+        entries
+            .map { entry ->
+                VocabularyEntryEntity(
+                    language = entry.language,
+                    normalizedForm = entry.normalizedForm,
+                    displayForm = entry.displayForm,
+                    searchKey = vocabularySearchKey(entry.language, entry.displayForm),
+                )
+            }
+            .chunked(200)
+            .forEach { chunk -> insertVocabularyEntries(chunk) }
+        entries
+            .flatMap { entry ->
+                entry.senses.mapIndexed { index, sense ->
+                    VocabularySenseEntity(
+                        language = entry.language,
+                        normalizedForm = entry.normalizedForm,
+                        senseOrder = index,
+                        partOfSpeech = sense.partOfSpeech,
+                        meaning = sense.meaning,
+                        ipa = sense.ipa,
+                        reading = sense.reading,
+                    )
+                }
+            }
+            .chunked(100)
+            .forEach { chunk -> insertVocabularySenses(chunk) }
+    }
+
+    private suspend fun applyStudyPreference(action: StudyPreferenceRestoreAction) {
+        val lexemeId = lexemeIdFor(action.lexemeUuid)
+            ?: error("学习偏好引用的词条 ${action.lexemeUuid} 无法解析，导入已取消")
+        if (action.preference == StudyPreference.FOLLOW.storageKey) {
+            deleteStudyPreferenceRow(lexemeId)
+        } else {
+            upsertStudyPreferenceRow(lexemeId, action.preference)
+        }
     }
 
     /** One pack per track version; REPLACE swaps its lines and points in the same transaction. */

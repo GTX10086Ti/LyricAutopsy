@@ -33,7 +33,6 @@ object MigrationImportReader {
             packageValue.manifest.schemaVersion,
         )
 
-        val restoreUnsupported = restoreUnsupportedConflicts(packageValue.manifest.schemaVersion)
         val decoded = runCatching { decodeSnapshot(packageValue) }
         if (decoded.isFailure) {
             if (duplicateConflicts.isNotEmpty()) {
@@ -42,7 +41,7 @@ object MigrationImportReader {
                 return MigrationImportRead.Ready(
                     preview = previewOf(
                         verified,
-                        duplicateConflicts + restoreUnsupported,
+                        duplicateConflicts,
                         audio = emptyList(),
                     ),
                     snapshot = emptySnapshot(packageValue),
@@ -58,7 +57,7 @@ object MigrationImportReader {
         if (structural != null) return MigrationImportRead.Rejected(structural)
 
         val audio = audioPreview(snapshot, verified, packageValue.manifest.mediaPolicy)
-        val conflicts = duplicateConflicts + restoreUnsupported +
+        val conflicts = duplicateConflicts +
             MigrationImportMerge.conflicts(snapshot, local)
         return MigrationImportRead.Ready(
             preview = previewOf(verified, conflicts, audio),
@@ -66,29 +65,9 @@ object MigrationImportReader {
             expectedActiveVersions = snapshot.tracks.associate { track ->
                 track.externalUuid to local.activeVersionUuids[track.externalUuid]
             },
+            expectedVocabulary = local.vocabulary,
         )
     }
-
-    /**
-     * Ticket 21 reads and validates v3 packages through the same section and
-     * reference checks, but restoring v3 vocabulary belongs to Ticket 22. A v3
-     * preview stays visible with a blocking conflict so no caller can report a
-     * v3 restore success before that apply path exists.
-     */
-    private fun restoreUnsupportedConflicts(schemaVersion: Int): List<MigrationImportConflict> =
-        if (schemaVersion > MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION) {
-            listOf(
-                MigrationImportConflict(
-                    kind = MigrationImportConflictKind.RESTORE_VERSION_NOT_SUPPORTED,
-                    identity = "schemaVersion=$schemaVersion",
-                    detail = "此备份为 v$schemaVersion 格式，包含词汇与学习设置；" +
-                        "当前版本尚不能还原 v$schemaVersion 备份，本机数据不会改变",
-                    blocking = true,
-                ),
-            )
-        } else {
-            emptyList()
-        }
 
     /**
      * A package is only normalized after its format marker, schema version,

@@ -118,6 +118,24 @@ fun MigrationImportControls(
                 "练习片段 ${preview.summary.practiceClips} 条",
                 modifier = Modifier.testTag("migration_import_clip_count"),
             )
+            if (preview.schemaVersion >= MIGRATION_PACKAGE_SCHEMA_VERSION) {
+                Text(
+                    "词汇分组 ${preview.summary.vocabularyGroups} 个",
+                    modifier = Modifier.testTag("migration_import_vocabulary_group_count"),
+                )
+                Text(
+                    "分组词条 ${preview.summary.vocabularyMemberships} 条",
+                    modifier = Modifier.testTag("migration_import_vocabulary_membership_count"),
+                )
+                Text(
+                    "导入词典词条 ${preview.summary.vocabularyEntries} 个",
+                    modifier = Modifier.testTag("migration_import_vocabulary_entry_count"),
+                )
+                Text(
+                    "学习偏好 ${preview.summary.studyPreferences} 条",
+                    modifier = Modifier.testTag("migration_import_study_preference_count"),
+                )
+            }
             Text(
                 text = "已核对备份内容；音频文件也已检查。",
                 style = MaterialTheme.typography.bodySmall,

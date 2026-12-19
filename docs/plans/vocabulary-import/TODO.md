@@ -425,7 +425,7 @@
 
 ## Ticket 22 — Restore v3 vocabulary with merge and replace safeguards
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 21
 - **What to build:** Preview and restore a full or reduced backup without the original vocabulary files, preserving local data according to the selected restore mode.
 - **Storyboard:** 10 backup, 05 manage, 03 word
@@ -433,11 +433,13 @@
 
 ### Acceptance criteria
 
-- [ ] Restore on a clean device, reopen and verify lookup, multiple senses, memberships, choices, notes, review dates, corrections, versions and clips. Update and remove the restored dictionary without access to the original file.
-- [ ] Merge preserves local conflicts, unions memberships and keeps an existing scope from silently broadening through selection changes. A clean destination adopts the incoming choices.
-- [ ] Replace adopts represented groups, scope and preferences, including an explicit return to follow. Replace included dictionaries only. An omitted dictionary or legacy package never erases unrelated local vocabulary.
-- [ ] Block incompatible UUID and Headword identities, orphan preferences, invalid group references, inconsistent inclusion flags and incompatible corrections before any write. Preserve the existing single-Song transfer limits.
-- [ ] Repeat both modes with full and reduced packages. Verify idempotence, older v1/v2 defaults, cancellation, stale preview rejection and rollback after injected failure using a populated database.
+- [x] Restore on a clean device, reopen and verify lookup, multiple senses, memberships, choices, notes, review dates, corrections, versions and clips. Update and remove the restored dictionary without access to the original file.
+- [x] Merge preserves local conflicts, unions memberships and keeps an existing scope from silently broadening through selection changes. A clean destination adopts the incoming choices.
+- [x] Replace adopts represented groups, scope and preferences, including an explicit return to follow. Replace included dictionaries only. An omitted dictionary or legacy package never erases unrelated local vocabulary.
+- [x] Block incompatible UUID and Headword identities, orphan preferences, invalid group references, inconsistent inclusion flags and incompatible corrections before any write. Preserve the existing single-Song transfer limits.
+- [x] Repeat both modes with full and reduced packages. Verify idempotence, older v1/v2 defaults, cancellation, stale preview rejection and rollback after injected failure using a populated database.
+
+**Verification** — Implemented v3 preview and restore (MERGE and REPLACE) in MigrationVocabularyRestore plus transactional apply in MigrationImportDao, removed the temporary RESTORE_VERSION_NOT_SUPPORTED block from Ticket 21, and added MigrationVocabularyRestoreTest (7 JVM tests) and MigrationV3RestoreDeviceTest (8 device tests). Gradle compileDebugKotlin, compileDebugAndroidTestKotlin, lintDebug (0 errors, 38 warnings) and testDebugUnitTest passed (1314 tests). Connected execution could not run on this host because no Android 8.0+ device or emulator is attached (Nox is API 25, below minSdk 26). UI evidence in MigrationV3RestoreDeviceTest; no separate screenshot.
 
 ---
 

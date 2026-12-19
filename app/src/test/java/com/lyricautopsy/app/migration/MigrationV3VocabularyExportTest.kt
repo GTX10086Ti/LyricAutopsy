@@ -376,7 +376,7 @@ class MigrationV3VocabularyExportTest {
     }
 
     @Test
-    fun `reader decodes a valid v3 package but blocks restore until ticket 22 can apply it`() =
+    fun `reader decodes a valid v3 package for restore without blocking`() =
         runBlocking {
             val assembly = assembleV3()
             val verified = MigrationPackageVerifier.verify(assembly.packageText)
@@ -393,12 +393,13 @@ class MigrationV3VocabularyExportTest {
                 entries = ready.snapshot.vocabularyEntries,
                 studyPreferences = ready.snapshot.studyPreferences,
             ))
-            assertTrue(ready.preview.isBlocked)
-            val blocking = ready.preview.conflicts.single {
-                it.kind == MigrationImportConflictKind.RESTORE_VERSION_NOT_SUPPORTED
-            }
-            assertTrue(blocking.blocking)
-            assertTrue(blocking.detail.contains("v3"))
+            assertFalse(ready.preview.isBlocked)
+            assertTrue(
+                ready.preview.conflicts.none {
+                    it.kind == MigrationImportConflictKind.RESTORE_VERSION_NOT_SUPPORTED
+                },
+            )
+            assertEquals(LocalVocabularySnapshot(), ready.expectedVocabulary)
         }
 
     @Test
@@ -516,6 +517,107 @@ class MigrationV3VocabularyExportTest {
         assertTrue(ready.snapshot.vocabularyEntries.isEmpty())
         assertTrue(ready.snapshot.studyPreferences.isEmpty())
     }
+
+    @Test
+    fun `v3 preview blocks incompatible lexeme uuid and headword identities`() = runBlocking {
+        val verified = MigrationPackageVerifier.verify(assembleV3().packageText)
+            as MigrationPackageVerification.Verified
+        val uuidConflict = MigrationImportLibrarySnapshot(
+            lexemeUuids = setOf(MigrationImportFixtures.EN_LEXEME),
+            lexemeIdentities = mapOf(
+                MigrationImportFixtures.EN_LEXEME to MigrationLexemeIdentity("ja", "のこる"),
+            ),
+        )
+        val uuidReady = MigrationImportReader.read(verified, uuidConflict) as MigrationImportRead.Ready
+        assertTrue(
+            uuidReady.preview.conflicts.any {
+                it.kind == MigrationImportConflictKind.LEXEME_IDENTITY_CONFLICT && it.blocking
+            },
+        )
+        assertTrue(uuidReady.preview.isBlocked)
+
+        val headConflict = MigrationImportLibrarySnapshot(
+            lexemeUuids = setOf("other-local-lexeme"),
+            lexemeHeadForms = setOf("en" to "linger"),
+            lexemeIdentities = mapOf(
+                "other-local-lexeme" to MigrationLexemeIdentity("en", "linger"),
+            ),
+        )
+        val headReady = MigrationImportReader.read(verified, headConflict) as MigrationImportRead.Ready
+        assertTrue(
+            headReady.preview.conflicts.any {
+                it.kind == MigrationImportConflictKind.LEXEME_HEAD_FORM_COLLISION && it.blocking
+            },
+        )
+        assertTrue(headReady.preview.isBlocked)
+    }
+
+    @Test
+    fun `v3 reader rejects orphan preferences inclusion mismatches and incompatible corrections`() =
+        runBlocking {
+            val verified = MigrationPackageVerifier.verify(assembleV3().packageText)
+                as MigrationPackageVerification.Verified
+            val base = verified.packageValue
+            fun readWith(section: String, text: String): MigrationImportRead {
+                val sections = LinkedHashMap(base.sections).apply { put(section, text) }
+                return MigrationImportReader.read(rebuildV3(base, sections), MigrationImportLibrarySnapshot())
+            }
+
+            val orphan = readWith(
+                MigrationSections.STUDY_PREFERENCES,
+                MigrationVocabularyExport.encodeStudyPreferences(
+                    listOf(
+                        ExportedStudyPreference(
+                            "ghost-lexeme",
+                            StudyPreference.FORCE.storageKey,
+                        ),
+                    ),
+                ),
+            )
+            assertTrue(orphan is MigrationImportRead.Rejected)
+            assertTrue(
+                (orphan as MigrationImportRead.Rejected).reason.contains("不存在的词条"),
+            )
+
+            val originalSettings = MigrationVocabularyExport.decodeSettings(
+                base.sections.getValue(MigrationSections.VOCABULARY_SETTINGS),
+            )
+            val mismatch = readWith(
+                MigrationSections.VOCABULARY_SETTINGS,
+                MigrationVocabularyExport.encodeSettings(
+                    originalSettings.map {
+                        if (it.language == "en") it.copy(dictionaryIncluded = false) else it
+                    },
+                ),
+            )
+            assertTrue(mismatch is MigrationImportRead.Rejected)
+            assertTrue(
+                (mismatch as MigrationImportRead.Rejected).reason.contains("dictionaryIncluded=false"),
+            )
+
+            val badCorrection = readWith(
+                MigrationSections.USER_CONTENT,
+                MigrationUserContentExport.encodeUserContent(
+                    listOf(
+                        ExportedUserContent(
+                            externalUuid = MigrationImportFixtures.JA_LEXEME,
+                            note = null,
+                            familiarity = "UNKNOWN",
+                            hidden = false,
+                            tags = emptyList(),
+                            overrides = listOf(
+                                ExportedUserOverride("IPA", "/no/", 2L),
+                            ),
+                            updatedAt = null,
+                        ),
+                    ),
+                ),
+            )
+            assertTrue(badCorrection is MigrationImportRead.Rejected)
+            assertTrue(
+                (badCorrection as MigrationImportRead.Rejected).reason.contains("不适用于语言 ja"),
+            )
+        }
 
     // -----------------------------------------------------------------
     // Fixtures

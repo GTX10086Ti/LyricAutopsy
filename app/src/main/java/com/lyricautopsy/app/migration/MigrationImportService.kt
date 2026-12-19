@@ -51,7 +51,13 @@ class DefaultMigrationImportService @Inject constructor(
             return MigrationImportRead.Rejected(verification.reason)
         }
         val verified = verification as MigrationPackageVerification.Verified
-        return MigrationImportReader.read(verified, dao.librarySnapshot())
+        val schemaVersion = verified.packageValue.manifest.schemaVersion
+        return MigrationImportReader.read(
+            verified,
+            dao.librarySnapshot(
+                includeVocabulary = schemaVersion >= MIGRATION_PACKAGE_SCHEMA_VERSION,
+            ),
+        )
     }
 
     override suspend fun confirm(
@@ -71,6 +77,7 @@ class DefaultMigrationImportService @Inject constructor(
                 locators,
                 relinkReasons,
                 ready.expectedActiveVersions,
+                ready.expectedVocabulary,
             )
         } catch (failure: Throwable) {
             // The Room transaction has rolled back. Discard only the audio
