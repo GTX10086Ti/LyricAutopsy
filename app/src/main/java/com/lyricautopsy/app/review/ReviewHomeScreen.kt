@@ -142,6 +142,15 @@ fun ReviewHomeScreen(
         // time.
         mutableStateOf(initialQueue?.let { ReviewSessionState(it) })
     }
+    // Ticket 16: the lexeme snapshot a started session renders from. Scope
+    // edits re-emit the live entries Flow, so the session freezes its own
+    // identities/forms and keeps the current card readable even after it
+    // leaves the next queue. Empty means "no frozen snapshot yet" (a restored
+    // initialQueue test seam or a session that never captured entries), in
+    // which case the live entries are used as before.
+    var sessionEntries by rememberSaveable(stateSaver = ReviewSessionEntriesSaver) {
+        mutableStateOf(emptyList<ReviewLexemeEntry>())
+    }
     // Set only when "下一词" left no renderable card (T11.5): the spec returns to
     // the review home on completion, so the finished state is a notice here
     // instead of a separate screen. Saving it keeps the notice across
@@ -164,6 +173,11 @@ fun ReviewHomeScreen(
         }
     }
 
+    // Ticket 16: while a session is active it renders from its frozen snapshot
+    // (when one was captured) instead of the live scope-filtered entries Flow.
+    val currentEntries: List<ReviewLexemeEntry>? =
+        if (session != null && sessionEntries.isNotEmpty()) sessionEntries else entries
+
     // A recall page with no display instant — restored from a save, or reached
     // while the entries were still loading — starts its measurement here, when
     // the page is actually on screen (T11.8). Otherwise the learner would be
@@ -171,7 +185,7 @@ fun ReviewHomeScreen(
     // load. Keyed on the condition itself so it stamps exactly once: the write
     // makes the condition false, and holding the key (instead of running on
     // every recomposition) keeps the instant from moving per frame.
-    val recallAwaitingShownAt = entries != null && session.let {
+    val recallAwaitingShownAt = currentEntries != null && session.let {
         it != null && it.stage == ReviewStage.RECALL && it.recallShownAt == null
     }
     LaunchedEffect(recallAwaitingShownAt) {
@@ -200,10 +214,11 @@ fun ReviewHomeScreen(
         when (val advanced = session?.advance(advanceAt = now())) {
             is ReviewAdvance.Next -> {
                 onFinalResult(advanced.result)
-                when (val step = nextStepAfterAdvance(advanced, entries)) {
+                when (val step = nextStepAfterAdvance(advanced, currentEntries)) {
                     is ReviewNextStep.Show -> session = step.session
                     ReviewNextStep.Complete -> {
                         session = null
+                        sessionEntries = emptyList()
                         completionNotice = true
                     }
                 }
@@ -211,6 +226,7 @@ fun ReviewHomeScreen(
             is ReviewAdvance.Completed -> {
                 onFinalResult(advanced.result)
                 session = null
+                sessionEntries = emptyList()
                 completionNotice = true
             }
             null -> Unit
@@ -240,6 +256,7 @@ fun ReviewHomeScreen(
             ) return@launch
             completionNotice = false
             onRoundStart()
+            sessionEntries = eligible
             session = ReviewSessionState(
                 ReviewQueueState.fromEntries(eligible, mode, languageTag),
                 recallShownAt = now(),
@@ -257,6 +274,7 @@ fun ReviewHomeScreen(
             confirmPendingExit = true
         } else {
             session = null
+            sessionEntries = emptyList()
         }
     }
     if (confirmPendingExit && current?.showsDetail == true) {
@@ -275,6 +293,7 @@ fun ReviewHomeScreen(
                     onClick = {
                         confirmPendingExit = false
                         session = null
+                        sessionEntries = emptyList()
                     },
                     modifier = Modifier.testTag("review_pending_exit_discard"),
                 ) { Text("放弃这次评定并退出") }
@@ -285,11 +304,26 @@ fun ReviewHomeScreen(
     LaunchedEffect(current != null) {
         onFocusedDestinationChanged(current != null)
     }
-    val loadedEntries = entries
+    val loadedEntries = currentEntries
     val detailLexemeId = current?.takeIf { it.showsDetail }?.currentLexemeId
     val detailLanguageTag = detailLexemeId?.let { id ->
         loadedEntries?.firstOrNull { it.lexemeId == id }?.languageTag
     } ?: current?.queue?.languageTag.orEmpty()
+    // Ticket 16: open the shared scope editor for the card on screen (mixed
+    // queues carry no single language tag), and return to the same stage.
+    val sessionScopeLanguage = current?.let { state ->
+        val card = if (state.showsDetail) {
+            state.currentLexemeId?.let { id ->
+                recallCardOf(state.queue, loadedEntries.orEmpty(), id)
+            }
+        } else {
+            recallCardOf(state.queue, loadedEntries.orEmpty())
+        }
+        card?.languageTag ?: state.queue.languageTag
+    }
+    val openSessionScope: (() -> Unit)? = scopeRepository?.let {
+        { scopeLanguage = sessionScopeLanguage ?: "en" }
+    }
     val rawContextsFlow: Flow<List<ReviewLexemeContext>> = remember(
         repository,
         detailLexemeId,
@@ -401,6 +435,7 @@ fun ReviewHomeScreen(
                     onBackToLyrics = onOpenReviewLyricLine,
                     onOpenGrammarPack = onOpenReviewGrammarPack,
                     notices = notices,
+                    onOpenScope = openSessionScope,
                 )
             } else {
                 // A detail stage missing the rating or the bound lexeme is not
@@ -409,7 +444,10 @@ fun ReviewHomeScreen(
                 ReviewRecallScreen(
                     queue = current.queue,
                     entries = loadedEntries,
-                    onExit = { session = null },
+                    onExit = {
+                        session = null
+                        sessionEntries = emptyList()
+                    },
                     // Read the session again instead of reusing `current`: the
                     // composition-time value may already be stale. The clock is
                     // read here too, because this click is the instant the
@@ -424,6 +462,7 @@ fun ReviewHomeScreen(
                         )
                     },
                     notices = notices,
+                    onOpenScope = openSessionScope,
                 )
             }
         }
@@ -747,5 +786,31 @@ internal val ReviewSessionStateSaver = listSaver<ReviewSessionState?, Any>(
                 firstRatingAt = if (keepsDetail) firstRatingAt else null,
             )
         }.getOrNull()
+    },
+)
+
+/**
+ * Ticket 16: saves the started session's frozen lexeme snapshot as a flat list
+ * of `(id, languageTag, normalizedForm)` triples.
+ *
+ * The live entries Flow follows the current learning scope, so a scope edit can
+ * drop the card on screen or reorder the round. The snapshot is what keeps the
+ * ordered identities, current card and completed set stable across scope
+ * changes and recreation; a malformed triple is skipped instead of restoring a
+ * half-valid entry. An older save without this slot simply restores an empty
+ * snapshot and falls back to the live entries as before.
+ */
+internal val ReviewSessionEntriesSaver = listSaver<List<ReviewLexemeEntry>, Any>(
+    save = { entries ->
+        entries.flatMap { listOf(it.lexemeId, it.languageTag, it.normalizedForm) }
+    },
+    restore = { slots ->
+        slots.chunked(3).mapNotNull { chunk ->
+            if (chunk.size != 3) return@mapNotNull null
+            val id = (chunk[0] as? Number)?.toLong() ?: return@mapNotNull null
+            val language = chunk[1] as? String ?: return@mapNotNull null
+            val form = chunk[2] as? String ?: return@mapNotNull null
+            ReviewLexemeEntry(lexemeId = id, languageTag = language, normalizedForm = form)
+        }
     },
 )

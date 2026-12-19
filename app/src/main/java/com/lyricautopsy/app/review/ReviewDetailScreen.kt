@@ -125,6 +125,8 @@ fun ReviewDetailScreen(
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
     notices: List<ReviewNotice> = emptyList(),
+    /** Ticket 16: opens the scope editor without touching the frozen session. */
+    onOpenScope: (() -> Unit)? = null,
 ) {
     val card = remember(queue, entries, lexemeId) {
         recallCardOf(queue = queue, entries = entries, lexemeId = lexemeId)
@@ -155,6 +157,8 @@ fun ReviewDetailScreen(
             centerTag = "review_detail_provisional",
             onExit = { playback?.stopPreview(); onExit() },
             exitTag = "review_detail_exit",
+            onOpenScope = onOpenScope,
+            scopeTag = "review_detail_scope",
         )
 
         Text(

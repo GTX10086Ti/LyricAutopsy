@@ -153,6 +153,8 @@ fun ReviewRecallScreen(
     onSelectRating: (ReviewRating, Long) -> Unit,
     modifier: Modifier = Modifier,
     notices: List<ReviewNotice> = emptyList(),
+    /** Ticket 16: opens the scope editor without touching the frozen session. */
+    onOpenScope: (() -> Unit)? = null,
 ) {
     val card = remember(queue, entries) { recallCardOf(queue = queue, entries = entries) }
     if (card == null) {
@@ -180,6 +182,8 @@ fun ReviewRecallScreen(
             centerTag = "review_recall_progress",
             onExit = onExit,
             exitTag = "review_recall_exit",
+            onOpenScope = onOpenScope,
+            scopeTag = "review_recall_scope",
         )
         LinearProgressIndicator(
             progress = { card.position.toFloat() / card.total.coerceAtLeast(1) },

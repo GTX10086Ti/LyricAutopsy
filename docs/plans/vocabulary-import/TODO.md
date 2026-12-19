@@ -308,7 +308,7 @@
 
 ## Ticket 16 — Preserve the current review session during scope changes
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 13
 - **What to build:** Adjust Learning scope from an active session and return to the same question or provisional judgment. Apply the new scope to the next session.
 - **Storyboard:** 08 review, 02 scope
@@ -316,10 +316,12 @@
 
 ### Acceptance criteria
 
-- [ ] Open scope from recall and from a revealed answer. Applying or cancelling returns to the same stage, current Lexeme, ordered session and completed set, even if the current card leaves scope.
-- [ ] Choose 模糊 in a mixed session, change scope and recreate the screen. The revealed answer and provisional choice survive. A pending question stays clue-free when no judgment has been made.
-- [ ] Change the provisional rating and advance. Record exactly one final event and state update for the original Lexeme. Leaving without advancing writes no pending rating.
-- [ ] Complete the session and start another. Fresh counts and the next queue reflect the saved scope. Cover single-language and mixed modes, including a now-empty selection.
+- [x] Open scope from recall and from a revealed answer. Applying or cancelling returns to the same stage, current Lexeme, ordered session and completed set, even if the current card leaves scope.
+- [x] Choose 模糊 in a mixed session, change scope and recreate the screen. The revealed answer and provisional choice survive. A pending question stays clue-free when no judgment has been made.
+- [x] Change the provisional rating and advance. Record exactly one final event and state update for the original Lexeme. Leaving without advancing writes no pending rating.
+- [x] Complete the session and start another. Fresh counts and the next queue reflect the saved scope. Cover single-language and mixed modes, including a now-empty selection.
+
+**Verification** — Gradle compileDebugKotlin, compileDebugAndroidTestKotlin, lintDebug (0 errors, 38 warnings) and testDebugUnitTest passed (1262 tests, including ReviewSessionEntriesSaverTest). ReviewScopeSessionDeviceTest compiles; connected execution could not run on this host because no Android 8.0+ device or emulator is attached (Nox is API 25, below minSdk 26). UI evidence in ReviewScopeSessionDeviceTest; no separate screenshot.
 
 ---
 
