@@ -288,7 +288,7 @@
 
 ## Ticket 15 — Mark learning targets in the Song reader
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 14
 - **What to build:** Use Storyboard A to distinguish study underlines from playback highlighting, inspect the in-Song count and browse all recognized Lexemes without leaving the Song.
 - **Storyboard:** 01 song, 02 scope, 03 word
@@ -296,11 +296,13 @@
 
 ### Acceptance criteria
 
-- [ ] Keep the existing player, 逐句 / 词条 tabs, scope shortcut, current-line card and complete lyric list. The fixture shows eight distinct English Lexemes, four in scope and three eligible for markers.
-- [ ] Only Happy is underlined in the opening line. Apply the theme underline at each eligible original Occurrence, including repeats. Preserve the distinct active-row background, translation controls and listening gestures.
-- [ ] Tap the full-list row to select the line and tap any recognized word in the current card for lookup. Turning 学习标记 off leaves lookup, selection, playback and counts unchanged. The default is on and the last choice survives restart.
-- [ ] Show status and effective meaning in the Lexeme tab. Deduplicate by language and Headword within the active version. Respect list visibility separately. Explain a zero count and offer a scope change without hiding lyrics.
-- [ ] Apply an exception or switch versions and verify immediate updates, including mixed-language lines and multiple groups. Keep translations free of study markers.
+- [x] Keep the existing player, 逐句 / 词条 tabs, scope shortcut, current-line card and complete lyric list. The fixture shows eight distinct English Lexemes, four in scope and three eligible for markers.
+- [x] Only Happy is underlined in the opening line. Apply the theme underline at each eligible original Occurrence, including repeats. Preserve the distinct active-row background, translation controls and listening gestures.
+- [x] Tap the full-list row to select the line and tap any recognized word in the current card for lookup. Turning 学习标记 off leaves lookup, selection, playback and counts unchanged. The default is on and the last choice survives restart.
+- [x] Show status and effective meaning in the Lexeme tab. Deduplicate by language and Headword within the active version. Respect list visibility separately. Explain a zero count and offer a scope change without hiding lyrics.
+- [x] Apply an exception or switch versions and verify immediate updates, including mixed-language lines and multiple groups. Keep translations free of study markers.
+
+**Verification** — Gradle compileDebugKotlin, compileDebugAndroidTestKotlin, lintDebug (0 errors, 38 warnings) and testDebugUnitTest passed (1259 tests, including StudyReaderPolicyTest). StudyReaderMarkersDeviceTest compiles; connected execution could not run on this host because no Android 8.0+ device or emulator is attached (Nox is API 25, below minSdk 26). UI evidence in StudyReaderMarkersDeviceTest; no separate screenshot.
 
 ---
 

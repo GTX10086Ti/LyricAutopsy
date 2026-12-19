@@ -116,7 +116,9 @@ import com.lyricautopsy.app.review.ReviewRepository
 import com.lyricautopsy.app.review.recordReviewEventOrNull
 import com.lyricautopsy.app.study.LearningScopeRepository
 import com.lyricautopsy.app.study.RoomLearningScopeRepository
+import com.lyricautopsy.app.study.RoomStudyEligibilityRepository
 import com.lyricautopsy.app.study.RoomStudyPreferenceRepository
+import com.lyricautopsy.app.study.StudyEligibilityRepository
 import com.lyricautopsy.app.study.StudyPreferenceRepository
 import com.lyricautopsy.app.search.SearchRepository
 import com.lyricautopsy.app.search.SearchResult
@@ -656,6 +658,11 @@ fun LyricAutopsyApp(
     val studyPreferenceRepository: StudyPreferenceRepository? = remember(database) {
         database?.let { RoomStudyPreferenceRepository(it) }
     }
+    // Ticket 15: one shared study projection for reader markers, scope summary
+    // and Lexeme-tab status.
+    val studyEligibilityRepository: StudyEligibilityRepository? = remember(database) {
+        database?.let { RoomStudyEligibilityRepository(it) }
+    }
     var lookupId by rememberSaveable { mutableStateOf<Long?>(null) }
     fun openSearchResult(result: SearchResult) {
         if (lookupDao != null && result.lexemeId != null) {
@@ -888,6 +895,7 @@ fun LyricAutopsyApp(
                             // Ticket 18: reach 歌词管理 from Song details → ⋮.
                             importedFieldsLookup = importedFieldsLookup,
                             scopeRepository = learningScopeRepository,
+                            studyEligibilityRepository = studyEligibilityRepository,
                             onOpenLyricManagement = {
                                 if (lyricVersionManagementSource == null) {
                                     unavailableMessage = "无法打开歌词管理：歌词数据层不可用。"

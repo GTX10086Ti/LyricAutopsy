@@ -150,6 +150,10 @@ import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.study.LearningScopeDialog
 import com.lyricautopsy.app.study.LearningScopeRepository
+import com.lyricautopsy.app.study.StudyEligibilityRepository
+import com.lyricautopsy.app.study.StudyScopeRow
+import com.lyricautopsy.app.study.markedSpans
+import com.lyricautopsy.app.study.studyStatusLabel
 import com.lyricautopsy.app.usercontent.ImportedLexemeFields
 import com.lyricautopsy.app.usercontent.UserContentFileRead
 import com.lyricautopsy.app.usercontent.UserContentRepository
@@ -190,6 +194,9 @@ private const val MODE_LEXEMES = true
 
 /** `0` is not a lexeme id, so it doubles as "no card is expanded". */
 private const val NO_EXPANDED_LEXEME = 0L
+
+/** Languages covered by the shared study projection (Ticket 13/15). */
+private val STUDY_LANGUAGE_TAGS: List<String> = SupportedLanguage.entries.map { it.tag }
 
 /** One queued boundary audition, tied to the card that made the edit. */
 private data class PendingAudition(
@@ -421,6 +428,14 @@ fun TrackDetailScreen(
     importedFieldsLookup: ImportedFieldsLookup? = null,
     /** Ticket 13: Song overflow → 学习范围 opens the shared scope editor. */
     scopeRepository: LearningScopeRepository? = null,
+    /**
+     * Ticket 15: the shared study projection for reader underlines, the scope
+     * summary and Lexeme-tab status. Null keeps previews and older tests on the
+     * pre-marker rendering without any study controls.
+     */
+    studyEligibilityRepository: StudyEligibilityRepository? = null,
+    /** Ticket 15 seam: tests inject a store; production uses the app SharedPreferences store. */
+    studyMarkerPreferencesStore: StudyMarkerPreferenceStore? = null,
     modifier: Modifier = Modifier,
     statusContent: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -604,6 +619,35 @@ fun TrackDetailScreen(
             SupportedLanguage.fromTag(it.current.language)
         }
         (fromIdentity ?: fromLine ?: SupportedLanguage.ENGLISH).tag
+    }
+    // Ticket 15: the shared study projection drives reader underlines, the
+    // in-Song scope summary and Lexeme-tab status. `now` is bound once per
+    // opened Song; every scope/preference/familiarity/version write still
+    // re-emits through Room's observed tables.
+    val studyMode = studyEligibilityRepository != null
+    val studyNow = remember(studyEligibilityRepository, track.trackId) { now() }
+    val studyScopeRowsFlow = remember(studyEligibilityRepository, studyNow) {
+        studyEligibilityRepository?.observeScopeRows(STUDY_LANGUAGE_TAGS, studyNow)
+            ?: flowOf(emptyList())
+    }
+    val studyScopeRows by studyScopeRowsFlow.collectAsState(initial = emptyList())
+    val studyRowsById = remember(studyScopeRows) { studyScopeRows.associateBy { it.lexemeId } }
+    val markedLexemeIds = remember(studyScopeRows) {
+        studyScopeRows.asSequence()
+            .filter { it.isMarked }
+            .map { it.lexemeId }
+            .toSet()
+    }
+    val trackScopeSummaryFlow = remember(studyEligibilityRepository, track.trackId, studyNow) {
+        studyEligibilityRepository?.observeTrackScope(track.trackId, studyNow) ?: flowOf(null)
+    }
+    val trackScopeSummary by trackScopeSummaryFlow.collectAsState(initial = null)
+    val studyMarkerStore = rememberStudyMarkerPreferenceStore(studyMarkerPreferencesStore)
+    val markersEnabled by studyMarkerStore.markersEnabled.collectAsState()
+    val openLearningScope: (() -> Unit)? = if (scopeRepository != null) {
+        { scopeLanguage = scopeLanguageForSong }
+    } else {
+        null
     }
     // Ticket 14: target and original-line snapshot captured when the external
     // annotation preview opens. A version switch or recording revision change
@@ -1315,16 +1359,16 @@ fun TrackDetailScreen(
         extractionResult = lexemeExtraction?.finishInitialPass(track.trackId, version)
     }
 
-    // One flat, already ordered projection for the whole song. It is collected
-    // only in lexeme mode: the per-line browser never opens this query, so
-    // reading lyrics does not keep a full-song projection live. null = not
-    // emitted yet, so "0 词条" is never flashed before the first load.
+    // One flat, already ordered projection for the whole song. In lexeme mode
+    // it feeds the browser; in lyrics mode it is collected only when the study
+    // projection is wired (Ticket 15), because the full lyric list needs every
+    // line's Occurrences to draw study underlines. null = not emitted yet.
     var trackLexemes by remember(track.trackId) {
         mutableStateOf<List<LineLexeme>?>(null)
     }
-    LaunchedEffect(track.trackId, workVersion, lexemeDataSource, lexemeMode) {
+    LaunchedEffect(track.trackId, workVersion, lexemeDataSource, lexemeMode, studyMode) {
         val source = lexemeDataSource
-        if (!lexemeMode || source == null) return@LaunchedEffect
+        if ((!lexemeMode && !studyMode) || source == null) return@LaunchedEffect
         source.observeTrackLexemes(track.trackId).collect { trackLexemes = it }
     }
     // Ticket 11: only rows tagged with the currently displayed active version
@@ -1336,6 +1380,11 @@ fun TrackDetailScreen(
     // recomposition or mode toggle.
     val orderedLexemes = remember(versionTrackLexemes, sessionSeed) {
         versionTrackLexemes?.let { stableShuffle(groupTrackLexemes(it), sessionSeed) }
+    }
+    // Ticket 15: full-list underline spans come from the same active-version
+    // projection, grouped by line identity (repeats keep separate spans).
+    val lineLexemesByLine = remember(versionTrackLexemes) {
+        versionTrackLexemes.orEmpty().groupBy { it.lyricLineId }
     }
 
     // Learner-owned content, collected only in lexeme mode (the lyric browser
@@ -1456,11 +1505,7 @@ fun TrackDetailScreen(
             onOpenExternalAnnotation = ::openExternalAnnotation,
             onOpenPracticeSettings = ::openPracticeSettings,
             onOpenLyricManagement = onOpenLyricManagement,
-            onOpenLearningScope = if (scopeRepository != null) {
-                { scopeLanguage = scopeLanguageForSong }
-            } else {
-                null
-            },
+            onOpenLearningScope = openLearningScope,
             onRelinkAudio = onRelinkAudio,
             onBack = {
                 stopPracticeAudio()
@@ -1578,6 +1623,7 @@ fun TrackDetailScreen(
             ) {
                 TrackDetailModeSwitch(
                     lexemeMode = true,
+                    lexemeCount = trackScopeSummary?.totalLexemes,
                     onSelectMode = { requested ->
                         if (!requested) {
                             stopPracticeAudio()
@@ -1586,6 +1632,14 @@ fun TrackDetailScreen(
                         }
                     },
                 )
+                if (studyMode) {
+                    StudyReaderControls(
+                        summary = trackScopeSummary,
+                        markersEnabled = markersEnabled,
+                        onMarkersEnabledChange = studyMarkerStore::setMarkersEnabled,
+                        onOpenScope = openLearningScope,
+                    )
+                }
                 val rows = versionTrackLexemes
                 LexemeBrowserSection(
                         modifier = Modifier.weight(1f),
@@ -1595,6 +1649,7 @@ fun TrackDetailScreen(
                         showHiddenLexemes = showHiddenLexemes,
                         onToggleShowHidden = { showHiddenLexemes = it },
                         userContent = userContent,
+                        studyRowsById = studyRowsById,
                         cardActions = cardActions,
                         userContentRepository = userContentRepository,
                         importedFieldsLookup = importedFieldsLookup,
@@ -1712,6 +1767,10 @@ fun TrackDetailScreen(
             LyricLineBrowser(
                 onLookup = onLookup,
                 focusedOccurrence = focusedOccurrence,
+                studyMode = studyMode,
+                showStudyMarkers = studyMode && markersEnabled,
+                markedLexemeIds = markedLexemeIds,
+                lineLexemesByLine = lineLexemesByLine,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -1745,6 +1804,7 @@ fun TrackDetailScreen(
                     )
                     TrackDetailModeSwitch(
                         lexemeMode = false,
+                        lexemeCount = trackScopeSummary?.totalLexemes,
                         onSelectMode = { requested ->
                             if (requested) {
                                 stopPracticeAudio()
@@ -1753,6 +1813,14 @@ fun TrackDetailScreen(
                             }
                         },
                     )
+                    if (studyMode) {
+                        StudyReaderControls(
+                            summary = trackScopeSummary,
+                            markersEnabled = markersEnabled,
+                            onMarkersEnabledChange = studyMarkerStore::setMarkersEnabled,
+                            onOpenScope = openLearningScope,
+                        )
+                    }
                     if (packMissing != null) {
                         Text(
                             text = "${packMissing.language.displayName}歌词暂不提取词条：" +
@@ -2113,6 +2181,7 @@ fun TrackDetailScreen(
 private fun TrackDetailModeSwitch(
     lexemeMode: Boolean,
     onSelectMode: (Boolean) -> Unit,
+    lexemeCount: Int? = null,
 ) {
     Row(
         modifier = Modifier.testTag("track_detail_mode_switch"),
@@ -2126,7 +2195,7 @@ private fun TrackDetailModeSwitch(
             modifier = Modifier.testTag("mode_lyrics"),
         )
         StudyChoiceChip(
-            label = "词条",
+            label = if (lexemeCount == null) "词条" else "词条 · $lexemeCount",
             selected = lexemeMode,
             onClick = { onSelectMode(MODE_LEXEMES) },
             modifier = Modifier.testTag("mode_lexemes"),
@@ -2186,6 +2255,7 @@ private fun LexemeBrowserSection(
     showHiddenLexemes: Boolean = false,
     onToggleShowHidden: (Boolean) -> Unit = {},
     userContent: Map<Long, LexemeUserContent> = emptyMap(),
+    studyRowsById: Map<Long, StudyScopeRow> = emptyMap(),
     cardActions: LexemeCardActions? = null,
     userContentRepository: UserContentRepository? = null,
     importedFieldsLookup: ImportedFieldsLookup? = null,
@@ -2279,6 +2349,7 @@ private fun LexemeBrowserSection(
                                 canPlayLine = canPlayLine,
                                 previewingLineId = previewingLineId,
                                 userContent = userContent[lexeme.lexemeId],
+                                studyRow = studyRowsById[lexeme.lexemeId],
                                 actions = cardActions,
                                 importedFieldsLookup = importedFieldsLookup,
                                 grammarPack = grammarPack,
@@ -2302,6 +2373,7 @@ private fun LexemeBrowserSection(
                         canPlayLine = canPlayLine,
                         previewingLineId = previewingLineId,
                         userContent = userContent[lexeme.lexemeId],
+                        studyRow = studyRowsById[lexeme.lexemeId],
                         actions = cardActions,
                         importedFieldsLookup = importedFieldsLookup,
                         grammarPack = grammarPack,
@@ -2747,6 +2819,7 @@ private fun LexemeContextCard(
     canPlayLine: Boolean,
     previewingLineId: Long?,
     userContent: LexemeUserContent?,
+    studyRow: StudyScopeRow? = null,
     actions: LexemeCardActions?,
     importedFieldsLookup: ImportedFieldsLookup? = null,
     grammarPack: GrammarPackEntity? = null,
@@ -2767,6 +2840,26 @@ private fun LexemeContextCard(
     val importedFields by remember(importedFieldsLookup, lexemeLanguage, lexeme.normalizedForm) {
         importedFieldsLookup?.fields(lexemeLanguage, lexeme.normalizedForm) ?: flowOf(null)
     }.collectAsState(initial = null)
+    // Ticket 15: the collapsed card shows the effective meaning (correction,
+    // built-in, then imported fallback) and the projection-derived study
+    // status, so both are readable without expanding the card.
+    val resolvedFields = resolveLexemeFields(
+        language = lexemeLanguage,
+        builtInMeaning = lexeme.dictionaryMeaning,
+        builtInIpa = lexeme.ipa,
+        builtInReading = lexeme.reading,
+        builtInPartOfSpeech = lexeme.partOfSpeech,
+        meaningOverride = userContent?.meaningOverride,
+        ipaOverride = userContent?.ipaOverride,
+        readingOverride = userContent?.readingOverride,
+        imported = importedFields,
+    )
+    val effectiveMeaning = resolvedFields.meaning.value?.takeIf { it.isNotBlank() }
+    val effectiveMeaningOrigin = when (resolvedFields.meaning.origin) {
+        FieldOrigin.USER_CORRECTION -> "（我的纠正）"
+        FieldOrigin.IMPORTED -> "（导入词典）"
+        else -> ""
+    }
     StudySectionCard {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -2806,6 +2899,19 @@ private fun LexemeContextCard(
                     } · 在这首歌出现 ${lexeme.occurrenceCount} 次",
                     style = MaterialTheme.typography.bodySmall,
                 )
+                Text(
+                    text = "释义：${effectiveMeaning ?: "暂无释义"}$effectiveMeaningOrigin",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("lexeme_card_meaning_$tagSuffix"),
+                )
+                if (studyRow != null) {
+                    Text(
+                        text = "学习状态：${studyStatusLabel(studyRow)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lexeme_study_status_$tagSuffix"),
+                    )
+                }
                 Text(
                     text = if (expanded) "▴ 收起歌词原句" else "▾ 查看歌词原句",
                     style = MaterialTheme.typography.labelSmall,
@@ -3781,6 +3887,11 @@ private fun LyricLineBrowser(
     onLookup: ((Long) -> Unit)?,
     focusedOccurrence: Long?,
     modifier: Modifier = Modifier,
+    /** Ticket 15: projection-backed underline rendering (off keeps pre-marker behavior). */
+    studyMode: Boolean = false,
+    showStudyMarkers: Boolean = false,
+    markedLexemeIds: Set<Long> = emptySet(),
+    lineLexemesByLine: Map<Long, List<LineLexeme>> = emptyMap(),
     contexts: List<LyricLineContext>?,
     selectedIndex: Int,
     revealSelectedContextOnOpen: Boolean,
@@ -3940,6 +4051,9 @@ private fun LyricLineBrowser(
                             onPrevious = { selectAndShowContext(selectedIndex - 1) },
                             onNext = { selectAndShowContext(selectedIndex + 1) },
                             lineLexemes = lineLexemes,
+                            studyMode = studyMode,
+                            showStudyMarkers = showStudyMarkers,
+                            markedLexemeIds = markedLexemeIds,
                             translationUi = translationUi,
                             onToggleTranslation = onToggleTranslation,
                         )
@@ -3998,6 +4112,10 @@ private fun LyricLineBrowser(
                             onClick = { onSelectIndex(index) },
                             translationUi = translationUi,
                             onToggleTranslation = onToggleTranslation,
+                            studyMode = studyMode,
+                            showStudyMarkers = showStudyMarkers,
+                            markedLexemeIds = markedLexemeIds,
+                            lexemes = lineLexemesByLine[line.lyricLineId].orEmpty(),
                             previewEnabled = canPlayAudio && isPreviewable(line) && isLyricRangeAvailable(line, trackDurationMs),
                             previewing = previewing,
                             practicePlaying = preview?.lineId == line.lyricLineId &&
@@ -4111,6 +4229,9 @@ private fun LyricContextCard(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     lineLexemes: List<LineLexeme> = emptyList(),
+    studyMode: Boolean = false,
+    showStudyMarkers: Boolean = false,
+    markedLexemeIds: Set<Long> = emptySet(),
     translationUi: TranslationUiState = TranslationUiState(),
     onToggleTranslation: (Long) -> Unit = {},
 ) {
@@ -4133,6 +4254,9 @@ private fun LyricContextCard(
                 focusedOccurrence = focusedOccurrence,
                 line = context.current,
                 lexemes = lineLexemes,
+                studyMode = studyMode,
+                showStudyMarkers = showStudyMarkers,
+                markedLexemeIds = markedLexemeIds,
                 translationUi = translationUi,
                 onToggleTranslation = onToggleTranslation,
                 modifier = Modifier.testTag("current_lyric_line"),
@@ -4269,6 +4393,9 @@ private fun CurrentLineBlock(
     line: LyricLineEntity,
     modifier: Modifier = Modifier,
     lexemes: List<LineLexeme> = emptyList(),
+    studyMode: Boolean = false,
+    showStudyMarkers: Boolean = false,
+    markedLexemeIds: Set<Long> = emptySet(),
     translationUi: TranslationUiState = TranslationUiState(),
     onToggleTranslation: (Long) -> Unit = {},
 ) {
@@ -4278,12 +4405,32 @@ private fun CurrentLineBlock(
         color = MaterialTheme.colorScheme.onPrimaryContainer,
         fontWeight = FontWeight.Bold,
     )
+    val studyStyle = SpanStyle(
+        color = MaterialTheme.colorScheme.primary,
+        textDecoration = TextDecoration.Underline,
+    )
     val spans = remember(lexemes) {
         lexemes.map { LexemeHighlightSpan(utf16Start = it.utf16Start, utf16End = it.utf16End) }
     }
+    val markerSpans = if (studyMode && showStudyMarkers) {
+        markedSpans(lexemes, markedLexemeIds, text)
+    } else {
+        emptyList()
+    }
+    val markedSurfaces = markerSpans.map { text.substring(it.utf16Start, it.utf16End) }
     val focusColor = MaterialTheme.colorScheme.tertiaryContainer
     val highlighted = androidx.compose.ui.text.buildAnnotatedString {
-        append(buildHighlightedLine(text, spans, highlightStyle))
+        append(text)
+        if (!studyMode) {
+            // Pre-Ticket-15 behavior when no study projection is wired.
+            for (range in validHighlightRanges(text, spans)) {
+                addStyle(highlightStyle, range.first, range.last + 1)
+            }
+        } else {
+            for (span in markerSpans) {
+                addStyle(studyStyle, span.utf16Start, span.utf16End)
+            }
+        }
         for (word in lexemes) {
             val start = word.utf16Start
             val end = word.utf16End
@@ -4323,7 +4470,14 @@ private fun CurrentLineBlock(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .weight(1f)
-                    .testTag("current_lyric_text"),
+                    .testTag("current_lyric_text")
+                    .then(
+                        if (studyMode) {
+                            Modifier.semantics { studyMarkedTexts = markedSurfaces }
+                        } else {
+                            Modifier
+                        },
+                    ),
             )
             TranslationRevealAffordance(
                 lineNumber = line.lineOrder,
@@ -4441,6 +4595,10 @@ private fun LyricLineRow(
     onClick: () -> Unit,
     translationUi: TranslationUiState = TranslationUiState(),
     onToggleTranslation: (Long) -> Unit = {},
+    studyMode: Boolean = false,
+    showStudyMarkers: Boolean = false,
+    markedLexemeIds: Set<Long> = emptySet(),
+    lexemes: List<LineLexeme> = emptyList(),
     previewEnabled: Boolean,
     previewing: Boolean,
     practicePlaying: Boolean,
@@ -4502,6 +4660,22 @@ private fun LyricLineRow(
     onWordReset: () -> Unit = {},
 ) {
     val line = context.current
+    val displayLineText = line.normalizedText.ifBlank { "（空行）" }
+    val studyStyle = SpanStyle(
+        color = MaterialTheme.colorScheme.primary,
+        textDecoration = TextDecoration.Underline,
+    )
+    val studyLine = if (studyMode) {
+        studyMarkedAnnotatedLine(
+            text = displayLineText,
+            lexemes = lexemes,
+            markedLexemeIds = markedLexemeIds,
+            showMarkers = showStudyMarkers,
+            style = studyStyle,
+        )
+    } else {
+        androidx.compose.ui.text.AnnotatedString(displayLineText) to emptyList()
+    }
     val layers = remember(line) { LyricTimingLayers.from(line) }
     // The reading list always speaks the normalized clock the editor and
     // playback use, so a row time never disagrees with the selected range.
@@ -4523,12 +4697,19 @@ private fun LyricLineRow(
                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
                     Text(
-                        text = line.normalizedText.ifBlank { "（空行）" },
+                        text = studyLine.first,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("lyric_line_text_${line.lineOrder}"),
+                            .testTag("lyric_line_text_${line.lineOrder}")
+                            .then(
+                                if (studyMode) {
+                                    Modifier.semantics { studyMarkedTexts = studyLine.second }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     )
                     Text(
                         text = startTimeText,
@@ -4672,14 +4853,21 @@ private fun LyricLineRow(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = line.normalizedText.ifBlank { "（空行）" },
+                        text = studyLine.first,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .testTag("lyric_line_text_${line.lineOrder}"),
+                            .testTag("lyric_line_text_${line.lineOrder}")
+                            .then(
+                                if (studyMode) {
+                                    Modifier.semantics { studyMarkedTexts = studyLine.second }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     )
                     TranslationRevealAffordance(
                         lineNumber = line.lineOrder,
