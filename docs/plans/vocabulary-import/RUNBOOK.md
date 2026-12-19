@@ -49,6 +49,15 @@ Run from the repository root in PowerShell 7. On the prepared host `JAVA_HOME=C:
 - **Full debug suite** — `.\gradlew.bat :app:testDebugUnitTest :app:connectedDebugAndroidTest`
 - **Supplemental SQLite checks** — `pwsh -NoProfile -File docs/plans/vocabulary-import/verify-migration.ps1`
 
+### Local host environment (Windows)
+
+- **OS / shell** — Windows 10, Windows PowerShell 5.1; `pwsh` 7 is not installed, so the optional `verify-migration.ps1` cannot run as written. `sqlite3` is not on PATH.
+- **JDK** — `D:\Software\Java-jdk` (Oracle JDK 21.0.1, JVM target 17). The inherited `JAVA_HOME` points to the non-existent `C:\Program Files\Java\jdk-17`; set `$env:JAVA_HOME = 'D:\Software\Java-jdk'` in each session before running Gradle.
+- **Android SDK** — `D:\Code\AndroidSDK`, wired through the untracked `local.properties` (`sdk.dir=D\:\\Code\\AndroidSDK`); `ANDROID_HOME` is not set. Installed: `cmdline-tools;latest` (`cmdline-tools\latest\bin\sdkmanager.bat`), `platforms;android-35` (r2), `build-tools;35.0.0`, `platform-tools` 37.0.3; all SDK licenses accepted. `D:\Software\AS_SDK` holds an older SDK (platforms 36/36.1 only) and is not used by this project.
+- **adb** — `D:\Code\AndroidSDK\platform-tools\adb.exe` (not on PATH; use the full path or add it to PATH).
+- **Gradle** — `GRADLE_USER_HOME=D:\Software\AS_SDK\Gradle`. The wrapper downloads Gradle 8.9 on first run (only 8.14.5 and 9.5.0 are cached there); AGP 8.7.3, Kotlin 2.0.21 and Hilt 2.52 are not cached yet, so the first build needs network access to `services.gradle.org`, `dl.google.com`, Maven Central and the Gradle Plugin Portal (all verified reachable).
+- **Emulator** — Nox 7.0.5.9 (`D:\Software\Nox\bin\Nox.exe`), Android 7.1.2 / API 25, adb endpoint `127.0.0.1:62025`. This is below the project's minSdk 26, so debug APKs fail to install and connected tests cannot run on it; the MuMu procedure below does not apply to this host. Use an Android 8.0+ emulator or device for device checks; compilation and JVM unit tests need no device.
+
 ### MuMu
 
 Use a disposable test library. Preserve existing learner data. Before running connected tests, ensure the intended test instance is the only connected device. Check the actual port in `info` before using the example endpoint.
