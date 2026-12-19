@@ -108,31 +108,14 @@ class RoomVocabularyDictionaryImportRepository(
         }
         return try {
             database.withTransaction {
-                val liveRevisions = plan.priorSnapshot.revisions.keys.associateWith { language ->
-                    dao.dictionaryRevision(language) ?: 0L
-                }
-                val liveEntries = LinkedHashMap<VocabularyHeadIdentity, VocabularyStoredEntry>()
-                for (identity in plan.headIdentities) {
-                    readEntry(identity)?.let { liveEntries[identity] = it }
-                }
-                if (vocabularyDictionaryPlanIsStale(plan, liveRevisions, liveEntries)) {
+                if (isStale(plan)) {
                     return@withTransaction VocabularyDictionaryApplyOutcome.Stale(STALE_REASON)
                 }
-                for (languagePlan in plan.languages) {
-                    for (head in languagePlan.heads) {
-                        if (!head.hasChanges) continue
-                        writeHead(head)
-                    }
-                }
+                writeChanges(plan)
                 // Failure injection point: entries/senses are written, revisions
                 // are not bumped yet. Throwing rolls back every prior write.
                 failureHook()
-                for (language in plan.affectedLanguages) {
-                    // Never rewrite an existing SELECTED scope row: this inserts
-                    // the default ALL row only when the language has no state.
-                    dao.ensureLanguageState(language)
-                    dao.bumpDictionaryRevision(language)
-                }
+                bumpRevisions(plan)
                 VocabularyDictionaryApplyOutcome.Applied(plan.summary())
             }
         } catch (cancellation: CancellationException) {
@@ -141,6 +124,47 @@ class RoomVocabularyDictionaryImportRepository(
             VocabularyDictionaryApplyOutcome.Failed(
                 "保存词库失败，未写入任何更改：${exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"}",
             )
+        }
+    }
+
+    /**
+     * Ticket 09 shared primitive: true when the live revisions/entries no
+     * longer match the snapshot the plan was built from. Call inside the write
+     * transaction before writing anything.
+     */
+    internal suspend fun isStale(plan: VocabularyDictionaryPlan): Boolean {
+        if (plan.headIdentities.isEmpty() && plan.priorSnapshot.revisions.isEmpty()) return false
+        val liveRevisions = plan.priorSnapshot.revisions.keys.associateWith { language ->
+            dao.dictionaryRevision(language) ?: 0L
+        }
+        val liveEntries = LinkedHashMap<VocabularyHeadIdentity, VocabularyStoredEntry>()
+        for (identity in plan.headIdentities) {
+            readEntry(identity)?.let { liveEntries[identity] = it }
+        }
+        return vocabularyDictionaryPlanIsStale(plan, liveRevisions, liveEntries)
+    }
+
+    /**
+     * Ticket 09 shared primitive: writes only changed heads/senses and
+     * replaces only that head's ordered child list. Call inside the caller's
+     * transaction; does not bump revisions.
+     */
+    internal suspend fun writeChanges(plan: VocabularyDictionaryPlan) {
+        for (languagePlan in plan.languages) {
+            for (head in languagePlan.heads) {
+                if (!head.hasChanges) continue
+                writeHead(head)
+            }
+        }
+    }
+
+    /** Bumps each affected language once; call only for a committed change. */
+    internal suspend fun bumpRevisions(plan: VocabularyDictionaryPlan) {
+        for (language in plan.affectedLanguages) {
+            // Never rewrite an existing SELECTED scope row: this inserts
+            // the default ALL row only when the language has no state.
+            dao.ensureLanguageState(language)
+            dao.bumpDictionaryRevision(language)
         }
     }
 

@@ -126,6 +126,7 @@ import com.lyricautopsy.app.trackbundle.TrackImporter
 import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.RoomImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.UserContentRepository
+import com.lyricautopsy.app.vocabulary.RoomVocabularyCombinedImportRepository
 import com.lyricautopsy.app.vocabulary.RoomVocabularyDictionaryImportRepository
 import com.lyricautopsy.app.vocabulary.RoomVocabularyMembershipRepository
 import com.lyricautopsy.app.ui.StudyStateBanner
@@ -636,6 +637,10 @@ fun LyricAutopsyApp(
     val vocabularyMembershipRepository = remember(database) {
         database?.let { RoomVocabularyMembershipRepository(it) }
     }
+    // Ticket 09: combined dictionary + membership confirmation in one transaction.
+    val vocabularyCombinedImportRepository = remember(database) {
+        database?.let { RoomVocabularyCombinedImportRepository(it) }
+    }
     // Ticket 13: one shared scope editor repository over the same Room database.
     val learningScopeRepository: LearningScopeRepository? = remember(database) {
         database?.let { RoomLearningScopeRepository(it) }
@@ -1141,6 +1146,7 @@ fun LyricAutopsyApp(
             vocabularyImportInteractor = vocabularyImportInteractor,
             dictionaryImportRepository = vocabularyDictionaryRepository,
             membershipRepository = vocabularyMembershipRepository,
+            combinedImportRepository = vocabularyCombinedImportRepository,
             importRoutePreferencesStore = importRoutePreferencesStore,
             scopeRepository = learningScopeRepository,
         )

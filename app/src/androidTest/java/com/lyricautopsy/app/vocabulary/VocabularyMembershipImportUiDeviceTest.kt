@@ -186,6 +186,7 @@ class VocabularyMembershipImportUiDeviceTest {
         registry: MembershipRegistry,
         environment: MembershipEnvironment,
         membershipRepository: VocabularyMembershipRepository,
+        combinedRepository: VocabularyCombinedImportRepository? = null,
     ) {
         composeRule.setContent {
             CompositionLocalProvider(
@@ -202,6 +203,7 @@ class VocabularyMembershipImportUiDeviceTest {
                             onBack = {},
                             dictionaryImportRepository = RoomVocabularyDictionaryImportRepository(database),
                             membershipImportRepository = membershipRepository,
+                            combinedImportRepository = combinedRepository,
                             importRoutePreferencesStore = InMemoryImportRoutePreferencesStore(),
                             pickerRouteResolver = MembershipRouteResolver(),
                             registryProvider = { registry },
@@ -510,7 +512,7 @@ class VocabularyMembershipImportUiDeviceTest {
     }
 
     @Test
-    fun combinedDictionaryAndMembershipUsesRemainBlockedWithZeroWrites() {
+    fun combinedDictionaryAndMembershipUsesConfirmTogetherAsOneChange() {
         val registry = MembershipRegistry()
         val environment = MembershipEnvironment(
             mapOf(
@@ -519,24 +521,67 @@ class VocabularyMembershipImportUiDeviceTest {
                     ),
             ),
         )
-        renderImportScreen(registry, environment, RoomVocabularyMembershipRepository(database))
+        renderImportScreen(
+            registry = registry,
+            environment = environment,
+            membershipRepository = RoomVocabularyMembershipRepository(database),
+            combinedRepository = RoomVocabularyCombinedImportRepository(database),
+        )
         registry.results.addLast(VocabularySelectionResult("content://fixture/membership/combined", MEMBERSHIP_READ_GRANT))
         composeRule.onNodeWithTag("select_vocabulary_file").performScrollTo().performClick()
         waitForTag("vocabulary_file_name")
         mapColumn("headword", 0)
         mapColumn("group", 1)
         // Both uses selected: dictionary is on by default, enabling membership
-        // produces the combined case, which stays blocked until Ticket 09.
+        // produces the combined plan with both sections visible.
         composeRule.onNodeWithTag("use_membership").performScrollTo().performClick()
-        waitForTag("vocabulary_combined_deferred")
-        composeRule.onNodeWithTag("vocabulary_combined_deferred")
+        waitForTag("vocabulary_combined_plan")
+        waitForTag("vocabulary_dictionary_plan")
+        waitForTag("vocabulary_membership_plan")
+        composeRule.onNodeWithTag("vocabulary_combined_plan_totals")
             .performScrollTo()
-            .assertTextContains("无法确认", substring = true)
+            .assertTextContains("有效输入行 2 行", substring = true)
+        composeRule.onNodeWithTag("vocabulary_combined_plan_totals")
+            .assertTextContains("新增 2 个，匹配 0 个", substring = true)
+        composeRule.onNodeWithTag("vocabulary_combined_plan_totals")
+            .assertTextContains("目标 2 个，新增成员 2 个", substring = true)
+        composeRule.waitUntil(MEMBERSHIP_TIMEOUT) {
+            runCatching {
+                composeRule.onNodeWithTag("vocabulary_import_confirm").performScrollTo().assertIsEnabled()
+            }.isSuccess
+        }
+        composeRule.onNodeWithTag("vocabulary_import_confirm").performScrollTo().performClick()
+        waitForTag("vocabulary_combined_applied_summary")
+        waitForTag("vocabulary_applied_summary")
+        waitForTag("vocabulary_membership_applied_summary")
+        composeRule.onNodeWithTag("vocabulary_combined_applied_totals")
+            .performScrollTo()
+            .assertTextContains("已确认有效输入行 2 行", substring = true)
+        composeRule.onNodeWithTag("vocabulary_combined_applied_skipped")
+            .performScrollTo()
+            .assertTextContains("已跳过错误行 0 行", substring = true)
         composeRule.onNodeWithTag("vocabulary_import_confirm").performScrollTo().assertIsNotEnabled()
-        assertEquals(0, tableCount("vocabulary_groups"))
-        assertEquals(0, tableCount("vocabulary_memberships"))
-        assertEquals(0, tableCount("vocabulary_entries"))
+
+        assertEquals(listOf("happy", "rain"), dictionaryForms("en"))
+        assertEquals(listOf("happy"), membershipForms("en", "ielts"))
+        assertEquals(listOf("rain"), membershipForms("en", "cet-4"))
+        assertEquals(2, tableCount("vocabulary_groups"))
+        assertEquals(2, tableCount("vocabulary_memberships"))
+        assertEquals(1L, runBlocking { database.lexemeDao().dictionaryRevisionFor("en") })
+        assertEquals(0, tableCount("lexemes"))
+        assertEquals(0, tableCount("review_states"))
+        assertEquals(0, tableCount("tags"))
     }
+
+    private fun dictionaryForms(language: String): List<String> =
+        database.openHelper.readableDatabase.query(
+            "SELECT normalizedForm FROM vocabulary_entries WHERE language = ? ORDER BY normalizedForm",
+            arrayOf(language),
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getString(0))
+            }
+        }
 
     private fun tableCount(table: String): Int =
         database.openHelper.readableDatabase.query("SELECT COUNT(*) FROM $table").use { cursor ->

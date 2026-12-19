@@ -61,37 +61,10 @@ class RoomVocabularyMembershipRepository(
         }
         return try {
             database.withTransaction {
-                val liveTargets = LinkedHashMap<VocabularyMembershipTargetKey, VocabularyMembershipTargetSnapshot>()
-                for (target in plan.targets) {
-                    liveTargets[target.key] = readTargetSnapshot(
-                        key = target.key,
-                        plannedForms = target.members.map { it.normalizedForm }.toSet(),
-                    )
-                }
-                if (vocabularyMembershipPlanIsStale(plan, VocabularyMembershipSnapshot(liveTargets))) {
+                if (isStale(plan)) {
                     return@withTransaction VocabularyMembershipApplyOutcome.Stale(STALE_REASON)
                 }
-                for (target in plan.targets) {
-                    // A new group is persisted on first use; an existing
-                    // definition (display name and selected flag) is never
-                    // rewritten. Staleness guarantees existence matches the plan.
-                    if (!target.groupExistedBefore) {
-                        dao.insertGroupIfAbsent(target.language, target.groupKey, target.displayName)
-                    }
-                    val additions = target.additions
-                    if (additions.isNotEmpty()) {
-                        additions
-                            .map { member ->
-                                VocabularyMembershipEntity(
-                                    language = target.language,
-                                    groupKey = target.groupKey,
-                                    normalizedForm = member.normalizedForm,
-                                )
-                            }
-                            .chunked(MEMBERSHIP_CHUNK_SIZE)
-                            .forEach { chunk -> dao.insertMemberships(chunk) }
-                    }
-                }
+                writeChanges(plan)
                 // Failure injection point: groups and memberships are written.
                 // Throwing rolls back every write in this transaction.
                 failureHook()
@@ -105,6 +78,52 @@ class RoomVocabularyMembershipRepository(
                     exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"
                 }",
             )
+        }
+    }
+
+    /**
+     * Ticket 09 shared primitive: true when any target group definition or
+     * planned membership differs from the plan's snapshot. Call inside the
+     * write transaction before writing anything.
+     */
+    internal suspend fun isStale(plan: VocabularyMembershipPlan): Boolean {
+        if (plan.targets.isEmpty()) return false
+        val liveTargets = LinkedHashMap<VocabularyMembershipTargetKey, VocabularyMembershipTargetSnapshot>()
+        for (target in plan.targets) {
+            liveTargets[target.key] = readTargetSnapshot(
+                key = target.key,
+                plannedForms = target.members.map { it.normalizedForm }.toSet(),
+            )
+        }
+        return vocabularyMembershipPlanIsStale(plan, VocabularyMembershipSnapshot(liveTargets))
+    }
+
+    /**
+     * Ticket 09 shared primitive: persists missing groups on first use without
+     * rewriting existing definitions and inserts only missing memberships in
+     * chunked bound lists. Call inside the caller's transaction.
+     */
+    internal suspend fun writeChanges(plan: VocabularyMembershipPlan) {
+        for (target in plan.targets) {
+            // A new group is persisted on first use; an existing
+            // definition (display name and selected flag) is never
+            // rewritten. Staleness guarantees existence matches the plan.
+            if (!target.groupExistedBefore) {
+                dao.insertGroupIfAbsent(target.language, target.groupKey, target.displayName)
+            }
+            val additions = target.additions
+            if (additions.isNotEmpty()) {
+                additions
+                    .map { member ->
+                        VocabularyMembershipEntity(
+                            language = target.language,
+                            groupKey = target.groupKey,
+                            normalizedForm = member.normalizedForm,
+                        )
+                    }
+                    .chunked(MEMBERSHIP_CHUNK_SIZE)
+                    .forEach { chunk -> dao.insertMemberships(chunk) }
+            }
         }
     }
 

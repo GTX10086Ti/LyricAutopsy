@@ -25,6 +25,7 @@ import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.study.LearningScopeRepository
 import com.lyricautopsy.app.study.LearningScopeScreen
 import com.lyricautopsy.app.ui.SecondaryStudyButton
+import com.lyricautopsy.app.vocabulary.VocabularyCombinedImportRepository
 import com.lyricautopsy.app.vocabulary.VocabularyDictionaryImportRepository
 import com.lyricautopsy.app.vocabulary.VocabularyGroupClearOutcome
 import com.lyricautopsy.app.vocabulary.VocabularyGroupPolicy
@@ -48,6 +49,8 @@ internal fun VocabularyManagementScreen(
     dictionaryImportRepository: VocabularyDictionaryImportRepository? = null,
     /** Ticket 08: membership-only plan/apply and clear seam; null hides clear actions. */
     membershipRepository: VocabularyMembershipRepository? = null,
+    /** Ticket 09: combined dictionary + membership plan/apply seam; null keeps combined confirmation disabled. */
+    combinedImportRepository: VocabularyCombinedImportRepository? = null,
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
     pickerRouteResolver: PickerRouteResolver? = null,
     vocabularyRegistryProvider: (() -> ActivityResultRegistry?)? = null,
@@ -91,6 +94,7 @@ internal fun VocabularyManagementScreen(
                         interactor = interactor,
                         dictionaryImportRepository = dictionaryImportRepository,
                         membershipImportRepository = membershipRepository,
+                        combinedImportRepository = combinedImportRepository,
                         initialLanguage = if (language == "ja") {
                             SupportedLanguage.JAPANESE
                         } else {

@@ -117,6 +117,11 @@ internal fun VocabularyImportScreen(
      * membership-only confirmation disabled; production injects Room.
      */
     membershipImportRepository: VocabularyMembershipRepository? = null,
+    /**
+     * Ticket 09: combined dictionary + membership plan/apply seam. Null keeps
+     * combined confirmation disabled; production injects Room.
+     */
+    combinedImportRepository: VocabularyCombinedImportRepository? = null,
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
     pickerRouteResolver: PickerRouteResolver? = null,
     registryProvider: (() -> ActivityResultRegistry?)? = null,
@@ -203,6 +208,7 @@ internal fun VocabularyImportScreen(
     // the snapshot so a plan can never apply to a changed dictionary.
     var dictionaryPlan by remember { mutableStateOf<VocabularyDictionaryPlan?>(null) }
     var membershipPlan by remember { mutableStateOf<VocabularyMembershipPlan?>(null) }
+    var combinedPlan by remember { mutableStateOf<VocabularyCombinedImportPlan?>(null) }
     var plannedRows by remember { mutableStateOf<List<VocabularyValidRow>?>(null) }
     var resolutions by remember { mutableStateOf(VocabularyImportResolutions()) }
     var plannedResolutions by remember { mutableStateOf(VocabularyImportResolutions()) }
@@ -212,6 +218,7 @@ internal fun VocabularyImportScreen(
     var applying by remember { mutableStateOf(false) }
     var appliedSummary by remember { mutableStateOf<VocabularyDictionaryAppliedSummary?>(null) }
     var membershipAppliedSummary by remember { mutableStateOf<VocabularyMembershipAppliedSummary?>(null) }
+    var combinedAppliedSummary by remember { mutableStateOf<VocabularyCombinedAppliedSummary?>(null) }
     var appliedSkippedRows by remember { mutableIntStateOf(0) }
     var stalePlanMessage by remember { mutableStateOf<String?>(null) }
     var applyErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -219,6 +226,7 @@ internal fun VocabularyImportScreen(
     LaunchedEffect(preview) {
         appliedSummary = null
         membershipAppliedSummary = null
+        combinedAppliedSummary = null
         appliedSkippedRows = 0
         stalePlanMessage = null
         applyErrorMessage = null
@@ -230,6 +238,7 @@ internal fun VocabularyImportScreen(
         preview,
         dictionaryImportRepository,
         membershipImportRepository,
+        combinedImportRepository,
         planRefreshToken,
         resolutions,
     ) {
@@ -239,15 +248,20 @@ internal fun VocabularyImportScreen(
         val currentUses = current?.configuration?.uses
         val dictionaryMode = currentUses?.let { it.dictionary && !it.membership } == true
         val membershipMode = currentUses?.let { it.membership && !it.dictionary } == true
+        val combinedMode = currentUses?.let { it.dictionary && it.membership } == true
         val dictionaryRepo = dictionaryImportRepository
         val membershipRepo = membershipImportRepository
+        val combinedRepo = combinedImportRepository
         if (current == null ||
             current.isBlocked ||
             current.validRows.isEmpty() ||
-            !((dictionaryMode && dictionaryRepo != null) || (membershipMode && membershipRepo != null))
+            !((dictionaryMode && dictionaryRepo != null) ||
+                (membershipMode && membershipRepo != null) ||
+                (combinedMode && combinedRepo != null))
         ) {
             dictionaryPlan = null
             membershipPlan = null
+            combinedPlan = null
             plannedRows = null
             plannedResolutions = VocabularyImportResolutions()
             planLoading = false
@@ -258,9 +272,17 @@ internal fun VocabularyImportScreen(
         planError = null
         dictionaryPlan = null
         membershipPlan = null
+        combinedPlan = null
         plannedRows = null
         try {
-            if (dictionaryMode) {
+            if (combinedMode) {
+                val plan = withContext(Dispatchers.IO) {
+                    combinedRepo!!.plan(current.validRows, resolutions)
+                }
+                combinedPlan = plan
+                dictionaryPlan = plan.dictionaryPlan
+                membershipPlan = plan.membershipPlan
+            } else if (dictionaryMode) {
                 val plan = withContext(Dispatchers.IO) {
                     dictionaryRepo!!.plan(current.validRows, resolutions)
                 }
@@ -275,10 +297,10 @@ internal fun VocabularyImportScreen(
             throw cancellation
         } catch (exception: RuntimeException) {
             val detail = exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"
-            planError = if (membershipMode) {
-                "无法读取当前分组以生成差异：$detail"
-            } else {
-                "无法读取当前词库以生成差异：$detail"
+            planError = when {
+                combinedMode -> "无法读取当前词库与分组以生成差异：$detail"
+                membershipMode -> "无法读取当前分组以生成差异：$detail"
+                else -> "无法读取当前词库以生成差异：$detail"
             }
         } finally {
             planLoading = false
@@ -290,22 +312,62 @@ internal fun VocabularyImportScreen(
         val uses = current.configuration.uses
         val dictionaryMode = uses.dictionary && !uses.membership
         val membershipMode = uses.membership && !uses.dictionary
-        if (!dictionaryMode && !membershipMode) return
+        val combinedMode = uses.dictionary && uses.membership
+        if (!dictionaryMode && !membershipMode && !combinedMode) return
         if (applying ||
             appliedSummary != null ||
             membershipAppliedSummary != null ||
+            combinedAppliedSummary != null ||
             stalePlanMessage != null
         ) {
             return
         }
         if (plannedRows != current.validRows) return
-        if (dictionaryMode &&
+        if ((dictionaryMode || combinedMode) &&
             (dictionaryPlan == null || plannedResolutions != resolutions)
         ) {
             return
         }
+        if ((membershipMode || combinedMode) && membershipPlan == null) return
+        if (combinedMode && combinedPlan == null) return
         if (!current.canConfirm(draft.errorsAcknowledged)) return
-        if (dictionaryMode) {
+        if (combinedMode) {
+            val repository = combinedImportRepository ?: return
+            val plan = combinedPlan ?: return
+            applying = true
+            applyErrorMessage = null
+            scope.launch {
+                val outcome = try {
+                    withContext(Dispatchers.IO) { repository.apply(plan) }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (exception: RuntimeException) {
+                    val detail = exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"
+                    VocabularyCombinedApplyOutcome.Failed(
+                        "保存导入失败，未写入任何更改：$detail",
+                    )
+                }
+                when (outcome) {
+                    is VocabularyCombinedApplyOutcome.Applied -> {
+                        combinedAppliedSummary = outcome.summary
+                        appliedSummary = outcome.summary.dictionary
+                        membershipAppliedSummary = outcome.summary.membership
+                        appliedSkippedRows = current.rejectedRowCount
+                        applyErrorMessage = null
+                        stalePlanMessage = null
+                    }
+                    is VocabularyCombinedApplyOutcome.Stale -> {
+                        stalePlanMessage = outcome.reason.ifBlank {
+                            "词库或分组在预览后已发生变化，请刷新预览后重试。"
+                        }
+                    }
+                    is VocabularyCombinedApplyOutcome.Failed -> {
+                        applyErrorMessage = outcome.reason.ifBlank { "保存导入失败，未写入任何更改。" }
+                    }
+                }
+                applying = false
+            }
+        } else if (dictionaryMode) {
             val repository = dictionaryImportRepository ?: return
             val plan = dictionaryPlan ?: return
             applying = true
@@ -939,28 +1001,32 @@ internal fun VocabularyImportScreen(
                 val combinedUses = uses.dictionary && uses.membership
                 val planMatchesPreview = plannedRows == preview.validRows &&
                     plannedResolutions == resolutions
-                val readyDictionaryPlan = if (dictionaryOnlyUse && planMatchesPreview) {
+                val readyDictionaryPlan = if ((dictionaryOnlyUse || combinedUses) && planMatchesPreview) {
                     dictionaryPlan
                 } else {
                     null
                 }
-                val readyMembershipPlan = if (membershipOnlyUse && planMatchesPreview) {
+                val readyMembershipPlan = if ((membershipOnlyUse || combinedUses) && planMatchesPreview) {
                     membershipPlan
                 } else {
                     null
                 }
-                val readyPlanExists = readyDictionaryPlan != null || readyMembershipPlan != null
-
-                if (combinedUses) {
-                    Text(
-                        text = "同时写入参考词典与分组词表将在后续版本开放；当前不会写入任何用途，无法确认。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag("vocabulary_combined_deferred"),
-                    )
+                val readyCombinedPlan = if (combinedUses && planMatchesPreview) {
+                    combinedPlan
+                } else {
+                    null
+                }
+                val readyPlanExists = when {
+                    combinedUses -> readyCombinedPlan != null &&
+                        readyDictionaryPlan != null &&
+                        readyMembershipPlan != null
+                    dictionaryOnlyUse -> readyDictionaryPlan != null
+                    membershipOnlyUse -> readyMembershipPlan != null
+                    else -> false
                 }
                 val awaitingPlan = (dictionaryOnlyUse && dictionaryImportRepository != null) ||
-                    (membershipOnlyUse && membershipImportRepository != null)
+                    (membershipOnlyUse && membershipImportRepository != null) ||
+                    (combinedUses && combinedImportRepository != null)
                 if (awaitingPlan && planLoading) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -968,7 +1034,11 @@ internal fun VocabularyImportScreen(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp))
                         Text(
-                            text = if (membershipOnlyUse) "正在比对该分组现有成员…" else "正在比对现有词典…",
+                            text = when {
+                                membershipOnlyUse -> "正在比对该分组现有成员…"
+                                combinedUses -> "正在比对现有词典与分组…"
+                                else -> "正在比对现有词典…"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.testTag("vocabulary_plan_loading"),
                         )
@@ -998,6 +1068,9 @@ internal fun VocabularyImportScreen(
                     }
                 }
 
+                if (readyCombinedPlan != null) {
+                    CombinedPlanSection(plan = readyCombinedPlan)
+                }
                 if (readyDictionaryPlan != null) {
                     DictionaryPlanSection(
                         plan = readyDictionaryPlan,
@@ -1017,6 +1090,12 @@ internal fun VocabularyImportScreen(
                     MembershipPlanSection(plan = readyMembershipPlan)
                 }
 
+                combinedAppliedSummary?.let { summary ->
+                    CombinedAppliedSummarySection(
+                        summary = summary,
+                        skippedRows = appliedSkippedRows,
+                    )
+                }
                 appliedSummary?.let { summary ->
                     DictionaryAppliedSummarySection(
                         summary = summary,
@@ -1050,6 +1129,7 @@ internal fun VocabularyImportScreen(
                                     stalePlanMessage = null
                                     dictionaryPlan = null
                                     membershipPlan = null
+                                    combinedPlan = null
                                     plannedRows = null
                                     planRefreshToken += 1
                                 },
@@ -1093,7 +1173,11 @@ internal fun VocabularyImportScreen(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp))
                         Text(
-                            text = if (membershipOnlyUse) "正在导入分组词表…" else "正在导入词库…",
+                            text = when {
+                                membershipOnlyUse -> "正在导入分组词表…"
+                                combinedUses -> "正在导入词库与分组词表…"
+                                else -> "正在导入词库…"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.testTag("vocabulary_apply_progress"),
                         )
@@ -1101,17 +1185,20 @@ internal fun VocabularyImportScreen(
                 }
 
                 Text(
-                    text = if (membershipOnlyUse) {
-                        "确认导入只写入分组与成员关系，不会创建词典词条、复习卡片、个人标签或修改歌词识别。"
-                    } else {
-                        "确认导入只写入参考词典，不会创建复习卡片或修改歌词。"
+                    text = when {
+                        membershipOnlyUse ->
+                            "确认导入只写入分组与成员关系，不会创建词典词条、复习卡片、个人标签或修改歌词识别。"
+                        combinedUses ->
+                            "确认导入只写入参考词典与分组成员，不会创建复习卡片、学习记录或个人标签；被跳过的错误行不会写入任何用途。"
+                        else -> "确认导入只写入参考词典，不会创建复习卡片或修改歌词。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("vocabulary_import_readonly"),
                 )
                 val activeRepositoryPresent = (dictionaryOnlyUse && dictionaryImportRepository != null) ||
-                    (membershipOnlyUse && membershipImportRepository != null)
+                    (membershipOnlyUse && membershipImportRepository != null) ||
+                    (combinedUses && combinedImportRepository != null)
                 val canConfirmNow = activeRepositoryPresent &&
                     readyPlanExists &&
                     !planLoading &&
@@ -1119,6 +1206,7 @@ internal fun VocabularyImportScreen(
                     stalePlanMessage == null &&
                     appliedSummary == null &&
                     membershipAppliedSummary == null &&
+                    combinedAppliedSummary == null &&
                     plannedRows == preview.validRows &&
                     plannedResolutions == resolutions &&
                     preview.canConfirm(draft.errorsAcknowledged)
@@ -1131,9 +1219,12 @@ internal fun VocabularyImportScreen(
                 ) {
                     Text(
                         when {
-                            appliedSummary != null || membershipAppliedSummary != null -> "已导入"
+                            combinedAppliedSummary != null ||
+                                appliedSummary != null ||
+                                membershipAppliedSummary != null -> "已导入"
                             ((dictionaryOnlyUse && dictionaryImportRepository == null) ||
-                                (membershipOnlyUse && membershipImportRepository == null)) ->
+                                (membershipOnlyUse && membershipImportRepository == null) ||
+                                (combinedUses && combinedImportRepository == null)) ->
                                 "确认导入（暂未开放）"
                             applying -> "正在导入…"
                             else -> "确认导入"
@@ -1206,6 +1297,73 @@ private fun limitedList(items: List<String>): String =
     } else {
         items.take(MAX_PLAN_ITEMS).joinToString("；") + "；… 共 ${items.size} 项"
     }
+
+@Composable
+private fun CombinedPlanSection(
+    plan: VocabularyCombinedImportPlan,
+    modifier: Modifier = Modifier,
+) {
+    StudySectionCard(modifier = modifier.testTag("vocabulary_combined_plan")) {
+        Text(
+            text = "组合导入差异预览",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.testTag("vocabulary_combined_plan_title"),
+        )
+        Text(
+            text = "有效输入行 ${plan.validRowCount} 行" +
+                " · 词头：新增 ${plan.newHeads} 个，匹配 ${plan.matchedHeads} 个" +
+                "（更新 ${plan.updatedHeads}，保留 ${plan.retainedHeads}）" +
+                " · 字段冲突 ${plan.fieldConflicts} 个" +
+                " · 分组：目标 ${plan.membershipTargetCount} 个，" +
+                "新增成员 ${plan.membershipAdditions} 个，已匹配 ${plan.membershipUnchanged} 个",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("vocabulary_combined_plan_totals"),
+        )
+        Text(
+            text = "确认导入会同时应用下方词头差异与分组成员；被跳过的错误行不会写入任何用途，歧义项按明确选择应用。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("vocabulary_combined_plan_note"),
+        )
+    }
+}
+
+@Composable
+private fun CombinedAppliedSummarySection(
+    summary: VocabularyCombinedAppliedSummary,
+    skippedRows: Int,
+    modifier: Modifier = Modifier,
+) {
+    StudySectionCard(modifier = modifier.testTag("vocabulary_combined_applied_summary")) {
+        Text(
+            text = "组合导入完成",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.testTag("vocabulary_combined_applied_title"),
+        )
+        Text(
+            text = "已确认有效输入行 ${summary.validRowCount} 行" +
+                " · 词头：新增 ${summary.newHeads} 个，匹配 ${summary.matchedHeads} 个" +
+                "（更新 ${summary.updatedHeads}，保留 ${summary.retainedHeads}）" +
+                " · 更新字段 ${summary.fieldConflicts} 个" +
+                " · 分组：目标 ${summary.membershipTargetCount} 个" +
+                "（新建 ${summary.membership.groupCreationCount}），" +
+                "新增成员 ${summary.membershipAdditions} 个，已匹配 ${summary.membershipUnchanged} 个",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("vocabulary_combined_applied_totals"),
+        )
+        Text(
+            text = "已跳过错误行 $skippedRows 行 · 未应用待确认 ${summary.dictionary.unresolved} 条",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("vocabulary_combined_applied_skipped"),
+        )
+        Text(
+            text = "未创建新的复习卡片；已有笔记、纠正、歌词位置、学习记录与复习进度保持不变。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("vocabulary_combined_applied_note"),
+        )
+    }
+}
 
 @Composable
 private fun DictionaryPlanSection(

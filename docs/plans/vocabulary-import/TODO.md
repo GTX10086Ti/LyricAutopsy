@@ -172,7 +172,7 @@
 
 ## Ticket 09 — Confirm a combined import as one change
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 07, Ticket 08
 - **What to build:** Use one file for dictionary data and group membership. Review the combined impact and commit exactly the rows and purposes that were confirmed.
 - **Storyboard:** 05 manage, 06 import
@@ -180,11 +180,13 @@
 
 ### Acceptance criteria
 
-- [ ] The commute example reports four valid rows, a missing Headword on source row 6 and one destination group. Distinguish input rows, new or matched heads, field conflicts and membership additions.
-- [ ] Inspect old, proposed and effective values. Resolve ambiguous identities explicitly. Require acknowledgment before skipping errors. Changing file, purposes or mapping invalidates the old plan and its acknowledgment.
-- [ ] Confirm both uses. Add harmony, preserve the preferred happy gloss, update habit with its prior IPA, match rain and add four members to 通勤词汇. No rejected row contributes to either use. Create zero review cards.
-- [ ] Handle mixed English and Japanese rows atomically. Recheck destination revisions, membership and conflict inputs without reopening the picker URI. Stale preview, interruption or failure between writes commits neither use in any language.
-- [ ] Reopen and repeat. The visible result is unchanged. Verify the imported heads through management and lookup here, with global search exercised in the integrated flow.
+- [x] The commute example reports four valid rows, a missing Headword on source row 6 and one destination group. Distinguish input rows, new or matched heads, field conflicts and membership additions.
+- [x] Inspect old, proposed and effective values. Resolve ambiguous identities explicitly. Require acknowledgment before skipping errors. Changing file, purposes or mapping invalidates the old plan and its acknowledgment.
+- [x] Confirm both uses. Add harmony, preserve the preferred happy gloss, update habit with its prior IPA, match rain and add four members to 通勤词汇. No rejected row contributes to either use. Create zero review cards.
+- [x] Handle mixed English and Japanese rows atomically. Recheck destination revisions, membership and conflict inputs without reopening the picker URI. Stale preview, interruption or failure between writes commits neither use in any language.
+- [x] Reopen and repeat. The visible result is unchanged. Verify the imported heads through management and lookup here, with global search exercised in the integrated flow.
+
+**Verification** — Gradle compileDebugKotlin, lintDebug (0 errors, 30 warnings) and testDebugUnitTest passed (1245 tests). Emulator API 32 connectedDebugAndroidTest passed VocabularyCombinedImportRepositoryTest (6), VocabularyCombinedImportUiDeviceTest (4) and VocabularyMembershipImportUiDeviceTest (4), plus the dictionary/membership/import suites (37) — 51 tests total across two runs. Combined plan/apply reuses both planners and rechecks revisions, entries and target groups/members in one Room transaction with injected-failure rollback; a single dictionaryRevision bump per affected language. Global search of imported heads remains Ticket 12; UI evidence in VocabularyCombinedImportUiDeviceTest and VocabularyMembershipImportUiDeviceTest, no separate screenshot.
 
 ---
 
