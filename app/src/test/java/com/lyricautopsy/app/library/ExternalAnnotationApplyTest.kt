@@ -1073,6 +1073,19 @@ class ExternalAnnotationApplyTest {
         override suspend fun deleteById(clipId: Long) {
             rows = rows.filterNot { it.id == clipId }
         }
+
+        override suspend fun detachOccurrence(occurrenceId: Long): Int {
+            var detached = 0
+            rows = rows.map { clip ->
+                if (clip.occurrenceId == occurrenceId) {
+                    detached += 1
+                    clip.copy(occurrenceId = null)
+                } else {
+                    clip
+                }
+            }
+            return detached
+        }
     }
 
     private fun line(

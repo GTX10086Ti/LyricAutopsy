@@ -312,7 +312,7 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
         now: Long,
     ): Flow<List<ReviewLexemeEntry>>
 
-    @Query("SELECT * FROM occurrences WHERE lyricLineId = :lyricLineId ORDER BY utf16Start ASC")
+    @Query("SELECT * FROM occurrences WHERE lyricLineId = :lyricLineId ORDER BY utf16Start ASC, id ASC")
     suspend fun occurrencesForLine(lyricLineId: Long): List<OccurrenceEntity>
 
     /**
@@ -476,6 +476,13 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
     /** IGNORE keeps the unique occurrence identity authoritative across re-runs. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertOccurrences(occurrences: List<OccurrenceEntity>): List<Long>
+
+    /**
+     * Ticket 20: removes only one confirmed obsolete occurrence. Its Lexeme and
+     * learner records stay; clips are detached first by [PracticeClipDao].
+     */
+    @Query("DELETE FROM occurrences WHERE id = :occurrenceId")
+    suspend fun deleteOccurrence(occurrenceId: Long): Int
 
     /**
      * Persists one extraction run for exactly one Song version in a single Room

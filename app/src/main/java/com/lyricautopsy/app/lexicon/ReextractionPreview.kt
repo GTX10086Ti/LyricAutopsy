@@ -98,7 +98,14 @@ data class ReextractionUnavailableLanguage(
         }
 }
 
-/** Read-only comparison result for exactly one active Lyric version of one Song. */
+/**
+ * Comparison result for exactly one active Lyric version of one Song.
+ *
+ * Ticket 19 read-only callers only need the changes; Ticket 20 also carries the
+ * snapshot the preview was computed from ([lines], [clips], [dictionaryRevisions]
+ * and [processedLanguages]) so confirmation can revalidate the exact inputs
+ * before writing anything.
+ */
 data class ReextractionPreview(
     val trackId: Long,
     val songTitle: String,
@@ -106,6 +113,10 @@ data class ReextractionPreview(
     val versionName: String,
     val changes: List<ReextractionChange>,
     val unavailableLanguages: List<ReextractionUnavailableLanguage> = emptyList(),
+    val dictionaryRevisions: Map<String, Long> = emptyMap(),
+    val processedLanguages: Set<String> = emptySet(),
+    val lines: List<ReextractionLineSnapshot> = emptyList(),
+    val clips: List<ReextractionClipSnapshot> = emptyList(),
 ) {
     val additions: List<ReextractionChange>
         get() = changes.filter { it.kind == ReextractionChangeKind.ADDITION }
@@ -124,6 +135,39 @@ data class ReextractionPreview(
         get() = additions.size + replacements.size + removals.size
     val hasApplicableChanges: Boolean get() = pendingChangeCount > 0
 }
+
+/** One or more reviewed Songs confirmed together as a single change (Ticket 20). */
+data class ReextractionBatchPreview(
+    val songs: List<ReextractionPreview>,
+) {
+    val songCount: Int get() = songs.size
+    val additions: Int get() = songs.sumOf { it.additions.size }
+    val replacements: Int get() = songs.sumOf { it.replacements.size }
+    val removals: Int get() = songs.sumOf { it.removals.size }
+    val unresolved: Int get() = songs.sumOf { it.unresolved.size }
+    val totalChanges: Int get() = songs.sumOf { it.pendingChangeCount }
+    val affectedClips: List<ReextractionAffectedClip>
+        get() = songs.flatMap { it.affectedClips }.distinctBy { it.clipId }
+    val hasApplicableChanges: Boolean get() = totalChanges > 0
+}
+
+/** One Song row offered by management for multi-Song re-extraction. */
+data class ReextractionSongTarget(
+    val trackId: Long,
+    val songTitle: String,
+    val activeVersionUuid: String?,
+    val activeVersionName: String,
+    val languageTag: String?,
+)
+
+/** One Song's confirmed result inside a batch apply summary. */
+data class ReextractionAppliedSong(
+    val trackId: Long,
+    val songTitle: String,
+    val versionUuid: String,
+    val changes: Int,
+    val affectedClips: Int,
+)
 
 /** Existing stored occurrence on the active version, joined with its Lexeme. */
 data class ReextractionOccurrenceSnapshot(
@@ -185,6 +229,8 @@ data class ReextractionPreviewInput(
      */
     val removedDictionaryLanguages: Set<String> = emptySet(),
     val clips: List<ReextractionClipSnapshot> = emptyList(),
+    /** Ticket 20: relevant dictionary revisions captured with the snapshot. */
+    val dictionaryRevisions: Map<String, Long> = emptyMap(),
 )
 
 /** Lookup of imported dictionary fields for a proposed head; read-only. */
@@ -314,6 +360,9 @@ object ReextractionPreviewPlanner {
             )
         }.sortedWith(compareBy({ it.reason.ordinal }, { it.languageTag.orEmpty() }))
 
+        val processedLanguages = input.readyPacks.keys
+            .filter { it !in input.removedDictionaryLanguages }
+            .toSet()
         return ReextractionPreview(
             trackId = input.trackId,
             songTitle = input.songTitle,
@@ -321,6 +370,10 @@ object ReextractionPreviewPlanner {
             versionName = input.versionName,
             changes = changes,
             unavailableLanguages = unavailable,
+            dictionaryRevisions = input.dictionaryRevisions,
+            processedLanguages = processedLanguages,
+            lines = input.lines,
+            clips = input.clips,
         )
     }
 

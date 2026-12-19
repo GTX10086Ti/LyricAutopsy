@@ -59,4 +59,12 @@ interface PracticeClipDao {
 
     @Query("DELETE FROM `practice_clips` WHERE `id` = :clipId")
     suspend fun deleteById(clipId: Long)
+
+    /**
+     * Ticket 20: detaches only the obsolete live Occurrence pointer from clips
+     * that referenced it. Saved text, offsets, line link, absolute times,
+     * recording and name stay untouched.
+     */
+    @Query("UPDATE `practice_clips` SET `occurrenceId` = NULL WHERE `occurrenceId` = :occurrenceId")
+    suspend fun detachOccurrence(occurrenceId: Long): Int
 }

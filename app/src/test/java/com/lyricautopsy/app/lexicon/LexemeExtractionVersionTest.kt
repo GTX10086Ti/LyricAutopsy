@@ -448,6 +448,12 @@ class LexemeExtractionVersionTest {
             )
         }
 
+        override suspend fun deleteOccurrence(occurrenceId: Long): Int {
+            val before = occurrenceRows.size
+            occurrenceRows.removeAll { it.occurrenceId == occurrenceId }
+            return before - occurrenceRows.size
+        }
+
         override suspend fun insertOccurrences(occurrences: List<OccurrenceEntity>): List<Long> =
             occurrences.map { occurrence ->
                 val duplicate = occurrenceRows.any {

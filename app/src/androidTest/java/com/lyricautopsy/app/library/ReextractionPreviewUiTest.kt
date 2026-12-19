@@ -2,8 +2,9 @@ package com.lyricautopsy.app.library
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.data.LyricLineContext
 import com.lyricautopsy.app.data.LyricLineDataSource
@@ -18,6 +20,8 @@ import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.lexicon.ReextractionAffectedClip
+import com.lyricautopsy.app.lexicon.ReextractionApplyOutcome
+import com.lyricautopsy.app.lexicon.ReextractionBatchPreview
 import com.lyricautopsy.app.lexicon.ReextractionChange
 import com.lyricautopsy.app.lexicon.ReextractionChangeKind
 import com.lyricautopsy.app.lexicon.ReextractionPreview
@@ -88,9 +92,11 @@ class ReextractionPreviewUiTest {
         composeRule.onNodeWithTag("reextraction_change_0_clip_9")
             .assert(hasText("心の音", substring = true))
             .assert(hasText("解除旧位置关联", substring = true))
-        // Read-only: no confirmation path exists in Ticket 19.
-        composeRule.onAllNodesWithTag("reextraction_preview_confirm").assertCountEquals(0)
-        composeRule.onNodeWithText("确认替换", substring = true).assertDoesNotExist()
+        // Ticket 20: the explicit confirmation shows the number of changes.
+        composeRule.onNodeWithTag("reextraction_preview_confirm")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assert(hasText("确认替换 1 处"))
 
         composeRule.onNodeWithTag("reextraction_preview_cancel").performClick()
         composeRule.runOnIdle { assertEquals(1, backCalls) }
@@ -184,7 +190,83 @@ class ReextractionPreviewUiTest {
         composeRule.onNodeWithTag("reextraction_preview_stale_banner")
             .assert(hasText("当前歌词版本已切换", substring = true))
             .assert(hasText("不会修改任何数据", substring = true))
-        composeRule.onAllNodesWithTag("reextraction_preview_confirm").assertCountEquals(0)
+        composeRule.onNodeWithTag("reextraction_preview_confirm").assertIsNotEnabled()
+    }
+
+    @Test
+    fun confirmAppliesReviewedChangesAndShowsAppliedSummary() {
+        val preview = samplePreview()
+        val applied = ReextractionApplyOutcome.Applied(
+            songCount = 1,
+            changeCount = 1,
+            newLexemes = 1,
+            affectedClipsDetached = 1,
+        )
+        val source = FakePreviewSource(
+            ReextractionPreviewOutcome.Ready(preview),
+            applyResults = listOf(applied),
+        )
+        composeRule.setContent {
+            MaterialTheme {
+                ReextractionPreviewScreen(
+                    source = source,
+                    trackId = 7L,
+                    expectedVersionUuid = "version-a",
+                    onBack = {},
+                )
+            }
+        }
+
+        awaitTag("reextraction_preview_confirm")
+        composeRule.onNodeWithTag("reextraction_preview_confirm").performClick()
+        awaitTag("reextraction_apply_applied")
+        composeRule.onNodeWithTag("reextraction_apply_applied")
+            .assert(hasText("已应用 1 处更改", substring = true))
+            .assert(hasText("解除 1 个精听片段", substring = true))
+        composeRule.runOnIdle {
+            assertEquals(1, source.appliedBatches.size)
+            assertEquals(listOf(preview), source.appliedBatches.single().songs)
+        }
+        composeRule.onNodeWithTag("reextraction_preview_confirm").assertDoesNotExist()
+    }
+
+    @Test
+    fun failedApplyOffersRetryAndStaleApplyRequiresFreshPreview() {
+        val preview = samplePreview()
+        val source = FakePreviewSource(
+            ReextractionPreviewOutcome.Ready(preview),
+            applyResults = listOf(
+                ReextractionApplyOutcome.Failed("应用重新提取失败，未修改任何内容：注入失败"),
+                ReextractionApplyOutcome.Stale("相关导入词典已更新或移除，请重新预览。"),
+            ),
+        )
+        composeRule.setContent {
+            MaterialTheme {
+                ReextractionPreviewScreen(
+                    source = source,
+                    trackId = 7L,
+                    expectedVersionUuid = "version-a",
+                    onBack = {},
+                )
+            }
+        }
+
+        awaitTag("reextraction_preview_confirm")
+        composeRule.onNodeWithTag("reextraction_preview_confirm").performClick()
+        awaitTag("reextraction_apply_error")
+        composeRule.onNodeWithTag("reextraction_apply_error")
+            .assert(hasText("未修改任何内容", substring = true))
+            .assert(hasText("重试", substring = true))
+        composeRule.onNodeWithTag("reextraction_preview_confirm")
+            .assertIsEnabled()
+            .performClick()
+        awaitTag("reextraction_apply_stale")
+        composeRule.onNodeWithTag("reextraction_apply_stale")
+            .assert(hasText("重新预览", substring = true))
+        composeRule.onNodeWithTag("reextraction_preview_confirm").assertIsNotEnabled()
+        composeRule.onNodeWithTag("reextraction_apply_refresh").performScrollTo().performClick()
+        awaitTag("reextraction_preview_confirm")
+        composeRule.onNodeWithTag("reextraction_preview_confirm").assertIsEnabled()
     }
 
     @Test
@@ -292,8 +374,11 @@ class ReextractionPreviewUiTest {
 
     private class FakePreviewSource(
         private val outcome: ReextractionPreviewOutcome,
+        private val applyResults: List<ReextractionApplyOutcome> = emptyList(),
     ) : ReextractionPreviewSource {
         val calls = mutableListOf<Pair<Long, String?>>()
+        val appliedBatches = mutableListOf<ReextractionBatchPreview>()
+        private var applyIndex = 0
 
         override suspend fun preview(
             trackId: Long,
@@ -301,6 +386,14 @@ class ReextractionPreviewUiTest {
         ): ReextractionPreviewOutcome {
             calls += trackId to expectedVersionUuid
             return outcome
+        }
+
+        override suspend fun apply(batch: ReextractionBatchPreview): ReextractionApplyOutcome {
+            appliedBatches += batch
+            val result = applyResults.getOrNull(applyIndex)
+                ?: ReextractionApplyOutcome.Unavailable("未配置应用结果")
+            applyIndex += 1
+            return result
         }
     }
 

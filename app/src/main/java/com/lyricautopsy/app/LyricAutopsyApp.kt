@@ -1274,6 +1274,7 @@ fun LyricAutopsyApp(
             combinedImportRepository = vocabularyCombinedImportRepository,
             importRoutePreferencesStore = importRoutePreferencesStore,
             scopeRepository = learningScopeRepository,
+            reextractionPreviewSource = previewSource,
         )
     }
 

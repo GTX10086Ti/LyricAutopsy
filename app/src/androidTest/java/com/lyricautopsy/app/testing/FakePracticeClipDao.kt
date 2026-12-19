@@ -57,4 +57,17 @@ class FakePracticeClipDao : PracticeClipDao {
     override suspend fun deleteById(clipId: Long) {
         rows.value = rows.value.filterNot { it.id == clipId }
     }
+
+    override suspend fun detachOccurrence(occurrenceId: Long): Int {
+        var detached = 0
+        rows.value = rows.value.map { clip ->
+            if (clip.occurrenceId == occurrenceId) {
+                detached += 1
+                clip.copy(occurrenceId = null)
+            } else {
+                clip
+            }
+        }
+        return detached
+    }
 }

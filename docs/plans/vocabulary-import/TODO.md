@@ -385,7 +385,7 @@
 
 ## Ticket 20 — Apply reviewed changes to one or more Songs
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 19
 - **What to build:** Confirm a reviewed re-extraction for the current Song or select multiple existing Songs from management and apply their reviewed changes together.
 - **Storyboard:** 07 extract, 05 manage, 01 song
@@ -393,11 +393,13 @@
 
 ### Acceptance criteria
 
-- [ ] Show selected Songs, their active versions, total changes and affected clips before confirmation. Leave skipped languages and unresolved spans untouched. Cancel without writes.
-- [ ] Confirm the Japanese example. Four distinct Lexemes now occur in the Song, three in the seeded N5 and N4 scope. Keep 心 history on 心 and link the new position to 心臓. Repeating the pass reports no further changes.
-- [ ] Keep unchanged Occurrence identities. Detach only the obsolete clip pointer, preserving any valid line link, saved text, offsets and absolute times. Preserve the recording, lyric version, grammar, annotations, translations and playback timing.
-- [ ] Revalidate the active versions, originals, dictionary revisions, spans and affected clip links before saving. A changed input requires a fresh preview. Failure on a later Song rolls back the entire confirmed set.
-- [ ] Reopen and verify the new contexts and unchanged learner records. Neither first-pass retries nor a later lookup update can undo the accepted result.
+- [x] Show selected Songs, their active versions, total changes and affected clips before confirmation. Leave skipped languages and unresolved spans untouched. Cancel without writes.
+- [x] Confirm the Japanese example. Four distinct Lexemes now occur in the Song, three in the seeded N5 and N4 scope. Keep 心 history on 心 and link the new position to 心臓. Repeating the pass reports no further changes.
+- [x] Keep unchanged Occurrence identities. Detach only the obsolete clip pointer, preserving any valid line link, saved text, offsets and absolute times. Preserve the recording, lyric version, grammar, annotations, translations and playback timing.
+- [x] Revalidate the active versions, originals, dictionary revisions, spans and affected clip links before saving. A changed input requires a fresh preview. Failure on a later Song rolls back the entire confirmed set.
+- [x] Reopen and verify the new contexts and unchanged learner records. Neither first-pass retries nor a later lookup update can undo the accepted result.
+
+**Verification** — Added confirmation for the single-Song preview and management multi-Song selection (ReextractionBatchScreen), with ReextractionApplyValidator revalidation and a single-transaction Room apply that reuses existing Lexemes, keeps unchanged Occurrence identities, detaches only obsolete clip pointers, consumes processed-language pending rows and rolls back on any failure. Gradle compileDebugKotlin, compileDebugAndroidTestKotlin, lintDebug (0 errors, 38 warnings) and testDebugUnitTest passed (1293 tests, including 7 ReextractionApplyValidatorTest tests). ReextractionApplyRepositoryTest and ReextractionBatchUiTest compile; connected execution could not run on this host because no Android 8.0+ device or emulator is attached (Nox is API 25, below minSdk 26). UI evidence in ReextractionBatchUiTest and ReextractionPreviewUiTest; no separate screenshot.
 
 ---
 

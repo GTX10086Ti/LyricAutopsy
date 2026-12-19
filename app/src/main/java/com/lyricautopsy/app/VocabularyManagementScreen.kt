@@ -21,6 +21,9 @@ import com.lyricautopsy.app.data.VocabularyGroupEntity
 import com.lyricautopsy.app.data.VocabularyGroupSummary
 import com.lyricautopsy.app.fileimport.ImportRoutePreferencesStore
 import com.lyricautopsy.app.fileimport.PickerRouteResolver
+import com.lyricautopsy.app.lexicon.ReextractionApplyOutcome
+import com.lyricautopsy.app.lexicon.ReextractionPreviewSource
+import com.lyricautopsy.app.library.ReextractionBatchScreen
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.study.LearningScopeRepository
 import com.lyricautopsy.app.study.LearningScopeScreen
@@ -57,17 +60,39 @@ internal fun VocabularyManagementScreen(
     vocabularyRegistryProvider: (() -> ActivityResultRegistry?)? = null,
     /** Ticket 13: opens the shared learning-scope editor for the current language. */
     scopeRepository: LearningScopeRepository? = null,
+    /** Ticket 20: multi-Song re-extraction preview and confirmation seam. */
+    reextractionPreviewSource: ReextractionPreviewSource? = null,
 ) {
     var language by rememberSaveable { mutableStateOf("en") }
     var importOpen by rememberSaveable { mutableStateOf(false) }
     var scopeLanguage by rememberSaveable { mutableStateOf<String?>(null) }
+    var reextractionOpen by rememberSaveable { mutableStateOf(false) }
+    var reextractionNotice by remember { mutableStateOf<String?>(null) }
     Dialog(
-        onDismissRequest = { if (importOpen) importOpen = false else onBack() },
+        onDismissRequest = {
+            when {
+                reextractionOpen -> reextractionOpen = false
+                importOpen -> importOpen = false
+                else -> onBack()
+            }
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(Modifier.fillMaxSize()) {
             val openScope = scopeLanguage
-            if (openScope != null && scopeRepository != null) {
+            val reextractionSource = reextractionPreviewSource
+            if (reextractionOpen && reextractionSource != null) {
+                ReextractionBatchScreen(
+                    source = reextractionSource,
+                    initialLanguage = language,
+                    onBack = { reextractionOpen = false },
+                    onApplied = { applied ->
+                        reextractionNotice = appliedNotice(applied)
+                        reextractionOpen = false
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (openScope != null && scopeRepository != null) {
                 LearningScopeScreen(
                     repository = scopeRepository,
                     initialLanguage = openScope,
@@ -152,6 +177,24 @@ internal fun VocabularyManagementScreen(
                                 .fillMaxWidth()
                                 .testTag("open_learning_scope"),
                         ) { Text("学习范围") }
+                    }
+                    SecondaryStudyButton(
+                        onClick = {
+                            reextractionNotice = null
+                            reextractionOpen = true
+                        },
+                        enabled = reextractionPreviewSource != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_reextraction_batch"),
+                    ) { Text("重新提取词条") }
+                    reextractionNotice?.let { notice ->
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("reextraction_notice"),
+                        )
                     }
                     if (dao == null) {
                         CircularProgressIndicator()
@@ -296,6 +339,10 @@ private fun VocabularyCatalog(
 
 private fun languageDisplayName(language: String): String =
     if (language == "en") "英语" else "日语"
+
+private fun appliedNotice(applied: ReextractionApplyOutcome.Applied): String =
+    "已应用重新提取：${applied.songCount} 首歌曲，${applied.changeCount} 处更改；" +
+        "未更改的歌词、练习片段与学习记录保持原样。"
 
 @Composable
 private fun RemoveDictionaryDialog(
