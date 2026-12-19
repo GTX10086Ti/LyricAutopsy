@@ -74,6 +74,25 @@ data class LineLexeme(
     @ColumnInfo(name = "lineKey") val lineKey: String = "",
 )
 
+/**
+ * Ticket 19 read-only snapshot row: one existing occurrence of an exact Lyric
+ * version joined with its Lexeme. Used by the re-extraction preview; it never
+ * participates in a write.
+ */
+data class OccurrenceSpanRow(
+    @ColumnInfo(name = "occurrenceId") val occurrenceId: Long,
+    @ColumnInfo(name = "lexemeId") val lexemeId: Long,
+    @ColumnInfo(name = "lyricLineId") val lyricLineId: Long,
+    @ColumnInfo(name = "language") val language: String,
+    @ColumnInfo(name = "surface") val surface: String,
+    @ColumnInfo(name = "utf16Start") val utf16Start: Int,
+    @ColumnInfo(name = "utf16End") val utf16End: Int,
+    @ColumnInfo(name = "normalizedForm") val normalizedForm: String,
+    @ColumnInfo(name = "reading") val reading: String?,
+    @ColumnInfo(name = "ipa") val ipa: String?,
+    @ColumnInfo(name = "baseMeaning") val baseMeaning: String?,
+)
+
 /** A lexeme to persist together with every occurrence found for it in one run. */
 data class LexemeWrite(
     val lexeme: LexemeEntity,
@@ -295,6 +314,38 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
 
     @Query("SELECT * FROM occurrences WHERE lyricLineId = :lyricLineId ORDER BY utf16Start ASC")
     suspend fun occurrencesForLine(lyricLineId: Long): List<OccurrenceEntity>
+
+    /**
+     * Ticket 19 preview snapshot: every stored occurrence of exactly one
+     * version, joined with its Lexeme, ordered by line and span. Read-only;
+     * the preview never writes through this projection. Kept as a default
+     * method over existing reads so test doubles stay source-compatible.
+     */
+    suspend fun occurrenceSpanRowsForVersion(
+        trackId: Long,
+        versionUuid: String,
+    ): List<OccurrenceSpanRow> {
+        val lines = lyricLinesForVersion(trackId, versionUuid)
+        val lexemesById = lexemes().associateBy { it.lexemeId }
+        return lines.flatMap { line ->
+            occurrencesForLine(line.lyricLineId).mapNotNull { occurrence ->
+                val lexeme = lexemesById[occurrence.lexemeId] ?: return@mapNotNull null
+                OccurrenceSpanRow(
+                    occurrenceId = occurrence.occurrenceId,
+                    lexemeId = occurrence.lexemeId,
+                    lyricLineId = occurrence.lyricLineId,
+                    language = occurrence.language,
+                    surface = occurrence.surface,
+                    utf16Start = occurrence.utf16Start,
+                    utf16End = occurrence.utf16End,
+                    normalizedForm = lexeme.normalizedForm,
+                    reading = lexeme.reading,
+                    ipa = lexeme.ipa,
+                    baseMeaning = lexeme.baseMeaning,
+                )
+            }
+        }
+    }
 
     /** Test seam: whole-table read, used by DAO/extraction tests only. */
     @Query("SELECT * FROM occurrences ORDER BY id ASC")

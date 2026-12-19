@@ -221,6 +221,10 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
     @Query("SELECT * FROM tracks WHERE externalUuid = :externalUuid LIMIT 1")
     override suspend fun findByExternalUuid(externalUuid: String): TrackEntity?
 
+    /** Ticket 19: one Song's display identity for the read-only preview header. */
+    @Query("SELECT * FROM tracks WHERE id = :trackId LIMIT 1")
+    suspend fun trackFor(trackId: Long): TrackEntity?
+
     @Query("SELECT * FROM tracks WHERE sourceFingerprint = :sourceFingerprint LIMIT 1")
     override suspend fun findBySourceFingerprint(sourceFingerprint: String): TrackEntity?
 

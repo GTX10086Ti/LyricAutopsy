@@ -366,7 +366,7 @@
 
 ## Ticket 19 — Preview re-extraction for one existing Song
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 18
 - **What to build:** Inspect how refreshed language data would change the displayed Song before allowing its saved Occurrences to change.
 - **Storyboard:** 07 extract, 01 song
@@ -374,10 +374,12 @@
 
 ### Acceptance criteria
 
-- [ ] From the Song overflow menu preview only the active Lyric version. Show the Song, version, original lines, timestamps, before and proposed spans, reading, source and affected links.
-- [ ] For 心臓の音 at 00:14 show a single proposed replacement of 心 with 心臓 and one affected clip. Keep the other 心 on line three unchanged. Detect an altered end even when the start is identical.
-- [ ] Distinguish additions, changes, removals and unresolved overlaps. Explain unavailable language data, no changes and the return path. Keep uncertain passages unbound or unchanged.
-- [ ] Cancel, restart and switch away and back. The original positions, annotations, clip links, learning records and schedule remain identical. This ticket delivers a read-only comparison. The confirmation path belongs to Ticket 20.
+- [x] From the Song overflow menu preview only the active Lyric version. Show the Song, version, original lines, timestamps, before and proposed spans, reading, source and affected links.
+- [x] For 心臓の音 at 00:14 show a single proposed replacement of 心 with 心臓 and one affected clip. Keep the other 心 on line three unchanged. Detect an altered end even when the start is identical.
+- [x] Distinguish additions, changes, removals and unresolved overlaps. Explain unavailable language data, no changes and the return path. Keep uncertain passages unbound or unchanged.
+- [x] Cancel, restart and switch away and back. The original positions, annotations, clip links, learning records and schedule remain identical. This ticket delivers a read-only comparison. The confirmation path belongs to Ticket 20.
+
+**Verification** — Added Song overflow entry 重新提取词条, a read-only ReextractionPreviewPlanner/Source and preview overlay (no apply action). Gradle compileDebugKotlin, compileDebugAndroidTestKotlin, lintDebug (0 errors, 38 warnings) and testDebugUnitTest passed (1286 tests, including 9 ReextractionPreviewPlannerTest tests). ReextractionPreviewSourceTest and ReextractionPreviewUiTest compile; connected execution could not run on this host because no Android 8.0+ device or emulator is attached (Nox is API 25, below minSdk 26). UI evidence in ReextractionPreviewUiTest; no separate screenshot.
 
 ---
 

@@ -1049,6 +1049,10 @@ class ExternalAnnotationApplyTest {
         override suspend fun countForLine(trackId: Long, lyricLineId: Long): Int =
             rows.count { it.trackId == trackId && it.lyricLineId == lyricLineId }
 
+        override suspend fun clipsForTrack(trackId: Long): List<PracticeClipEntity> =
+            rows.filter { it.trackId == trackId }
+                .sortedWith(compareByDescending<PracticeClipEntity> { it.createdAt }.thenByDescending { it.id })
+
         override suspend fun insert(clip: PracticeClipEntity): Long {
             rows = rows + clip
             return clip.id

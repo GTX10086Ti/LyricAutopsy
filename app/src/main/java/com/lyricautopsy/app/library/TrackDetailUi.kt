@@ -422,6 +422,12 @@ fun TrackDetailScreen(
      */
     onOpenLyricManagement: () -> Unit = {},
     /**
+     * Ticket 19: Song details → ⋮ → 重新提取词条. The callback receives the
+     * active version currently displayed so the shell can preview that exact
+     * version read-only.
+     */
+    onOpenReextractionPreview: (String?) -> Unit = {},
+    /**
      * Ticket 06: reactive imported-dictionary fallback for the 词条 tab, kept
      * separate from built-in columns; null keeps previews/tests on built-in values.
      */
@@ -1505,6 +1511,7 @@ fun TrackDetailScreen(
             onOpenExternalAnnotation = ::openExternalAnnotation,
             onOpenPracticeSettings = ::openPracticeSettings,
             onOpenLyricManagement = onOpenLyricManagement,
+            onOpenReextractionPreview = { onOpenReextractionPreview(displayedVersion) },
             onOpenLearningScope = openLearningScope,
             onRelinkAudio = onRelinkAudio,
             onBack = {
@@ -3557,6 +3564,7 @@ private fun TrackDetailHeader(
     onOpenPracticeSettings: () -> Unit,
     onBack: () -> Unit,
     onOpenLyricManagement: () -> Unit = {},
+    onOpenReextractionPreview: () -> Unit = {},
     onOpenLearningScope: (() -> Unit)? = null,
     onRelinkAudio: (() -> Unit)? = null,
 ) {
@@ -3617,6 +3625,16 @@ private fun TrackDetailHeader(
                         onOpenLyricManagement()
                     },
                     modifier = Modifier.testTag("menu_lyric_management"),
+                )
+                // Ticket 19: read-only comparison of refreshed language data
+                // against this Song's active Lyric version.
+                DropdownMenuItem(
+                    text = { Text("重新提取词条") },
+                    onClick = {
+                        onExportMenuExpandedChange(false)
+                        onOpenReextractionPreview()
+                    },
+                    modifier = Modifier.testTag("menu_reextraction_preview"),
                 )
                 if (onOpenLearningScope != null) {
                     DropdownMenuItem(

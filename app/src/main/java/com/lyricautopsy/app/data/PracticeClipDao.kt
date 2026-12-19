@@ -29,6 +29,13 @@ interface PracticeClipDao {
     )
     suspend fun countForLine(trackId: Long, lyricLineId: Long): Int
 
+    /** Ticket 19: read-only clip snapshot for affected-link previews. */
+    @Query(
+        "SELECT * FROM `practice_clips` WHERE `trackId` = :trackId " +
+            "ORDER BY `createdAt` DESC, `id` DESC",
+    )
+    suspend fun clipsForTrack(trackId: Long): List<PracticeClipEntity>
+
     @Insert
     suspend fun insert(clip: PracticeClipEntity): Long
 

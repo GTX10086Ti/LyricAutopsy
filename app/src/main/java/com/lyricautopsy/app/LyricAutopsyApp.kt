@@ -32,6 +32,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,6 +74,7 @@ import com.lyricautopsy.app.grammar.RoomGrammarHintControlActions
 import com.lyricautopsy.app.interop.AnkiCsvExportSource
 import com.lyricautopsy.app.data.GrammarPackEntity
 import com.lyricautopsy.app.data.LanguagePackRepository
+import com.lyricautopsy.app.data.LanguagePackRepositoryImpl
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.LyricAutopsyDatabase
@@ -84,14 +86,18 @@ import com.lyricautopsy.app.data.TrackLyricStateDao
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserContentDao
 import com.lyricautopsy.app.lexicon.BackfillResult
+import com.lyricautopsy.app.lexicon.LanguagePackRegistry
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
+import com.lyricautopsy.app.lexicon.ReextractionPreviewSource
+import com.lyricautopsy.app.lexicon.RoomReextractionPreviewSource
 import com.lyricautopsy.app.library.AndroidPracticeWaveformLoader
 import com.lyricautopsy.app.library.AndroidRecordingAccessProbe
 import com.lyricautopsy.app.library.GrammarHintView
 import com.lyricautopsy.app.library.LyricVersionManagementScreen
 import com.lyricautopsy.app.library.LyricVersionManagementSource
 import com.lyricautopsy.app.library.PracticeWaveformRepository
+import com.lyricautopsy.app.library.ReextractionPreviewScreen
 import com.lyricautopsy.app.library.RoomExternalAnnotationApplyGuard
 import com.lyricautopsy.app.library.TrackDetailIdentity
 import com.lyricautopsy.app.library.TrackDetailScreen
@@ -214,6 +220,12 @@ fun LyricAutopsyApp(
      * Null leaves 预览导入 unavailable in previews/tests.
      */
     vocabularyImportInteractor: com.lyricautopsy.app.vocabulary.VocabularyImportInteractor? = null,
+    /**
+     * Ticket 19: read-only re-extraction preview source. When null, production
+     * and shell tests with a Room database build the default Room source; pure
+     * previews without either keep the preview explicitly unavailable.
+     */
+    reextractionPreviewSource: ReextractionPreviewSource? = null,
 ) {
     // Ticket 22 / P17, P19: one preparation seam for the whole app. Song detail,
     // a lexeme context and a revealed review answer all prepare the same
@@ -245,6 +257,11 @@ fun LyricAutopsyApp(
     var managedTrack by rememberSaveable(stateSaver = TrackDetailIdentitySaver) {
         mutableStateOf(TrackDetailIdentity(trackId = 0L))
     }
+    // Ticket 19: read-only re-extraction preview overlay for the open Song's
+    // active version. trackId 0 = closed; cancel/back returns to the reader
+    // without writing any table.
+    var reextractionPreviewTrackId by rememberSaveable { mutableLongStateOf(0L) }
+    var reextractionPreviewVersionUuid by rememberSaveable { mutableStateOf<String?>(null) }
     var unavailableMessage by rememberSaveable { mutableStateOf<String?>(null) }
     // Search is a local overlay over both destinations; it hides any open detail
     // while it is on screen and closes first on system back.
@@ -276,6 +293,18 @@ fun LyricAutopsyApp(
     // current playback time. Opened from the library there is no reader below.
     val managementSource = lyricVersionManagementSource
     val managementVisible = managementOpen && managementSource != null
+    val previewLanguagePacks = languagePackRepository ?: remember(database) {
+        database?.let { db -> LanguagePackRepositoryImpl(db.languagePackDao()) }
+    }
+    val defaultReextractionPreviewSource = remember(database, previewLanguagePacks) {
+        if (database != null && previewLanguagePacks != null) {
+            RoomReextractionPreviewSource(database, previewLanguagePacks, LanguagePackRegistry())
+        } else {
+            null
+        }
+    }
+    val previewSource = reextractionPreviewSource ?: defaultReextractionPreviewSource
+    val reextractionPreviewOpen = reextractionPreviewTrackId != 0L && previewSource != null
     val focusedDestination = searchOpen || reviewSessionFocused || importFlowFocused
     val detailDataSource = lyricLineDataSource
     val appScope = applicationScope ?: rememberCoroutineScope()
@@ -575,7 +604,14 @@ fun LyricAutopsyApp(
     }
 
     fun closeDetail() {
+        reextractionPreviewTrackId = 0L
+        reextractionPreviewVersionUuid = null
         openTrack = TrackDetailIdentity(trackId = 0L)
+    }
+
+    fun closeReextractionPreview() {
+        reextractionPreviewTrackId = 0L
+        reextractionPreviewVersionUuid = null
     }
 
     // T12 "回到歌词": open the exact song/line the review context came from.
@@ -724,6 +760,10 @@ fun LyricAutopsyApp(
     BackHandler(enabled = managementOpen && !searchOpen) {
         managedTrack = TrackDetailIdentity(trackId = 0L)
     }
+    // Ticket 19: system back cancels the read-only preview first.
+    BackHandler(enabled = reextractionPreviewOpen && !searchOpen) {
+        closeReextractionPreview()
+    }
 
     Scaffold(
         topBar = {
@@ -790,7 +830,7 @@ fun LyricAutopsyApp(
             }
         },
         bottomBar = {
-            if (!focusedDestination && !managementOpen) {
+            if (!focusedDestination && !managementOpen && !reextractionPreviewOpen) {
                 NavigationBar(modifier = Modifier.testTag("primary_navigation")) {
                     PrimaryDestination.entries.forEach { destination ->
                         NavigationBarItem(
@@ -867,7 +907,7 @@ fun LyricAutopsyApp(
                         modifier = Modifier
                             .fillMaxSize()
                             .then(
-                                if (managementVisible) {
+                                if (managementVisible || reextractionPreviewOpen) {
                                     Modifier.clearAndSetSemantics {}
                                 } else {
                                     Modifier
@@ -902,6 +942,15 @@ fun LyricAutopsyApp(
                                 } else {
                                     unavailableMessage = null
                                     managedTrack = openTrack
+                                }
+                            },
+                            onOpenReextractionPreview = { activeVersion ->
+                                if (previewSource == null) {
+                                    unavailableMessage = "无法打开重新提取预览：本机数据层不可用。"
+                                } else {
+                                    unavailableMessage = null
+                                    reextractionPreviewTrackId = openTrack.trackId
+                                    reextractionPreviewVersionUuid = activeVersion
                                 }
                             },
                             // Ticket 10/24: the unavailable state's direct recovery opens
@@ -979,6 +1028,28 @@ fun LyricAutopsyApp(
                                     }
                                 }
                                 .testTag("lyric_management_overlay"),
+                        )
+                    }
+                    if (reextractionPreviewTrackId != 0L && previewSource != null) {
+                        ReextractionPreviewScreen(
+                            source = previewSource,
+                            trackId = reextractionPreviewTrackId,
+                            expectedVersionUuid = reextractionPreviewVersionUuid,
+                            currentActiveVersionUuid = lyricState?.activeVersionUuid,
+                            onBack = ::closeReextractionPreview,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                                .pointerInput(Unit) {
+                                    // Claim every touch over the covered reader
+                                    // while the read-only preview is open.
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent()
+                                        }
+                                    }
+                                }
+                                .testTag("reextraction_preview_overlay"),
                         )
                     }
                 }

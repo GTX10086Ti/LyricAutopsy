@@ -27,6 +27,9 @@ class FakePracticeClipDao : PracticeClipDao {
     override suspend fun countForLine(trackId: Long, lyricLineId: Long): Int =
         rows.value.count { it.trackId == trackId && it.lyricLineId == lyricLineId }
 
+    override suspend fun clipsForTrack(trackId: Long): List<PracticeClipEntity> =
+        all.filter { it.trackId == trackId }
+
     override suspend fun insert(clip: PracticeClipEntity): Long {
         val id = nextId++
         rows.value = rows.value + clip.copy(id = id)
