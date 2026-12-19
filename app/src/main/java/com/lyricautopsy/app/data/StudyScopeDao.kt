@@ -2,6 +2,7 @@ package com.lyricautopsy.app.data
 
 import androidx.room.Dao
 import androidx.room.Query
+import com.lyricautopsy.app.study.LexemeGroupMembership
 import com.lyricautopsy.app.study.ScopeGroupRow
 import com.lyricautopsy.app.study.ScopeMembershipRow
 import com.lyricautopsy.app.study.StudyProjection
@@ -97,6 +98,49 @@ interface StudyScopeDao {
             "VALUES (:language, :groupKey, :displayName, 0)",
     )
     suspend fun insertGroupIfAbsent(language: String, groupKey: String, displayName: String)
+
+    /**
+     * Ticket 14: sparse per-Lexeme study exception reads/writes. Only
+     * `lexeme_study_preferences` is touched; returning to FOLLOW deletes the
+     * one row for [lexemeId].
+     */
+    @Query("SELECT EXISTS(SELECT 1 FROM lexemes WHERE id = :lexemeId)")
+    suspend fun lexemeExists(lexemeId: Long): Boolean
+
+    @Query(
+        "INSERT OR REPLACE INTO lexeme_study_preferences (lexemeId, preference) " +
+            "VALUES (:lexemeId, :preference)",
+    )
+    suspend fun upsertPreference(lexemeId: Long, preference: String)
+
+    @Query("DELETE FROM lexeme_study_preferences WHERE lexemeId = :lexemeId")
+    suspend fun deletePreference(lexemeId: Long): Int
+
+    /** Group badges of one learning record, ordered by display name. */
+    @Query(
+        "SELECT g.groupKey AS groupKey, g.displayName AS displayName, g.selected AS selected " +
+            "FROM vocabulary_memberships m " +
+            "INNER JOIN vocabulary_groups g " +
+            "ON g.language = m.language AND g.groupKey = m.groupKey " +
+            "WHERE m.language = :language AND m.normalizedForm = :normalizedForm " +
+            "ORDER BY g.displayName ASC, g.groupKey ASC",
+    )
+    fun observeLexemeGroups(
+        language: String,
+        normalizedForm: String,
+    ): Flow<List<LexemeGroupMembership>>
+
+    /** Selected groups of one language, used only to explain a skip reason. */
+    @Query(
+        "SELECT groupKey AS groupKey, displayName AS displayName, selected AS selected " +
+            "FROM vocabulary_groups " +
+            "WHERE language = :language AND selected = 1 " +
+            "ORDER BY displayName ASC, groupKey ASC",
+    )
+    fun observeSelectedGroups(language: String): Flow<List<LexemeGroupMembership>>
+
+    @Query("SELECT scopeMode FROM vocabulary_language_state WHERE language = :language LIMIT 1")
+    fun observeScopeMode(language: String): Flow<String?>
 
     /** Distinct lexeme ids occurring in the Song's active lyric version. */
     @Query(

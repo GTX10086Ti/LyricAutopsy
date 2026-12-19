@@ -269,7 +269,7 @@
 
 ## Ticket 14 — Set a Study preference independently of Familiarity
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 03, Ticket 13
 - **What to build:** Make an exception for a Lexeme from its detail view and see why it is included or skipped across all Songs and the next review session.
 - **Storyboard:** 03 word, 02 scope, 08 review
@@ -277,10 +277,12 @@
 
 ### Acceptance criteria
 
-- [ ] Show group badges, the effective inclusion reason and separate 跟随分组 / 强制学习 / 忽略 and 未知 / 学习中 / 已掌握 controls. Preserve the independent hidden setting.
-- [ ] Force rain under IELTS only and include it even with no selected groups. Ignore harbor and retain its due date, lookup, listening and history. Reverting to follow restores the original eligibility.
-- [ ] Count personal exceptions in scope previews, committed totals and the next queue. Force cannot make a future card due or an unrated mastered word new. A mastered due card still reviews within scope.
-- [ ] Change a choice, visit the same Lexeme in another Song and restart. Keep one choice and one history across Songs. No preference or Familiarity edit records a rating, changes visibility or resets another control.
+- [x] Show group badges, the effective inclusion reason and separate 跟随分组 / 强制学习 / 忽略 and 未知 / 学习中 / 已掌握 controls. Preserve the independent hidden setting.
+- [x] Force rain under IELTS only and include it even with no selected groups. Ignore harbor and retain its due date, lookup, listening and history. Reverting to follow restores the original eligibility.
+- [x] Count personal exceptions in scope previews, committed totals and the next queue. Force cannot make a future card due or an unrated mastered word new. A mastered due card still reviews within scope.
+- [x] Change a choice, visit the same Lexeme in another Song and restart. Keep one choice and one history across Songs. No preference or Familiarity edit records a rating, changes visibility or resets another control.
+
+**Verification** — Gradle compileDebugKotlin, lintDebug (0 errors, 30 warnings) and testDebugUnitTest passed (1256 tests). Emulator API 32 connectedDebugAndroidTest passed StudyPreferenceRepositoryTest (7), LexemeStudyPreferenceUiTest (4) and the study/lexeme/review suites (47 total in the focused run). StudyPreferenceRepository writes only `lexeme_study_preferences` (FOLLOW deletes the row) with transaction rollback; StudyEligibilityReason explains inclusion/skip and mastery from the shared projection; scope previews/totals/queue reuse the existing projection. UI evidence in LexemeStudyPreferenceUiTest, no separate screenshot.
 
 ---
 

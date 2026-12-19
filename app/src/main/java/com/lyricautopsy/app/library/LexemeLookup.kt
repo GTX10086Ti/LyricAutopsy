@@ -1,6 +1,7 @@
 package com.lyricautopsy.app.library
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,6 +20,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.lyricautopsy.app.data.Familiarity
 import com.lyricautopsy.app.data.LexemeDao
 import com.lyricautopsy.app.data.LexemeProvenance
 import com.lyricautopsy.app.data.LyricLineDataSource
@@ -27,6 +29,11 @@ import com.lyricautopsy.app.data.UserOverrideField
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.review.ReviewLexemeContext
 import com.lyricautopsy.app.review.observeReviewUserContent
+import com.lyricautopsy.app.study.LexemeStudyDetail
+import com.lyricautopsy.app.study.StudyPreference
+import com.lyricautopsy.app.study.StudyPreferenceOutcome
+import com.lyricautopsy.app.study.StudyPreferenceRepository
+import com.lyricautopsy.app.ui.StudyChoiceChip
 import com.lyricautopsy.app.usercontent.FieldOrigin
 import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.ImportedLexemeFields
@@ -50,6 +57,10 @@ internal fun LexemeLookup(
     media: TrackMediaSourceDataSource?,
     playback: PlaybackController?,
     userContentRepository: UserContentRepository?,
+    // Ticket 14: optional study-preference seam. Null keeps older previews and
+    // tests read-only (no study controls are rendered or written).
+    studyRepository: StudyPreferenceRepository? = null,
+    now: Long? = null,
     close: () -> Unit,
 ) {
     val record by remember(id, dao) { dao.observeHeadword(id) }.collectAsState(null)
@@ -62,6 +73,18 @@ internal fun LexemeLookup(
     // effects started inside it could otherwise wait forever for their first
     // Room emission.
     val wordRecord = record
+    val referenceNow = remember(id, now) { now ?: System.currentTimeMillis() }
+    val studyDetail by remember(id, studyRepository, referenceNow) {
+        studyRepository?.observeLexemeDetail(id, referenceNow) ?: flowOf(null)
+    }.collectAsState(initial = null)
+    val memberGroupNames by remember(id, dao, wordRecord?.language, wordRecord?.normalizedForm) {
+        val headword = wordRecord
+        if (headword == null) {
+            flowOf<List<String>?>(null)
+        } else {
+            dao.observeHeadwordGroups(headword.language, headword.normalizedForm)
+        }
+    }.collectAsState(initial = null)
     val importedFields by remember(id, dao, wordRecord?.language, wordRecord?.normalizedForm) {
         if (wordRecord == null) {
             flowOf<ImportedLexemeFields?>(null)
@@ -100,6 +123,19 @@ internal fun LexemeLookup(
                     scope.launch { runCatching { repository.clearOverride(id, field) } }
                 },
             )
+        }
+    }
+    var preferenceError by remember(id) { mutableStateOf<String?>(null) }
+    val selectPreference: (StudyPreference) -> Unit = { target ->
+        val repository = studyRepository
+        if (repository != null) {
+            preferenceError = null
+            scope.launch {
+                when (val outcome = repository.setPreference(id, target)) {
+                    is StudyPreferenceOutcome.Saved -> preferenceError = null
+                    is StudyPreferenceOutcome.Failed -> preferenceError = outcome.reason
+                }
+            }
         }
     }
     var selected by rememberSaveable(id) { mutableStateOf<Long?>(null) }
@@ -161,6 +197,7 @@ internal fun LexemeLookup(
             )
             LazyColumn(
                 state = list,
+                modifier = Modifier.testTag("lexeme_detail_list"),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -176,7 +213,13 @@ internal fun LexemeLookup(
                         style = MaterialTheme.typography.headlineLarge,
                         modifier = Modifier.testTag("lexeme_detail_headword"),
                     )
-                    Text((if (word.language == "ja") "日语" else "英语") + " · 暂无分组")
+                    val effectiveGroups = studyDetail?.explanation?.groupBadges
+                        ?: memberGroupNames.orEmpty()
+                    Text(
+                        text = (if (word.language == "ja") "日语" else "英语") + " · " +
+                            groupLabel(effectiveGroups),
+                        modifier = Modifier.testTag("lexeme_detail_groups"),
+                    )
                 }
                 item(key = "lexeme_summary") {
                     LexemeDetailSummaryCard(
@@ -194,6 +237,20 @@ internal fun LexemeLookup(
                         content = content,
                         imported = importedFields,
                     )
+                }
+                val detail = studyDetail
+                if (studyRepository != null && detail != null) {
+                    item(key = "lexeme_study_preferences") {
+                        LexemeStudyControls(
+                            detail = detail,
+                            preferenceError = preferenceError,
+                            canEditFamiliarity = actions != null,
+                            onSelectPreference = selectPreference,
+                            onSelectFamiliarity = { familiarity ->
+                                actions?.setFamiliarity(id, familiarity)
+                            },
+                        )
+                    }
                 }
                 if (actions != null) {
                     item(key = "lexeme_actions") {
@@ -378,6 +435,111 @@ internal fun LexemeLookup(
 }
 
 /** Effective pronunciation, part of speech and meaning card with provenance. */
+@Composable
+private fun LexemeStudyControls(
+    detail: LexemeStudyDetail,
+    preferenceError: String?,
+    canEditFamiliarity: Boolean,
+    onSelectPreference: (StudyPreference) -> Unit,
+    onSelectFamiliarity: (Familiarity) -> Unit,
+) {
+    val explanation = detail.explanation
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("lexeme_study_section"),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("学习偏好", style = MaterialTheme.typography.titleSmall)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                StudyChoiceChip(
+                    label = "跟随分组",
+                    selected = detail.preference == StudyPreference.FOLLOW,
+                    onClick = { onSelectPreference(StudyPreference.FOLLOW) },
+                    modifier = Modifier.testTag("lexeme_preference_follow"),
+                )
+                StudyChoiceChip(
+                    label = "强制学习",
+                    selected = detail.preference == StudyPreference.FORCE,
+                    onClick = { onSelectPreference(StudyPreference.FORCE) },
+                    modifier = Modifier.testTag("lexeme_preference_force"),
+                )
+                StudyChoiceChip(
+                    label = "忽略",
+                    selected = detail.preference == StudyPreference.IGNORE,
+                    onClick = { onSelectPreference(StudyPreference.IGNORE) },
+                    modifier = Modifier.testTag("lexeme_preference_ignore"),
+                )
+            }
+            Text(
+                text = explanation.preferenceReason,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("lexeme_preference_reason"),
+            )
+            if (preferenceError != null) {
+                Text(
+                    text = preferenceError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("lexeme_preference_error"),
+                )
+            }
+            Text(
+                text = "所属分组：" + explanation.groupBadgeText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("lexeme_study_groups"),
+            )
+            Text("熟悉度", style = MaterialTheme.typography.titleSmall)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                StudyChoiceChip(
+                    label = "未知",
+                    selected = detail.familiarity == Familiarity.UNKNOWN,
+                    onClick = { onSelectFamiliarity(Familiarity.UNKNOWN) },
+                    enabled = canEditFamiliarity,
+                    modifier = Modifier.testTag("lexeme_study_familiarity_unknown"),
+                )
+                StudyChoiceChip(
+                    label = "学习中",
+                    selected = detail.familiarity == Familiarity.LEARNING,
+                    onClick = { onSelectFamiliarity(Familiarity.LEARNING) },
+                    enabled = canEditFamiliarity,
+                    modifier = Modifier.testTag("lexeme_study_familiarity_learning"),
+                )
+                StudyChoiceChip(
+                    label = "已掌握",
+                    selected = detail.familiarity == Familiarity.KNOWN,
+                    onClick = { onSelectFamiliarity(Familiarity.KNOWN) },
+                    enabled = canEditFamiliarity,
+                    modifier = Modifier.testTag("lexeme_study_familiarity_known"),
+                )
+            }
+            Text(
+                text = explanation.masteryReason,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("lexeme_mastery_reason"),
+            )
+            Text(
+                text = "隐藏设置独立于学习偏好与熟悉度：隐藏只影响歌曲列表的显示，" +
+                    "不改变学习范围、复习或掌握度。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("lexeme_study_hidden_note"),
+            )
+        }
+    }
+}
+
 @Composable
 private fun LexemeDetailSummaryCard(
     language: String,
