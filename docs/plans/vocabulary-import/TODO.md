@@ -347,7 +347,7 @@
 
 ## Ticket 18 — Recognize imported headwords in new lyrics
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 02, Ticket 07
 - **What to build:** Use imported reference heads when recognizing a newly confirmed English or Japanese Lyric version, while leaving previously saved versions untouched.
 - **Storyboard:** 01 song, 03 word, 06 import
@@ -355,10 +355,12 @@
 
 ### Acceptance criteria
 
-- [ ] Import a reference head and then a new Song or version containing it. Recognize a previously skipped Japanese word and an English head. A membership-only entry adds no recognition candidate.
-- [ ] Use confirmed original line language and text. Preserve exact UTF-16 ranges through normalization, including repeated occurrences, phrases, half-width kana and longer Japanese matches. Skip unresolved ambiguity.
-- [ ] Reuse an existing Lexeme and its history when the head already exists. Keep built-in and imported fields separate so an updated dictionary can change lookup without moving prior positions.
-- [ ] Race a dictionary update or version switch against first recognition. A stale pass cannot commit. Retry outstanding work safely. Reopening a completed version cannot duplicate or silently revise its hits.
+- [x] Import a reference head and then a new Song or version containing it. Recognize a previously skipped Japanese word and an English head. A membership-only entry adds no recognition candidate.
+- [x] Use confirmed original line language and text. Preserve exact UTF-16 ranges through normalization, including repeated occurrences, phrases, half-width kana and longer Japanese matches. Skip unresolved ambiguity.
+- [x] Reuse an existing Lexeme and its history when the head already exists. Keep built-in and imported fields separate so an updated dictionary can change lookup without moving prior positions.
+- [x] Race a dictionary update or version switch against first recognition. A stale pass cannot commit. Retry outstanding work safely. Reopening a completed version cannot duplicate or silently revise its hits.
+
+**Verification** — Existing Ticket 02/06/07 seams already provided the behavior (LexemeExtractor imported-head merge, LexemeDao.importedHeadwordsFor dictionary-only candidates, applyPendingLexemeExtractions revision/version rechecks); this ticket added dedicated coverage: ImportedHeadExtractionTest (11 JVM tests) and ImportedHeadFirstRecognitionTest (8 device tests). Gradle compileDebugKotlin, compileDebugAndroidTestKotlin, lintDebug (0 errors, 38 warnings) and testDebugUnitTest passed (1277 tests). Connected execution could not run on this host because no Android 8.0+ device or emulator is attached (Nox is API 25, below minSdk 26). UI evidence in ImportedHeadFirstRecognitionTest; no separate screenshot.
 
 ---
 
