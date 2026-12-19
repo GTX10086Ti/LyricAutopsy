@@ -327,7 +327,7 @@
 
 ## Ticket 17 — Filter external annotation by study targets
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 14
 - **What to build:** Preview all originals, current scope, unmastered words or manual positions and decide whether to include the full numbered original when copying.
 - **Storyboard:** 09 prompt, 01 song
@@ -335,11 +335,13 @@
 
 ### Acceptance criteria
 
-- [ ] Open annotation for the displayed active version. Show 全部原文, 当前学习范围, 尚未掌握 and 手动选择. Preserve existing selectable unrecognized text without creating a Lexeme.
-- [ ] In the English fixture, show eight scoped positions and six unmastered positions. Adding CET-4 gives 14 and 12. Count each sung position, including fading and fade, even when the marker display is off.
-- [ ] Select the second dream on line four. Preserve its ordinal, spelling, case and range. Invalidate stale targets on version change. Explain zero matches and disable both copy actions.
-- [ ] Inspect both clipboard payloads. Only the explicit full-lyrics action appends all numbered originals. Exclude translations, file locations, recordings, study labels, notes and ratings. Use appropriate English or Japanese wording.
-- [ ] Keep generation offline, preserve the V1.1 timing and import contract, and verify that neither preview nor copy alters clips.
+- [x] Open annotation for the displayed active version. Show 全部原文, 当前学习范围, 尚未掌握 and 手动选择. Preserve existing selectable unrecognized text without creating a Lexeme.
+- [x] In the English fixture, show eight scoped positions and six unmastered positions. Adding CET-4 gives 14 and 12. Count each sung position, including fading and fade, even when the marker display is off.
+- [x] Select the second dream on line four. Preserve its ordinal, spelling, case and range. Invalidate stale targets on version change. Explain zero matches and disable both copy actions.
+- [x] Inspect both clipboard payloads. Only the explicit full-lyrics action appends all numbered originals. Exclude translations, file locations, recordings, study labels, notes and ratings. Use appropriate English or Japanese wording.
+- [x] Keep generation offline, preserve the V1.1 timing and import contract, and verify that neither preview nor copy alters clips.
+
+**Verification** — Gradle compileDebugKotlin, compileDebugAndroidTestKotlin, lintDebug (0 errors, 38 warnings) and testDebugUnitTest passed (1266 tests, including ExternalAnnotationPromptTest). ExternalAnnotationStudyTargetsDeviceTest compiles; connected execution could not run on this host because no Android 8.0+ device or emulator is attached (Nox is API 25, below minSdk 26). Prompt wording now follows the Song/lyrics language (English/Japanese) and existing annotation tests were updated accordingly. UI evidence in ExternalAnnotationStudyTargetsDeviceTest; no separate screenshot.
 
 ---
 

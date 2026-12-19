@@ -1520,6 +1520,7 @@ fun TrackDetailScreen(
                 track = track,
                 lines = externalTargetLines.ifEmpty { liveLines },
                 lexemes = externalLexemes,
+                studyRows = studyScopeRows,
                 clipboard = externalPromptClipboard,
                 documentSource = externalDocumentSource,
                 playback = playback,

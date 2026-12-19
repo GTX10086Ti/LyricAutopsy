@@ -36,11 +36,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.lyricautopsy.app.data.LineLexeme
 import com.lyricautopsy.app.data.LyricLineEntity
+import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.PracticeClipDao
 import com.lyricautopsy.app.data.PracticeClipEntity
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PreviewRequest
+import com.lyricautopsy.app.study.StudyScopeRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,6 +82,8 @@ internal fun ExternalAnnotationDialog(
     track: TrackDetailIdentity,
     lines: List<LyricLineEntity>,
     lexemes: List<LineLexeme>,
+    /** Ticket 17: shared study projection rows used by scope/unmastered filters. */
+    studyRows: List<StudyScopeRow> = emptyList(),
     clipboard: ExternalPromptClipboard? = null,
     documentSource: ExternalAnnotationDocumentSource? = null,
     playback: PlaybackController? = null,
@@ -139,23 +143,20 @@ internal fun ExternalAnnotationDialog(
     val selectedTargets = remember(targets, selectedIds) {
         targets.filter { it.stableId in selectedIds }
     }
+    val studyRowsById = remember(studyRows) { studyRows.associateBy { it.lexemeId } }
+    val scopeTargets = remember(scope, targets, studyRowsById) {
+        externalAnnotationTargetsForScope(scope, targets, studyRowsById)
+    }
+    val activeTargets = if (scope == ExternalAnnotationScope.MANUAL) {
+        selectedTargets
+    } else {
+        scopeTargets
+    }
     val song = remember(track, capturedTarget) {
         ExternalAnnotationSong(
             title = track.displayTitle,
             artist = SongDisplayName.artistOrNull(track.artist),
             durationMs = capturedTarget.durationMs,
-        )
-    }
-    val canCopy = scope == ExternalAnnotationScope.ALL || selectedTargets.isNotEmpty()
-    val preview = if (scope == ExternalAnnotationScope.TARGETED && selectedTargets.isEmpty()) {
-        "请先选择至少一个目标词条。"
-    } else {
-        buildExternalAnnotationPrompt(
-            scope = scope,
-            song = song,
-            lines = capturedLines,
-            targets = selectedTargets,
-            includeLyrics = true,
         )
     }
 
@@ -192,6 +193,8 @@ internal fun ExternalAnnotationDialog(
         val staleMessage = "歌词版本或录音已变更，预览已失效；请重新打开标注预览。"
         when {
             targetVersionUuid != capturedVersionUuid -> {
+                // Ticket 17: stale manual targets must never survive a version switch.
+                selectedIds = emptySet()
                 invalidatePlan()
                 fileStatus = staleMessage
             }
@@ -201,10 +204,33 @@ internal fun ExternalAnnotationDialog(
                     ?.takeIf { it > 0L } ?: capturedDurationMs
             }
             capturedRevision != recordingRevision -> {
+                selectedIds = emptySet()
                 invalidatePlan()
                 fileStatus = staleMessage
             }
         }
+    }
+
+    val zeroMatch = scope != ExternalAnnotationScope.ALL && activeTargets.isEmpty()
+    val zeroMatchMessage = when (scope) {
+        ExternalAnnotationScope.MANUAL -> "请先选择至少一个目标词条。"
+        ExternalAnnotationScope.IN_SCOPE -> "没有匹配位置，请调整学习范围或改用手动选择。"
+        ExternalAnnotationScope.UNMASTERED -> "没有匹配位置，请调整学习范围、熟悉度或改用手动选择。"
+        ExternalAnnotationScope.ALL -> ""
+    }
+    val canCopy = planValid && targetStillCurrent() &&
+        (scope == ExternalAnnotationScope.ALL || activeTargets.isNotEmpty())
+    val preview = if (zeroMatch) {
+        zeroMatchMessage
+    } else {
+        buildExternalAnnotationPrompt(
+            scope = scope,
+            song = song,
+            lines = capturedLines,
+            targets = activeTargets,
+            includeLyrics = true,
+            language = track.primaryLanguage,
+        )
     }
 
     val decisions = remember(
@@ -412,21 +438,38 @@ internal fun ExternalAnnotationDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text("范围", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     FilterChip(
                         selected = scope == ExternalAnnotationScope.ALL,
                         onClick = { scope = ExternalAnnotationScope.ALL },
-                        label = { Text("全部词条") },
+                        label = { Text(ExternalAnnotationScope.ALL.label) },
                         modifier = Modifier.testTag("external_scope_all"),
                     )
                     FilterChip(
-                        selected = scope == ExternalAnnotationScope.TARGETED,
-                        onClick = { scope = ExternalAnnotationScope.TARGETED },
-                        label = { Text("指定词条") },
+                        selected = scope == ExternalAnnotationScope.IN_SCOPE,
+                        onClick = { scope = ExternalAnnotationScope.IN_SCOPE },
+                        label = { Text(ExternalAnnotationScope.IN_SCOPE.label) },
+                        modifier = Modifier.testTag("external_scope_in_scope"),
+                    )
+                    FilterChip(
+                        selected = scope == ExternalAnnotationScope.UNMASTERED,
+                        onClick = { scope = ExternalAnnotationScope.UNMASTERED },
+                        label = { Text(ExternalAnnotationScope.UNMASTERED.label) },
+                        modifier = Modifier.testTag("external_scope_unmastered"),
+                    )
+                    FilterChip(
+                        selected = scope == ExternalAnnotationScope.MANUAL,
+                        onClick = { scope = ExternalAnnotationScope.MANUAL },
+                        label = { Text(ExternalAnnotationScope.MANUAL.label) },
                         modifier = Modifier.testTag("external_scope_targeted"),
                     )
                 }
-                if (scope == ExternalAnnotationScope.TARGETED) {
+                if (scope == ExternalAnnotationScope.MANUAL) {
                     Text(
                         text = if (selectedTargets.isEmpty()) {
                             "至少选择一个词条。重复出现按所在句与本句序号区分。"
@@ -458,6 +501,52 @@ internal fun ExternalAnnotationDialog(
                     }
                 }
                 Text(
+                    text = if (scope == ExternalAnnotationScope.ALL) {
+                        "全部原文 · ${capturedLines.size} 句"
+                    } else {
+                        "匹配位置 · ${activeTargets.size} 处"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.testTag("external_match_count"),
+                )
+                if (zeroMatch) {
+                    Text(
+                        text = zeroMatchMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("external_zero_matches"),
+                    )
+                } else if (scope != ExternalAnnotationScope.ALL) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("external_match_list"),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        activeTargets.forEach { target ->
+                            val line = capturedLines.getOrNull(target.line - 1)
+                            val timing = if (line != null &&
+                                line.validityState == LyricLineValidityState.VALID.storageKey &&
+                                line.startTimeMs >= 0L && line.endTimeMs > line.startTimeMs
+                            ) {
+                                "${formatEditorTime(line.startTimeMs)} – ${formatEditorTime(line.endTimeMs)}"
+                            } else {
+                                "时间不可用"
+                            }
+                            val ordinal = if (target.occurrencesInLine > 1) {
+                                " · 第 ${target.occurrenceInLine}/${target.occurrencesInLine} 处"
+                            } else {
+                                ""
+                            }
+                            Text(
+                                text = "#${target.line} [$timing] ${target.text}$ordinal",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.testTag("external_match_${target.stableId}"),
+                            )
+                        }
+                    }
+                }
+                Text(
                     text = "提示词预览（只读）",
                     style = MaterialTheme.typography.labelLarge,
                 )
@@ -471,7 +560,8 @@ internal fun ExternalAnnotationDialog(
                         .testTag("external_prompt_preview"),
                 )
                 Text(
-                    text = "预览含歌词；「仅复制提示词」不含歌词，「连同歌词复制」包含编号原句。",
+                    text = "预览含歌词；「仅复制提示词」不含歌词，「附完整歌词复制」包含编号原句。" +
+                        "不包含翻译、文件位置、录音、分组、笔记或评分。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("external_copy_scope_note"),
@@ -484,8 +574,9 @@ internal fun ExternalAnnotationDialog(
                                     scope = scope,
                                     song = song,
                                     lines = capturedLines,
-                                    targets = selectedTargets,
+                                    targets = activeTargets,
                                     includeLyrics = false,
+                                    language = track.primaryLanguage,
                                 ),
                             )
                         },
@@ -499,14 +590,15 @@ internal fun ExternalAnnotationDialog(
                                     scope = scope,
                                     song = song,
                                     lines = capturedLines,
-                                    targets = selectedTargets,
+                                    targets = activeTargets,
                                     includeLyrics = true,
+                                    language = track.primaryLanguage,
                                 ),
                             )
                         },
                         enabled = canCopy,
                         modifier = Modifier.testTag("external_copy_with_lyrics"),
-                    ) { Text("连同歌词复制") }
+                    ) { Text("附完整歌词复制") }
                 }
 
                 Text("导入标注（只读预览）", style = MaterialTheme.typography.labelLarge,
