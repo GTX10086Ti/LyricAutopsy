@@ -321,8 +321,8 @@ class StudyReaderMarkersDeviceTest {
 
         runBlocking { preferenceRepository.setPreference(ids.happy, StudyPreference.IGNORE) }
         awaitMarked("lyric_line_text_1", listOf("rain"))
-        awaitTextInTag("mode_lexemes", "词条 · 8")
         scrollTo("mode_lexemes")
+        awaitTextInTag("mode_lexemes", "词条 · 8")
         composeRule.onNodeWithTag("mode_lexemes").performClick()
         composeRule.waitForIdle()
         scrollToCard(ids.happy)
@@ -343,6 +343,7 @@ class StudyReaderMarkersDeviceTest {
         composeRule.waitForIdle()
         scrollTo("lyric_line_text_2")
         awaitMarked("lyric_line_text_2", listOf("Harbor", "harbor"))
+        scrollTo("study_scope_summary")
         awaitTextInTag("study_scope_summary", "范围内 4 · 可标记 2")
     }
 
@@ -402,7 +403,7 @@ class StudyReaderMarkersDeviceTest {
         // rain is hidden from the default Lexeme list but still marked in lyrics.
         awaitMarked("current_lyric_text", listOf("Happy", "rain"))
         scrollTo("lyric_line_text_2")
-        awaitMarked("lyric_line_text_2", listOf("Harbor", "fade", "harbor"))
+        awaitMarked("lyric_line_text_2", listOf("Harbor", "fade", "harbor", "light"))
     }
 
     @Test

@@ -20,6 +20,8 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToLog
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -902,8 +904,12 @@ class PracticeClipUiDeviceTest {
         setLexemeEndpoint("lexeme30_practice_end_time_input", "12.750")
         composeRule.onNodeWithTag("lexeme_browser")
             .performScrollToNode(hasTestTag("lexeme30_practice_save"))
-        composeRule.onNodeWithTag("lexeme30_practice_save").performClick()
-        composeRule.onNodeWithTag("lexeme30_practice_save_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("lexeme30_practice_save")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        awaitDisplayed("lexeme30_practice_save_dialog")
+        awaitTag("lexeme30_practice_save_name")
         composeRule.onNodeWithTag("lexeme30_practice_save_name").assertTextContains("go")
         composeRule.onNodeWithTag("lexeme30_practice_save_cancel").performClick()
         composeRule.waitForIdle()
@@ -915,7 +921,11 @@ class PracticeClipUiDeviceTest {
             .assertTextContains("00:12.750")
 
         // AC2: confirm an edited name once.
-        composeRule.onNodeWithTag("lexeme30_practice_save").performClick()
+        composeRule.onNodeWithTag("lexeme30_practice_save")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        awaitTag("lexeme30_practice_save_name")
         composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextClearance()
         composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextInput("second go")
         composeRule.onNodeWithTag("lexeme30_practice_save_confirm").performClick()
@@ -986,6 +996,7 @@ class PracticeClipUiDeviceTest {
         // Relink refreshes bounds without rewriting the stored/draft range.
         audioDuration.value = 40_000L
         composeRule.waitForIdle()
+        awaitTag("lexeme30_practice_start_time_input")
         composeRule.onNodeWithTag("lexeme30_practice_start_time_input")
             .assertTextContains("00:12.400")
         composeRule.onNodeWithTag("lexeme30_practice_end_time_input")
@@ -1067,7 +1078,11 @@ class PracticeClipUiDeviceTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("lexeme_browser")
             .performScrollToNode(hasTestTag("lexeme30_practice_save"))
-        composeRule.onNodeWithTag("lexeme30_practice_save").performClick()
+        composeRule.onNodeWithTag("lexeme30_practice_save")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        awaitTag("lexeme30_practice_save_name")
         composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextClearance()
         composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextInput("second go")
         composeRule.onNodeWithTag("lexeme30_practice_save_confirm").performClick()
@@ -1083,7 +1098,11 @@ class PracticeClipUiDeviceTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("lexeme_browser")
             .performScrollToNode(hasTestTag("lexeme30_practice_save"))
-        composeRule.onNodeWithTag("lexeme30_practice_save").performClick()
+        composeRule.onNodeWithTag("lexeme30_practice_save")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        awaitTag("lexeme30_practice_save_name")
         composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextClearance()
         composeRule.onNodeWithTag("lexeme30_practice_save_name").performTextInput("home passage")
         composeRule.onNodeWithTag("lexeme30_practice_save_confirm").performClick()
@@ -1320,6 +1339,22 @@ class PracticeClipUiDeviceTest {
         lineStartMs = 12_000L,
         lineEndMs = 14_000L,
     )
+
+    private fun awaitTag(tag: String, timeoutMillis: Long = 5_000L) {
+        composeRule.waitUntil(timeoutMillis) {
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun awaitDisplayed(tag: String, timeoutMillis: Long = 5_000L) {
+        composeRule.waitUntil(timeoutMillis) {
+            runCatching {
+                composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+            }.getOrDefault(false) && runCatching {
+                composeRule.onNodeWithTag(tag).assertIsDisplayed()
+            }.isSuccess
+        }
+    }
 
     private fun setLexemeEndpoint(tag: String, value: String) {
         composeRule.onNodeWithTag("lexeme_browser").performScrollToNode(hasTestTag(tag))

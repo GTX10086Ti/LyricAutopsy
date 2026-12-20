@@ -51,7 +51,7 @@ class GrammarPackMigrationTest {
                 assertTrue("$table must exist after migration", tableExists(db, table))
                 assertEquals(0, count(db, table))
             }
-            assertEquals(V14_IDENTITY_HASH, identityHash(db))
+            assertEquals(V15_IDENTITY_HASH, identityHash(db))
 
             runBlocking {
                 val library = migrated.trackDao().observeLibrary().first().single()
@@ -261,7 +261,7 @@ class GrammarPackMigrationTest {
         const val TRACK_ID = 1L
         const val TRACK_UUID = "44444444-1111-2222-3333-444444444444"
         /** Generated `app/schemas/.../14.json` identity hash after the lyric-version schema. */
-        const val V14_IDENTITY_HASH = "957be0ce1a552f0566be0ccf0953a6e2"
+        const val V15_IDENTITY_HASH = "bb7f424949c661f24ae3885ec623af27"
         val NEW_TABLES = listOf(
             "grammar_packs",
             "grammar_pack_lines",

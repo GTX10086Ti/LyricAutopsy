@@ -543,8 +543,11 @@ class MigrationImportDaoTest {
         val summary = MigrationDataSummary(tracks = 2)
         return MigrationImportSnapshot(
             packageValue = MigrationPackage(
+                // This fixture covers the legacy v2 portable package; v3
+                // packages require vocabulary sections and are covered by
+                // MigrationV3RestoreDeviceTest.
                 MigrationManifest(1L, "test", 1L, MigrationChecksums.compute(sections), summary,
-                    MigrationMediaPolicy.METADATA_ONLY),
+                    MigrationMediaPolicy.METADATA_ONLY, schemaVersion = 2),
                 sections,
             ),
             tracks = listOf(trackA, trackB),

@@ -134,7 +134,9 @@ class ExternalAnnotationDeviceTest {
             assertFalse(full.contains("中文翻译"))
             assertNoForbiddenData(full)
 
-            composeRule.onNodeWithTag("external_scope_targeted").performClick()
+            // The scope chips scroll horizontally; bring the manual chip into
+            // view before tapping it on a narrow phone window.
+            composeRule.onNodeWithTag("external_scope_targeted").performScrollTo().performClick()
             composeRule.onNodeWithTag("external_copy_prompt").assertIsNotEnabled()
             composeRule.onNodeWithTag("external_copy_with_lyrics").assertIsNotEnabled()
             composeRule.onNodeWithTag("external_target_2:0:2").performScrollTo()
