@@ -10,6 +10,9 @@ the Android build.
 - **Baseline revision** — `1c1561be15eed98d6467ab07cfca6080d830af3c`
   (`docs_commit_sha` in the runbook is `060cc2d5…`; ticket implementations
   through 22 were already integrated at this baseline).
+- **Final acceptance tree** — `f90fca7` for code and tests (the API 32 fix and
+  all device suites); the final regression run used that tree, and this record
+  is added in the following documentation commit.
 - **Host** — Windows; JDK 17 at `C:\Program Files\Java\jdk-17`, Android SDK at
   `E:\Develop\android-sdk`, Gradle user home `E:\Develop\toolchain\gradle-home`,
   `adb` at `E:\Develop\android-sdk\platform-tools\adb.exe`.
