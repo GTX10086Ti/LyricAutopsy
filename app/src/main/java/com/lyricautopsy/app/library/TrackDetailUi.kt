@@ -2166,8 +2166,10 @@ fun TrackDetailScreen(
             onDismiss = { showClipList = false },
             onAudition = ::auditionClip,
             onReopen = ::reopenClip,
-            audioUnavailableReason = if (canPlayAudio) null else
-                "音频当前不可播放；歌词、片段列表和重新关联仍然可用，学习记录不会被改动。",
+            // Kept as a helper call so the compiler emits a plain result
+            // register instead of a merge branch in this large composable
+            // (ART on API 32 rejects an equivalent ternary merge in the DEX).
+            audioUnavailableReason = clipListAudioUnavailableReason(canPlayAudio),
             relinkFeedback = relinkFeedbackText,
             onRelinkAudio = onRelinkAudio,
             clipIssue = ::clipIssue,
@@ -6308,3 +6310,7 @@ private fun stageLabel(stage: PlaybackStage): String = when (stage) {
     PlaybackStage.MAIN -> "整曲"
     PlaybackStage.PREVIEW -> "原句切片"
 }
+
+private fun clipListAudioUnavailableReason(canPlayAudio: Boolean): String? =
+    if (canPlayAudio) null else
+        "音频当前不可播放；歌词、片段列表和重新关联仍然可用，学习记录不会被改动。"
