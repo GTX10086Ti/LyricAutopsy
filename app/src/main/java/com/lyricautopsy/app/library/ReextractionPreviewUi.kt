@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import com.lyricautopsy.app.ui.SystemBottomSafeBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -127,11 +128,14 @@ fun ReextractionPreviewScreen(
         }
     }
 
-    Column(
+    SystemBottomSafeBox(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .testTag("reextraction_preview_screen"),
+    ) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
     ) {
         Row(
             modifier = Modifier
@@ -281,6 +285,7 @@ fun ReextractionPreviewScreen(
             }
         }
     }
+    }
 }
 
 /**
@@ -385,11 +390,14 @@ fun ReextractionBatchScreen(
         }
     }
 
-    Column(
+    SystemBottomSafeBox(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .testTag("reextraction_batch_screen"),
+    ) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
     ) {
         Row(
             modifier = Modifier
@@ -685,6 +693,7 @@ fun ReextractionBatchScreen(
                 }
             }
         }
+    }
     }
 }
 
