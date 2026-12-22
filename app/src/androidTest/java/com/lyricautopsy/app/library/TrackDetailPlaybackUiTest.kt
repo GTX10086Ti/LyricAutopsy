@@ -439,7 +439,7 @@ class TrackDetailPlaybackUiTest {
         assertEquals(62_345L, controller.previewCalls.last().startMs)
         assertEquals(63_000L, controller.previewCalls.last().endMs)
 
-        composeRule.onNodeWithTag("practice_reset").performClick()
+        composeRule.onNodeWithTag("practice_reset").performScrollTo().performClick()
         composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
         composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.000")
         composeRule.onNodeWithTag("practice_start_time").assertContentDescriptionEquals("A  起点 00:01.000")
@@ -647,7 +647,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_expand_1").performClick()
         composeRule.onNodeWithTag("practice_manual_timing_notice").assertIsDisplayed()
         composeRule.onNodeWithTag("practice_audition").assertIsEnabled()
-        composeRule.onNodeWithTag("practice_reset").performClick()
+        composeRule.onNodeWithTag("practice_reset").performScrollTo().performClick()
         composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:00.000")
         composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.000")
 
@@ -1254,6 +1254,7 @@ class TrackDetailPlaybackUiTest {
         }
         scrollToLyricAction("lyric_line_2")
         composeRule.onNodeWithTag("lyric_line_2").performClick()
+        scrollToLyricAction("original_line_2")
         composeRule.onNodeWithTag("original_line_2").performClick()
         scrollToLyricAction("playback_seek")
 

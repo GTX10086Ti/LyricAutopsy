@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -1409,6 +1410,14 @@ private fun DictionaryLanguagePlanSection(
 ) {
     val language = languagePlan.language
     val name = languageLabel(language)
+    var inspectedHead by remember(languagePlan) { mutableStateOf<VocabularyDictionaryHeadPlan?>(null) }
+    val inspectableHeads = remember(languagePlan) {
+        languagePlan.heads.filter { head ->
+            head.status == VocabularyDictionaryHeadStatus.ADDITION ||
+                head.hasChanges ||
+                head.retainedValues.isNotEmpty()
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1444,6 +1453,28 @@ private fun DictionaryLanguagePlanSection(
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("vocabulary_plan_changes_$language"),
         )
+        if (inspectableHeads.isNotEmpty()) {
+            Text(
+                text = "点按词头查看旧值、提议值与生效来源",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("vocabulary_plan_inspect_hint_$language"),
+            )
+            inspectableHeads.take(MAX_PREVIEW_ROWS).forEach { head ->
+                TextButton(
+                    onClick = { inspectedHead = head },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("vocabulary_plan_inspect_${language}_${head.normalizedForm}"),
+                ) {
+                    Text(
+                        text = head.proposedDisplayForm,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
         val retainedHeads = languagePlan.retained.map { it.proposedDisplayForm }
         Text(
             text = "保留：词头 ${languagePlan.retained.size} 个" +
@@ -1505,6 +1536,109 @@ private fun DictionaryLanguagePlanSection(
                 }
             }
         }
+        inspectedHead?.let { head ->
+            VocabularyDictionaryHeadInspectDialog(
+                head = head,
+                onDismiss = { inspectedHead = null },
+            )
+        }
+    }
+}
+
+@Composable
+private fun VocabularyDictionaryHeadInspectDialog(
+    head: VocabularyDictionaryHeadPlan,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("vocabulary_head_inspect_close"),
+            ) { Text("关闭") }
+        },
+        title = { Text(head.proposedDisplayForm) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = when (head.status) {
+                        VocabularyDictionaryHeadStatus.ADDITION -> "新增词头"
+                        VocabularyDictionaryHeadStatus.UPDATED -> "更新词头"
+                        VocabularyDictionaryHeadStatus.RETAINED -> "保留词头"
+                        else -> head.status.name
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.testTag("vocabulary_head_inspect_status"),
+                )
+                head.fieldChanges.forEach { change ->
+                    FieldInspectRow(
+                        label = change.field.label,
+                        oldValue = change.from,
+                        proposedValue = change.to,
+                        effectiveSource = "导入词典",
+                        tag = "vocabulary_head_field_${change.field.name}",
+                    )
+                }
+                head.retainedValues.forEach { retained ->
+                    FieldInspectRow(
+                        label = retained.field.label,
+                        oldValue = retained.value,
+                        proposedValue = retained.value,
+                        effectiveSource = "保留原值",
+                        tag = "vocabulary_head_retained_${retained.field.name}_${retained.senseIndex}",
+                    )
+                }
+                if (head.addedSenses.isNotEmpty()) {
+                    head.addedSenses.forEachIndexed { index, sense ->
+                        Text(
+                            text = "新增释义 ${index + 1}：${sense.label()}（导入词典）",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("vocabulary_head_added_sense_$index"),
+                        )
+                    }
+                }
+                if (head.status == VocabularyDictionaryHeadStatus.ADDITION) {
+                    Text(
+                        text = "提议：${sensesLabel(head.proposedSenses)}（导入词典）",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("vocabulary_head_proposed_senses"),
+                    )
+                }
+            }
+        },
+        modifier = Modifier.testTag("vocabulary_head_inspect_dialog"),
+    )
+}
+
+@Composable
+private fun FieldInspectRow(
+    label: String,
+    oldValue: String?,
+    proposedValue: String?,
+    effectiveSource: String,
+    tag: String,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(tag),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(text = label, style = MaterialTheme.typography.labelMedium)
+        Text(
+            text = "旧值：${oldValue ?: "（空）"}",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            text = "提议：${proposedValue ?: "（空）"}",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            text = "生效来源：$effectiveSource",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -1685,6 +1819,8 @@ private fun MembershipPlanSection(
     plan: VocabularyMembershipPlan,
     modifier: Modifier = Modifier,
 ) {
+    var inspectedTarget by remember(plan) { mutableStateOf<VocabularyMembershipTargetPlan?>(null) }
+    var inspectedMember by remember(plan) { mutableStateOf<VocabularyMembershipMemberPlan?>(null) }
     StudySectionCard(modifier = modifier.testTag("vocabulary_membership_plan")) {
         Text(
             text = "分组词表差异预览",
@@ -1699,7 +1835,28 @@ private fun MembershipPlanSection(
             modifier = Modifier.testTag("vocabulary_membership_plan_totals"),
         )
         plan.targets.forEach { target ->
-            MembershipTargetSection(target)
+            MembershipTargetSection(
+                target = target,
+                onInspectTarget = {
+                    inspectedMember = null
+                    inspectedTarget = target
+                },
+                onInspectMember = { member ->
+                    inspectedTarget = target
+                    inspectedMember = member
+                },
+            )
+        }
+        val target = inspectedTarget
+        if (target != null) {
+            MembershipInspectDialog(
+                target = target,
+                member = inspectedMember,
+                onDismiss = {
+                    inspectedTarget = null
+                    inspectedMember = null
+                },
+            )
         }
         Text(
             text = "仅新增缺少的成员；已是成员的词头只保留一次，未出现在文件中的成员和其他分组保持不变。预设或自定义分组在首次使用时保存名称。",
@@ -1711,7 +1868,11 @@ private fun MembershipPlanSection(
 }
 
 @Composable
-private fun MembershipTargetSection(target: VocabularyMembershipTargetPlan) {
+private fun MembershipTargetSection(
+    target: VocabularyMembershipTargetPlan,
+    onInspectTarget: () -> Unit,
+    onInspectMember: (VocabularyMembershipMemberPlan) -> Unit,
+) {
     val suffix = "${target.language}_${target.groupKey}"
     Column(
         modifier = Modifier
@@ -1719,12 +1880,19 @@ private fun MembershipTargetSection(target: VocabularyMembershipTargetPlan) {
             .testTag("vocabulary_membership_target_$suffix"),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(
-            text = "${target.displayName}（${languageLabel(target.language)}）· " +
-                if (target.groupExistedBefore) "已有分组" else "新建分组",
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.testTag("vocabulary_membership_target_title_$suffix"),
-        )
+            TextButton(
+            onClick = onInspectTarget,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("vocabulary_membership_target_title_$suffix"),
+        ) {
+            Text(
+                text = "${target.displayName}（${languageLabel(target.language)}）· " +
+                    if (target.groupExistedBefore) "已有分组" else "新建分组",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Text(
             text = "未匹配新增 ${target.additions.size} 个 · 已匹配 ${target.unchanged.size} 个" +
                 " · 合并重复行 ${target.duplicateRows} 行",
@@ -1736,12 +1904,70 @@ private fun MembershipTargetSection(target: VocabularyMembershipTargetPlan) {
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("vocabulary_membership_target_additions_$suffix"),
         )
+        target.additions.take(12).forEach { member ->
+            TextButton(
+                onClick = { onInspectMember(member) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vocabulary_membership_member_inspect_${suffix}_${member.normalizedForm}"),
+            ) {
+                Text(
+                    text = member.displayForm,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
         Text(
             text = "已匹配成员：${limitedList(target.unchanged.map { it.displayForm })}",
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("vocabulary_membership_target_matches_$suffix"),
         )
     }
+}
+
+@Composable
+private fun MembershipInspectDialog(
+    target: VocabularyMembershipTargetPlan,
+    member: VocabularyMembershipMemberPlan?,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("vocabulary_membership_inspect_close"),
+            ) { Text("关闭") }
+        },
+        title = { Text(member?.displayForm ?: target.displayName) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "旧值：" + when {
+                        member == null && target.groupExistedBefore ->
+                            target.priorDisplayName ?: target.displayName
+                        member?.alreadyMember == true -> "已是成员"
+                        member != null -> "（空）"
+                        else -> "（空）"
+                    },
+                    modifier = Modifier.testTag("vocabulary_membership_inspect_old"),
+                )
+                Text(
+                    text = "提议：" + when {
+                        member == null -> target.displayName
+                        member.alreadyMember -> "保留成员"
+                        else -> "新增成员"
+                    },
+                    modifier = Modifier.testTag("vocabulary_membership_inspect_proposed"),
+                )
+                Text(
+                    text = "生效来源：分组词表",
+                    modifier = Modifier.testTag("vocabulary_membership_inspect_source"),
+                )
+            }
+        },
+        modifier = Modifier.testTag("vocabulary_membership_inspect_dialog"),
+    )
 }
 
 @Composable

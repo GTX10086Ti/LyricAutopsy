@@ -232,5 +232,10 @@ class LibraryLexemeBackfillTest {
                 skippedLanguages = partialSkipped[trackId].orEmpty().toList(),
             )
         }
+
+        override suspend fun finishInitialPass(
+            trackId: Long,
+            versionUuid: String,
+        ): LexemeExtractionResult = extractTrack(trackId, versionUuid)
     }
 }

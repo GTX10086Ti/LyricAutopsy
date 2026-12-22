@@ -22,6 +22,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
@@ -115,7 +116,7 @@ class StudyReaderMarkersDeviceTest {
             fixture to song
         }
         val (lexemeIds, song) = ids
-        var opened: Long? = null
+        var opened: com.lyricautopsy.app.library.LexemeLookupTarget? = null
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences(
             "study_marker_test_${System.nanoTime()}",
@@ -195,7 +196,9 @@ class StudyReaderMarkersDeviceTest {
         composeRule.onNodeWithTag("current_lyric_text").performTouchInput {
             click(androidx.compose.ui.geometry.Offset(10f, centerY))
         }
-        composeRule.runOnIdle { assertEquals(lexemeIds.happy, opened) }
+        composeRule.runOnIdle {
+            assertEquals(lexemeIds.happy, opened?.lexemeId)
+        }
         assertEquals(0, playback.audioStarts)
 
         // Turning 学习标记 off only stops drawing underlines.
@@ -224,7 +227,9 @@ class StudyReaderMarkersDeviceTest {
         composeRule.onNodeWithTag("current_lyric_text").performTouchInput {
             click(androidx.compose.ui.geometry.Offset(10f, centerY))
         }
-        composeRule.runOnIdle { assertEquals(lexemeIds.happy, opened) }
+        composeRule.runOnIdle {
+            assertEquals(lexemeIds.happy, opened?.lexemeId)
+        }
 
         // Recreate the screen with a fresh store over the same preferences:
         // the off choice survives a restart.
@@ -343,6 +348,7 @@ class StudyReaderMarkersDeviceTest {
         composeRule.waitForIdle()
         scrollTo("lyric_line_text_2")
         awaitMarked("lyric_line_text_2", listOf("Harbor", "harbor"))
+        scrollTo("study_scope_summary")
         awaitTextInTag("study_scope_summary", "范围内 4 · 可标记 2")
     }
 
@@ -402,7 +408,7 @@ class StudyReaderMarkersDeviceTest {
         // rain is hidden from the default Lexeme list but still marked in lyrics.
         awaitMarked("current_lyric_text", listOf("Happy", "rain"))
         scrollTo("lyric_line_text_2")
-        awaitMarked("lyric_line_text_2", listOf("Harbor", "fade", "harbor"))
+        awaitMarked("lyric_line_text_2", listOf("Harbor", "fade", "harbor", "light"))
     }
 
     @Test
@@ -556,17 +562,14 @@ class StudyReaderMarkersDeviceTest {
         )
 
     private fun scrollTo(tag: String) {
-        if (tag == "current_lyric_text" ||
-            tag == "current_lyric_line" ||
-            tag == "study_marker_toggle" ||
-            tag == "study_scope_summary" ||
-            tag == "mode_lexemes" ||
-            tag == "mode_lyrics"
-        ) {
-            composeRule.onNodeWithTag(tag).assertIsDisplayed()
+        if (tag == "current_lyric_text" || tag == "current_lyric_line") {
+            composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
             return
         }
-        composeRule.onNodeWithTag("lyric_study_body").performScrollToNode(hasTestTag(tag))
+        if (composeRule.onAllNodesWithTag("lyric_study_body").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithTag("lyric_study_body").performScrollToNode(hasTestTag(tag))
+        }
+        composeRule.onNodeWithTag(tag).assertIsDisplayed()
     }
 
     private fun scrollToCard(lexemeId: Long) {

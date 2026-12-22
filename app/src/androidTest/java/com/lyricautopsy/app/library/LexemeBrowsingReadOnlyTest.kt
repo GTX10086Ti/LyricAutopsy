@@ -191,6 +191,11 @@ class LexemeBrowsingReadOnlyTest {
                     occurrenceCount = 0,
                 )
             }
+
+            override suspend fun finishInitialPass(
+                trackId: Long,
+                versionUuid: String,
+            ): LexemeExtractionResult = extractTrack(trackId, versionUuid)
         }
         composeRule.setContent {
             MaterialTheme {

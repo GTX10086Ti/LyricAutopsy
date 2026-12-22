@@ -237,6 +237,12 @@ private var SemanticsPropertyReceiver.expanded: Boolean by ExpandedStateKey
  * from the library row, so the header never exposes an internal row id; the id
  * only feeds the data query and the (non-visible) test tag.
  */
+/** One recognized word tap: lexeme plus the exact occurrence span in the line. */
+data class LexemeLookupTarget(
+    val lexemeId: Long,
+    val occurrenceId: Long? = null,
+)
+
 data class TrackDetailIdentity(
     val trackId: Long,
     val title: String? = null,
@@ -416,7 +422,7 @@ fun TrackDetailScreen(
      * single-line exceptions without any version UI in the reader (Ticket 19).
      */
     activeVersionUuid: String? = null,
-    onLookup: ((Long) -> Unit)? = null,
+    onLookup: ((LexemeLookupTarget) -> Unit)? = null,
     focusedOccurrence: Long? = null,
     /**
      * Ticket 18: Song details → ⋮ → 歌词管理 entry. The shell owns the
@@ -514,6 +520,15 @@ fun TrackDetailScreen(
         "${track.trackId}|${track.initialLineId}|${track.initialLexemeId}"
     // Selection, timing-layer choice and the loop target survive process recreation.
     val selectedIndexState = rememberSaveable(deepLinkKey) { mutableStateOf(0) }
+    val readerFocusedOccurrenceState = rememberSaveable(track.trackId) { mutableStateOf<Long?>(null) }
+    var readerFocusedOccurrence by readerFocusedOccurrenceState
+    val effectiveFocusedOccurrence = focusedOccurrence ?: readerFocusedOccurrence
+    val lookupHandler: ((LexemeLookupTarget) -> Unit)? = onLookup?.let { parent ->
+        { target ->
+            target.occurrenceId?.let { readerFocusedOccurrence = it }
+            parent(target)
+        }
+    }
     var selectedIndex by selectedIndexState
     val practiceLineIdState = rememberSaveable(track.trackId) { mutableStateOf(0L) }
     var practiceLineId by practiceLineIdState
@@ -1682,6 +1697,9 @@ fun TrackDetailScreen(
                         importedFieldsLookup = importedFieldsLookup,
                         grammarPack = grammarPack,
                         grammarState = grammarState,
+                        onOpenLexemeDetail = lookupHandler?.let { handler ->
+                            { lexemeId -> handler(LexemeLookupTarget(lexemeId)) }
+                        },
                         expandedLexemeId = expandedLexemeId,
                         listState = lexemeListState,
                         emptyMessage = when {
@@ -1809,8 +1827,8 @@ fun TrackDetailScreen(
                 expandedLexemeIdState = expandedLexemeIdState,
                 pendingAuditionState = pendingAuditionState,
                 followPlaybackState = followPlaybackState,
-                onLookup = onLookup,
-                focusedOccurrence = focusedOccurrence,
+                onLookup = lookupHandler,
+                focusedOccurrence = effectiveFocusedOccurrence,
                 studyMode = studyMode,
                 markersEnabled = markersEnabled,
                 markedLexemeIds = markedLexemeIds,
@@ -1918,7 +1936,7 @@ private fun ColumnScope.TrackDetailLyricsMode(
     expandedLexemeIdState: MutableState<Long>,
     pendingAuditionState: MutableState<PendingAudition?>,
     followPlaybackState: MutableState<Boolean>,
-    onLookup: ((Long) -> Unit)?,
+    onLookup: ((LexemeLookupTarget) -> Unit)?,
     focusedOccurrence: Long?,
     studyMode: Boolean,
     markersEnabled: Boolean,
@@ -2422,6 +2440,7 @@ private fun LexemeBrowserSection(
     lexemes: List<BrowsedLexeme>,
     expandedLexemeId: Long,
     listState: LazyListState = rememberLazyListState(),
+    onOpenLexemeDetail: ((Long) -> Unit)? = null,
     onToggleExpanded: (Long) -> Unit,
     canPlayLine: Boolean,
     previewingLineId: Long?,
@@ -2533,6 +2552,7 @@ private fun LexemeBrowserSection(
                                 importedFieldsLookup = importedFieldsLookup,
                                 grammarPack = grammarPack,
                                 grammarState = grammarState,
+                                onOpenLexemeDetail = onOpenLexemeDetail,
                                 onToggle = { onToggleExpanded(lexeme.lexemeId) },
                                 onPlayLine = onPlayLine,
                                 onBackToLyrics = onBackToLyrics,
@@ -2557,6 +2577,7 @@ private fun LexemeBrowserSection(
                         importedFieldsLookup = importedFieldsLookup,
                         grammarPack = grammarPack,
                         grammarState = grammarState,
+                        onOpenLexemeDetail = onOpenLexemeDetail,
                         onToggle = { onToggleExpanded(lexeme.lexemeId) },
                         onPlayLine = onPlayLine,
                         onBackToLyrics = onBackToLyrics,
@@ -3003,6 +3024,7 @@ private fun LexemeContextCard(
     importedFieldsLookup: ImportedFieldsLookup? = null,
     grammarPack: GrammarPackEntity? = null,
     grammarState: GrammarPackState = GrammarPackState.NONE,
+    onOpenLexemeDetail: ((Long) -> Unit)? = null,
     onToggle: () -> Unit,
     onPlayLine: (LineLexeme) -> Unit,
     onBackToLyrics: (LineLexeme) -> Unit,
@@ -3062,7 +3084,21 @@ private fun LexemeContextCard(
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(
+                                if (onOpenLexemeDetail != null) {
+                                    Modifier.clickable { onOpenLexemeDetail(lexeme.lexemeId) }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .testTag("lexeme_headword_$tagSuffix")
+                            .semantics {
+                                if (onOpenLexemeDetail != null) {
+                                    contentDescription = "打开词条详情 ${lexeme.normalizedForm}"
+                                }
+                            },
                     )
                     Text(
                         text = lexemePronunciation(lexeme, userContent, importedFields),
@@ -4074,7 +4110,7 @@ private fun TrackPlaybackBar(
 
 @Composable
 private fun LyricLineBrowser(
-    onLookup: ((Long) -> Unit)?,
+    onLookup: ((LexemeLookupTarget) -> Unit)?,
     focusedOccurrence: Long?,
     modifier: Modifier = Modifier,
     /** Ticket 15: projection-backed underline rendering (off keeps pre-marker behavior). */
@@ -4217,16 +4253,40 @@ private fun LyricLineBrowser(
             }
             else -> {
                 val current = requireNotNull(selected)
+                val currentLine = current.current
+                val lineIndex = selectedIndex.coerceIn(0, contexts.lastIndex)
+                val practiceOnCurrent = practiceLineId == currentLine.lyricLineId
                 LyricContextCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 168.dp)
+                        .verticalScroll(rememberScrollState()),
                     onLookup = onLookup,
                     focusedOccurrence = focusedOccurrence,
                     context = current,
+                    lineIndex = lineIndex,
+                    lineCount = contexts.size,
+                    onPrevious = {
+                        if (lineIndex > 0) onSelectIndex(lineIndex - 1)
+                    },
+                    onNext = {
+                        if (lineIndex < contexts.lastIndex) onSelectIndex(lineIndex + 1)
+                    },
+                    startTimeText = formatLyricTime(
+                        LyricTimingLayers.from(currentLine).normalized.startTimeMs,
+                    ),
                     lineLexemes = lineLexemes,
                     studyMode = studyMode,
                     showStudyMarkers = showStudyMarkers,
                     markedLexemeIds = markedLexemeIds,
                     translationUi = translationUi,
                     onToggleTranslation = onToggleTranslation,
+                    practiceExpanded = practiceOnCurrent,
+                    practiceAvailable = canPlayAudio &&
+                        (isPracticeRange(currentLine) || (trackDurationMs ?: 0L) >= 50L) &&
+                        ((trackDurationMs ?: 0L) < 1L || (trackDurationMs ?: 0L) >= 50L),
+                    onOpenPractice = { onOpenPractice(currentLine) },
+                    onClosePractice = onClosePractice,
                 )
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn(
@@ -4408,9 +4468,14 @@ private fun LyricLineBrowser(
 
 @Composable
 private fun LyricContextCard(
-    onLookup: ((Long) -> Unit)?,
+    onLookup: ((LexemeLookupTarget) -> Unit)?,
     focusedOccurrence: Long?,
     context: LyricLineContext,
+    lineIndex: Int,
+    lineCount: Int,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    startTimeText: String,
     modifier: Modifier = Modifier,
     lineLexemes: List<LineLexeme> = emptyList(),
     studyMode: Boolean = false,
@@ -4418,6 +4483,10 @@ private fun LyricContextCard(
     markedLexemeIds: Set<Long> = emptySet(),
     translationUi: TranslationUiState = TranslationUiState(),
     onToggleTranslation: (Long) -> Unit = {},
+    practiceExpanded: Boolean = false,
+    practiceAvailable: Boolean = false,
+    onOpenPractice: () -> Unit = {},
+    onClosePractice: () -> Unit = {},
 ) {
     Card(
         modifier = modifier
@@ -4426,13 +4495,19 @@ private fun LyricContextCard(
             .testTag("lyric_context_card"),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            LyricContextLine(
+                label = "上一句",
+                text = context.previous?.normalizedText ?: "（无上一句）",
+                tagPrefix = "previous",
+            )
             CurrentLineBlock(
                 onLookup = onLookup,
                 focusedOccurrence = focusedOccurrence,
                 line = context.current,
+                startTimeText = startTimeText,
                 lexemes = lineLexemes,
                 studyMode = studyMode,
                 showStudyMarkers = showStudyMarkers,
@@ -4441,7 +4516,79 @@ private fun LyricContextCard(
                 onToggleTranslation = onToggleTranslation,
                 modifier = Modifier.testTag("current_lyric_line"),
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SecondaryStudyButton(
+                    onClick = onPrevious,
+                    enabled = lineIndex > 0,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("line_previous")
+                        .semantics { contentDescription = "上一句" },
+                ) { Text("‹") }
+                SecondaryStudyButton(
+                    onClick = if (practiceExpanded) onClosePractice else onOpenPractice,
+                    enabled = practiceAvailable,
+                    modifier = Modifier
+                        .weight(2f)
+                        .testTag("current_line_practice")
+                        .semantics {
+                            contentDescription = if (practiceExpanded) {
+                                "精听本句，已展开"
+                            } else {
+                                "精听本句"
+                            }
+                        },
+                ) { Text("精听本句") }
+                SecondaryStudyButton(
+                    onClick = onNext,
+                    enabled = lineIndex < lineCount - 1,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("line_next")
+                        .semantics { contentDescription = "下一句" },
+                ) { Text("›") }
+            }
+            LyricContextLine(
+                label = "下一句",
+                text = context.next?.normalizedText ?: "（无下一句）",
+                tagPrefix = "next",
+            )
         }
+    }
+}
+
+@Composable
+private fun LyricContextLine(
+    label: String,
+    text: String,
+    tagPrefix: String,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("${tagPrefix}_lyric_line"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("${tagPrefix}_lyric_text"),
+        )
     }
 }
 
@@ -4542,9 +4689,10 @@ private fun TranslationBelowOriginal(
  */
 @Composable
 private fun CurrentLineBlock(
-    onLookup: ((Long) -> Unit)?,
+    onLookup: ((LexemeLookupTarget) -> Unit)?,
     focusedOccurrence: Long?,
     line: LyricLineEntity,
+    startTimeText: String,
     modifier: Modifier = Modifier,
     lexemes: List<LineLexeme> = emptyList(),
     studyMode: Boolean = false,
@@ -4596,7 +4744,9 @@ private fun CurrentLineBlock(
             if (onLookup != null) {
                 addLink(androidx.compose.ui.text.LinkAnnotation.Clickable(
                     tag = word.occurrenceId.toString(),
-                    linkInteractionListener = { onLookup(word.lexemeId) },
+                    linkInteractionListener = {
+                        onLookup(LexemeLookupTarget(word.lexemeId, word.occurrenceId))
+                    },
                 ), start, end)
             }
         }
@@ -4605,12 +4755,33 @@ private fun CurrentLineBlock(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            text = "▶ 当前句",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.testTag("current_line_marker"),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "▶ 当前句",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.testTag("current_line_marker"),
+            )
+            if (onLookup != null) {
+                Text(
+                    text = "点词查义",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("current_line_lookup_hint"),
+                )
+            }
+            Text(
+                text = startTimeText,
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("current_line_time"),
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

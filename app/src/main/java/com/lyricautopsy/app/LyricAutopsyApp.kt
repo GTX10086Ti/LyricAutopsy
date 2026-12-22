@@ -700,9 +700,11 @@ fun LyricAutopsyApp(
         database?.let { RoomStudyEligibilityRepository(it) }
     }
     var lookupId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var lookupOccurrenceId by rememberSaveable { mutableStateOf<Long?>(null) }
     fun openSearchResult(result: SearchResult) {
         if (lookupDao != null && result.lexemeId != null) {
             lookupId = result.lexemeId
+            lookupOccurrenceId = null
             return
         }
         when (val target = searchOpenTarget(result)) {
@@ -916,7 +918,12 @@ fun LyricAutopsyApp(
                     ) {
                         TrackDetailScreen(
                             track = openTrack,
-                            onLookup = if (lookupDao != null) ({ id -> lookupId = id }) else null,
+                            onLookup = if (lookupDao != null) {
+                                { target ->
+                                    lookupId = target.lexemeId
+                                    lookupOccurrenceId = target.occurrenceId
+                                }
+                            } else null,
                             lyricLineDataSource = detailDataSource,
                             onBack = { closeDetail() },
                             mediaSourceDataSource = trackMediaSourceDataSource,
@@ -1189,10 +1196,19 @@ fun LyricAutopsyApp(
     lookupId?.let { id ->
         if (lookupDao != null) {
             com.lyricautopsy.app.library.LexemeLookup(
-                id, lookupDao, detailDataSource, trackMediaSourceDataSource,
-                playbackController, userContentRepository,
+                id = id,
+                initialOccurrenceId = lookupOccurrenceId,
+                dao = lookupDao,
+                lyrics = detailDataSource,
+                media = trackMediaSourceDataSource,
+                playback = playbackController,
+                userContentRepository = userContentRepository,
                 studyRepository = studyPreferenceRepository,
-            ) { lookupId = null }
+                close = {
+                    lookupId = null
+                    lookupOccurrenceId = null
+                },
+            )
         }
     }
 

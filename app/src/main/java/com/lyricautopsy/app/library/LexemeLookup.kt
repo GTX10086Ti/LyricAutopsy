@@ -61,6 +61,7 @@ internal fun LexemeLookup(
     // tests read-only (no study controls are rendered or written).
     studyRepository: StudyPreferenceRepository? = null,
     now: Long? = null,
+    initialOccurrenceId: Long? = null,
     close: () -> Unit,
 ) {
     val record by remember(id, dao) { dao.observeHeadword(id) }.collectAsState(null)
@@ -139,6 +140,7 @@ internal fun LexemeLookup(
         }
     }
     var selected by rememberSaveable(id) { mutableStateOf<Long?>(null) }
+    val focusedOccurrenceId = initialOccurrenceId
     var previewLine by remember { mutableStateOf<Long?>(null) }
     var showCorrectionEditor by rememberSaveable(id) { mutableStateOf(false) }
     DisposableEffect(playback) {
@@ -283,7 +285,13 @@ internal fun LexemeLookup(
                         if (rows.isEmpty()) Text("暂无歌词语境。当前歌词版本中没有这个词，学习记录已保留。")
                     }
                     items(rows, key = { "lexeme_context_${it.occurrenceId}" }) { example ->
-                        ExampleCard(example, media, playback, onPreview = { previewLine = example.lyricLineId }) {
+                        ExampleCard(
+                            example = example,
+                            media = media,
+                            playback = playback,
+                            focused = example.occurrenceId == focusedOccurrenceId,
+                            onPreview = { previewLine = example.lyricLineId },
+                        ) {
                             if (lyrics != null) selected = example.occurrenceId
                         }
                     }
@@ -349,12 +357,15 @@ internal fun LexemeLookup(
         dao.observeImportedSenseRows(language, normalizedForm)
             .map { rows -> importedLexemeFields(rows) }
     }.collectAsState(initial = null)
+    val builtIn = remember(language, normalizedForm) {
+        builtInLexemeFields(language, normalizedForm)
+    }
     val resolved = resolveLexemeFields(
         language = language,
-        builtInMeaning = null,
-        builtInIpa = null,
-        builtInReading = null,
-        builtInPartOfSpeech = null,
+        builtInMeaning = builtIn.meaning,
+        builtInIpa = builtIn.ipa,
+        builtInReading = builtIn.reading,
+        builtInPartOfSpeech = builtIn.partOfSpeech,
         meaningOverride = null,
         ipaOverride = null,
         readingOverride = null,
@@ -421,10 +432,10 @@ internal fun LexemeLookup(
                 item {
                     LexemeAlternativesCard(
                         language = language,
-                        builtInMeaning = null,
-                        builtInIpa = null,
-                        builtInReading = null,
-                        builtInPartOfSpeech = null,
+                        builtInMeaning = builtIn.meaning,
+                        builtInIpa = builtIn.ipa,
+                        builtInReading = builtIn.reading,
+                        builtInPartOfSpeech = builtIn.partOfSpeech,
                         content = null,
                         imported = importedFields,
                     )
@@ -680,6 +691,7 @@ private fun ExampleCard(
     example: ReviewLexemeContext,
     media: TrackMediaSourceDataSource?,
     playback: PlaybackController?,
+    focused: Boolean = false,
     onPreview: () -> Unit,
     open: () -> Unit,
 ) {
@@ -691,7 +703,32 @@ private fun ExampleCard(
     }
     val playable = playback != null && uri != null &&
         example.lineStartMs >= 0 && example.lineEndMs > example.lineStartMs
-    Card(Modifier.fillMaxWidth().clickable(onClick = open)) {
+    Card(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = open)
+            .then(
+                if (focused) {
+                    Modifier.semantics { contentDescription = "当前出现位置" }
+                } else {
+                    Modifier
+                },
+            )
+            .testTag(
+                if (focused) {
+                    "lexeme_context_focused_${example.occurrenceId}"
+                } else {
+                    "lexeme_context_${example.occurrenceId}"
+                },
+            ),
+        colors = if (focused) {
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+            )
+        } else {
+            CardDefaults.cardColors()
+        },
+    ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${example.trackTitle ?: "未命名歌曲"} · ${formatLyricTime(example.lineStartMs)} · 第 ${example.utf16Start + 1} 字")
             Text(buildHighlightedLine(

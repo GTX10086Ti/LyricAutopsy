@@ -94,7 +94,7 @@ interface LexemeExtraction {
      * pending-only transaction.
      */
     suspend fun finishInitialPass(trackId: Long, versionUuid: String): LexemeExtractionResult =
-        extractTrack(trackId, versionUuid)
+        LexemeExtractionResult.NoPendingWork(trackId, versionUuid)
 }
 
 /**

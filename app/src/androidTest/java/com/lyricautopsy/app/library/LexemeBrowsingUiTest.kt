@@ -67,7 +67,7 @@ class LexemeBrowsingUiTest {
     @Test
     fun everyLexemeIsOneCardAndARepeatedWordIsCountedOnce() {
         setDetailContent()
-        composeRule.onNodeWithTag("mode_lexemes").performClick()
+        openLexemeMode()
 
         composeRule.onNodeWithTag("lexeme_browser_summary")
             .assert(hasText("共 6 个词条", substring = true))
@@ -89,12 +89,12 @@ class LexemeBrowsingUiTest {
     fun sessionShuffleOrderIsStableAcrossModeSwitches() {
         setDetailContent(seed = 1L)
 
-        composeRule.onNodeWithTag("mode_lexemes").performClick()
+        openLexemeMode()
         val firstOrder = renderedCardTags()
         assertTrue(firstOrder.isNotEmpty())
 
         composeRule.onNodeWithTag("mode_lyrics").performClick()
-        composeRule.onNodeWithTag("mode_lexemes").performClick()
+        openLexemeMode()
 
         assertEquals(firstOrder, renderedCardTags())
     }
@@ -103,7 +103,7 @@ class LexemeBrowsingUiTest {
     fun lexemeListStartsBelowTheModeSwitchAndPlaybackToolsRemainReachableAfterIt() {
         val rows = longListFixture()
         setDetailContent(lexemeRows = rows)
-        composeRule.onNodeWithTag("mode_lexemes").performClick()
+        openLexemeMode()
 
         composeRule.onNodeWithTag("lexeme_browser_summary").assertIsDisplayed()
         val firstCardTag = renderedCardTags().first()
@@ -162,7 +162,7 @@ class LexemeBrowsingUiTest {
                     .copy(reading = "のこる", lineText = "声だけが砂に残っている。"),
             ),
         )
-        composeRule.onNodeWithTag("mode_lexemes").performClick()
+        openLexemeMode()
 
         composeRule.onNodeWithTag("lexeme_card_100").assert(hasText("残る"))
         composeRule.onNodeWithTag("lexeme_card_100").performClick()
@@ -333,6 +333,10 @@ class LexemeBrowsingUiTest {
         composeRule.onNodeWithTag("lexeme_back_to_lyrics").performClick()
         composeRule.waitForIdle()
 
+        if (composeRule.onAllNodesWithTag("lyric_study_body").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithTag("lyric_study_body")
+                .performScrollToNode(hasTestTag("mode_lyrics"))
+        }
         composeRule.onNodeWithTag("mode_lyrics").assertIsSelected()
         composeRule.onNodeWithTag("lexeme_browser").assertDoesNotExist()
         composeRule.onNodeWithTag("current_lyric_text")
@@ -375,8 +379,16 @@ class LexemeBrowsingUiTest {
         composeRule.onNodeWithTag("mode_lexemes").assertIsDisplayed()
     }
 
-    private fun expandCard(lexemeId: Long) {
+    private fun openLexemeMode() {
+        if (composeRule.onAllNodesWithTag("lyric_study_body").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithTag("lyric_study_body")
+                .performScrollToNode(hasTestTag("mode_lexemes"))
+        }
         composeRule.onNodeWithTag("mode_lexemes").performClick()
+    }
+
+    private fun expandCard(lexemeId: Long) {
+        openLexemeMode()
         composeRule.onNodeWithTag("lexeme_browser")
             .performScrollToNode(hasTestTag("lexeme_card_$lexemeId"))
         composeRule.onNodeWithTag("lexeme_card_$lexemeId").performClick()

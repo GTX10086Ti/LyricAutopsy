@@ -56,8 +56,11 @@ class TrackDetailUiTest {
         // Current line: own marker + large text, not only a color difference.
         composeRule.onNodeWithTag("current_line_marker").assertTextEquals("▶ 当前句")
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
-        composeRule.onNodeWithTag("previous_lyric_text").assertDoesNotExist()
-        composeRule.onNodeWithTag("next_lyric_text").assertDoesNotExist()
+        composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("（无上一句）")
+        composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Second line")
+        composeRule.onNodeWithTag("line_previous").assertIsNotEnabled()
+        composeRule.onNodeWithTag("line_next").assertIsEnabled()
+        composeRule.onNodeWithTag("current_line_practice").assertExists()
         composeRule.onNodeWithTag("line_lexeme_summary").assertDoesNotExist()
         // Selection is exposed as semantics, not just background color.
         composeRule.onNodeWithTag("lyric_study_body")
@@ -99,8 +102,8 @@ class TrackDetailUiTest {
         // A row tap selects in place. The pinned card updates without scrolling.
         composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
-        composeRule.onNodeWithTag("previous_lyric_text").assertDoesNotExist()
-        composeRule.onNodeWithTag("next_lyric_text").assertDoesNotExist()
+        composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("First line")
+        composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Third line")
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_2"))
         composeRule.onNodeWithTag("lyric_line_2").assertIsSelected()
@@ -200,19 +203,22 @@ class TrackDetailUiTest {
         selectLine(3)
 
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
-        composeRule.onNodeWithTag("previous_lyric_text").assertDoesNotExist()
-        composeRule.onNodeWithTag("next_lyric_text").assertDoesNotExist()
-        composeRule.onNodeWithTag("line_previous").assertDoesNotExist()
-        composeRule.onNodeWithTag("line_next").assertDoesNotExist()
+        composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("（无下一句）")
+        composeRule.onNodeWithTag("line_next").assertIsNotEnabled()
+        composeRule.onNodeWithTag("line_previous").assertIsEnabled()
     }
 
     @Test
     fun adjacentNavigationUpdatesContextAndDisablesAtSongBoundaries() {
         setDetailContent(lines = threeLines())
 
-        composeRule.onNodeWithTag("line_previous").assertDoesNotExist()
-        composeRule.onNodeWithTag("line_next").assertDoesNotExist()
+        composeRule.onNodeWithTag("line_previous").assertIsNotEnabled()
+        composeRule.onNodeWithTag("line_next").assertIsEnabled()
         selectLine(2)
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
+        composeRule.onNodeWithTag("line_previous").performClick()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
+        composeRule.onNodeWithTag("line_next").performClick()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
         selectLine(3)
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
@@ -231,8 +237,8 @@ class TrackDetailUiTest {
         composeRule.onNodeWithTag("lyric_line_30").assertIsSelected()
         composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Line 30")
-        composeRule.onNodeWithTag("line_previous").assertDoesNotExist()
-        composeRule.onNodeWithTag("line_next").assertDoesNotExist()
+        composeRule.onNodeWithTag("line_previous").assertIsEnabled()
+        composeRule.onNodeWithTag("line_next").assertIsNotEnabled()
 
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_30"))
@@ -307,11 +313,11 @@ class TrackDetailUiTest {
             ),
         )
 
-        composeRule.onNodeWithTag("line_previous").assertDoesNotExist()
-        composeRule.onNodeWithTag("line_next").assertDoesNotExist()
-        composeRule.onNodeWithTag("previous_lyric_text").assertDoesNotExist()
+        composeRule.onNodeWithTag("line_previous").assertIsNotEnabled()
+        composeRule.onNodeWithTag("line_next").assertIsEnabled()
+        composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("（无上一句）")
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
-        composeRule.onNodeWithTag("next_lyric_text").assertDoesNotExist()
+        composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Second line")
         composeRule.onNodeWithTag("line_lexeme_summary").assertDoesNotExist()
         composeRule.onNodeWithTag("line_lexeme_First").assertDoesNotExist()
 
@@ -340,15 +346,15 @@ class TrackDetailUiTest {
                 .fetchSemanticsNode(),
         )
         assertTrue(removedTags.none { it in cardTags })
-        assertTrue("previous_lyric_text" !in cardTags)
-        assertTrue("next_lyric_text" !in cardTags)
+        assertTrue("previous_lyric_text" in cardTags)
+        assertTrue("next_lyric_text" in cardTags)
         assertTrue("line_lexeme_summary" !in cardTags)
 
         selectLine(3)
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
-        composeRule.onNodeWithTag("next_lyric_text").assertDoesNotExist()
-        composeRule.onNodeWithTag("line_next").assertDoesNotExist()
-        composeRule.onNodeWithTag("line_previous").assertDoesNotExist()
+        composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("（无下一句）")
+        composeRule.onNodeWithTag("line_next").assertIsNotEnabled()
+        composeRule.onNodeWithTag("line_previous").assertIsEnabled()
     }
 
     @Test

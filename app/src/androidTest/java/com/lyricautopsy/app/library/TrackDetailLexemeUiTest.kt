@@ -6,10 +6,12 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LineLexeme
@@ -99,6 +101,8 @@ class TrackDetailLexemeUiTest {
             ),
         )
 
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lexeme_pack_missing"))
         composeRule.onNodeWithTag("lexeme_pack_missing")
             .assertIsDisplayed()
             .assert(hasText("英语语言包未安装", substring = true))
@@ -159,7 +163,7 @@ class TrackDetailLexemeUiTest {
 
     @Test
     fun tappingRecognizedTextOpensTheMatchingLearningRecord() {
-        var opened: Long? = null
+        var opened: LexemeLookupTarget? = null
         val line = lyricLine(1, "Happy rain")
         setContent(
             listOf(line),
@@ -167,17 +171,42 @@ class TrackDetailLexemeUiTest {
             onLookup = { opened = it },
         )
         composeRule.onNodeWithTag("line_lexeme_happy").assertDoesNotExist()
+        composeRule.onNodeWithTag("current_line_lookup_hint").assertIsDisplayed()
         composeRule.onNodeWithTag("current_lyric_text").performTouchInput {
             click(androidx.compose.ui.geometry.Offset(10f, centerY))
         }
-        composeRule.runOnIdle { assertEquals(42L, opened) }
+        composeRule.runOnIdle {
+            assertEquals(LexemeLookupTarget(lexemeId = 42, occurrenceId = 1), opened)
+        }
+    }
+
+    @Test
+    fun repeatedWordsKeepDistinctOccurrenceIdentity() {
+        var opened: LexemeLookupTarget? = null
+        val line = lyricLine(1, "Linger, linger")
+        setContent(
+            listOf(line),
+            listOf(
+                lineLexeme(1, "linger", "Linger", 0, 6, null, lexemeId = 200L, occurrenceId = 11),
+                lineLexeme(1, "linger", "linger", 8, 14, null, lexemeId = 200L, occurrenceId = 12),
+            ),
+            onLookup = { opened = it },
+        )
+        composeRule.onNodeWithTag("current_lyric_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("current_lyric_text").performTouchInput {
+            // "Linger, linger": the second occurrence starts after "Linger, ".
+            click(androidx.compose.ui.geometry.Offset(176f, centerY))
+        }
+        composeRule.runOnIdle {
+            assertEquals(LexemeLookupTarget(lexemeId = 200, occurrenceId = 12L), opened)
+        }
     }
 
     private fun setContent(
         lines: List<LyricLineEntity>,
         lexemes: List<LineLexeme>,
         extraction: FakeExtraction = FakeExtraction(),
-        onLookup: (Long) -> Unit = {},
+        onLookup: (LexemeLookupTarget) -> Unit = {},
     ) {
         composeRule.setContent {
             MaterialTheme {
@@ -224,11 +253,12 @@ class TrackDetailLexemeUiTest {
         end: Int,
         ipa: String?,
         lexemeId: Long = start.toLong() + 100,
+        occurrenceId: Long = start.toLong() + 1,
         language: String = "en",
         reading: String? = null,
         partOfSpeech: String = if (lemma.contains(' ')) "PHRASE" else "noun",
     ) = LineLexeme(
-        occurrenceId = start.toLong() + 1,
+        occurrenceId = occurrenceId,
         lexemeId = lexemeId,
         lyricLineId = lineId,
         lineOrder = 1,
@@ -255,6 +285,15 @@ class TrackDetailLexemeUiTest {
         val versionCalls = mutableListOf<Pair<Long, String>>()
 
         override suspend fun extractTrack(
+            trackId: Long,
+            versionUuid: String,
+        ): LexemeExtractionResult {
+            calls += trackId
+            versionCalls += trackId to versionUuid
+            return result
+        }
+
+        override suspend fun finishInitialPass(
             trackId: Long,
             versionUuid: String,
         ): LexemeExtractionResult {

@@ -321,31 +321,36 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
      * the preview never writes through this projection. Kept as a default
      * method over existing reads so test doubles stay source-compatible.
      */
+    @Query(
+        """
+        SELECT
+            o.id AS occurrenceId,
+            o.lexemeId AS lexemeId,
+            o.lyricLineId AS lyricLineId,
+            o.language AS language,
+            o.surface AS surface,
+            o.utf16Start AS utf16Start,
+            o.utf16End AS utf16End,
+            l.normalizedForm AS normalizedForm,
+            l.reading AS reading,
+            l.ipa AS ipa,
+            l.baseMeaning AS baseMeaning
+        FROM occurrences o
+        INNER JOIN lyric_lines ll ON ll.id = o.lyricLineId
+        INNER JOIN lexemes l ON l.id = o.lexemeId
+        WHERE ll.trackId = :trackId AND ll.versionUuid = :versionUuid
+        ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC
+        """,
+    )
+    suspend fun occurrenceSpanRowsForVersionQuery(
+        trackId: Long,
+        versionUuid: String,
+    ): List<OccurrenceSpanRow>
+
     suspend fun occurrenceSpanRowsForVersion(
         trackId: Long,
         versionUuid: String,
-    ): List<OccurrenceSpanRow> {
-        val lines = lyricLinesForVersion(trackId, versionUuid)
-        val lexemesById = lexemes().associateBy { it.lexemeId }
-        return lines.flatMap { line ->
-            occurrencesForLine(line.lyricLineId).mapNotNull { occurrence ->
-                val lexeme = lexemesById[occurrence.lexemeId] ?: return@mapNotNull null
-                OccurrenceSpanRow(
-                    occurrenceId = occurrence.occurrenceId,
-                    lexemeId = occurrence.lexemeId,
-                    lyricLineId = occurrence.lyricLineId,
-                    language = occurrence.language,
-                    surface = occurrence.surface,
-                    utf16Start = occurrence.utf16Start,
-                    utf16End = occurrence.utf16End,
-                    normalizedForm = lexeme.normalizedForm,
-                    reading = lexeme.reading,
-                    ipa = lexeme.ipa,
-                    baseMeaning = lexeme.baseMeaning,
-                )
-            }
-        }
-    }
+    ): List<OccurrenceSpanRow> = occurrenceSpanRowsForVersionQuery(trackId, versionUuid)
 
     /** Test seam: whole-table read, used by DAO/extraction tests only. */
     @Query("SELECT * FROM occurrences ORDER BY id ASC")

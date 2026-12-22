@@ -4,6 +4,7 @@ import com.lyricautopsy.app.data.LanguagePackEntity
 import com.lyricautopsy.app.data.LanguagePackInstallationState
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDao
+import com.lyricautopsy.app.data.OccurrenceSpanRow
 import com.lyricautopsy.app.data.LexemeEntity
 import com.lyricautopsy.app.data.LexemeWrite
 import com.lyricautopsy.app.data.LexemeWriteOutcome
@@ -495,5 +496,34 @@ class LexemeExtractionVersionTest {
 
         override fun observeLexemeEntries(languages: List<String>, now: Long): Flow<List<ReviewLexemeEntry>> =
             flowOf(emptyList())
+
+        override suspend fun occurrenceSpanRowsForVersionQuery(
+            trackId: Long,
+            versionUuid: String,
+        ): List<OccurrenceSpanRow> {
+            val lexemesById = lexemeRows.associateBy { it.lexemeId }
+            return lines.filter { it.trackId == trackId && it.versionUuid == versionUuid }
+                .sortedBy { it.lineOrder }
+                .flatMap { line ->
+                    occurrenceRows.filter { it.lyricLineId == line.lyricLineId }
+                        .sortedWith(compareBy({ it.utf16Start }, { it.occurrenceId }))
+                        .mapNotNull { occurrence ->
+                            val lexeme = lexemesById[occurrence.lexemeId] ?: return@mapNotNull null
+                            OccurrenceSpanRow(
+                                occurrenceId = occurrence.occurrenceId,
+                                lexemeId = occurrence.lexemeId,
+                                lyricLineId = occurrence.lyricLineId,
+                                language = occurrence.language,
+                                surface = occurrence.surface,
+                                utf16Start = occurrence.utf16Start,
+                                utf16End = occurrence.utf16End,
+                                normalizedForm = lexeme.normalizedForm,
+                                reading = lexeme.reading,
+                                ipa = lexeme.ipa,
+                                baseMeaning = lexeme.baseMeaning,
+                            )
+                        }
+                }
+        }
     }
 }
