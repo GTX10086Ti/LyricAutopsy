@@ -398,8 +398,7 @@ class PracticeWaveformRestartDeviceTest {
     }
 
     private fun expandLexemePractice() {
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("mode_lexemes"))
+        composeRule.onNodeWithTag("mode_lexemes").assertIsDisplayed()
         composeRule.onNodeWithTag("mode_lexemes").performClick()
         composeRule.onNodeWithTag("lexeme_browser")
             .performScrollToNode(hasTestTag("lexeme_card_100"))

@@ -162,8 +162,7 @@ class Ticket24DetailRelinkDeviceTest {
         composeRule.onNodeWithTag("open_track_${saved.trackId}").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             runCatching {
-                composeRule.onNodeWithTag("lyric_study_body")
-                    .performScrollToNode(hasTestTag("track_relink_audio"))
+                composeRule.onNodeWithTag("track_relink_audio").assertExists()
             }.isSuccess
         }
 
@@ -243,8 +242,7 @@ class Ticket24DetailRelinkDeviceTest {
         }
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             runCatching {
-                composeRule.onNodeWithTag("lyric_study_body")
-                    .performScrollToNode(hasTestTag("track_relink_audio"))
+                composeRule.onNodeWithTag("track_relink_audio").assertExists()
             }.isSuccess
         }
         assertEquals(trackUuid, runBlocking { database.trackDao().findByExternalUuid(trackUuid)?.externalUuid })

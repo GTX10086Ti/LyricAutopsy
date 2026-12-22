@@ -62,6 +62,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -120,6 +121,7 @@ import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.MediaHealthState
+import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.PRACTICE_CLIP_SOURCE_SONG
 import com.lyricautopsy.app.data.PracticeClipDao
 import com.lyricautopsy.app.data.PracticeClipEntity
@@ -152,6 +154,7 @@ import com.lyricautopsy.app.study.LearningScopeDialog
 import com.lyricautopsy.app.study.LearningScopeRepository
 import com.lyricautopsy.app.study.StudyEligibilityRepository
 import com.lyricautopsy.app.study.StudyScopeRow
+import com.lyricautopsy.app.study.TrackScopeSummary
 import com.lyricautopsy.app.study.markedSpans
 import com.lyricautopsy.app.study.studyStatusLabel
 import com.lyricautopsy.app.usercontent.ImportedLexemeFields
@@ -510,23 +513,34 @@ fun TrackDetailScreen(
     val deepLinkKey =
         "${track.trackId}|${track.initialLineId}|${track.initialLexemeId}"
     // Selection, timing-layer choice and the loop target survive process recreation.
-    var selectedIndex by rememberSaveable(deepLinkKey) { mutableStateOf(0) }
-    var practiceLineId by rememberSaveable(track.trackId) { mutableStateOf(0L) }
-    var practiceStartMs by rememberSaveable(track.trackId) { mutableStateOf(0L) }
-    var practiceEndMs by rememberSaveable(track.trackId) { mutableStateOf(0L) }
-    var practiceFocusEnd by rememberSaveable(track.trackId) { mutableStateOf(false) }
-    var practiceFullRange by rememberSaveable(track.trackId) { mutableStateOf(false) }
-    var practiceMarkError by rememberSaveable(track.trackId) { mutableStateOf("") }
-    var practiceDraftSyncVersion by rememberSaveable(track.trackId) { mutableStateOf(0L) }
-    var practiceDraftSyncEndpoint by rememberSaveable(track.trackId) { mutableStateOf<Boolean?>(null) }
+    val selectedIndexState = rememberSaveable(deepLinkKey) { mutableStateOf(0) }
+    var selectedIndex by selectedIndexState
+    val practiceLineIdState = rememberSaveable(track.trackId) { mutableStateOf(0L) }
+    var practiceLineId by practiceLineIdState
+    val practiceStartMsState = rememberSaveable(track.trackId) { mutableStateOf(0L) }
+    var practiceStartMs by practiceStartMsState
+    val practiceEndMsState = rememberSaveable(track.trackId) { mutableStateOf(0L) }
+    var practiceEndMs by practiceEndMsState
+    val practiceFocusEndState = rememberSaveable(track.trackId) { mutableStateOf(false) }
+    var practiceFocusEnd by practiceFocusEndState
+    val practiceFullRangeState = rememberSaveable(track.trackId) { mutableStateOf(false) }
+    var practiceFullRange by practiceFullRangeState
+    val practiceMarkErrorState = rememberSaveable(track.trackId) { mutableStateOf("") }
+    var practiceMarkError by practiceMarkErrorState
+    val practiceDraftSyncVersionState = rememberSaveable(track.trackId) { mutableStateOf(0L) }
+    var practiceDraftSyncVersion by practiceDraftSyncVersionState
+    val practiceDraftSyncEndpointState = rememberSaveable(track.trackId) { mutableStateOf<Boolean?>(null) }
+    var practiceDraftSyncEndpoint by practiceDraftSyncEndpointState
     // Ticket 12: the word selection is part of the shared draft. It is keyed by
     // the line so a different song line never inherits another line's chips.
-    var songWordGesture by rememberSaveable(track.trackId, stateSaver = practiceWordGestureSaver) {
+    val songWordGestureState = rememberSaveable(track.trackId, stateSaver = practiceWordGestureSaver) {
         mutableStateOf(PracticeWordGesture())
     }
-    var songWordHint by rememberSaveable(track.trackId) {
+    var songWordGesture by songWordGestureState
+    val songWordHintState = rememberSaveable(track.trackId) {
         mutableStateOf(PRACTICE_WORD_HINT_START)
     }
+    var songWordHint by songWordHintState
     val wordLineId = contexts?.getOrNull(selectedIndex)?.current?.lyricLineId
     val wordLexemeFlow = remember(wordLineId, lexemeDataSource) {
         if (wordLineId == null) flowOf(emptyList())
@@ -565,9 +579,10 @@ fun TrackDetailScreen(
             )
         }
     }
-    var revealSelectedContextOnLyricsOpen by rememberSaveable(deepLinkKey) {
+    val revealSelectedContextOnLyricsOpenState = rememberSaveable(deepLinkKey) {
         mutableStateOf(false)
     }
+    var revealSelectedContextOnLyricsOpen by revealSelectedContextOnLyricsOpenState
     // A search result pointing at a line wins only on the first emission, so a
     // later lyric re-import can never yank the learner's current line away.
     var initialLineApplied by rememberSaveable(deepLinkKey) { mutableStateOf(false) }
@@ -585,13 +600,15 @@ fun TrackDetailScreen(
     // drawn once per opened song and saved, so a process recreation restores the
     // same order instead of re-shuffling under the learner. A lexeme deep link
     // starts directly in the card view instead of the default lyric view.
-    var lexemeMode by rememberSaveable(deepLinkKey) {
+    val lexemeModeState = rememberSaveable(deepLinkKey) {
         mutableStateOf(if (track.initialLexemeId != null) MODE_LEXEMES else MODE_LYRICS)
     }
+    var lexemeMode by lexemeModeState
     val sessionSeed by rememberSaveable(track.trackId) { mutableStateOf(sessionShuffleSeed) }
-    var expandedLexemeId by remember(deepLinkKey) {
+    val expandedLexemeIdState = remember(deepLinkKey) {
         mutableStateOf(track.initialLexemeId ?: NO_EXPANDED_LEXEME)
     }
+    var expandedLexemeId by expandedLexemeIdState
     var exportMenuExpanded by remember(track.trackId) { mutableStateOf(false) }
     var showGrammarExport by remember(track.trackId) { mutableStateOf(false) }
     var showAnkiExport by remember(track.trackId) { mutableStateOf(false) }
@@ -705,7 +722,8 @@ fun TrackDetailScreen(
     // card on this screen, so a playback start anywhere cancels a pending
     // boundary audition anywhere else before it can sound.
     val auditionCoordinator = remember(audition) { PracticeAuditionCoordinator(audition) }
-    var pendingAudition by remember(track.trackId) { mutableStateOf<PendingAudition?>(null) }
+    val pendingAuditionState = remember(track.trackId) { mutableStateOf<PendingAudition?>(null) }
+    var pendingAudition by pendingAuditionState
     // One host for the lexeme contexts of this song. Opening a context takes
     // ownership of practice audio from any other card on the screen.
     var activeContextPracticeKey by rememberSaveable(track.trackId) {
@@ -1003,7 +1021,8 @@ fun TrackDetailScreen(
     }
     val canSeekCurrentTrack = canPlayAudio && playbackState.mainTrackIdOrNull() == track.trackId
     val playbackPositionTrackId = playbackState.positionTrackId(contexts)
-    var followPlayback by rememberSaveable(track.trackId) { mutableStateOf(focusedOccurrence == null) }
+    val followPlaybackState = rememberSaveable(track.trackId) { mutableStateOf(focusedOccurrence == null) }
+    var followPlayback by followPlaybackState
     var playbackPositionMs by remember(track.trackId) {
         mutableStateOf(
             if (playbackPositionTrackId == track.trackId) {
@@ -1771,6 +1790,197 @@ fun TrackDetailScreen(
                     )
             }
         } else {
+            TrackDetailLyricsMode(
+                track = track,
+                lines = lines,
+                selectedIndexState = selectedIndexState,
+                practiceLineIdState = practiceLineIdState,
+                practiceStartMsState = practiceStartMsState,
+                practiceEndMsState = practiceEndMsState,
+                practiceFocusEndState = practiceFocusEndState,
+                practiceFullRangeState = practiceFullRangeState,
+                practiceMarkErrorState = practiceMarkErrorState,
+                practiceDraftSyncVersionState = practiceDraftSyncVersionState,
+                practiceDraftSyncEndpointState = practiceDraftSyncEndpointState,
+                songWordGestureState = songWordGestureState,
+                songWordHintState = songWordHintState,
+                revealSelectedContextOnLyricsOpenState = revealSelectedContextOnLyricsOpenState,
+                lexemeModeState = lexemeModeState,
+                expandedLexemeIdState = expandedLexemeIdState,
+                pendingAuditionState = pendingAuditionState,
+                followPlaybackState = followPlaybackState,
+                onLookup = onLookup,
+                focusedOccurrence = focusedOccurrence,
+                studyMode = studyMode,
+                markersEnabled = markersEnabled,
+                markedLexemeIds = markedLexemeIds,
+                lineLexemesByLine = lineLexemesByLine,
+                lexemeDataSource = lexemeDataSource,
+                translationUi = translationUi,
+                onToggleTranslation = onToggleTranslation,
+                onToggleShowTranslations = onToggleShowTranslations,
+                healthDecision = healthDecision,
+                mediaSource = mediaSource,
+                audioUri = audioUri,
+                playback = playback,
+                playbackState = playbackState,
+                playbackPositionMs = playbackPositionMs,
+                playbackDurationMs = playbackDurationMs,
+                canSeekCurrentTrack = canSeekCurrentTrack,
+                onToggleFollow = ::togglePlaybackFollowing,
+                onSeek = ::seekPlayback,
+                onRelinkAudio = onRelinkAudio,
+                trackScopeSummary = trackScopeSummary,
+                studyMarkerStore = studyMarkerStore,
+                openLearningScope = openLearningScope,
+                packMissing = packMissing,
+                practiceDurationMs = practiceDurationMs,
+                canPlayAudio = canPlayAudio,
+                waveformPlayheadMs = waveformPlayheadMs,
+                practiceWaveformLoader = practiceWaveformLoader,
+                waveformRepository = waveformRepository,
+                selectPracticeLayout = ::selectPracticeLayout,
+                effectiveWordTimingSource = effectiveWordTimingSource,
+                songWordTokenization = songWordTokenization,
+                onSongWordTapped = ::onSongWordTapped,
+                auditionWordCandidate = ::auditionWordCandidate,
+                chooseSongWordCandidate = ::chooseSongWordCandidate,
+                practicePreferences = practicePreferences,
+                preferenceStore = preferenceStore,
+                openPracticeSettings = ::openPracticeSettings,
+                cancelBoundaryAudition = ::cancelBoundaryAudition,
+                stopPracticeAudio = ::stopPracticeAudio,
+                claimPracticePlayback = ::claimPracticePlayback,
+                auditionCoordinator = auditionCoordinator,
+                practiceClipDao = practiceClipDao,
+                prepareClipSave = ::prepareClipSave,
+                recordingDurationMs = recordingDurationMs,
+            )
+        }
+        }
+    if (showClipSave && practiceClipDao != null) {
+        PracticeClipSaveDialog(
+            rangeLabel = "片段范围 ${formatEditorTime(practiceStartMs)} – " +
+                "${formatEditorTime(practiceEndMs)} · " +
+                formatPracticeClipDuration(practiceEndMs - practiceStartMs),
+            initialName = clipSaveName,
+            onDismiss = {
+                // Cancelling keeps the draft untouched and writes nothing.
+                showClipSave = false
+            },
+            onConfirm = ::confirmClipSave,
+        )
+    }
+    if (showClipList && practiceClipDao != null) {
+        PracticeClipListDialog(
+            title = track.displayTitle,
+            clips = clips,
+            onDismiss = { showClipList = false },
+            onAudition = ::auditionClip,
+            onReopen = ::reopenClip,
+            audioUnavailableReason = if (canPlayAudio) null else
+                "音频当前不可播放；歌词、片段列表和重新关联仍然可用，学习记录不会被改动。",
+            relinkFeedback = relinkFeedbackText,
+            onRelinkAudio = onRelinkAudio,
+            clipIssue = ::clipIssue,
+            onRename = ::renameClip,
+            onDelete = ::deleteClip,
+        )
+    }
+    val openScopeLanguage = scopeLanguage
+    if (openScopeLanguage != null && scopeRepository != null) {
+        LearningScopeDialog(
+            repository = scopeRepository,
+            initialLanguage = openScopeLanguage,
+            onDismiss = { scopeLanguage = null },
+        )
+    }
+}
+
+
+@Composable
+private fun ColumnScope.TrackDetailLyricsMode(
+    track: TrackDetailIdentity,
+    lines: List<LyricLineContext>?,
+    selectedIndexState: MutableState<Int>,
+    practiceLineIdState: MutableState<Long>,
+    practiceStartMsState: MutableState<Long>,
+    practiceEndMsState: MutableState<Long>,
+    practiceFocusEndState: MutableState<Boolean>,
+    practiceFullRangeState: MutableState<Boolean>,
+    practiceMarkErrorState: MutableState<String>,
+    practiceDraftSyncVersionState: MutableState<Long>,
+    practiceDraftSyncEndpointState: MutableState<Boolean?>,
+    songWordGestureState: MutableState<PracticeWordGesture>,
+    songWordHintState: MutableState<String>,
+    revealSelectedContextOnLyricsOpenState: MutableState<Boolean>,
+    lexemeModeState: MutableState<Boolean>,
+    expandedLexemeIdState: MutableState<Long>,
+    pendingAuditionState: MutableState<PendingAudition?>,
+    followPlaybackState: MutableState<Boolean>,
+    onLookup: ((Long) -> Unit)?,
+    focusedOccurrence: Long?,
+    studyMode: Boolean,
+    markersEnabled: Boolean,
+    markedLexemeIds: Set<Long>,
+    lineLexemesByLine: Map<Long, List<LineLexeme>>,
+    lexemeDataSource: LexemeDataSource?,
+    translationUi: TranslationUiState,
+    onToggleTranslation: (Long) -> Unit,
+    onToggleShowTranslations: () -> Unit,
+    healthDecision: MediaHealthDecision,
+    mediaSource: MediaSourceEntity?,
+    audioUri: String?,
+    playback: PlaybackController?,
+    playbackState: PlaybackState,
+    playbackPositionMs: Long,
+    playbackDurationMs: Long,
+    canSeekCurrentTrack: Boolean,
+    onToggleFollow: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onRelinkAudio: (() -> Unit)?,
+    trackScopeSummary: TrackScopeSummary?,
+    studyMarkerStore: StudyMarkerPreferenceStore,
+    openLearningScope: (() -> Unit)?,
+    packMissing: LexemeExtractionResult.LanguagePackNotInstalled?,
+    practiceDurationMs: Long?,
+    canPlayAudio: Boolean,
+    waveformPlayheadMs: Long?,
+    practiceWaveformLoader: PracticeWaveformLoader?,
+    waveformRepository: PracticeWaveformRepository?,
+    selectPracticeLayout: (PracticeLayout) -> Unit,
+    effectiveWordTimingSource: PracticeWordTimingSource,
+    songWordTokenization: PracticeTokenization,
+    onSongWordTapped: (Int) -> Unit,
+    auditionWordCandidate: (PracticeWordCandidate) -> Unit,
+    chooseSongWordCandidate: (PracticeWordCandidate) -> Unit,
+    practicePreferences: PracticePreferences,
+    preferenceStore: PracticePreferencesStore,
+    openPracticeSettings: () -> Unit,
+    cancelBoundaryAudition: () -> Unit,
+    stopPracticeAudio: () -> Unit,
+    claimPracticePlayback: () -> Unit,
+    auditionCoordinator: PracticeAuditionCoordinator,
+    practiceClipDao: PracticeClipDao?,
+    prepareClipSave: () -> Unit,
+    recordingDurationMs: Long?,
+) {
+    var selectedIndex by selectedIndexState
+    var practiceLineId by practiceLineIdState
+    var practiceStartMs by practiceStartMsState
+    var practiceEndMs by practiceEndMsState
+    var practiceFocusEnd by practiceFocusEndState
+    var practiceFullRange by practiceFullRangeState
+    var practiceMarkError by practiceMarkErrorState
+    var practiceDraftSyncVersion by practiceDraftSyncVersionState
+    var practiceDraftSyncEndpoint by practiceDraftSyncEndpointState
+    var songWordGesture by songWordGestureState
+    var songWordHint by songWordHintState
+    var revealSelectedContextOnLyricsOpen by revealSelectedContextOnLyricsOpenState
+    var lexemeMode by lexemeModeState
+    var expandedLexemeId by expandedLexemeIdState
+    var pendingAudition by pendingAuditionState
+    var followPlayback by followPlaybackState
             val lineContexts = lines.orEmpty()
             LyricLineBrowser(
                 onLookup = onLookup,
@@ -1806,8 +2016,8 @@ fun TrackDetailScreen(
                         positionMs = playbackPositionMs,
                         durationMs = playbackDurationMs,
                         seekEnabled = canSeekCurrentTrack,
-                        onToggleFollow = ::togglePlaybackFollowing,
-                        onSeek = ::seekPlayback,
+                        onToggleFollow = onToggleFollow,
+                        onSeek = onSeek,
                         onRelinkAudio = onRelinkAudio,
                     )
                     TrackDetailModeSwitch(
@@ -1908,14 +2118,14 @@ fun TrackDetailScreen(
                 waveformPlayheadMs = waveformPlayheadMs,
                 waveformLoader = practiceWaveformLoader,
                 waveformRepository = waveformRepository,
-                onSelectPracticeLayout = ::selectPracticeLayout,
+                onSelectPracticeLayout = selectPracticeLayout,
                 wordTimingSource = effectiveWordTimingSource,
                 wordGesture = songWordGesture,
                 wordHint = songWordHint,
                 wordTokenization = songWordTokenization,
-                onWordTap = ::onSongWordTapped,
-                onWordCandidateAudition = ::auditionWordCandidate,
-                onWordCandidateChoose = ::chooseSongWordCandidate,
+                onWordTap = onSongWordTapped,
+                onWordCandidateAudition = auditionWordCandidate,
+                onWordCandidateChoose = chooseSongWordCandidate,
                 onManualWordEdit = { songWordGesture = songWordGesture.afterManualEdit() },
                 onWordReset = {
                     songWordGesture = PracticeWordGesture()
@@ -1929,7 +2139,7 @@ fun TrackDetailScreen(
                 onChangePracticeGapMs = { preferenceStore.setGapMs(it) },
                 practiceAutoAudition = practicePreferences.autoAudition,
                 onChangePracticeAutoAudition = { preferenceStore.setAutoAudition(it) },
-                onOpenPracticeSettings = ::openPracticeSettings,
+                onOpenPracticeSettings = openPracticeSettings,
                 onMarkPracticeEndpoint = { endEndpoint ->
                     // Read the coordinator's live absolute clock only while this
                     // exact song owns main playback. Preview clocks never mark a range.
@@ -2099,7 +2309,7 @@ fun TrackDetailScreen(
                     cancelBoundaryAudition()
                     stopPracticeAudio()
                 },
-                onPracticeSave = if (practiceClipDao != null) ::prepareClipSave else null,
+                onPracticeSave = if (practiceClipDao != null) prepareClipSave else null,
                 onToggleLoop = { line ->
                     cancelBoundaryAudition()
                     val lineIndex = lineContexts.indexOfFirst {
@@ -2144,45 +2354,6 @@ fun TrackDetailScreen(
                     }
                 },
             )
-        }
-        }
-    if (showClipSave && practiceClipDao != null) {
-        PracticeClipSaveDialog(
-            rangeLabel = "片段范围 ${formatEditorTime(practiceStartMs)} – " +
-                "${formatEditorTime(practiceEndMs)} · " +
-                formatPracticeClipDuration(practiceEndMs - practiceStartMs),
-            initialName = clipSaveName,
-            onDismiss = {
-                // Cancelling keeps the draft untouched and writes nothing.
-                showClipSave = false
-            },
-            onConfirm = ::confirmClipSave,
-        )
-    }
-    if (showClipList && practiceClipDao != null) {
-        PracticeClipListDialog(
-            title = track.displayTitle,
-            clips = clips,
-            onDismiss = { showClipList = false },
-            onAudition = ::auditionClip,
-            onReopen = ::reopenClip,
-            audioUnavailableReason = if (canPlayAudio) null else
-                "音频当前不可播放；歌词、片段列表和重新关联仍然可用，学习记录不会被改动。",
-            relinkFeedback = relinkFeedbackText,
-            onRelinkAudio = onRelinkAudio,
-            clipIssue = ::clipIssue,
-            onRename = ::renameClip,
-            onDelete = ::deleteClip,
-        )
-    }
-    val openScopeLanguage = scopeLanguage
-    if (openScopeLanguage != null && scopeRepository != null) {
-        LearningScopeDialog(
-            repository = scopeRepository,
-            initialLanguage = openScopeLanguage,
-            onDismiss = { scopeLanguage = null },
-        )
-    }
 }
 
 @Composable
@@ -3990,13 +4161,8 @@ private fun LyricLineBrowser(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val practiceImePadding = if (practiceLineId != 0L) Modifier.imePadding() else Modifier
-    // Only the context card's arrows move the reading position to the card. A
-    // row tap selects in place, so the learner keeps the passage they were
-    // reading and returns on demand with 回到顶部.
-    val selectAndShowContext: (Int) -> Unit = { index ->
-        onSelectIndex(index)
-        scope.launch { listState.animateScrollToItem(1) }
-    }
+    // A row tap selects in place, so the learner keeps the passage they were
+    // reading. The current-line card stays pinned while the list scrolls.
     // Cheap recomposition: the control only appears once something sits above
     // the viewport, and hides again at the top.
     val canScrollBack by remember(listState) {
@@ -4004,9 +4170,9 @@ private fun LyricLineBrowser(
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
         }
     }
-    LaunchedEffect(contexts, revealSelectedContextOnOpen) {
+    LaunchedEffect(contexts, revealSelectedContextOnOpen, selectedIndex) {
         if (revealSelectedContextOnOpen && !contexts.isNullOrEmpty()) {
-            listState.scrollToItem(1)
+            listState.scrollToItem(2 + selectedIndex.coerceIn(0, contexts.lastIndex))
             onSelectedContextRevealed()
         }
     }
@@ -4017,65 +4183,66 @@ private fun LyricLineBrowser(
         if (practiceLineId != 0L && index >= 0) {
             val longRecording = (trackDurationMs ?: 0L) > 20_000L
             if (longRecording) {
-                listState.scrollToItem(3 + index)
+                listState.scrollToItem(2 + index)
                 listState.scroll { scrollBy(360f) }
             } else {
                 val actionOffset = with(density) { 96.dp.toPx().toInt() }
-                listState.scrollToItem(3 + index, scrollOffset = actionOffset)
+                listState.scrollToItem(2 + index, scrollOffset = actionOffset)
             }
         }
     }
     // The keyboard lifts the whole reading area, so the floating control keeps
     // the same bottom-right place above it instead of drifting over the text.
-    Box(modifier = modifier.fillMaxSize().then(practiceImePadding)) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("lyric_study_body"),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            // Room below the final row keeps its action row clear of the floating
-            // return control, and of the keyboard when the practice editor is open.
-            contentPadding = PaddingValues(bottom = 72.dp),
-        ) {
-            item(key = "lyric_study_controls") {
+    Column(modifier = modifier.fillMaxSize().then(practiceImePadding)) {
+        when {
+            contexts == null -> {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     headerContent()
                 }
+                Text(
+                    text = "正在加载歌词…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("lyric_lines_loading"),
+                )
             }
-            when {
-                contexts == null -> item {
-                    Text(
-                        text = "正在加载歌词…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.testTag("lyric_lines_loading"),
-                    )
+            contexts.isEmpty() -> {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    headerContent()
                 }
-                contexts.isEmpty() -> item {
-                    Text(
-                        text = "该歌曲没有歌词行；重新导入带 LRC 的歌曲后可逐句浏览。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.testTag("lyric_lines_empty"),
-                    )
-                }
-                else -> {
-                    val current = requireNotNull(selected)
-                    item(key = "lyric_context") {
-                        LyricContextCard(
-                            onLookup = onLookup,
-                            focusedOccurrence = focusedOccurrence,
-                            context = current,
-                            lineIndex = selectedIndex,
-                            lineCount = contexts.size,
-                            onPrevious = { selectAndShowContext(selectedIndex - 1) },
-                            onNext = { selectAndShowContext(selectedIndex + 1) },
-                            lineLexemes = lineLexemes,
-                            studyMode = studyMode,
-                            showStudyMarkers = showStudyMarkers,
-                            markedLexemeIds = markedLexemeIds,
-                            translationUi = translationUi,
-                            onToggleTranslation = onToggleTranslation,
-                        )
+                Text(
+                    text = "该歌曲没有歌词行；重新导入带 LRC 的歌曲后可逐句浏览。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("lyric_lines_empty"),
+                )
+            }
+            else -> {
+                val current = requireNotNull(selected)
+                LyricContextCard(
+                    onLookup = onLookup,
+                    focusedOccurrence = focusedOccurrence,
+                    context = current,
+                    lineLexemes = lineLexemes,
+                    studyMode = studyMode,
+                    showStudyMarkers = showStudyMarkers,
+                    markedLexemeIds = markedLexemeIds,
+                    translationUi = translationUi,
+                    onToggleTranslation = onToggleTranslation,
+                )
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("lyric_study_body"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        // Room below the final row keeps its action row clear of the floating
+                        // return control, and of the keyboard when the practice editor is open.
+                        contentPadding = PaddingValues(bottom = 120.dp),
+                    ) {
+                    item(key = "lyric_study_controls") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            headerContent()
+                        }
                     }
                     item(key = "lyric_line_list_title") {
                         Row(
@@ -4126,8 +4293,8 @@ private fun LyricLineBrowser(
                             lineIndex = index,
                             lineCount = contexts.size,
                             selected = index == selectedIndex,
-                            // A row tap selects in place; only the card's
-                            // arrows move the reading position up to the card.
+                            // A row tap selects in place and updates the pinned
+                            // current-line card without moving the list.
                             onClick = { onSelectIndex(index) },
                             translationUi = translationUi,
                             onToggleTranslation = onToggleTranslation,
@@ -4219,20 +4386,21 @@ private fun LyricLineBrowser(
                             }?.gapWaitMs ?: 0L,
                         )
                     }
+                    }
+                    // A deliberate return to the first lyric row. Selection, audio
+                    // and the pending editor stay put; the current line stays pinned.
+                    if (canScrollBack && practiceLineId == 0L) {
+                        FilledTonalButton(
+                            onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(16.dp)
+                                .testTag("back_to_top"),
+                        ) {
+                            Text("回到顶部")
+                        }
+                    }
                 }
-            }
-        }
-        // A deliberate return to the song controls. The list is the only thing
-        // that moves: selection, audio and the pending editor stay put.
-        if (canScrollBack) {
-            FilledTonalButton(
-                onClick = { scope.launch { listState.animateScrollToItem(0) } },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp)
-                    .testTag("back_to_top"),
-            ) {
-                Text("回到顶部")
             }
         }
     }
@@ -4243,10 +4411,7 @@ private fun LyricContextCard(
     onLookup: ((Long) -> Unit)?,
     focusedOccurrence: Long?,
     context: LyricLineContext,
-    lineIndex: Int,
-    lineCount: Int,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
+    modifier: Modifier = Modifier,
     lineLexemes: List<LineLexeme> = emptyList(),
     studyMode: Boolean = false,
     showStudyMarkers: Boolean = false,
@@ -4255,19 +4420,15 @@ private fun LyricContextCard(
     onToggleTranslation: (Long) -> Unit = {},
 ) {
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
             .testTag("lyric_context_card"),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            LyricContextLine(
-                label = "上一句",
-                text = context.previous?.normalizedText ?: "（无上一句）",
-                tagPrefix = "previous",
-            )
             CurrentLineBlock(
                 onLookup = onLookup,
                 focusedOccurrence = focusedOccurrence,
@@ -4279,32 +4440,6 @@ private fun LyricContextCard(
                 translationUi = translationUi,
                 onToggleTranslation = onToggleTranslation,
                 modifier = Modifier.testTag("current_lyric_line"),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SecondaryStudyButton(
-                    onClick = onPrevious,
-                    enabled = lineIndex > 0,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("line_previous")
-                        .semantics { contentDescription = "上一句" },
-                ) { Text("‹") }
-                SecondaryStudyButton(
-                    onClick = onNext,
-                    enabled = lineIndex < lineCount - 1,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("line_next")
-                        .semantics { contentDescription = "下一句" },
-                ) { Text("›") }
-            }
-            LyricContextLine(
-                label = "下一句",
-                text = context.next?.normalizedText ?: "（无下一句）",
-                tagPrefix = "next",
             )
         }
     }
@@ -4466,9 +4601,6 @@ private fun CurrentLineBlock(
             }
         }
     }
-    // One row per distinct head form; the first surface in offset order wins, so
-    // the learner still sees the word as it is written in this line.
-    val distinctLexemes = remember(lexemes) { lexemes.distinctBy { it.lexemeId } }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -4516,54 +4648,16 @@ private fun CurrentLineBlock(
             viewTag = "translation_view_current_${line.lineOrder}",
             tapTag = "translation_tap_current_${line.lineOrder}",
         )
-        when {
-            distinctLexemes.isNotEmpty() -> Text(
-                text = "本行词条（${distinctLexemes.size} 个）",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("line_lexeme_summary"),
-            )
-            // A line whose language has no compiled pack is stated explicitly
-            // instead of being lumped into "no lexemes".
-            !hasCompiledLexemePack(line.language) -> Text(
+        // Reading and meaning live on the lexeme detail page. The current line
+        // only marks recognized words so a tap can open that page.
+        if (!hasCompiledLexemePack(line.language)) {
+            Text(
                 text = "该行语言暂不支持词条提取（当前内置英语、日语核心包）",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("lexeme_language_unsupported"),
             )
-            else -> Text(
-                text = "本行词条：无（或该行语言暂不支持词条提取）",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("line_lexeme_summary"),
-            )
         }
-        distinctLexemes.forEach { lexeme ->
-            Text(
-                text = lexemePronunciationLabel(lexeme),
-                style = MaterialTheme.typography.bodyMedium,
-                // Each lemma renders once, so the tag is unique inside the line.
-                modifier = Modifier.testTag("line_lexeme_${lexeme.normalizedForm}"),
-            )
-        }
-    }
-}
-
-/**
- * One line of the lexeme list.
- *
- * A lexeme with a kana reading is listed as head form（reading）, e.g. `残る（のこる）`:
- * the surface (`残って`) is already visible in the highlighted line, and what a
- * Japanese learner needs next is the dictionary form plus its reading. A lexeme
- * without a reading keeps the T06 layout (surface + IPA), and one with neither
- * shows an explicit dash instead of an empty row.
- */
-private fun lexemePronunciationLabel(lexeme: LineLexeme): String {
-    val reading = lexeme.reading?.takeIf { it.isNotBlank() }
-    return if (reading != null) {
-        "${lexeme.normalizedForm}（$reading）"
-    } else {
-        "${lexeme.displayForm}　${lexeme.ipa ?: "—"}"
     }
 }
 
@@ -4576,33 +4670,6 @@ private val COMPILED_LEXEME_LANGUAGE_TAGS = setOf("en", "ja")
 
 private fun hasCompiledLexemePack(languageTag: String?): Boolean =
     languageTag.isNullOrBlank() || languageTag in COMPILED_LEXEME_LANGUAGE_TAGS
-
-@Composable
-private fun LyricContextLine(
-    label: String,
-    text: String,
-    // Prefix for both the row tag and its `_lyric_text` child tag.
-    tagPrefix: String,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("${tagPrefix}_lyric_line"),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("${tagPrefix}_lyric_text"),
-        )
-    }
-}
 
 @Composable
 private fun LyricLineRow(

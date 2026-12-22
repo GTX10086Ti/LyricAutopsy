@@ -97,8 +97,7 @@ class TrackDetailTranslationUiTest {
         composeRule.onNodeWithTag("lyric_line_translation_1").assertExists()
         // The current-line card mirrors the same per-line exception: line 1 is
         // still visible there while line 2 is collapsed in the list.
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(androidx.compose.ui.test.hasTestTag("current_lyric_line"))
+        composeRule.onNodeWithTag("current_lyric_line").assertIsDisplayed()
         composeRule.onNodeWithTag("translation_version_switcher").assertDoesNotExist()
 
         composeRule.onNodeWithTag("translation_view_line_2")

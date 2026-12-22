@@ -49,19 +49,12 @@ class TrackDetailLexemeUiTest {
             ),
         )
 
-        // The highlighted line still carries the full text. The highlight itself is
-        // a separate, non-color-only marker: the list below the line.
+        // The highlighted line still carries the full text. Reading and meaning
+        // are opened from the recognized words, not listed under the line.
         composeRule.onNodeWithTag("current_lyric_text").assertIsDisplayed()
-        composeRule.onNodeWithTag("line_lexeme_summary").assert(hasText("本行词条（3 个）"))
-        composeRule.onNodeWithTag("line_lexeme_memory")
-            .assert(hasText("memory", substring = true))
-            .assert(hasText("/ˈmeməri/", substring = true))
-        // A phrase is one lexeme, listed with its spanning surface.
-        composeRule.onNodeWithTag("line_lexeme_seems to linger")
-            .assert(hasText("seems to linger", substring = true))
-        // No pronunciation means an explicit dash, not an empty row.
-        composeRule.onNodeWithTag("line_lexeme_seems to linger")
-            .assert(hasText("—", substring = true))
+        composeRule.onNodeWithTag("line_lexeme_summary").assertDoesNotExist()
+        composeRule.onNodeWithTag("line_lexeme_memory").assertDoesNotExist()
+        composeRule.onNodeWithTag("line_lexeme_seems to linger").assertDoesNotExist()
     }
 
     @Test
@@ -88,10 +81,9 @@ class TrackDetailLexemeUiTest {
             ),
         )
 
-        // The count is distinct lexemes, not occurrences.
-        composeRule.onNodeWithTag("line_lexeme_summary").assert(hasText("本行词条（1 个）"))
-        // The lemma renders exactly once, so its test tag stays unique.
-        composeRule.onAllNodesWithTag("line_lexeme_linger").assertCountEquals(1)
+        composeRule.onNodeWithTag("current_lyric_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("line_lexeme_summary").assertDoesNotExist()
+        composeRule.onAllNodesWithTag("line_lexeme_linger").assertCountEquals(0)
     }
 
     @Test
@@ -132,10 +124,9 @@ class TrackDetailLexemeUiTest {
         )
 
         composeRule.onNodeWithTag("current_lyric_text").assertIsDisplayed()
-        composeRule.onNodeWithTag("line_lexeme_summary").assert(hasText("本行词条（2 个）"))
-        // The list shows the dictionary form plus its kana reading.
-        composeRule.onNodeWithTag("line_lexeme_残る").assert(hasText("残る（のこる）"))
-        composeRule.onNodeWithTag("line_lexeme_約束").assert(hasText("約束（やくそく）"))
+        composeRule.onNodeWithTag("line_lexeme_summary").assertDoesNotExist()
+        composeRule.onNodeWithTag("line_lexeme_残る").assertDoesNotExist()
+        composeRule.onNodeWithTag("line_lexeme_約束").assertDoesNotExist()
         // Japanese is a supported language now, so no "暂不支持" marker.
         composeRule.onAllNodesWithTag("lexeme_language_unsupported").assertCountEquals(0)
     }
@@ -175,7 +166,7 @@ class TrackDetailLexemeUiTest {
             listOf(lineLexeme(1, "happy", "Happy", 0, 5, null, lexemeId = 42)),
             onLookup = { opened = it },
         )
-        composeRule.onNodeWithTag("line_lexeme_happy").assertExists()
+        composeRule.onNodeWithTag("line_lexeme_happy").assertDoesNotExist()
         composeRule.onNodeWithTag("current_lyric_text").performTouchInput {
             click(androidx.compose.ui.geometry.Offset(10f, centerY))
         }

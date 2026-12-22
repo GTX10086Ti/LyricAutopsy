@@ -251,7 +251,7 @@ class LexemeBrowsingReadOnlyTest {
 
     private fun openLexemeMode() {
         composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("mode_lexemes"))
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("mode_lexemes").performClick()
     }
 

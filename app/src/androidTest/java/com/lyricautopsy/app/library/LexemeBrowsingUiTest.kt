@@ -333,8 +333,6 @@ class LexemeBrowsingUiTest {
         composeRule.onNodeWithTag("lexeme_back_to_lyrics").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("mode_lyrics"))
         composeRule.onNodeWithTag("mode_lyrics").assertIsSelected()
         composeRule.onNodeWithTag("lexeme_browser").assertDoesNotExist()
         composeRule.onNodeWithTag("current_lyric_text")
@@ -378,8 +376,6 @@ class LexemeBrowsingUiTest {
     }
 
     private fun expandCard(lexemeId: Long) {
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("mode_lexemes"))
         composeRule.onNodeWithTag("mode_lexemes").performClick()
         composeRule.onNodeWithTag("lexeme_browser")
             .performScrollToNode(hasTestTag("lexeme_card_$lexemeId"))

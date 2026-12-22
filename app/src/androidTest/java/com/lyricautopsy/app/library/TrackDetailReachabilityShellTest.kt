@@ -134,8 +134,7 @@ class TrackDetailReachabilityShellTest {
                 // The whole-song transport remains reachable in the real shell
                 // at both supported font scales, even when it pushes lyric rows
                 // below the fold.
-                composeRule.onNodeWithTag("lyric_study_body")
-                    .performScrollToNode(hasTestTag("playback_seek"))
+                composeRule.onNodeWithTag("playback_seek").assertIsDisplayed()
                 composeRule.onNodeWithTag("main_play_pause").assertIsDisplayed()
                 composeRule.onNodeWithTag("playback_seek").assertIsDisplayed()
                 composeRule.onNodeWithTag("playback_elapsed").assertIsDisplayed()
@@ -165,8 +164,6 @@ class TrackDetailReachabilityShellTest {
                 // The song controls sit above the card. At 1.3× the card itself
                 // starts below the fold, so it is reached the same way a learner
                 // would reach it: by scrolling one item further.
-                composeRule.onNodeWithTag("lyric_study_body")
-                    .performScrollToNode(hasTestTag("lyric_context_card"))
                 composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
                 composeRule.onNodeWithTag("current_lyric_text")
                     .assertTextEquals(finalLineText)
@@ -217,33 +214,15 @@ class TrackDetailReachabilityShellTest {
                 composeRule.onNodeWithTag("practice_audition").performScrollTo().assertIsDisplayed()
                 shell("input keyevent 4")
                 composeRule.onNodeWithTag("practice_expand_40").performClick()
-                composeRule.onNodeWithTag("lyric_study_body")
-                    .performScrollToNode(hasTestTag("current_lyric_text"))
                 composeRule.onNodeWithTag("current_lyric_text").assertTextEquals(finalLineText)
-                composeRule.onNodeWithTag("line_previous")
-                    .performScrollTo()
-                    .assertIsDisplayed()
-                    .assertIsEnabled()
-                composeRule.onNodeWithTag("line_next").assertIsDisplayed().assertIsNotEnabled()
-
-                composeRule.onNodeWithTag("line_previous").performClick()
+                composeRule.onNodeWithTag("line_previous").assertDoesNotExist()
+                composeRule.onNodeWithTag("line_next").assertDoesNotExist()
+                composeRule.onNodeWithTag("lyric_study_body")
+                    .performScrollToNode(hasTestTag("lyric_line_39"))
+                composeRule.onNodeWithTag("lyric_line_39").performClick()
                 composeRule.onNodeWithTag("current_lyric_text")
                     .assertTextEquals("A memory remembers the quiet ocean")
-                composeRule.onNodeWithTag("line_previous")
-                    .performScrollTo()
-                    .assertIsDisplayed()
-                    .assertIsEnabled()
-                composeRule.onNodeWithTag("line_next")
-                    .performScrollTo()
-                    .assertIsDisplayed()
-                    .assertIsEnabled()
-                // At 1.3× the card is taller than the viewport, so its arrows can
-                // rest against the bottom edge, where the floating 回到顶部
-                // control covers their right half. Tapping the arrow's free left
-                // edge still proves the control itself is reachable.
-                composeRule.onNodeWithTag("line_next").performTouchInput {
-                    click(Offset(12f, center.y))
-                }
+                composeRule.onNodeWithTag("lyric_line_40").performClick()
                 composeRule.onNodeWithTag("current_lyric_text").assertTextEquals(finalLineText)
                 // Returning to item index 0 can leave the oversized first
                 // header item partially scrolled at 1.3×. Scroll the actual

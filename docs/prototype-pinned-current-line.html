@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PROTOTYPE · 学歌当前句固定</title>
+  <!--
+    PROTOTYPE — throwaway. Not production.
+    Question: 学歌页把当前句固定住、去掉上下句和本行词条、点词进详情后，交互是否顺手？
+    Three variants of the song-study reader, switchable via ?variant=.
+    A — 固定当前句卡片（预期方案）
+    B — 固定紧凑当前句条
+    C — 当前句固定在底部
+  -->
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f3f1e9;
+      --ink: #21271e;
+      --soft: #50594a;
+      --bg: #fcfbf3;
+      --panel: #eeefe3;
+      --line: #c8ccbe;
+      --accent: #426317;
+      --on: #ffffff;
+      --mark: #d4fb63;
+      --mark-ink: #182008;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 16px/1.5 system-ui, "Microsoft YaHei", sans-serif;
+    }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    .wrap { width: min(1080px, calc(100% - 32px)); margin: 0 auto; }
+    header { padding: 28px 0 16px; }
+    .brand { font: 700 13px/1.3 ui-monospace, monospace; color: var(--accent); letter-spacing: .04em; }
+    h1 { margin: .2em 0; font-size: clamp(1.6rem, 4vw, 2.4rem); }
+    .note, .caption, footer { color: var(--soft); }
+    .stage {
+      display: grid;
+      grid-template-columns: minmax(280px, 390px) 1fr;
+      gap: 24px;
+      align-items: start;
+      padding-bottom: 96px;
+    }
+    .phone {
+      width: min(390px, 100%);
+      height: 760px;
+      background: var(--bg);
+      border: 1px solid #8b917f;
+      border-radius: 28px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      box-shadow: 0 16px 40px #21271e22;
+    }
+    .bar, .player, .modes, .pin, .dock {
+      flex: none;
+      background: var(--bg);
+    }
+    .bar, .player, .modes { border-bottom: 1px solid var(--line); }
+    .bar, .player, .modes, .pin, .lyrics, .detail, .dock { padding: 10px 14px; }
+    .bar, .player, .row, .modes, .timer { display: flex; align-items: center; gap: 8px; }
+    .bar h2, .detail h2 { margin: 0; flex: 1; font-size: 1.05rem; }
+    .icon, .chip, .ghost, .primary, .word {
+      min-height: 44px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: transparent;
+      color: var(--ink);
+    }
+    .icon { min-width: 44px; padding: 0 10px; }
+    .chip[aria-pressed="true"], .primary { background: var(--accent); color: var(--on); border-color: var(--accent); }
+    .ghost { border-color: transparent; }
+    .timer { justify-content: space-between; color: var(--soft); font-size: .9rem; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .pin { border-bottom: 1px solid var(--line); background: #f6f5ec; }
+    .pin.compact { padding-top: 8px; padding-bottom: 8px; }
+    .kicker { color: var(--soft); font-size: .82rem; margin: 0 0 4px; }
+    .current {
+      margin: 0;
+      font-size: 1.28rem;
+      font-weight: 750;
+      line-height: 1.45;
+    }
+    .pin.compact .current { font-size: 1.05rem; }
+    .trans { margin: 6px 0 0; color: var(--soft); }
+    .word {
+      display: inline;
+      min-height: 0;
+      padding: 0 1px;
+      border: 0;
+      border-bottom: 2px solid var(--accent);
+      border-radius: 0;
+      color: var(--accent);
+      font-weight: 800;
+      background: transparent;
+    }
+    .word:focus-visible, button:focus-visible { outline: 3px solid #779635; outline-offset: 2px; }
+    .lyrics { flex: 1; min-height: 0; overflow: auto; }
+    .line {
+      width: 100%;
+      text-align: left;
+      border: 1px solid transparent;
+      border-radius: 12px;
+      background: transparent;
+      padding: 10px 8px;
+      margin: 0 0 6px;
+      color: inherit;
+    }
+    .line[aria-current="true"] { background: var(--panel); border-color: var(--accent); }
+    .line .time { color: var(--soft); font-size: .82rem; display: block; }
+    .line .orig { font-weight: 650; }
+    .dock {
+      border-top: 1px solid var(--line);
+      background: #f6f5ec;
+    }
+    .detail {
+      position: absolute;
+      inset: 0;
+      background: var(--bg);
+      overflow: auto;
+      z-index: 2;
+    }
+    .detail[hidden], [hidden] { display: none !important; }
+    .detail .head { font-size: 2rem; margin: 8px 0; }
+    .card {
+      background: var(--panel);
+      border-radius: 12px;
+      padding: 12px;
+      margin: 10px 0;
+    }
+    .state {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .state pre {
+      margin: 8px 0 0;
+      white-space: pre-wrap;
+      font: 13px/1.45 ui-monospace, monospace;
+    }
+    .switcher {
+      position: fixed;
+      left: 50%;
+      bottom: 16px;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #182008;
+      color: #f6f3e8;
+      border-radius: 999px;
+      padding: 6px;
+      box-shadow: 0 8px 24px #0005;
+      z-index: 5;
+    }
+    .switcher button {
+      min-width: 44px;
+      min-height: 44px;
+      border: 0;
+      border-radius: 999px;
+      background: #d4fb63;
+      color: #182008;
+      font-weight: 750;
+    }
+    .switcher span { padding: 0 8px; min-width: 220px; text-align: center; }
+    @media (max-width: 820px) {
+      .stage { grid-template-columns: 1fr; }
+      .phone { height: 720px; margin: 0 auto; }
+    }
+  </style>
+</head>
+<body>
+  <header class="wrap">
+    <div class="brand">PROTOTYPE · 可丢弃</div>
+    <h1>学歌页：当前句固定</h1>
+    <p class="note">预期效果：当前句始终可见，歌词可单独滚动。上一句、下一句和本行词条都去掉。要看读音和词意，直接点当前句里的词进入详情页。</p>
+  </header>
+  <main class="wrap stage">
+    <section class="phone" id="phone" aria-label="学歌页原型"></section>
+    <aside class="state">
+      <strong>当前状态</strong>
+      <p class="caption">每次点选、滚动或打开词条后，这里会更新。</p>
+      <pre id="state"></pre>
+    </aside>
+  </main>
+  <div class="switcher" role="group" aria-label="原型方案切换">
+    <button type="button" id="prev" aria-label="上一个方案">←</button>
+    <span id="variant-label">A</span>
+    <button type="button" id="next" aria-label="下一个方案">→</button>
+  </div>
+  <footer class="wrap">示例歌词为原型虚构。这不是正式界面，确认后再改应用。</footer>
+  <script>
+    const VARIANTS = {
+      A: "固定当前句卡片",
+      B: "固定紧凑当前句条",
+      C: "当前句固定在底部",
+    };
+    const LINES = [
+      { t: "00:08", text: "夜の空に残る光", zh: "夜空中留下的光", words: [
+        { s: "夜", h: "夜", r: "よる", m: "夜晚" },
+        { s: "空", h: "空", r: "そら", m: "天空" },
+        { s: "残る", h: "残る", r: "のこる", m: "留下；剩下" },
+        { s: "光", h: "光", r: "ひかり", m: "光" },
+      ]},
+      { t: "00:14", text: "心臓の音が聞こえる", zh: "听得见心脏的声音", words: [
+        { s: "心臓", h: "心臓", r: "しんぞう", m: "心脏" },
+        { s: "音", h: "音", r: "おと", m: "声音" },
+        { s: "聞こえる", h: "聞こえる", r: "きこえる", m: "听得见" },
+      ]},
+      { t: "00:21", text: "君の声がまだここにある", zh: "你的声音还留在这里", words: [
+        { s: "声", h: "声", r: "こえ", m: "声音" },
+        { s: "まだ", h: "まだ", r: "まだ", m: "还；仍然" },
+      ]},
+      { t: "00:28", text: "歩き出した道を振り返る", zh: "回望已经走出的路", words: [
+        { s: "歩き出す", h: "歩き出す", r: "あるきだす", m: "开始走" },
+        { s: "道", h: "道", r: "みち", m: "路" },
+        { s: "振り返る", h: "振り返る", r: "ふりかえる", m: "回头看" },
+      ]},
+      { t: "00:35", text: "遠くの街が slowly 暮れていく", zh: "远处的街道慢慢暗下去", words: [
+        { s: "遠く", h: "遠い", r: "とおい", m: "远" },
+        { s: "街", h: "街", r: "まち", m: "街道" },
+        { s: "暮れる", h: "暮れる", r: "くれる", m: "天黑" },
+      ]},
+      { t: "00:42", text: "それでも僕は歌っている", zh: "即便如此我仍在唱", words: [
+        { s: "僕", h: "僕", r: "ぼく", m: "我" },
+        { s: "歌う", h: "歌う", r: "うたう", m: "唱" },
+      ]},
+      { t: "00:49", text: "消えない名前を胸にしまって", zh: "把不会消失的名字收在心里", words: [
+        { s: "消える", h: "消える", r: "きえる", m: "消失" },
+        { s: "名前", h: "名前", r: "なまえ", m: "名字" },
+        { s: "胸", h: "胸", r: "むね", m: "胸口" },
+      ]},
+      { t: "00:56", text: "明日の風がページをめくる", zh: "明天的风翻过这一页", words: [
+        { s: "明日", h: "明日", r: "あした", m: "明天" },
+        { s: "風", h: "風", r: "かぜ", m: "风" },
+        { s: "ページ", h: "ページ", r: "ぺえじ", m: "页" },
+      ]},
+    ];
+
+    const state = {
+      variant: "A",
+      selected: 1,
+      detail: null,
+      scrollTop: 0,
+      lastAction: "打开原型",
+    };
+
+    const phone = document.getElementById("phone");
+    const stateBox = document.getElementById("state");
+
+    function currentVariant() {
+      const value = new URLSearchParams(location.search).get("variant");
+      return VARIANTS[value] ? value : "A";
+    }
+
+    function setVariant(next) {
+      const url = new URL(location.href);
+      url.searchParams.set("variant", next);
+      history.replaceState(null, "", url);
+      state.variant = next;
+      state.detail = null;
+      state.lastAction = "切换到方案 " + next;
+      render();
+    }
+
+    function cycle(step) {
+      const keys = Object.keys(VARIANTS);
+      const index = keys.indexOf(state.variant);
+      setVariant(keys[(index + step + keys.length) % keys.length]);
+    }
+
+    function markWords(line) {
+      let html = line.text;
+      const used = [];
+      line.words.forEach((word, index) => {
+        const at = html.indexOf(word.s);
+        if (at < 0) return;
+        used.push({ at, end: at + word.s.length, index, surface: word.s });
+      });
+      used.sort((a, b) => b.at - a.at);
+      used.forEach((item) => {
+        html = html.slice(0, item.at) +
+          `<button type="button" class="word" data-word="${item.index}">${item.surface}</button>` +
+          html.slice(item.end);
+      });
+      return html;
+    }
+
+    function pinHtml(compact) {
+      const line = LINES[state.selected];
+      return `
+        <section class="pin ${compact ? "compact" : ""}" id="pin">
+          <p class="kicker">▶ 当前句 · ${line.t} · 第 ${state.selected + 1} / ${LINES.length} 句</p>
+          <p class="current">${markWords(line)}</p>
+          ${compact ? "" : `<p class="trans">${line.zh}</p>`}
+        </section>`;
+    }
+
+    function lyricsHtml() {
+      return `<div class="lyrics" id="lyrics">${LINES.map((line, index) => `
+        <button type="button" class="line" data-line="${index}" aria-current="${index === state.selected}">
+          <span class="time">${line.t}</span>
+          <span class="orig">${line.text}</span>
+        </button>`).join("")}</div>`;
+    }
+
+    function detailHtml() {
+      if (state.detail == null) return "";
+      const word = LINES[state.selected].words[state.detail];
+      return `
+        <section class="detail" id="detail">
+          <button type="button" class="ghost" id="detail-back">返回</button>
+          <p class="kicker">词条详情</p>
+          <h2 class="head">${word.h}</h2>
+          <p>日语 · 范围内</p>
+          <div class="card">
+            <p>读音：${word.r}</p>
+            <p>词意：${word.m}</p>
+            <p>本句原词：${word.s}</p>
+          </div>
+          <div class="card">点词进入详情页。这里不显示本行词条列表。</div>
+        </section>`;
+    }
+
+    function render() {
+      state.variant = currentVariant();
+      const compact = state.variant === "B";
+      const pin = pinHtml(compact);
+      const lyrics = lyricsHtml();
+      phone.innerHTML = `
+        <div class="bar">
+          <button type="button" class="ghost" id="back">返回曲库</button>
+          <h2>夜の灯</h2>
+          <button type="button" class="icon" aria-label="更多">⋮</button>
+        </div>
+        <div class="player">
+          <button type="button" class="primary" id="play">▶ 播放整曲</button>
+          <span>全曲：未播放</span>
+        </div>
+        <div class="player">
+          <div style="width:100%">
+            <div class="timer"><span>00:14</span><span>03:12</span></div>
+            <input type="range" min="0" max="100" value="18" aria-label="播放进度">
+          </div>
+        </div>
+        <div class="modes">
+          <button type="button" class="chip" aria-pressed="true">逐句</button>
+          <button type="button" class="chip" aria-pressed="false">词条 · 18</button>
+        </div>
+        ${state.variant === "C" ? lyrics + pin : pin + lyrics}
+        ${detailHtml()}
+      `;
+      const lyricsEl = document.getElementById("lyrics");
+      if (lyricsEl) lyricsEl.scrollTop = state.scrollTop;
+      bind();
+      document.getElementById("variant-label").textContent = state.variant + " — " + VARIANTS[state.variant];
+      stateBox.textContent = JSON.stringify({
+        方案: state.variant + " · " + VARIANTS[state.variant],
+        当前句: LINES[state.selected].text,
+        句序: state.selected + 1,
+        歌词滚动: Math.round(state.scrollTop),
+        打开的词条: state.detail == null ? null : LINES[state.selected].words[state.detail].h,
+        最近操作: state.lastAction,
+      }, null, 2);
+    }
+
+    function bind() {
+      const lyricsEl = document.getElementById("lyrics");
+      lyricsEl?.addEventListener("scroll", () => {
+        state.scrollTop = lyricsEl.scrollTop;
+        state.lastAction = "滚动歌词列表";
+        stateBox.textContent = JSON.stringify({
+          方案: state.variant + " · " + VARIANTS[state.variant],
+          当前句: LINES[state.selected].text,
+          句序: state.selected + 1,
+          歌词滚动: Math.round(state.scrollTop),
+          打开的词条: state.detail == null ? null : LINES[state.selected].words[state.detail].h,
+          最近操作: state.lastAction,
+        }, null, 2);
+      });
+      phone.querySelectorAll("[data-line]").forEach((button) => {
+        button.addEventListener("click", () => {
+          state.selected = Number(button.dataset.line);
+          state.detail = null;
+          state.lastAction = "点选第 " + (state.selected + 1) + " 句，列表保持原滚动位置";
+          render();
+        });
+      });
+      phone.querySelectorAll("[data-word]").forEach((button) => {
+        button.addEventListener("click", (event) => {
+          event.stopPropagation();
+          state.detail = Number(button.dataset.word);
+          state.lastAction = "点开词条 " + LINES[state.selected].words[state.detail].h;
+          render();
+        });
+      });
+      document.getElementById("detail-back")?.addEventListener("click", () => {
+        state.detail = null;
+        state.lastAction = "从词条详情返回，当前句和滚动位置保持不变";
+        render();
+      });
+    }
+
+    document.getElementById("prev").addEventListener("click", () => cycle(-1));
+    document.getElementById("next").addEventListener("click", () => cycle(1));
+    window.addEventListener("keydown", (event) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || document.activeElement?.isContentEditable) return;
+      if (event.key === "ArrowLeft") cycle(-1);
+      if (event.key === "ArrowRight") cycle(1);
+    });
+    window.addEventListener("popstate", render);
+    render();
+  </script>
+</body>
+</html>

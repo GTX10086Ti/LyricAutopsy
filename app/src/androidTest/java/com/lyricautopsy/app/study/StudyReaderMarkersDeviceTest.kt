@@ -556,6 +556,16 @@ class StudyReaderMarkersDeviceTest {
         )
 
     private fun scrollTo(tag: String) {
+        if (tag == "current_lyric_text" ||
+            tag == "current_lyric_line" ||
+            tag == "study_marker_toggle" ||
+            tag == "study_scope_summary" ||
+            tag == "mode_lexemes" ||
+            tag == "mode_lyrics"
+        ) {
+            composeRule.onNodeWithTag(tag).assertIsDisplayed()
+            return
+        }
         composeRule.onNodeWithTag("lyric_study_body").performScrollToNode(hasTestTag(tag))
     }
 

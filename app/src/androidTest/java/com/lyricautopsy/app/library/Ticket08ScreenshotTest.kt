@@ -377,8 +377,7 @@ class Ticket08ScreenshotTest {
             .performScrollToNode(hasTestTag("original_line_1"))
         composeRule.onNodeWithTag("original_line_1").performClick()
         settle()
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("preview_status"))
+        composeRule.onNodeWithTag("preview_status").assertExists()
         settle()
         saveScreenshot("S3-06-preview-original-interval-only_${configurationLabel()}.png")
     }
