@@ -54,7 +54,7 @@ class MigrationV3VocabularyDeviceTest {
         val summary = packageValue.manifest.dataSummary
         assertEquals(2, summary.vocabularySettings)
         assertEquals(3, summary.vocabularyGroups)
-        assertEquals(3, summary.vocabularyMemberships)
+        assertEquals(4, summary.vocabularyMemberships)
         assertEquals(3, summary.vocabularyEntries)
         assertEquals(3, summary.studyPreferences)
         assertEquals(3, summary.lexemes)

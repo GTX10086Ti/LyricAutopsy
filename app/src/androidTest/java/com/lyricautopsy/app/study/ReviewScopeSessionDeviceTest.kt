@@ -41,6 +41,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -220,7 +221,10 @@ class ReviewScopeSessionDeviceTest {
             .assertTextEquals(provisionalRatingLabel(ReviewRating.KNOW))
         assertEquals(0, written.get())
         assertEquals(0, runBlocking { database.reviewEventDao().count() })
-        assertEquals(0, runBlocking { database.reviewStateDao().count() })
+        // The fixture already seeds three Review States (harbor, fade, 心);
+        // changing a provisional rating must leave that set untouched.
+        assertEquals(3, runBlocking { database.reviewStateDao().count() })
+        assertNull(runBlocking { database.reviewStateDao().stateFor(ids.happy) })
 
         // Advancing records exactly one event and state for the original lexeme.
         composeRule.onNodeWithTag(NEXT_LEXEME_TEST_TAG).performClick()
@@ -234,9 +238,9 @@ class ReviewScopeSessionDeviceTest {
         assertTrue(event.wasRerated)
         assertTrue(event.detailOpened)
         val states = runBlocking { database.reviewStateDao().states() }
-        assertEquals(1, states.size)
-        assertEquals(ids.happy, states.single().lexemeId)
-        assertEquals(ReviewRating.KNOW.storageKey, states.single().lastRating)
+        assertEquals(4, states.size)
+        val happyState = states.single { it.lexemeId == ids.happy }
+        assertEquals(ReviewRating.KNOW.storageKey, happyState.lastRating)
 
         // Leaving a later pending judgement without advancing writes nothing.
         composeRule.onNodeWithTag("review_recall_progress").assertTextEquals("第 2 / 5 词条")
@@ -249,7 +253,7 @@ class ReviewScopeSessionDeviceTest {
         composeRule.onNodeWithTag("review_home_title").assertIsDisplayed()
         assertEquals(1, written.get())
         assertEquals(1, runBlocking { database.reviewEventDao().count() })
-        assertEquals(1, runBlocking { database.reviewStateDao().count() })
+        assertEquals(4, runBlocking { database.reviewStateDao().count() })
         assertFalse(runBlocking { database.reviewEventDao().events() }.any { it.lexemeId != ids.happy })
     }
 

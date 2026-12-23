@@ -140,7 +140,7 @@ class ReextractionPreviewUiTest {
             .assert(hasText("保持不变", substring = true))
         composeRule.onNodeWithTag("reextraction_unavailable_languages")
             .assert(hasText("语言数据不可用", substring = true))
-        composeRule.onNodeWithTag("reextraction_unavailable_ja")
+        composeRule.onNodeWithTag("reextraction_unavailable_ja", useUnmergedTree = true)
             .assert(hasText("未安装", substring = true))
             .assert(hasText("保持原样", substring = true))
         composeRule.onNodeWithTag("reextraction_preview_return_hint")

@@ -86,8 +86,8 @@ class ReextractionBatchUiTest {
         }
 
         awaitTag("reextraction_song_select_7")
-        composeRule.onNodeWithTag("reextraction_song_title_7").assert(hasText("夜の空"))
-        composeRule.onNodeWithTag("reextraction_song_version_7")
+        composeRule.onNodeWithTag("reextraction_song_title_7", useUnmergedTree = true).assert(hasText("夜の空"))
+        composeRule.onNodeWithTag("reextraction_song_version_7", useUnmergedTree = true)
             .assert(hasText("原版.lrc", substring = true))
         // Starts in the current language; the English song appears under 全部.
         composeRule.onAllNodesWithTag("reextraction_song_select_8").assertCountEquals(0)
@@ -105,9 +105,9 @@ class ReextractionBatchUiTest {
         composeRule.onNodeWithTag("reextraction_batch_summary")
             .assert(hasText("已选 2 首歌曲", substring = true))
             .assert(hasText("仅当前歌词版本", substring = true))
-        composeRule.onNodeWithTag("reextraction_batch_total_changes")
+        composeRule.onNodeWithTag("reextraction_batch_total_changes", useUnmergedTree = true)
             .assert(hasText("共 1 处更改"))
-        composeRule.onNodeWithTag("reextraction_batch_affected_clips")
+        composeRule.onNodeWithTag("reextraction_batch_affected_clips", useUnmergedTree = true)
             .assert(hasText("1 个精听片段受影响", substring = true))
         composeRule.onNodeWithTag("reextraction_song_7_preview_version")
             .assert(hasText("原版.lrc", substring = true))
@@ -289,8 +289,8 @@ class ReextractionBatchUiTest {
         awaitTag("reextraction_batch_screen")
         composeRule.onNodeWithTag("reextraction_filter_ja").performClick()
         awaitTag("reextraction_song_select_7")
-        composeRule.onNodeWithTag("reextraction_song_title_7").assertIsDisplayed()
-        composeRule.onNodeWithTag("reextraction_song_title_8").assertDoesNotExist()
+        composeRule.onNodeWithTag("reextraction_song_title_7", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("reextraction_song_title_8", useUnmergedTree = true).assertDoesNotExist()
     }
 
     private fun awaitTag(tag: String) {

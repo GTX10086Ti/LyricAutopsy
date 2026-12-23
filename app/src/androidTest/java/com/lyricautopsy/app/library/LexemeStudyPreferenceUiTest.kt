@@ -336,8 +336,12 @@ class LexemeStudyPreferenceUiTest {
     }
 
     private fun scrollToTag(tag: String) {
+        // The detail list's Room flows can settle after the first tag appears;
+        // measure/scroll only once Compose is idle to avoid a stale item index.
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("lexeme_detail_list")
             .performScrollToNode(hasTestTag(tag))
+        composeRule.waitForIdle()
     }
 
     private fun awaitSelected(tag: String) {

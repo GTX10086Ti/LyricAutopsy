@@ -120,7 +120,9 @@ class ExternalAnnotationStudyTargetsDeviceTest {
         composeRule.onNodeWithText("全部原文").assertIsDisplayed()
         composeRule.onNodeWithText("当前学习范围").assertIsDisplayed()
         composeRule.onNodeWithText("尚未掌握").assertIsDisplayed()
-        composeRule.onNodeWithText("手动选择").assertIsDisplayed()
+        // The four scope chips scroll horizontally; on a 450dp-wide phone the
+        // manual option sits past the fold and is reached by scrolling.
+        composeRule.onNodeWithText("手动选择").performScrollTo().assertIsDisplayed()
         awaitTextInTag("external_match_count", "全部原文 · 6 句")
 
         // IELTS only: 8 scoped positions and 6 unmastered positions.

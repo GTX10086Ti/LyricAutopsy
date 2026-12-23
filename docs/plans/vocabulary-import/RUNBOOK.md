@@ -40,39 +40,43 @@ Read [TODO.md](TODO.md) at the current integrated revision. `ready-for-agent` de
 
 ## Verification Commands
 
-Run from the repository root in PowerShell 7. On the prepared host `JAVA_HOME=C:\LAENV\jdk-17`, `ANDROID_HOME=C:\LAENV\android-sdk` and `GRADLE_USER_HOME=C:\LAENV\gradle`. Use `adb` and `sqlite3` on PATH.
+Run from the repository root. On the current host `JAVA_HOME=C:\Program Files\Java\jdk-17`, `ANDROID_HOME=E:\Develop\android-sdk` and `GRADLE_USER_HOME=E:\Develop\toolchain\gradle-home`. Use the full `adb` path or add `E:\Develop\android-sdk\platform-tools` to PATH. PowerShell 7 is not installed; the SQLite script runs under PS 5.1 with a temporary copy that changes its `$ErrorActionPreference` (see [DEVICE_ACCEPTANCE.md](DEVICE_ACCEPTANCE.md)).
 
 - **Typecheck** — `.\gradlew.bat :app:compileDebugKotlin`
 - **Lint** — `.\gradlew.bat :app:lintDebug`
 - **Single JVM test class** — `.\gradlew.bat :app:testDebugUnitTest --tests "com.lyricautopsy.app.review.ReviewQueueTest"`
 - **Single device test class** — `.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.search.SearchActiveVersionTest"`
 - **Full debug suite** — `.\gradlew.bat :app:testDebugUnitTest :app:connectedDebugAndroidTest`
-- **Supplemental SQLite checks** — `pwsh -NoProfile -File docs/plans/vocabulary-import/verify-migration.ps1`
+- **Device acceptance classes** — `VocabularyScaleDeviceTest`, `VocabularySceneWalkthroughDeviceTest`, `VocabularyNarrowAccessibilityDeviceTest`, `VocabularyReleaseCrossFlowDeviceTest` in `app/src/androidTest/java/com/lyricautopsy/app/vocabulary`
+- **Supplemental SQLite checks** — `docs/plans/vocabulary-import/verify-migration.ps1` (PS 5.1 needs the error-handling copy described in the acceptance record)
 
 ### Local host environment (Windows)
 
-- **OS / shell** — Windows 10, Windows PowerShell 5.1; `pwsh` 7 is not installed, so the optional `verify-migration.ps1` cannot run as written. `sqlite3` is not on PATH.
-- **JDK** — `D:\Software\Java-jdk` (Oracle JDK 21.0.1, JVM target 17). The inherited `JAVA_HOME` points to the non-existent `C:\Program Files\Java\jdk-17`; set `$env:JAVA_HOME = 'D:\Software\Java-jdk'` in each session before running Gradle.
-- **Android SDK** — `D:\Code\AndroidSDK`, wired through the untracked `local.properties` (`sdk.dir=D\:\\Code\\AndroidSDK`); `ANDROID_HOME` is not set. Installed: `cmdline-tools;latest` (`cmdline-tools\latest\bin\sdkmanager.bat`), `platforms;android-35` (r2), `build-tools;35.0.0`, `platform-tools` 37.0.3; all SDK licenses accepted. `D:\Software\AS_SDK` holds an older SDK (platforms 36/36.1 only) and is not used by this project.
-- **adb** — `D:\Code\AndroidSDK\platform-tools\adb.exe` (not on PATH; use the full path or add it to PATH).
-- **Gradle** — `GRADLE_USER_HOME=D:\Software\AS_SDK\Gradle`. The wrapper downloads Gradle 8.9 on first run (only 8.14.5 and 9.5.0 are cached there); AGP 8.7.3, Kotlin 2.0.21 and Hilt 2.52 are not cached yet, so the first build needs network access to `services.gradle.org`, `dl.google.com`, Maven Central and the Gradle Plugin Portal (all verified reachable).
-- **Emulator** — Nox 7.0.5.9 (`D:\Software\Nox\bin\Nox.exe`), Android 7.1.2 / API 25, adb endpoint `127.0.0.1:62025`. This is below the project's minSdk 26, so debug APKs fail to install and connected tests cannot run on it; the MuMu procedure below does not apply to this host. Use an Android 8.0+ emulator or device for device checks; compilation and JVM unit tests need no device.
+- **OS / shell** — Windows 10; PowerShell 5.1 is present, PS 7 is not. `sqlite3` is not on PATH; `F:\下载\rom\adb-latest\sqlite3.exe` was used for the 11 supplemental checks.
+- **JDK** — `C:\Program Files\Java\jdk-17` (Oracle 17.0.7), JVM target 17.
+- **Android SDK** — `E:\Develop\android-sdk`, already on `ANDROID_HOME`; installed platforms 35/36 and build tools 34/35 with accepted licenses. An empty `local.properties` is ignored because the environment variable is set.
+- **adb** — `E:\Develop\android-sdk\platform-tools\adb.exe`. The MuMu instance appears as `emulator-5554` and as `127.0.0.1:16384`. Restart the adb server if both endpoints appear simultaneously so connected tests see one device.
+- **Gradle** — `GRADLE_USER_HOME=E:\Develop\toolchain\gradle-home`; wrapper 8.9 is cached. AGP 8.7.3, Kotlin 2.0.21, Hilt 2.52 and Compose BOM 2024.10.00 resolve from the configured repositories.
+- **Emulator** — MuMu 12 (`E:\MuMuPlayer\nx_main\MuMuManager.exe`), instance 0, Android 12 / API 32, V2362A, 900×1600 @320 dpi. The old Nox 7.0.5.9 / API 25 note from a different host no longer applies: the current MuMu installs debug APKs and runs connected tests.
 
 ### MuMu
 
 Use a disposable test library. Preserve existing learner data. Before running connected tests, ensure the intended test instance is the only connected device. Check the actual port in `info` before using the example endpoint.
 
 ```powershell
-$mumu = 'C:\Program Files\Netease\MuMu\nx_main\MuMuManager.exe'
+$mumu = 'E:\MuMuPlayer\nx_main\MuMuManager.exe'
 & $mumu info -v 0
 # If stopped, run: & $mumu control -v 0 launch
-$env:ANDROID_SERIAL = '127.0.0.1:16384'
-adb connect $env:ANDROID_SERIAL
+adb connect 127.0.0.1:16384
 adb devices -l
-adb -s $env:ANDROID_SERIAL shell getprop sys.boot_completed
+adb shell getprop sys.boot_completed
 ```
 
-Wait for `1`. Baseline device was Android 15, API 35, V2241A. Store evidence outside the repo under `C:\code\LA_screenshot\` by ticket and revision. Record the tested revision, theme, font size, device and scenario.
+Wait for `1`. The acceptance device here is Android 12, API 32, V2362A.
+Store evidence outside the repo under `E:\Develop\LA_screenshot\` by ticket
+and revision. Record the tested revision, theme, font size, device and
+scenario. The full matrix and hashes are in
+[DEVICE_ACCEPTANCE.md](DEVICE_ACCEPTANCE.md).
 
 ### Real dictionary inputs
 
@@ -155,4 +159,6 @@ At the planning baseline, Kotlin compilation, lint (37 warnings), four `ReviewQu
 - **Review session freeze (16):** `ReviewHomeScreen` freezes a started round's `ReviewLexemeEntry` list via `ReviewSessionEntriesSaver` (flat `(lexemeId, languageTag, normalizedForm)` triples) so scope edits and recreation keep stage/current card/completed set; header scope entry tags are `review_recall_scope` / `review_detail_scope`, and the session scope language comes from the current card.
 - **Imported-head recognition & re-extraction (18–20):** `LexemeExtractor.extract(pack, text, importedHeadwords)` already merges dictionary heads (longer match replaces fully covered built-in spans; ambiguous/partial/equal-range conflicts surface as `unresolved`). `ReextractionPreviewPlanner` is pure; `ReextractionApplyValidator` compares snapshot (`lines`, `dictionaryRevisions`, `processedLanguages`, `changes`); `RoomReextractionPreviewSource.apply` revalidates all Songs then writes in one transaction (reuse `(language, normalizedForm)` Lexeme, `LexemeDao.deleteOccurrence`, `PracticeClipDao.detachOccurrence` only clears `occurrenceId`, consumes processed-language pending rows). Entry points: Song overflow `menu_reextraction_preview`, management `open_reextraction_batch`.
 - **Portable package v3 (21–22):** `MIGRATION_PACKAGE_SCHEMA_VERSION = 3` adds sections `vocabularySettings/vocabularyGroups/vocabularyMemberships/vocabularyEntries/studyPreferences`; export checkbox `migration_export_include_dictionaries` defaults on (omitted dictionaries still write settings with `dictionaryIncluded=false`); unfinished `pending_lexeme_extractions` blocks export. `MigrationVocabularyRestore` plans MERGE/REPLACE and `MigrationImportDao.applyImport` revalidates + writes in one transaction (`dictionaryRevision` bumps only on dictionary change). Migration tests pin legacy fixtures to v2 so v1/v2 restore paths stay covered.
-- **Local device gap (15–22):** this host has no Android 8.0+ device/emulator (Nox is API 25 < minSdk 26); androidTest classes for tickets 15–22 compile via `compileDebugAndroidTestKotlin` but connected runs remain unverified until executed on an API 26+ device/MuMu.
+- **Device acceptance (23–24):** the current MuMu is API 32 / V2362A and runs the full connected suite. Results, timings, fixture hashes and four theme/size screenshot matrices are in [DEVICE_ACCEPTANCE.md](DEVICE_ACCEPTANCE.md). The earlier Nox/API 25 gap is obsolete.
+- **API 32 verifier fix:** a conditional object expression inside the very large `TrackDetailScreen` composable produced invalid DEX (`copy1 v316<-v280 type=Undefined`) and the whole `TrackDetailUiKt` class failed to verify. `clipListAudioUnavailableReason(canPlayAudio)` now computes that string in a small top-level helper; keep new branching out of that composable.
+- **Device-test robustness:** narrow windows and 1.3× text dispose lazy headers before direct `performScrollTo()` calls; bring the parent lazy list back to its header/item first, and wait for dialog/StateFlow recomposition before asserting. The legacy migration tests needed an explicit v15 identity hash and a schema-2 fixture pin after the v3 package change.

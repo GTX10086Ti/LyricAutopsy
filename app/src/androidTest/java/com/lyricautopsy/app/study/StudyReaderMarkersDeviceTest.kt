@@ -326,8 +326,8 @@ class StudyReaderMarkersDeviceTest {
 
         runBlocking { preferenceRepository.setPreference(ids.happy, StudyPreference.IGNORE) }
         awaitMarked("lyric_line_text_1", listOf("rain"))
-        awaitTextInTag("mode_lexemes", "词条 · 8")
         scrollTo("mode_lexemes")
+        awaitTextInTag("mode_lexemes", "词条 · 8")
         composeRule.onNodeWithTag("mode_lexemes").performClick()
         composeRule.waitForIdle()
         scrollToCard(ids.happy)

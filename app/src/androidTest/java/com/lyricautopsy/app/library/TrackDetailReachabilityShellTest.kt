@@ -229,9 +229,12 @@ class TrackDetailReachabilityShellTest {
                 composeRule.onNodeWithTag("lyric_line_40").performClick()
                 composeRule.onNodeWithTag("current_lyric_text").assertTextEquals(finalLineText)
                 // Returning to item index 0 can leave the oversized first
-                // header item partially scrolled at 1.3×. Scroll the actual
-                // mode control into the viewport, as a learner can, before
-                // asserting it is reachable and switching modes.
+                // header item partially scrolled at 1.3×. The header item is
+                // disposed while the last line is on screen, so scroll the
+                // lazy list back to its header first, then bring the mode
+                // control into the viewport as a learner can.
+                composeRule.onNodeWithTag("lyric_study_body").performScrollToIndex(0)
+                composeRule.waitForIdle()
                 composeRule.onNodeWithTag("lyric_study_body")
                     .performScrollToNode(hasTestTag("mode_lexemes"))
                 composeRule.onNodeWithTag("mode_lexemes")
@@ -272,7 +275,9 @@ class TrackDetailReachabilityShellTest {
                     .performClick()
                 composeRule.onNodeWithTag("lexeme_browser")
                     .performScrollToNode(hasTestTag("lexeme_context_line"))
-                composeRule.onNodeWithTag("lexeme_context_label").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("lexeme_context_label")
+                    .performScrollTo()
+                    .assertIsDisplayed()
                 composeRule.onNodeWithTag("lexeme_context_line")
                     .performScrollTo()
                     .assertIsDisplayed()
@@ -358,9 +363,11 @@ class TrackDetailReachabilityShellTest {
                 )
             },
         ).also { trackId ->
+            // Ticket 02: first recognition only processes scheduled work; a
+            // freshly seeded Lyric version schedules its confirmed languages.
             val versionUuid = requireNotNull(trackDao.activeVersionUuidFor(trackId))
             lexemeDao.insertPendingExtractions(
-                listOf(PendingLexemeExtractionEntity(versionUuid, "en")),
+                listOf(PendingLexemeExtractionEntity(versionUuid = versionUuid, language = "en")),
             )
         }
     }

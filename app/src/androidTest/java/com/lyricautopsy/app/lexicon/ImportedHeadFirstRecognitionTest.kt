@@ -291,6 +291,8 @@ class ImportedHeadFirstRecognitionTest {
         )
         database.reviewStateDao().upsertState(reviewState)
 
+        val occurrencesBeforeImport = lexemeDao.occurrences()
+        assertTrue(occurrencesBeforeImport.contains(occurrenceA))
         importDictionary(
             dictionaryRows(
                 "headword,language,pos,meaning,ipa,kana\n" +
@@ -300,7 +302,9 @@ class ImportedHeadFirstRecognitionTest {
         assertEquals(1L, lexemeDao.dictionaryRevisionFor("en"))
         val harborAfterImport = requireNotNull(lexemeDao.findLexeme("en", "harbor"))
         assertEquals(harborBefore, harborAfterImport)
-        assertEquals(listOf(occurrenceA), lexemeDao.occurrences())
+        // A dictionary import changes lookup data only: saved Occurrences,
+        // including any other built-in hits on the same line, stay identical.
+        assertEquals(occurrencesBeforeImport, lexemeDao.occurrences())
         val oldFields = importedLexemeFields(
             lexemeDao.observeImportedSenseRows("en", "harbor").first(),
         )

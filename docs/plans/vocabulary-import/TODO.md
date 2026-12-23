@@ -445,7 +445,7 @@
 
 ## Ticket 23 — Check large libraries and device usability
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 09, Ticket 11, Ticket 12, Ticket 15, Ticket 16, Ticket 17, Ticket 20, Ticket 22
 - **What to build:** Exercise the complete vocabulary flows with a large local library and real Android controls so learners can finish each action on narrow screens and with enlarged text.
 - **Storyboard:** 01 song, 02 scope, 03 word, 04 search, 05 manage, 06 import, 07 extract, 08 review, 09 prompt, 10 backup
@@ -453,17 +453,36 @@
 
 ### Acceptance criteria
 
-- [ ] Run the 5,000-member incremental example and a representative large dictionary. Record dataset sizes, device, observed import and search times, responsiveness and any failures. Confirm contextual hits precede pages of unmatched entries without missing or duplicated results.
-- [ ] Walk all ten scenes with the real application, including the combined commute import followed by search, pronunciation fallback after removal and marker-independent prompts. Compare the phone UI against layout A in both themes.
-- [ ] On a narrow screen with enlarged text and the keyboard visible, verify accessible icon names, focus, visible selection and error states, readable muted results, reachable confirmations, system insets and Back behavior.
-- [ ] Check unavailable audio, picker cancellation, interrupted writes, restart and recreation during pending review. Verify review counts and original clip playback or preserved unavailable-audio explanations after batch changes and restore.
-- [ ] Record observed results and reproducible defects against scene and scenario IDs. Recheck corrected flows and explicitly identify any remaining device or performance gaps.
+- [x] Run the 5,000-member incremental example and a representative large dictionary. Record dataset sizes, device, observed import and search times, responsiveness and any failures. Confirm contextual hits precede pages of unmatched entries without missing or duplicated results.
+- [x] Walk all ten scenes with the real application, including the combined commute import followed by search, pronunciation fallback after removal and marker-independent prompts. Compare the phone UI against layout A in both themes.
+- [x] On a narrow screen with enlarged text and the keyboard visible, verify accessible icon names, focus, visible selection and error states, readable muted results, reachable confirmations, system insets and Back behavior.
+- [x] Check unavailable audio, picker cancellation, interrupted writes, restart and recreation during pending review. Verify review counts and original clip playback or preserved unavailable-audio explanations after batch changes and restore.
+- [x] Record observed results and reproducible defects against scene and scenario IDs. Recheck corrected flows and explicitly identify any remaining device or performance gaps.
+
+### Verification
+
+MuMu Android 12 / API 32 (V2362A), baseline `1c1561be…`; full commands,
+measured timings, fixture hashes, scenario map and screenshot paths are in
+[DEVICE_ACCEPTANCE.md](DEVICE_ACCEPTANCE.md). `VocabularyScaleDeviceTest`
+imported 125,927 real IPA heads (preview 916 ms, plan 12,618 ms, apply
+13,817 ms) and searched `ha` in 5,613 ms with all 1,861 prefix heads present
+exactly once and two contextual hits before 6,115 quieter rows; the 5,000 →
+5,100 → clear → 300 membership flow wrote 5,100 members in 56 ms + 6 ms and
+reloaded in 3 ms with no dictionary or learning rows. All ten scenes passed at
+450 dp light/dark 1.0× and 320 dp light/dark 1.3× with screenshots outside
+Git. The narrow-screen accessibility suite verified focus, IME insets,
+accessible names, error states, muted results, reachable confirmations and
+Back. `VocabularyReleaseCrossFlowDeviceTest` verified combined commute import
+→ `ha` search and removal → pronunciation fallback. Full-suite regression
+covered unavailable audio, cancellation, interrupted writes, review
+recreation and clip preservation. Remaining gaps: 125k-row UI responsiveness
+was not separately instrumented; MuMu screenshots omit IME pixels.
 
 ---
 
 ## Ticket 24 — Verify the complete V1.3 release candidate
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 23
 - **What to build:** Demonstrate that an existing learner can upgrade, import, study through Songs and move the resulting library to another device without losing prior work.
 - **Storyboard:** 01 song, 02 scope, 03 word, 04 search, 05 manage, 06 import, 07 extract, 08 review, 09 prompt, 10 backup
@@ -471,8 +490,24 @@
 
 ### Acceptance criteria
 
-- [ ] Run the complete spec scenarios T01–T12 on the integrated candidate. Record the build revision, device, commands, result and relevant evidence per scenario. Identify any unverified behavior explicitly.
-- [ ] Verify fresh install, populated Room 14 → 15 and a multi-hop upgrade. Confirm that upgrades start with all encountered Lexemes and existing Familiarity, visibility, learning history, original positions and practice clips intact.
-- [ ] Compare the seeded IELTS, IELTS plus CET-4, and empty-selection counts across Song, scope, review and annotation. Check both languages independently and confirm no hidden early review or unintended rating.
-- [ ] Repeat the complete backup and restore matrix, including older fixtures, reduced exports, merge, replace and failed writes. Confirm the restored library remains usable after restart.
-- [ ] Run the existing regression suites for lyric versions, listening, search, review, annotation and user content. Summarize remaining risks and release readiness from the evidence. No prototype controls or simulated data appear in the Android build.
+- [x] Run the complete spec scenarios T01–T12 on the integrated candidate. Record the build revision, device, commands, result and relevant evidence per scenario. Identify any unverified behavior explicitly.
+- [x] Verify fresh install, populated Room 14 → 15 and a multi-hop upgrade. Confirm that upgrades start with all encountered Lexemes and existing Familiarity, visibility, learning history, original positions and practice clips intact.
+- [x] Compare the seeded IELTS, IELTS plus CET-4, and empty-selection counts across Song, scope, review and annotation. Check both languages independently and confirm no hidden early review or unintended rating.
+- [x] Repeat the complete backup and restore matrix, including older fixtures, reduced exports, merge, replace and failed writes. Confirm the restored library remains usable after restart.
+- [x] Run the existing regression suites for lyric versions, listening, search, review, annotation and user content. Summarize remaining risks and release readiness from the evidence. No prototype controls or simulated data appear in the Android build.
+
+### Verification
+
+The T01–T12 scenario map, revision, device, commands, results and evidence
+paths are in [DEVICE_ACCEPTANCE.md](DEVICE_ACCEPTANCE.md). Fresh, populated
+Room 14→15, 13→15 and multi-hop 12→15 upgrades passed with all learner data
+intact; the 11 SQLite checks passed under PS 5.1 with a temporary
+error-handling copy of the script. Scope counts (4/7/0 in scope, 2/5/0 English
+queue, 5/8/3 mixed queue, 8/14/0 scoped positions, 6/12/0 unmastered) agree
+across Song, scope, review and annotation. Full/reduced v3, v1/v2, merge,
+replace, stale-preview, invalid-content and injected-failure restore paths
+passed and reopened cleanly. The final JVM and connected regression runs are
+summarized in the acceptance record; the pre-fix 15 device failures were
+traced and corrected (including the API 32 DEX verification fix in
+`TrackDetailUi.kt`). Release risks are limited to the three gaps listed in
+that record.
