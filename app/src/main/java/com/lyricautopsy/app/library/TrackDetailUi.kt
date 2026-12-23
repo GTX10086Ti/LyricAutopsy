@@ -3132,6 +3132,14 @@ private fun LexemeContextCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (onOpenLexemeDetail != null) {
+                    TextButton(
+                        onClick = { onOpenLexemeDetail(lexeme.lexemeId) },
+                        modifier = Modifier.testTag("lexeme_open_detail_$tagSuffix"),
+                    ) {
+                        Text("详情")
+                    }
+                }
                 if (userContent?.hidden == true) {
                     // Hidden cards are still reachable while "显示已隐藏" is on, so
                     // the state is written out instead of only changing the list.

@@ -78,6 +78,19 @@ class LexemeBrowsingUiTest {
             .assert(hasText("在这首歌出现 2 次", substring = true))
     }
 
+    @Test
+    fun wordTabOpensTheSameLexemeDetailView() {
+        var opened: LexemeLookupTarget? = null
+        setDetailContent(onLookup = { opened = it })
+        openLexemeMode()
+        composeRule.onNodeWithTag("lexeme_browser")
+            .performScrollToNode(hasTestTag("lexeme_open_detail_100"))
+        composeRule.onNodeWithTag("lexeme_open_detail_100").performClick()
+        composeRule.runOnIdle {
+            assertEquals(LexemeLookupTarget(lexemeId = 100L), opened)
+        }
+    }
+
     /**
      * AC1: the shuffled order is a session property, not a per-recomposition one.
      *
@@ -413,6 +426,7 @@ class LexemeBrowsingUiTest {
         lexemeRows: List<LineLexeme> = LEXEMES,
         lines: List<LyricLineEntity> = LINES,
         width: Dp? = null,
+        onLookup: ((LexemeLookupTarget) -> Unit)? = null,
     ) {
         val screen: @Composable () -> Unit = {
             TrackDetailScreen(
@@ -428,6 +442,7 @@ class LexemeBrowsingUiTest {
                 playback = if (withPlayback) controller else null,
                 lexemeDataSource = FakeLexemeDataSource(lexemeRows),
                 sessionShuffleSeed = seed,
+                onLookup = onLookup,
             )
         }
         composeRule.setContent {

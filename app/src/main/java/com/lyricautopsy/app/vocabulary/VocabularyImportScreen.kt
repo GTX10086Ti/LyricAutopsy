@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -223,6 +224,7 @@ internal fun VocabularyImportScreen(
     var appliedSkippedRows by remember { mutableIntStateOf(0) }
     var stalePlanMessage by remember { mutableStateOf<String?>(null) }
     var applyErrorMessage by remember { mutableStateOf<String?>(null) }
+    var inspectedPreviewRow by remember { mutableStateOf<VocabularyPreviewRow?>(null) }
 
     LaunchedEffect(preview) {
         appliedSummary = null
@@ -922,6 +924,7 @@ internal fun VocabularyImportScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clickable { inspectedPreviewRow = row }
                                     .testTag("vocabulary_preview_row_${row.sourceRowNumber}"),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
@@ -950,6 +953,17 @@ internal fun VocabularyImportScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                        }
+                        inspectedPreviewRow?.let { row ->
+                            PreviewRowInspectDialog(
+                                row = row,
+                                validRow = preview.validRows.firstOrNull {
+                                    it.sourceRowNumber == row.sourceRowNumber
+                                },
+                                dictionaryPlan = dictionaryPlan,
+                                membershipPlan = membershipPlan,
+                                onDismiss = { inspectedPreviewRow = null },
+                            )
                         }
                         if (!preview.isBlocked && preview.requiresErrorAcknowledgment) {
                             Row(
@@ -1411,13 +1425,7 @@ private fun DictionaryLanguagePlanSection(
     val language = languagePlan.language
     val name = languageLabel(language)
     var inspectedHead by remember(languagePlan) { mutableStateOf<VocabularyDictionaryHeadPlan?>(null) }
-    val inspectableHeads = remember(languagePlan) {
-        languagePlan.heads.filter { head ->
-            head.status == VocabularyDictionaryHeadStatus.ADDITION ||
-                head.hasChanges ||
-                head.retainedValues.isNotEmpty()
-        }
-    }
+    val inspectableHeads = languagePlan.heads
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1605,6 +1613,24 @@ private fun VocabularyDictionaryHeadInspectDialog(
                         modifier = Modifier.testTag("vocabulary_head_proposed_senses"),
                     )
                 }
+                Text(
+                    text = "旧值：" + (head.priorSenses.takeIf { it.isNotEmpty() }?.let(::sensesLabel) ?: "（空）"),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("vocabulary_head_inspect_old"),
+                )
+                Text(
+                    text = "提议：" + sensesLabel(head.proposedSenses),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("vocabulary_head_inspect_proposed"),
+                )
+                Text(
+                    text = "生效来源：" + when (head.status) {
+                        VocabularyDictionaryHeadStatus.RETAINED -> "保留原值"
+                        else -> "导入词典"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("vocabulary_head_inspect_source"),
+                )
             }
         },
         modifier = Modifier.testTag("vocabulary_head_inspect_dialog"),
@@ -1904,7 +1930,7 @@ private fun MembershipTargetSection(
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("vocabulary_membership_target_additions_$suffix"),
         )
-        target.additions.take(12).forEach { member ->
+        target.additions.take(MAX_PREVIEW_ROWS).forEach { member ->
             TextButton(
                 onClick = { onInspectMember(member) },
                 modifier = Modifier
@@ -1922,7 +1948,98 @@ private fun MembershipTargetSection(
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("vocabulary_membership_target_matches_$suffix"),
         )
+        target.unchanged.take(MAX_PREVIEW_ROWS).forEach { member ->
+            TextButton(
+                onClick = { onInspectMember(member) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vocabulary_membership_member_inspect_${suffix}_${member.normalizedForm}"),
+            ) {
+                Text(
+                    text = member.displayForm,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
     }
+}
+
+@Composable
+private fun PreviewRowInspectDialog(
+    row: VocabularyPreviewRow,
+    validRow: VocabularyValidRow?,
+    dictionaryPlan: VocabularyDictionaryPlan?,
+    membershipPlan: VocabularyMembershipPlan?,
+    onDismiss: () -> Unit,
+) {
+    val head = validRow?.let { valid ->
+        dictionaryPlan?.languages
+            ?.firstOrNull { it.language == valid.language.tag }
+            ?.heads
+            ?.firstOrNull { it.normalizedForm == valid.normalizedForm }
+    }
+    val member = validRow?.let { valid ->
+        membershipPlan?.targets
+            ?.firstOrNull { target ->
+                target.language == valid.language.tag &&
+                    (valid.groupKey == null || target.groupKey == valid.groupKey)
+            }
+            ?.members
+            ?.firstOrNull { it.normalizedForm == valid.normalizedForm }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("vocabulary_preview_row_inspect_close"),
+            ) { Text("关闭") }
+        },
+        title = { Text("第 ${row.sourceRowNumber} 行") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = if (row.status == VocabularyPreviewRowStatus.VALID) "有效行" else "错误行",
+                    modifier = Modifier.testTag("vocabulary_preview_row_inspect_status"),
+                )
+                row.reason?.let { reason ->
+                    Text(
+                        text = reason,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("vocabulary_preview_row_inspect_reason"),
+                    )
+                }
+                Text(
+                    text = "旧值：" + when {
+                        head != null -> head.priorSenses.takeIf { it.isNotEmpty() }?.let(::sensesLabel) ?: "（空）"
+                        member?.alreadyMember == true -> "已是成员"
+                        else -> "（空）"
+                    },
+                    modifier = Modifier.testTag("vocabulary_preview_row_inspect_old"),
+                )
+                Text(
+                    text = "提议：" + when {
+                        row.status == VocabularyPreviewRowStatus.REJECTED -> "不应用"
+                        head != null -> sensesLabel(head.proposedSenses)
+                        member != null && !member.alreadyMember -> "新增成员"
+                        member?.alreadyMember == true -> "保留成员"
+                        else -> row.cells.joinToString(" | ")
+                    },
+                    modifier = Modifier.testTag("vocabulary_preview_row_inspect_proposed"),
+                )
+                Text(
+                    text = "生效来源：" + when {
+                        row.status == VocabularyPreviewRowStatus.REJECTED -> "错误行未应用"
+                        head != null -> "导入词典"
+                        member != null -> "分组词表"
+                        else -> "导入文件"
+                    },
+                    modifier = Modifier.testTag("vocabulary_preview_row_inspect_source"),
+                )
+            }
+        },
+        modifier = Modifier.testTag("vocabulary_preview_row_inspect_dialog"),
+    )
 }
 
 @Composable
