@@ -1,0 +1,49 @@
+# Waveform legibility and background playback of the current line — Execution Runbook
+
+- **Baseline commit (`docs_commit_sha`):** `6665e5b4e6fc08954518dff8f0253bc679c72b42`
+- **Spec:** `docs/plans/waveform-background/spec.md`
+- **TODO:** `docs/plans/waveform-background/TODO.md`
+- **Total tickets:** `6`
+- **Initial frontier:** `Ticket 01, Ticket 02` (independent; both can start immediately)
+- **Batch policy:** Default `8–12` tickets per session (`5–8` for heavy tickets); `1 ticket = 1 commit`; sequential in a shared working tree unless isolated worktrees are explicitly enabled. This plan has only 6 tickets, so one session can cover all of it if the session cap allows.
+
+## References & Standards
+
+- **Domain glossary:** `CONTEXT.md` (repository root)
+- **ADRs:** `docs/adr/0001-separate-reference-data-from-study-records.md`, `docs/adr/0002-require-confirmation-for-lexeme-re-extraction.md`. Neither governs playback or waveform drawing; both must stay untouched by this work.
+- **Coding standards:** None tracked — no `CODING_STANDARDS.md` and no `AGENTS.md` at baseline. Follow the existing Kotlin and Compose patterns in `app/src/main`, and the test precedents in `app/src/test` and `app/src/androidTest`.
+- **Prototype pointer:** None. The design decisions live in the spec's *Implementation Decisions* and in the committed discovery record `docs/plans/waveform-background/discover.md`.
+- **Related specifications:** `docs/listening-practice/SPEC.md` and `docs/plans/listening-practice/spec.md` define the waveform contract and the existing interruption rules this work amends.
+- **Stack:** Android Kotlin, Jetpack Compose (BOM 2024.10.00, Material 3), Room 2.6.1, Hilt 2.52, KSP 2.0.21-1.0.27, Media3 ExoPlayer 1.4.1. Gradle 8.9 wrapper, Kotlin DSL, AGP 8.7.3, Kotlin 2.0.21, JVM 17, min/compile/target SDK 26/35/35. JUnit 4 for JVM tests; AndroidX instrumentation with `com.lyricautopsy.app.LyricAutopsyTestRunner` for device tests.
+- **Branch:** `feat/waveform-and-background-playback`, based on `feat/vocabulary-import` @ `29bc2eb`.
+
+## Verification Commands
+
+Run from the repository root in PowerShell.
+
+- **Typecheck:** `.\gradlew.bat :app:compileDebugKotlin`
+- **Lint:** `.\gradlew.bat :app:lintDebug`
+- **Single JVM test class:** `.\gradlew.bat :app:testDebugUnitTest --tests "com.lyricautopsy.app.library.WaveformProjectionTest"`
+- **Single device test class:** `.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.lyricautopsy.app.library.TrackDetailPlaybackUiTest"`
+- **Full suite:** `.\gradlew.bat :app:testDebugUnitTest :app:connectedDebugAndroidTest`
+- **Device-test compile only (no device needed):** `.\gradlew.bat :app:compileDebugAndroidTestKotlin`
+
+### Host facts observed at baseline
+
+- `local.properties` (untracked) sets `sdk.dir=D:\Code\AndroidSDK`; `ANDROID_HOME` is not set.
+- The inherited `JAVA_HOME` points to `C:\Program Files\Java\jdk-17`, which does **not** exist on this host; `D:\Software\Java-jdk` does exist and the V1.3 runbook records it as the working JDK. Set `$env:JAVA_HOME` in each session before running Gradle.
+- `GRADLE_USER_HOME=D:\Software\AS_SDK\Gradle`. `adb` resolves to `D:\Software\AS_SDK\platform-tools\adb.exe`.
+- **No device or emulator was connected at baseline** (`adb devices` listed none), and the previously documented Nox instance is API 25, below the project's minSdk 26. Connected tests for this plan need an API 26+ device or emulator; JVM tests and compilation do not.
+- `java -version` could not be executed in the planning session; confirm the JDK before the first build.
+
+## Pre-Agreed Constraints
+
+- **Testing seams:** Existing JVM seams plus new pure objects. Waveform: keep locking the existing projection functions and extend them for the new column cap; extract drawing geometry (pitch, bar width, track thickness, canvas height, column count) into pure functions beside them. Playback: keep the existing policy and coordinator tests with their fake engines; add a pure background policy keyed on playback purpose and a pure queue-navigation policy. The media session service stays a thin shell around the existing coordinator. Device tests read drawn columns from the editor's own bitmap and exercise the session, notification and headphone keys.
+- **Confirmed product decisions:** The full song continues in the background alongside the current line. A new playback purpose distinguishes the reader's current line from intensive-listening work; the background policy reads purpose only. The background line queue is submitted by song detail to the playback layer and is in-memory only.
+- **Implementation order:** The discovery record states that V1.3 vocabulary tickets 23 and 24 finish before this branch implements. Confirm whether that gate is still open before starting Ticket 01 or 02.
+- **Out of scope:** Reading lyrics embedded in audio tags; any change to V1.3 vocabulary import scope; merging this work into `feat/vocabulary-import` or `feat/lyric-formats`; re-decoding, changing the envelope interval, cache format or practice timeline; persisting the background queue or resuming after process death; changing the compact slider, word-selection layout, drag/nudge steps or the practice preferences format; changing review ratings, familiarity, scheduling or the review queue; external media clients such as Android Auto; any network or casting capability.
+- **Evidence:** Record commands, results and remaining gaps in the ticket before marking a criterion complete. Keep screenshots and device captures outside the repository.
+
+## Cross-Ticket Notes
+
+<!-- Append-only: at the end of each batch, record 1–5 concise cross-ticket conventions, gotchas, or helper discoveries so the next session inherits them without re-reading diffs. -->
