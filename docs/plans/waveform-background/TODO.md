@@ -1,0 +1,115 @@
+# Waveform legibility and background playback of the current line — TODO
+
+**Spec:** `docs/plans/waveform-background/spec.md`
+
+Work the frontier: any ticket whose blockers are all done. Tickets 01 and 02 can start immediately and in parallel.
+
+---
+
+## Ticket 01 — Waveform columns read as detail instead of one thick band
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** In the 波形选段 layout, neighbouring waveform bars no longer overlap, the selection track no longer flattens the middle of the amplitude, the waveform area is tall enough to read, and the number of columns follows the width of the editor. The learner can see where a sound rises and falls inside the passage, in song detail, in a lexeme context card and in a revealed review answer alike. Decoding, the 10 ms envelope, the shared preparation and peak cache, the window slicing, the single time-to-pixel mapping, the compact slider, the word-selection layout and the practice timeline all stay exactly as they are — only drawing changes.
+
+### Acceptance criteria
+- [ ] A bar is always strictly narrower than the column pitch, so adjacent bars leave a visible gap at every editor width.
+- [ ] The column count is derived from the canvas width and the pitch, is never below one, and stays inside a raised but still bounded cap that a wide canvas no longer hits at the old limit.
+- [ ] The selection track and the inactive baseline are clearly thinner than the drawn bars, or are drawn underneath the waveform, so the amplitude inside the selection remains readable.
+- [ ] The waveform area is taller than before, within the agreed 64–72 dp range, and the amplitude scale still uses the canvas height.
+- [ ] Drawing geometry (pitch, bar width, track thickness, canvas height, column count) is exposed as pure functions beside the existing projection functions and locked by JVM tests, including the new cap.
+- [ ] The existing projection tests keep passing unchanged, proving slicing and the shared time-to-pixel mapping were not touched.
+- [ ] A device test reads the drawn columns from the editor's own bitmap and confirms a known impulse is visible with distinguishable neighbours, in both the line window and the full-song view.
+- [ ] Waveform sharing, restart and relink device tests stay green; fallback messages, loading states and the layout preference behave as before.
+- [ ] The compact slider, the word-selection layout, the drag gesture, overlapping-handle hit-testing and the playhead are unchanged.
+
+---
+
+## Ticket 02 — The current line becomes its own playback purpose and can be paused and resumed
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** The reader's 原句 and 单句循环 are distinguishable from intensive-listening work at the playback layer, and a playing line can be paused and resumed without losing its place. A pause keeps the current pass, the loop plan and the parked full-song position; resuming continues from where the line stopped. Intensive-listening drafts, the speaking gap between passes, boundary auditions and revealed review auditions keep their existing purposes and behaviour, and ordinary one-shot lyric previews are unchanged. This ticket delivers the playback vocabulary the background work depends on; nothing yet continues in the background.
+
+### Acceptance criteria
+- [ ] A new playback purpose identifies the reader's current line; 原句 and 单句循环 requests carry it, while intensive-listening drafts, boundary auditions and review auditions keep the practice and audition purposes.
+- [ ] The single-line loop and the intensive-listening draft loop are distinguishable by purpose alone, even when both loop a range.
+- [ ] A preview can be paused and resumed through the playback controller, keeping the current pass, the planned pass count, the speed, the gap setting and the parked full-song position.
+- [ ] Pausing and resuming never restarts the pass, never adds a pass, and never resumes the full song by itself.
+- [ ] A pause followed by a stop, a replacement request or a failure behaves exactly as a stop would today; a late completion from a paused pass cannot finish or advance a newer request.
+- [ ] The controller keeps its existing threading contract; no cross-thread messaging is introduced.
+- [ ] Coordinator tests using the existing fake engines cover the new purpose end to end, including pause/resume and the unchanged practice and audition paths.
+- [ ] Existing foreground behaviour — ordinary one-shot lyric previews, intensive-listening editing, review ratings and scheduling — stays green.
+
+---
+
+## Ticket 03 — A background line queue with previous and next navigation
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 02
+- **What to build:** The playback layer holds an in-memory queue of the lines the learner can step through while the screen is off, independent of whether any composition is alive. Song detail submits it whenever the song opens, the displayed lyric version changes or the recording changes. Stepping forward or back moves to the adjacent playable line, keeps the current line at either end, skips lines that cannot be played, and carries over whether the line was looping. The queue is in-memory only; it is not persisted and does not survive process death.
+
+### Acceptance criteria
+- [ ] The queue holds the song, the audio locator and, for every playable line, the line identity with its start and end; it lives in the playback layer, not in a composable.
+- [ ] Song detail submits the queue when the song opens, when the displayed lyric version changes and when the recording changes; a stale queue for a previous version or recording is replaced, never merged.
+- [ ] A line is playable only when its timing is usable and its range lies within the known recording; unplayable lines are skipped by navigation.
+- [ ] Next and previous move to the adjacent playable line and carry over the loop flag of the request that was playing.
+- [ ] At the first and last playable line, next and previous keep the current line and leave playback untouched.
+- [ ] Navigation is a pure decision layer, unit tested without Android: adjacency, boundary behaviour, skipping and loop carry-over.
+- [ ] The queue is dropped when playback is released, so no stale line can be reached after leaving the song.
+
+---
+
+## Ticket 04 — Media session service, notification, audio focus and wake mode
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 02
+- **What to build:** Playback becomes visible and controllable outside the app. A media session service hosts the existing single playback coordinator, and the system is handed whichever player is currently producing sound — the long-lived main player or the short-lived preview player. Locking the screen no longer stops audio, the notification names the song and the current line and offers play/pause, and the app asks for notification permission where the platform requires it. The service is a thin shell: the coordinator stays the only owner of the players.
+
+### Acceptance criteria
+- [ ] A media session library is added at the same version as the existing ExoPlayer dependency, and a media session service hosts the existing coordinator without duplicating player ownership.
+- [ ] The session's player delegates to whichever engine is currently audible and follows a change of ownership between the main and preview engines.
+- [ ] The engine enables audio focus handling and a local wake mode, so playback does not stop when the screen turns off; focus loss follows the platform policy.
+- [ ] The manifest declares the media playback foreground service, the notification, the wake lock permission and the media-playback foreground service type.
+- [ ] On Android 13 and later the notification permission is requested before background playback is relied on.
+- [ ] The notification shows the song and the current line and offers play and pause; play/pause maps onto the resumable pause from Ticket 02.
+- [ ] Session callbacks arrive on the thread the coordinator already requires; the threading contract is unchanged.
+- [ ] Device tests cover the session service, the notification's content and its play/pause action.
+- [ ] Foreground behaviour is unchanged when the app is in front; no notification is shown for audio that is not playing.
+
+---
+
+## Ticket 05 — Leaving the foreground keeps the current line and the full song, and stops everything else
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 02, Ticket 04
+- **What to build:** Locking the screen or switching to another app keeps the current line, the single-line loop and the full song playing. Everything that only makes sense on screen still stops: intensive-listening passes, the speaking gap between passes, boundary auditions, and the short auditions of a practice context card or a revealed review answer. Going back to the library still ends the session: playback stops, players are released and the notification disappears. If the app cannot show a notification or run its playback service, nothing continues in the background — the behaviour stays exactly as it is today.
+
+### Acceptance criteria
+- [ ] Song detail on leaving the foreground keeps current-line playback, the single-line loop and full-song playback running.
+- [ ] Intensive-listening passes, the speaking gap between passes and pending boundary auditions stop on leaving the foreground, and a delayed callback from an interrupted pass cannot start a new pass.
+- [ ] Practice context cards and review screens keep stopping their short auditions when the app leaves the foreground, so a card that is no longer on screen can never sound.
+- [ ] Returning to the library stops playback, releases the players and removes the notification.
+- [ ] When the notification cannot be shown or the playback service cannot run, no audio continues in the background.
+- [ ] The background decision is a pure policy keyed on playback purpose, unit tested for each purpose and for the unavailable case; it never guesses from the caller.
+- [ ] Existing song-detail tests that assert leaving the screen stops a preview are narrowed to intensive listening and review auditions; current-line purposes are asserted to continue.
+- [ ] A parked full-song position survives background line playback, so an explicit resume still returns to where the song was interrupted.
+- [ ] Draft range, focused endpoint, speed, repeat plan and saved clips are untouched by leaving and returning to the foreground.
+
+---
+
+## Ticket 06 — Headphone keys, notification line controls and returning to the playing line
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 03, Ticket 04, Ticket 05
+- **What to build:** The learner can move through the song without touching the screen. A single headphone click pauses or resumes the current line; the next and previous keys step through the playable lines from the background queue. The notification offers previous line and next line alongside play/pause, and tapping it opens the app on that song with that line selected. Coming back to the app, the reader shows the line that is playing — including a line reached from the notification or the headphones — so the screen and the audio always agree.
+
+### Acceptance criteria
+- [ ] A single headphone click pauses and resumes the current line, including a looping line, without losing the pass or the parked full-song position.
+- [ ] The next and previous headphone keys move to the adjacent playable line from the background queue; at either end the current line stays selected and playback is untouched.
+- [ ] The notification offers previous line, play/pause and next line, and its actions reach the same queue navigation.
+- [ ] Tapping the notification opens the app on that song with that line selected, through an activity entry point that carries the song and line identity.
+- [ ] On return to the foreground the reader selects the line that is playing, including one reached from the notification or the headphones.
+- [ ] The notification never offers a control for audio that is not playing, and disappears once playback stops for good.
+- [ ] Device tests cover the headphone keys, the notification's line controls, the tap-to-return path and the selection on return.
+- [ ] Existing reader playback, intensive-listening editing, review rating and waveform suites stay green.
