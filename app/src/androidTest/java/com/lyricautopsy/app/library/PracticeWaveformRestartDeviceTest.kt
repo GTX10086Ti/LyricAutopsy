@@ -398,6 +398,10 @@ class PracticeWaveformRestartDeviceTest {
     }
 
     private fun expandLexemePractice() {
+        // Ticket 01: the taller waveform canvas can scroll the header tab out of
+        // the viewport after the editor opens, so bring it back before tapping.
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("mode_lexemes"))
         composeRule.onNodeWithTag("mode_lexemes").assertIsDisplayed()
         composeRule.onNodeWithTag("mode_lexemes").performClick()
         composeRule.onNodeWithTag("lexeme_browser")

@@ -8,20 +8,22 @@ Work the frontier: any ticket whose blockers are all done. Tickets 01 and 02 can
 
 ## Ticket 01 — Waveform columns read as detail instead of one thick band
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** In the 波形选段 layout, neighbouring waveform bars no longer overlap, the selection track no longer flattens the middle of the amplitude, the waveform area is tall enough to read, and the number of columns follows the width of the editor. The learner can see where a sound rises and falls inside the passage, in song detail, in a lexeme context card and in a revealed review answer alike. Decoding, the 10 ms envelope, the shared preparation and peak cache, the window slicing, the single time-to-pixel mapping, the compact slider, the word-selection layout and the practice timeline all stay exactly as they are — only drawing changes.
 
 ### Acceptance criteria
-- [ ] A bar is always strictly narrower than the column pitch, so adjacent bars leave a visible gap at every editor width.
-- [ ] The column count is derived from the canvas width and the pitch, is never below one, and stays inside a raised but still bounded cap that a wide canvas no longer hits at the old limit.
-- [ ] The selection track and the inactive baseline are clearly thinner than the drawn bars, or are drawn underneath the waveform, so the amplitude inside the selection remains readable.
-- [ ] The waveform area is taller than before, within the agreed 64–72 dp range, and the amplitude scale still uses the canvas height.
-- [ ] Drawing geometry (pitch, bar width, track thickness, canvas height, column count) is exposed as pure functions beside the existing projection functions and locked by JVM tests, including the new cap.
-- [ ] The existing projection tests keep passing unchanged, proving slicing and the shared time-to-pixel mapping were not touched.
-- [ ] A device test reads the drawn columns from the editor's own bitmap and confirms a known impulse is visible with distinguishable neighbours, in both the line window and the full-song view.
-- [ ] Waveform sharing, restart and relink device tests stay green; fallback messages, loading states and the layout preference behave as before.
-- [ ] The compact slider, the word-selection layout, the drag gesture, overlapping-handle hit-testing and the playhead are unchanged.
+- [x] A bar is always strictly narrower than the column pitch, so adjacent bars leave a visible gap at every editor width.
+- [x] The column count is derived from the canvas width and the pitch, is never below one, and stays inside a raised but still bounded cap that a wide canvas no longer hits at the old limit.
+- [x] The selection track and the inactive baseline are clearly thinner than the drawn bars, or are drawn underneath the waveform, so the amplitude inside the selection remains readable.
+- [x] The waveform area is taller than before, within the agreed 64–72 dp range, and the amplitude scale still uses the canvas height.
+- [x] Drawing geometry (pitch, bar width, track thickness, canvas height, column count) is exposed as pure functions beside the existing projection functions and locked by JVM tests, including the new cap.
+- [x] The existing projection tests keep passing unchanged, proving slicing and the shared time-to-pixel mapping were not touched.
+- [x] A device test reads the drawn columns from the editor's own bitmap and confirms a known impulse is visible with distinguishable neighbours, in both the line window and the full-song view.
+- [x] Waveform sharing, restart and relink device tests stay green; fallback messages, loading states and the layout preference behave as before.
+- [x] The compact slider, the word-selection layout, the drag gesture, overlapping-handle hit-testing and the playhead are unchanged.
+
+**Verification** — Raised `WAVEFORM_MAX_COLUMNS` to 1 200; added pure drawing geometry beside the projection functions in `WaveformPeakMath.kt` (column pitch 2 dp, bar width 1 dp, track thickness 0.5 dp, canvas height 68 dp) and consumed it in the 波形选段 canvas in `TrackDetailUi.kt` (track drawn underneath the bars, 1 dp bars at a 2 dp pitch, 68 dp canvas; compact slider and word-selection keep 48 dp and the original track). Added `WaveformDrawingGeometryTest` (6 JVM tests) and `WaveformColumnDrawingDeviceTest` (bitmap read of a known impulse and distinguishable neighbours in the line window and in the full-song view), plus a raised-cap test in `WaveformProjectionTest` (13 tests; existing methods unchanged). `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` and the two JVM test classes passed; on emulator-5554 (ABR-AL80, API 35) `WaveformColumnDrawingDeviceTest` + `PracticeWaveformRestartDeviceTest` + `PracticeWaveformSharingDeviceTest` passed 11/11 and `PracticeWaveformDecodeDeviceTest` 9/9. Three existing device-test helpers now scroll the mode tab / slider into view before acting because the taller canvas can push them below the 720×1280 viewport. `Ticket35WaveformRestartDeviceTest` prepare method passed; its 3 cross-process methods remain skipped by the class's pre-existing `Assume` contract.
 
 ---
 

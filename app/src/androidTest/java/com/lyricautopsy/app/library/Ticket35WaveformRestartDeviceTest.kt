@@ -14,6 +14,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -661,6 +662,10 @@ class Ticket35WaveformRestartDeviceTest {
     }
 
     private fun expandLexemePractice() {
+        // Ticket 01: the taller waveform canvas can scroll the header tab out of
+        // the viewport after the editor opens, so bring it back before tapping.
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("mode_lexemes"))
         composeRule.onNodeWithTag("mode_lexemes").assertIsDisplayed()
         composeRule.onNodeWithTag("mode_lexemes").performClick()
         composeRule.onNodeWithTag("lexeme_browser")
@@ -697,6 +702,9 @@ class Ticket35WaveformRestartDeviceTest {
 
     /** P18: the drawn column of the first impulse, read from the slider itself. */
     private fun peakColumn(tag: String): Int {
+        // Ticket 01: the taller waveform canvas can push the slider below the
+        // viewport, so bring it into view before capturing its bitmap.
+        composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
         val bitmap = composeRule.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
         val row = (bitmap.height * 0.2f).toInt().coerceIn(0, bitmap.height - 1)
         val background = bitmap.getPixel(0, row)

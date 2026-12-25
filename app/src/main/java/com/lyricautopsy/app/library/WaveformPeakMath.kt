@@ -26,8 +26,12 @@ internal const val WAVEFORM_MAX_INTERVALS = 180_000
 /** First capacity of a growing envelope; doubles up to the bound (20 s here). */
 private const val WAVEFORM_INITIAL_INTERVALS = 2_048
 
-/** Display columns are independent of the envelope; this caps one drawing pass. */
-internal const val WAVEFORM_MAX_COLUMNS = 600
+/**
+ * Ticket 01: display columns are independent of the envelope. This still caps
+ * one drawing pass, but is raised so a wide canvas is no longer clamped at the
+ * old 600-column limit.
+ */
+internal const val WAVEFORM_MAX_COLUMNS = 1_200
 
 /**
  * A whole-recording amplitude envelope: the largest absolute sample across
@@ -265,7 +269,26 @@ internal fun waveformTimeToX(
     return ((timeMs - windowStartMs) / span * widthPx).toFloat().coerceIn(0f, widthPx)
 }
 
-/** Column width for a drawing pass, so detail scales with the canvas. */
+/**
+ * Ticket 01: pure drawing geometry consumed by the waveform canvas. A column
+ * pitch of 2 dp with a 1 dp bar keeps every bar strictly narrower than its
+ * column, so neighbouring bars leave a visible gap at every editor width. The
+ * track is thinner than a bar and the canvas grows into the agreed 64–72 dp
+ * range; the amplitude scale keeps using the canvas height.
+ */
+internal fun waveformColumnPitchDp(): Float = 2f
+
+internal fun waveformBarWidthDp(): Float = waveformColumnPitchDp() / 2f
+
+internal fun waveformTrackThicknessDp(): Float = waveformBarWidthDp() / 2f
+
+internal fun waveformCanvasHeightDp(): Float = 68f
+
+/**
+ * Column count for a drawing pass: follows the canvas width at [columnWidthPx]
+ * (the column pitch), keeps at least one column and never exceeds
+ * [WAVEFORM_MAX_COLUMNS].
+ */
 internal fun waveformColumnCount(widthPx: Float, columnWidthPx: Float): Int =
     (widthPx / columnWidthPx.coerceAtLeast(1f)).toInt().coerceIn(1, WAVEFORM_MAX_COLUMNS)
 

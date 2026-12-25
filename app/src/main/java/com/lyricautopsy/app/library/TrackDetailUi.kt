@@ -5970,7 +5970,16 @@ internal fun PracticeCompactEditor(
                 Canvas(
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        // Ticket 01: only the waveform layout grows into the
+                        // agreed 64–72 dp range; the compact slider and the
+                        // word-selection layout keep their 48 dp canvas.
+                        .height(
+                            if (layout == PracticeLayout.WAVEFORM) {
+                                waveformCanvasHeightDp().dp
+                            } else {
+                                48.dp
+                            },
+                        )
                         .pointerInput(line.lyricLineId, max, dragStepMs) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -6086,6 +6095,30 @@ internal fun PracticeCompactEditor(
                     val endX = waveformTimeToX(safeEnd.toDouble(), windowStart, windowEnd, size.width)
                     val inactive = colors.outlineVariant
                     val accent = colors.primary
+                    // Ticket 01: in the waveform layout the track is drawn
+                    // underneath the bars and stays clearly thinner than a bar,
+                    // so it can no longer flatten the amplitude in the selection.
+                    if (layout == PracticeLayout.WAVEFORM) {
+                        val trackThickness = with(density) { waveformTrackThicknessDp().dp.toPx() }
+                        drawLine(
+                            inactive,
+                            Offset(0f, trackY),
+                            Offset(size.width, trackY),
+                            strokeWidth = trackThickness,
+                        )
+                        drawLine(
+                            accent,
+                            Offset(startX, trackY),
+                            Offset(endX, trackY),
+                            strokeWidth = trackThickness,
+                        )
+                    } else {
+                        // The compact slider and the word-selection layout keep
+                        // their existing track drawing unchanged.
+                        drawLine(inactive, Offset(0f, trackY), Offset(size.width, trackY), strokeWidth = 4.dp.toPx())
+                        drawLine(accent.copy(alpha = 0.18f), Offset(startX, trackY), Offset(endX, trackY), strokeWidth = 11.dp.toPx())
+                        drawLine(accent, Offset(startX, trackY), Offset(endX, trackY), strokeWidth = 5.dp.toPx())
+                    }
                     // Real amplitude peaks of the chosen recording: the visible
                     // window is sliced first, then reduced to one maximum per
                     // display column, so a short late passage keeps its detail.
@@ -6094,7 +6127,12 @@ internal fun PracticeCompactEditor(
                         readyWave.envelope.intervalCount > 0 && readyWave.envelope.durationMs > 0L
                     ) {
                         val envelope = readyWave.envelope
-                        val columns = waveformColumnCount(size.width, with(density) { 1.dp.toPx() })
+                        // Ticket 01: columns follow the canvas width at the column
+                        // pitch, and a bar is strictly narrower than that pitch so
+                        // neighbouring bars leave a visible gap.
+                        val pitchPx = with(density) { waveformColumnPitchDp().dp.toPx() }
+                        val barWidthPx = with(density) { waveformBarWidthDp().dp.toPx() }
+                        val columns = waveformColumnCount(size.width, pitchPx)
                         val projected = projectWaveformColumns(
                             envelope = envelope,
                             windowStartMs = windowStart,
@@ -6114,13 +6152,10 @@ internal fun PracticeCompactEditor(
                                 color = if (insideSelection) accent else inactive,
                                 start = Offset(x, trackY - halfHeight),
                                 end = Offset(x, trackY + halfHeight),
-                                strokeWidth = 2.dp.toPx(),
+                                strokeWidth = barWidthPx,
                             )
                         }
                     }
-                    drawLine(inactive, Offset(0f, trackY), Offset(size.width, trackY), strokeWidth = 4.dp.toPx())
-                    drawLine(accent.copy(alpha = 0.18f), Offset(startX, trackY), Offset(endX, trackY), strokeWidth = 11.dp.toPx())
-                    drawLine(accent, Offset(startX, trackY), Offset(endX, trackY), strokeWidth = 5.dp.toPx())
                     val handlesOverlap = kotlin.math.abs(startX - endX) < thumbHitRadius
                     val handleOffset = if (handlesOverlap) 5.dp.toPx() else 0f
                     val startCenter = Offset(startX, trackY - handleOffset)
