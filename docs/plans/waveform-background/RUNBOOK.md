@@ -1,6 +1,6 @@
 # Waveform legibility and background playback of the current line — Execution Runbook
 
-- **Baseline commit (`docs_commit_sha`):** `6665e5b4e6fc08954518dff8f0253bc679c72b42`
+- **Baseline commit (`docs_commit_sha`):** `24fbfd3991bd61cccf3d291c79e896ab2c37afd7`
 - **Spec:** `docs/plans/waveform-background/spec.md`
 - **TODO:** `docs/plans/waveform-background/TODO.md`
 - **Total tickets:** `6`
@@ -15,7 +15,7 @@
 - **Prototype pointer:** None. The design decisions live in the spec's *Implementation Decisions* and in the committed discovery record `docs/plans/waveform-background/discover.md`.
 - **Related specifications:** `docs/listening-practice/SPEC.md` and `docs/plans/listening-practice/spec.md` define the waveform contract and the existing interruption rules this work amends.
 - **Stack:** Android Kotlin, Jetpack Compose (BOM 2024.10.00, Material 3), Room 2.6.1, Hilt 2.52, KSP 2.0.21-1.0.27, Media3 ExoPlayer 1.4.1. Gradle 8.9 wrapper, Kotlin DSL, AGP 8.7.3, Kotlin 2.0.21, JVM 17, min/compile/target SDK 26/35/35. JUnit 4 for JVM tests; AndroidX instrumentation with `com.lyricautopsy.app.LyricAutopsyTestRunner` for device tests.
-- **Branch:** `feat/waveform-and-background-playback`, based on `feat/vocabulary-import` @ `29bc2eb`.
+- **Branch:** `feat/waveform-and-background-playback`, branched from `feat/vocabulary-import` @ `29bc2eb` and now merged with `feat/vocabulary-import` @ `1a8bd8f`, so the V1.3 work closed on that branch is present here.
 
 ## Verification Commands
 
@@ -40,7 +40,7 @@ Run from the repository root in PowerShell.
 
 - **Testing seams:** Existing JVM seams plus new pure objects. Waveform: keep locking the existing projection functions and extend them for the new column cap; extract drawing geometry (pitch, bar width, track thickness, canvas height, column count) into pure functions beside them. Playback: keep the existing policy and coordinator tests with their fake engines; add a pure background policy keyed on playback purpose and a pure queue-navigation policy. The media session service stays a thin shell around the existing coordinator. Device tests read drawn columns from the editor's own bitmap and exercise the session, notification and headphone keys.
 - **Confirmed product decisions:** The full song continues in the background alongside the current line. A new playback purpose distinguishes the reader's current line from intensive-listening work; the background policy reads purpose only. The background line queue is submitted by song detail to the playback layer and is in-memory only.
-- **Implementation order:** The discovery record states that V1.3 vocabulary tickets 23 and 24 finish before this branch implements. Confirm whether that gate is still open before starting Ticket 01 or 02.
+- **Implementation order:** The discovery record asks for V1.3 vocabulary tickets 23 and 24 to finish before implementation. Both are marked done on `feat/vocabulary-import`, and that branch is merged into this one, so the gate is satisfied and Tickets 01 and 02 can start.
 - **Out of scope:** Reading lyrics embedded in audio tags; any change to V1.3 vocabulary import scope; merging this work into `feat/vocabulary-import` or `feat/lyric-formats`; re-decoding, changing the envelope interval, cache format or practice timeline; persisting the background queue or resuming after process death; changing the compact slider, word-selection layout, drag/nudge steps or the practice preferences format; changing review ratings, familiarity, scheduling or the review queue; external media clients such as Android Auto; any network or casting capability.
 - **Evidence:** Record commands, results and remaining gaps in the ticket before marking a criterion complete. Keep screenshots and device captures outside the repository.
 
