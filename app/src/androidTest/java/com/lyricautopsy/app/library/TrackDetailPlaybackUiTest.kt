@@ -43,6 +43,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.data.LexemeDataSource
@@ -1106,15 +1110,305 @@ class TrackDetailPlaybackUiTest {
                 }
             }
         }
-        scrollToLyricAction("original_line_1")
-        composeRule.onNodeWithTag("original_line_1").performClick()
+        // Ticket 05: leaving the song back to the library still ends intensive
+        // listening; only leaving the foreground narrows to the current line.
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().performClick()
         composeRule.waitForIdle()
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
         controller.resetCalls()
 
         visible.value = false
         composeRule.waitForIdle()
         assertTrue(controller.stopPreviewCalls >= 1)
         assertTrue(controller.releaseCalls >= 1)
+        assertEquals(PlaybackState.Idle, controller.state.value)
+    }
+
+    // ---- Ticket 05: leaving the foreground and returning to the library ----
+
+    @Test
+    fun leavingForegroundKeepsFullSongPlaying() {
+        val owner = setBackgroundDetailContent()
+        composeRule.onNodeWithTag("main_play_pause").performClick()
+        composeRule.waitForIdle()
+        assertEquals(PlaybackState.PlayingMain(7L, 0L), controller.state.value)
+        controller.resetCalls()
+
+        leaveForeground(owner)
+
+        assertEquals(PlaybackState.PlayingMain(7L, 0L), controller.state.value)
+        assertEquals("the full song keeps playing", 0, controller.pauseMainCalls)
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(0, controller.releaseCalls)
+    }
+
+    @Test
+    fun leavingForegroundKeepsOriginalLinePlayingAndLeavesTheDraftUntouched() {
+        practicePrefsStore.setAutoAudition(false)
+        val clipDao = FakePracticeClipDao()
+        kotlinx.coroutines.runBlocking {
+            clipDao.insert(
+                PracticeClipEntity(
+                    externalUuid = "clip-bg-1",
+                    trackId = 7L,
+                    lyricLineId = 2L,
+                    lineKey = "en|Second line|2",
+                    lineOrder = 2,
+                    contextText = "Second line",
+                    occurrenceId = null,
+                    utf16Start = null,
+                    utf16End = null,
+                    selectedText = null,
+                    name = "Saved clip",
+                    startMs = 3_100L,
+                    endMs = 4_200L,
+                    source = PRACTICE_CLIP_SOURCE_EXTERNAL,
+                    estimated = false,
+                    createdAt = 1L,
+                ),
+            )
+        }
+        val clipsBefore = clipDao.all
+        val owner = setBackgroundDetailContent(clipDao = clipDao)
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_end_time")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(2_500f) }
+        composeRule.onNodeWithTag("practice_start_time")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(1_500f) }
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_speed_0.5").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_count_5").performScrollTo().performClick()
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
+        composeRule.waitForIdle()
+        val request = controller.previewCalls.last()
+        assertEquals(PlaybackPurpose.CURRENT_LINE, request.purpose)
+        assertFalse(request.loop)
+        controller.resetCalls()
+
+        leaveForeground(owner)
+
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(0, controller.pauseMainCalls)
+        val previewing = controller.state.value as PlaybackState.Previewing
+        assertEquals(PlaybackPurpose.CURRENT_LINE, previewing.purpose)
+        assertEquals(1L, previewing.lineId)
+        assertFalse(previewing.loop)
+        // Draft range, focused endpoint, speed and repeat plan are untouched.
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:01.500", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:02.500", substring = true)
+        composeRule.onNodeWithTag("practice_end_time").assertIsSelected()
+        composeRule.onNodeWithTag("practice_start_time").assertIsNotSelected()
+        composeRule.onNodeWithTag("practice_speed_0.5").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_count_5").performScrollTo().assertIsSelected()
+        assertEquals(0.5f, practicePrefsStore.preferences.value.speed)
+        assertEquals(5, practicePrefsStore.preferences.value.repeatCount)
+        assertEquals("saved clips survive leaving the foreground", clipsBefore, clipDao.all)
+    }
+
+    @Test
+    fun leavingForegroundKeepsSingleLineLoopPlayingAndLeavesThePlanUntouched() {
+        practicePrefsStore.setAutoAudition(false)
+        val owner = setBackgroundDetailContent()
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_end_time")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(2_500f) }
+        composeRule.onNodeWithTag("practice_start_time")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(1_500f) }
+        composeRule.onNodeWithTag("practice_speed_0.5").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_count_5").performScrollTo().performClick()
+        scrollToLyricAction("single_line_loop_1")
+        composeRule.onNodeWithTag("single_line_loop_1").performClick()
+        composeRule.waitForIdle()
+        val request = controller.previewCalls.last()
+        assertEquals(PlaybackPurpose.CURRENT_LINE, request.purpose)
+        assertTrue(request.loop)
+        assertEquals(1_000L, request.startMs)
+        assertEquals(3_000L, request.endMs)
+        assertEquals(0.5f, request.speed)
+        assertEquals(5, request.repeatCount)
+        controller.resetCalls()
+
+        leaveForeground(owner)
+
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(0, controller.pauseMainCalls)
+        val previewing = controller.state.value as PlaybackState.Previewing
+        assertEquals(PlaybackPurpose.CURRENT_LINE, previewing.purpose)
+        assertTrue(previewing.loop)
+        assertEquals(5, previewing.totalPasses)
+        // The draft range and repeat plan survive the background loop.
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:01.500", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:02.500", substring = true)
+        composeRule.onNodeWithTag("practice_speed_0.5").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_count_5").performScrollTo().assertIsSelected()
+    }
+
+    @Test
+    fun leavingForegroundStopsIntensiveListeningPassesAndSpeakingGap() {
+        val owner = setBackgroundDetailContent()
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_loop").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+        controller.resetCalls()
+
+        leaveForeground(owner)
+
+        assertTrue(controller.stopPreviewCalls >= 1)
+        assertEquals(PlaybackState.Idle, controller.state.value)
+        assertTrue(controller.previewCalls.isEmpty())
+
+        // A pass waiting in the speaking gap is stopped the same way, and the
+        // stopped plan never queues another pass.
+        returnToForeground(owner)
+        controller.resetCalls()
+        controller.state.value = PlaybackState.Previewing(
+            lineId = 1L,
+            loop = true,
+            startMs = 1_000L,
+            endMs = 3_000L,
+            purpose = PlaybackPurpose.PRACTICE,
+            pass = 1,
+            totalPasses = 3,
+            waiting = true,
+            gapWaitMs = 2_000L,
+            gapToken = 9L,
+            gapMs = 2_000L,
+        )
+        composeRule.waitForIdle()
+        leaveForeground(owner)
+        assertTrue(controller.stopPreviewCalls >= 1)
+        assertEquals(PlaybackState.Idle, controller.state.value)
+        assertTrue("a stopped pass never starts another", controller.previewCalls.isEmpty())
+    }
+
+    @Test
+    fun leavingForegroundCancelsPendingBoundaryAuditionAndStopsAuditionPreview() {
+        practicePrefsStore.setAutoAudition(true)
+        val audition = BoundaryAuditionScheduler(debounceMs = 60_000L)
+        val owner = setBackgroundDetailContent(audition = audition)
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_plus").performScrollTo().performClick()
+        assertTrue(audition.hasPending())
+        val staleToken = audition.pendingToken()!!
+        controller.resetCalls()
+
+        leaveForeground(owner)
+
+        assertFalse(audition.hasPending())
+        assertNull(audition.consume(staleToken, Long.MAX_VALUE))
+        assertTrue(controller.previewCalls.isEmpty())
+
+        // A live audition or ordinary lyric preview is still stopped on leaving.
+        listOf(PlaybackPurpose.AUDITION, PlaybackPurpose.LYRIC_PREVIEW).forEach { purpose ->
+            returnToForeground(owner)
+            controller.state.value = PlaybackState.Previewing(
+                lineId = 1L,
+                loop = false,
+                startMs = 1_000L,
+                endMs = 3_000L,
+                purpose = purpose,
+            )
+            composeRule.waitForIdle()
+            controller.resetCalls()
+            leaveForeground(owner)
+            assertTrue("$purpose must stop", controller.stopPreviewCalls >= 1)
+            assertEquals(PlaybackState.Idle, controller.state.value)
+        }
+    }
+
+    @Test
+    fun withoutBackgroundCurrentLineStopsWhenLeavingForeground() {
+        val owner = setBackgroundDetailContent(backgroundAvailable = { false })
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(PlaybackPurpose.CURRENT_LINE, controller.previewCalls.last().purpose)
+        controller.resetCalls()
+
+        leaveForeground(owner)
+
+        assertTrue(controller.stopPreviewCalls >= 1)
+        assertEquals(PlaybackState.Idle, controller.state.value)
+        assertEquals(0, controller.pauseMainCalls)
+    }
+
+    @Test
+    fun withoutBackgroundFullSongPausesWhenLeavingForeground() {
+        val owner = setBackgroundDetailContent(backgroundAvailable = { false })
+        composeRule.onNodeWithTag("main_play_pause").performClick()
+        composeRule.waitForIdle()
+        assertEquals(PlaybackState.PlayingMain(7L, 0L), controller.state.value)
+        controller.resetCalls()
+
+        leaveForeground(owner)
+
+        assertEquals(1, controller.pauseMainCalls)
+        assertTrue(controller.state.value is PlaybackState.MainPaused)
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(0, controller.releaseCalls)
+    }
+
+    @Test
+    fun parkedFullSongPositionSurvivesBackgroundCurrentLineAndExplicitResumeReturnsToIt() {
+        controller.playTrack(trackId = 7L, uri = "content://media/t05-track")
+        val owner = setBackgroundDetailContent()
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(PlaybackPurpose.CURRENT_LINE, controller.previewCalls.last().purpose)
+        // The coordinator parked the full song here before the line started.
+        controller.position = 9_876L
+        controller.resetCalls()
+
+        leaveForeground(owner)
+        assertEquals(0, controller.stopPreviewCalls)
+        assertTrue(controller.state.value is PlaybackState.Previewing)
+        returnToForeground(owner)
+
+        // The line ends in the background: the song stays parked at 9.876 s.
+        controller.showParkedSong(trackId = 7L, resumePositionMs = 9_876L, wasPlaying = false)
+        composeRule.waitForIdle()
+        assertEquals(0, controller.playTrackCalls)
+        assertEquals(0, controller.restoreMainCalls)
+
+        scrollToLyricAction("main_play_pause")
+        composeRule.onNodeWithTag("main_play_pause").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, controller.playTrackCalls)
+        assertEquals(PlaybackState.PlayingMain(7L, 9_876L), controller.state.value)
+    }
+
+    @Test
+    fun returningToLibraryFromBackgroundCurrentLineStopsReleasesAndRemovesNotification() {
+        var backCalls = 0
+        val owner = setBackgroundDetailContent(onBack = { backCalls += 1 })
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
+        composeRule.waitForIdle()
+        leaveForeground(owner)
+        assertEquals(0, controller.stopPreviewCalls)
+        returnToForeground(owner)
+        controller.resetCalls()
+
+        composeRule.onNodeWithTag("track_detail_back").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, backCalls)
+        assertTrue(controller.stopPreviewCalls >= 1)
+        assertEquals(1, controller.releaseCalls)
         assertEquals(PlaybackState.Idle, controller.state.value)
     }
 
@@ -3388,6 +3682,51 @@ class TrackDetailPlaybackUiTest {
         }
     }
 
+    private class DetailLifecycleOwner : LifecycleOwner {
+        val registry = LifecycleRegistry(this)
+        override val lifecycle: Lifecycle get() = registry
+    }
+
+    /** Ticket 05: song detail with an observable foreground lifecycle owner. */
+    private fun setBackgroundDetailContent(
+        backgroundAvailable: () -> Boolean = { true },
+        audition: BoundaryAuditionScheduler? = null,
+        clipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
+        onBack: () -> Unit = {},
+    ): DetailLifecycleOwner {
+        val owner = DetailLifecycleOwner()
+        composeRule.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                MaterialTheme {
+                    TrackDetailScreen(
+                        track = identity(),
+                        lyricLineDataSource = FakeLyricLineDataSource(threeLines()),
+                        onBack = onBack,
+                        mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
+                        playback = controller,
+                        practicePreferencesStore = practicePrefsStore,
+                        boundaryAuditionScheduler = audition,
+                        practiceClipDao = clipDao,
+                        practiceWaveformLoader = defaultWaveformLoader,
+                        backgroundPlaybackAvailable = backgroundAvailable,
+                    )
+                }
+            }
+        }
+        return owner
+    }
+
+    private fun leaveForeground(owner: DetailLifecycleOwner) {
+        composeRule.runOnUiThread { owner.registry.currentState = Lifecycle.State.CREATED }
+        composeRule.waitForIdle()
+    }
+
+    private fun returnToForeground(owner: DetailLifecycleOwner) {
+        composeRule.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
+        composeRule.waitForIdle()
+    }
+
     private fun setLexemeDetailContent(audition: BoundaryAuditionScheduler? = null) {
         composeRule.setContent {
             MaterialTheme {
@@ -3675,6 +4014,8 @@ class TrackDetailPlaybackUiTest {
         var stopPreviewCalls = 0
         var releaseCalls = 0
         var playTrackCalls = 0
+        var pauseMainCalls = 0
+            private set
         var lastPlayedUri: String? = null
         private var currentTrackId: Long? = null
         var retryMainCalls = 0
@@ -3692,6 +4033,7 @@ class TrackDetailPlaybackUiTest {
             stopPreviewCalls = 0
             releaseCalls = 0
             playTrackCalls = 0
+            pauseMainCalls = 0
             retryMainCalls = 0
             retryPreviewCalls = 0
             restoreMainCalls = 0
@@ -3735,6 +4077,7 @@ class TrackDetailPlaybackUiTest {
         }
 
         override fun pauseMain() {
+            pauseMainCalls += 1
             state.value = PlaybackState.MainPaused(currentTrackId ?: 7L, position)
         }
 

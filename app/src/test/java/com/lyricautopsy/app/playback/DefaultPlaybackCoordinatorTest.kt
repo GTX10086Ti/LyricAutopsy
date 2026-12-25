@@ -1182,6 +1182,42 @@ class DefaultPlaybackCoordinatorTest {
         assertNull(coordinator.nowPlaying())
     }
 
+    /**
+     * Ticket 05: the background decision keeps the reader's current line
+     * playing (the screen issues no stop or pause), and the parked full-song
+     * position still survives for an explicit resume afterwards.
+     */
+    @Test
+    fun parkedFullSongPositionSurvivesBackgroundCurrentLinePlayback() {
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 20_000L
+        coordinator.previewLine(currentLineLoop(gapMs = 1_000L))
+        val preview = factory.preview!!
+
+        assertEquals(
+            BackgroundPlaybackDecision.CONTINUE,
+            BackgroundPlaybackPolicy.decide(
+                BackgroundPlaybackSubject.Line(PlaybackPurpose.CURRENT_LINE),
+                backgroundAvailable = true,
+            ),
+        )
+        assertTrue(preview.playing)
+        assertFalse(coordinator.isMainPlaying())
+        assertEquals(20_000L, factory.main.position)
+
+        // The line ends in the background; the song stays parked at 20 s and
+        // only an explicit play brings it back to that position.
+        coordinator.stopPreview()
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 20_000L, wasPlaying = false),
+            coordinator.state.value,
+        )
+        coordinator.playTrack(TRACK, URI)
+        assertTrue(coordinator.isMainPlaying())
+        assertEquals(20_000L, factory.main.position)
+        assertEquals(PlaybackState.PlayingMain(TRACK, 20_000L), coordinator.state.value)
+    }
+
     private fun queueOf(vararg lines: BackgroundLine) = BackgroundLineQueue(
         trackId = TRACK,
         uri = URI,

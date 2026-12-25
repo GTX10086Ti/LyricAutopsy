@@ -138,6 +138,9 @@ import com.lyricautopsy.app.interop.AnkiCsvExportControls
 import com.lyricautopsy.app.interop.AnkiCsvExportSource
 import com.lyricautopsy.app.lexicon.LexemeExtractionResult
 import com.lyricautopsy.app.lexicon.LexemeExtraction
+import com.lyricautopsy.app.playback.BackgroundPlaybackDecision
+import com.lyricautopsy.app.playback.BackgroundPlaybackPolicy
+import com.lyricautopsy.app.playback.BackgroundPlaybackSubject
 import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
 import com.lyricautopsy.app.playback.BoundaryEdit
 import com.lyricautopsy.app.playback.buildBackgroundLineQueue
@@ -426,6 +429,13 @@ fun TrackDetailScreen(
     activeVersionUuid: String? = null,
     onLookup: ((LexemeLookupTarget) -> Unit)? = null,
     focusedOccurrence: Long? = null,
+    /**
+     * Ticket 05 seam: whether the media notification can be shown and the
+     * playback session service can run when the screen leaves the foreground.
+     * Production passes the real probe; tests inject true/false. The default
+     * keeps preview compositions on the background-capable path.
+     */
+    backgroundPlaybackAvailable: () -> Boolean = { true },
     /**
      * Ticket 18: Song details → ⋮ → 歌词管理 entry. The shell owns the
      * destination; the reader, title bar and library rows stay free of version
@@ -1592,12 +1602,38 @@ fun TrackDetailScreen(
             if (focusedOccurrence == null) playback?.release()
         }
     }
+    val currentBackgroundAvailable = rememberUpdatedState(backgroundPlaybackAvailable)
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, playback) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
+                // Ticket 05: a pending boundary audition only makes sense on
+                // screen and never survives leaving the foreground.
                 cancelBoundaryAudition()
-                stopPracticeAudio()
+                val available = currentBackgroundAvailable.value()
+                when (val state = playback?.state?.value) {
+                    is PlaybackState.Previewing -> {
+                        val decision = BackgroundPlaybackPolicy.decide(
+                            BackgroundPlaybackSubject.Line(state.purpose),
+                            backgroundAvailable = available,
+                        )
+                        // Only the reader's current line may continue; practice,
+                        // auditions, ordinary previews and the unavailable case
+                        // stop exactly as before. Draft, focus, speed, repeat
+                        // plan, selection and clips are never touched here.
+                        if (decision == BackgroundPlaybackDecision.STOP) stopPracticeAudio()
+                    }
+                    is PlaybackState.PlayingMain -> {
+                        val decision = BackgroundPlaybackPolicy.decide(
+                            BackgroundPlaybackSubject.FullSong,
+                            backgroundAvailable = available,
+                        )
+                        // Without a notification or service the song must not
+                        // keep sounding off screen; it stays parked at its position.
+                        if (decision == BackgroundPlaybackDecision.STOP) playback?.pauseMain()
+                    }
+                    else -> Unit
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

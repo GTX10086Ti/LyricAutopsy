@@ -36,6 +36,7 @@ class PlaybackSessionService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         // Ticket 04: notification title is the song, notification text is the
         // current line (falling back to the artist for the full song).
         setMediaNotificationProvider(PlaybackNotificationProvider(this))
@@ -55,10 +56,19 @@ class PlaybackSessionService : MediaSessionService() {
         session = null
         sessionPlayer?.release()
         sessionPlayer = null
+        isRunning = false
         super.onDestroy()
     }
 
     companion object {
+        /**
+         * Ticket 05: true while the session service exists and can host
+         * playback. The background policy never continues audio without it.
+         */
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
         /**
          * Ticket 04: makes sure the session service exists while the app is in
          * front. Starting it is idempotent and does not itself post a

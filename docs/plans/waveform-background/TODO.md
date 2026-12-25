@@ -89,20 +89,22 @@ Work the frontier: any ticket whose blockers are all done. Tickets 01 and 02 can
 
 ## Ticket 05 — Leaving the foreground keeps the current line and the full song, and stops everything else
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 02, Ticket 04
 - **What to build:** Locking the screen or switching to another app keeps the current line, the single-line loop and the full song playing. Everything that only makes sense on screen still stops: intensive-listening passes, the speaking gap between passes, boundary auditions, and the short auditions of a practice context card or a revealed review answer. Going back to the library still ends the session: playback stops, players are released and the notification disappears. If the app cannot show a notification or run its playback service, nothing continues in the background — the behaviour stays exactly as it is today.
 
 ### Acceptance criteria
-- [ ] Song detail on leaving the foreground keeps current-line playback, the single-line loop and full-song playback running.
-- [ ] Intensive-listening passes, the speaking gap between passes and pending boundary auditions stop on leaving the foreground, and a delayed callback from an interrupted pass cannot start a new pass.
-- [ ] Practice context cards and review screens keep stopping their short auditions when the app leaves the foreground, so a card that is no longer on screen can never sound.
-- [ ] Returning to the library stops playback, releases the players and removes the notification.
-- [ ] When the notification cannot be shown or the playback service cannot run, no audio continues in the background.
-- [ ] The background decision is a pure policy keyed on playback purpose, unit tested for each purpose and for the unavailable case; it never guesses from the caller.
-- [ ] Existing song-detail tests that assert leaving the screen stops a preview are narrowed to intensive listening and review auditions; current-line purposes are asserted to continue.
-- [ ] A parked full-song position survives background line playback, so an explicit resume still returns to where the song was interrupted.
-- [ ] Draft range, focused endpoint, speed, repeat plan and saved clips are untouched by leaving and returning to the foreground.
+- [x] Song detail on leaving the foreground keeps current-line playback, the single-line loop and full-song playback running.
+- [x] Intensive-listening passes, the speaking gap between passes and pending boundary auditions stop on leaving the foreground, and a delayed callback from an interrupted pass cannot start a new pass.
+- [x] Practice context cards and review screens keep stopping their short auditions when the app leaves the foreground, so a card that is no longer on screen can never sound.
+- [x] Returning to the library stops playback, releases the players and removes the notification.
+- [x] When the notification cannot be shown or the playback service cannot run, no audio continues in the background.
+- [x] The background decision is a pure policy keyed on playback purpose, unit tested for each purpose and for the unavailable case; it never guesses from the caller.
+- [x] Existing song-detail tests that assert leaving the screen stops a preview are narrowed to intensive listening and review auditions; current-line purposes are asserted to continue.
+- [x] A parked full-song position survives background line playback, so an explicit resume still returns to where the song was interrupted.
+- [x] Draft range, focused endpoint, speed, repeat plan and saved clips are untouched by leaving and returning to the foreground.
+
+**Verification** — Added pure `BackgroundPlaybackPolicy` (`BackgroundPlaybackSubject.FullSong` / `Line(purpose)` → `CONTINUE` only for the full song and `CURRENT_LINE` when background is available; `STOP` for `PRACTICE`, `AUDITION`, `LYRIC_PREVIEW` and for everything when unavailable) with `BackgroundPlaybackPolicyTest` (7 JVM tests). `BackgroundPlaybackAvailability.canContinue(context)` requires notifications enabled and `PlaybackSessionService.isRunning`; production wiring in `LyricAutopsyApp` and `LexemeLookup` passes that probe via the new `backgroundPlaybackAvailable` seam. Song detail's `ON_STOP` now always cancels pending boundary auditions, stops practice, audition and ordinary-preview purposes through `stopPracticeAudio()` (which cancels queued gaps and invalidates their tokens), leaves current-line and full-song playback running when available, and pauses the full song when background is unavailable; `onBack`/dispose still stop, release players and drop queue/metadata so the notification disappears. `PracticeContextCard`'s `ON_STOP` now also stops a collapsed card's `PRACTICE`/`AUDITION` audition without ever stopping `CURRENT_LINE`. Narrowed `leavingTheScreenStopsPreviewAndReleasesPlayers` to intensive listening and added 9 lifecycle device tests in `TrackDetailPlaybackUiTest` (full song continues; 原句 and 单句循环 continue with draft range, focused endpoint, speed, repeat plan and saved clips intact; practice passes, speaking gap and pending boundary auditions stop; unavailable stops the line and pauses the song; parked position survives background line playback and explicit resume returns to it; back to library releases), plus `PracticeContextCardBackgroundDeviceTest` (2 tests), a coordinator parked-position test and a practice-gap late-callback test. `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` passed; `:app:testDebugUnitTest` passed 1387 tests; on emulator-5554 `TrackDetailPlaybackUiTest`, `PracticeContextCardBackgroundDeviceTest`, `PlaybackSessionServiceDeviceTest`, `PlaybackCoordinatorInstrumentedTest`, `MainActivityTest` and `TrackDetailTranslationUiTest` passed 138/138.
 
 ---
 

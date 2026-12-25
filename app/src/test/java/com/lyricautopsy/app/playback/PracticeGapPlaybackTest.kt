@@ -249,6 +249,40 @@ class PracticeGapPlaybackTest {
         assertFalse(coordinator.isPreviewPlaying())
     }
 
+    /**
+     * Ticket 05: the background policy stops a practice loop, so the screen
+     * calls stopPreview; a late timer from the interrupted gap cannot start a
+     * new pass or resume the parked song.
+     */
+    @Test
+    fun backgroundStopDuringPracticeGapLeavesALateCallbackInert() {
+        val decision = BackgroundPlaybackPolicy.decide(
+            BackgroundPlaybackSubject.Line(PlaybackPurpose.PRACTICE),
+            backgroundAvailable = true,
+        )
+        assertEquals(BackgroundPlaybackDecision.STOP, decision)
+        val scheduler = ManualGapScheduler()
+        val factory = RecordingEngineFactory()
+        val coordinator = DefaultPlaybackCoordinator(factory, gapScheduler = scheduler)
+        coordinator.playTrack(TRACK, URI)
+        coordinator.previewLine(practiceLoop(gapMs = 1_000L))
+        factory.preview!!.end()
+        val staleCallback = scheduler.callback!!
+
+        coordinator.stopPreview()
+        staleCallback()
+        scheduler.elapse()
+
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 0L, wasPlaying = false),
+            coordinator.state.value,
+        )
+        assertEquals(1, scheduler.scheduleCount)
+        assertNull(scheduler.waitMs)
+        assertFalse(coordinator.isPreviewPlaying())
+        assertFalse(coordinator.isMainPlaying())
+    }
+
     private fun List<PlaybackCommand>.singleGap(): PlaybackCommand.SchedulePracticeGap =
         single() as PlaybackCommand.SchedulePracticeGap
 

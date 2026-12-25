@@ -110,6 +110,7 @@ import com.lyricautopsy.app.migration.MigrationExportControls
 import com.lyricautopsy.app.migration.MigrationExportUiController
 import com.lyricautopsy.app.migration.MigrationImportControls
 import com.lyricautopsy.app.migration.MigrationImportUiController
+import com.lyricautopsy.app.playback.BackgroundPlaybackAvailability
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.review.REVIEW_EVENT_WRITE_ERROR_TEST_TAG
@@ -928,6 +929,11 @@ fun LyricAutopsyApp(
                             onBack = { closeDetail() },
                             mediaSourceDataSource = trackMediaSourceDataSource,
                             playback = playbackController,
+                            // Ticket 05: background continuation only while the
+                            // media notification and session service exist.
+                            backgroundPlaybackAvailable = {
+                                BackgroundPlaybackAvailability.canContinue(applicationContext)
+                            },
                             practiceClipDao = practiceClipDao,
                             // Ticket 14: apply revalidates owner, active
                             // version, live lines and recording revision in
