@@ -16,6 +16,7 @@ class DefaultPlaybackCoordinator(
     private val engineFactory: PlaybackEngineFactory,
     private val policy: PreviewPolicy = PreviewPolicy(),
     private val gapScheduler: PracticeGapScheduler = NoOpPracticeGapScheduler,
+    private val backgroundQueue: BackgroundLineQueuePolicy = BackgroundLineQueuePolicy(),
 ) : PlaybackController {
     private val _state = MutableStateFlow<PlaybackState>(PlaybackState.Idle)
     override val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -193,6 +194,38 @@ class DefaultPlaybackCoordinator(
         applyCommands(policy.resumePreview())
     }
 
+    override fun submitBackgroundQueue(queue: BackgroundLineQueue?) {
+        // Ticket 03: the playback layer owns the queue independently of any
+        // composition; a submission replaces the previous one wholesale.
+        backgroundQueue.submit(queue)
+    }
+
+    override fun playNextLine() {
+        navigateBackgroundLine(BackgroundLineDirection.NEXT)
+    }
+
+    override fun playPreviousLine() {
+        navigateBackgroundLine(BackgroundLineDirection.PREVIOUS)
+    }
+
+    private fun navigateBackgroundLine(direction: BackgroundLineDirection) {
+        // Ticket 03: only a live preview names the line being played. Without
+        // one, or at a boundary, nothing is called on the engines so playback
+        // stays untouched.
+        val playing = policy.state as? PlaybackState.Previewing ?: return
+        val request = backgroundQueue.navigate(
+            BackgroundPlaybackPlan(
+                lineId = playing.lineId,
+                loop = playing.loop,
+                speed = playing.speed,
+                repeatCount = playing.repeatCount,
+                gapMs = playing.gapMs,
+            ),
+            direction,
+        ) ?: return
+        previewLine(request)
+    }
+
     override fun restoreMainIfAppropriate() {
         if (policy.state is PlaybackState.Previewing) return
         applyCommands(policy.restoreMain())
@@ -200,6 +233,9 @@ class DefaultPlaybackCoordinator(
 
     override fun release() {
         applyCommands(policy.release())
+        // Ticket 03: leaving the song drops the queue so no stale line can be
+        // reached afterwards.
+        backgroundQueue.clear()
         mainTrackId = null
         mainPrepared = false
         lastMainPositionMs = 0L

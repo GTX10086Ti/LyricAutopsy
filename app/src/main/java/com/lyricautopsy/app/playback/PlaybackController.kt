@@ -67,6 +67,20 @@ interface PlaybackController {
      */
     fun resumePreview() = Unit
 
+    /**
+     * Ticket 03: song detail submits the playable line queue for background
+     * previous/next navigation. A new submission replaces the previous queue
+     * wholesale, never merges; null drops it. In-memory only, dropped on
+     * [release], and the same main-thread contract as every other method here.
+     */
+    fun submitBackgroundQueue(queue: BackgroundLineQueue?) = Unit
+
+    /** Ticket 03: steps to the next playable line, carrying over the loop plan. */
+    fun playNextLine() = Unit
+
+    /** Ticket 03: steps to the previous playable line, carrying over the loop plan. */
+    fun playPreviousLine() = Unit
+
     /** Explicit "resume full song": only when it was playing before the preview. */
     fun restoreMainIfAppropriate()
 

@@ -58,6 +58,8 @@ import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.MediaSourceKind
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.playback.BackgroundLine
+import com.lyricautopsy.app.playback.BackgroundLineQueue
 import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
@@ -3212,6 +3214,133 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_settings_done").performClick()
     }
 
+    /**
+     * Ticket 03: the playback layer, never the composition, owns the background
+     * line queue. Opening song detail submits the song, the audio locator and
+     * every playable line in order; unusable timing and ranges beyond the known
+     * recording are skipped, and submitting the queue starts no playback.
+     */
+    @Test
+    fun songDetailSubmitsThePlayableBackgroundQueueOnOpen() {
+        setDetailContent(
+            lines = listOf(
+                line(order = 1, text = "First line", start = 1_000L, end = 3_000L),
+                line(order = 2, text = "Empty range", start = 3_000L, end = 3_000L),
+                line(order = 3, text = "Too short", start = 3_100L, end = 3_140L),
+                line(order = 4, text = "Invalid", start = 3_500L, end = 5_000L, invalid = true),
+                line(order = 5, text = "Beyond recording", start = 5_000L, end = 8_001L),
+                line(order = 6, text = "Last line", start = 5_500L, end = 8_000L),
+            ),
+            identity = identity().copy(trackDurationMs = 8_000L),
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            controller.queueSubmissions.lastOrNull() != null
+        }
+
+        val queue = controller.queueSubmissions.last()!!
+        assertEquals(7L, queue.trackId)
+        assertEquals("content://media/t05-track", queue.uri)
+        assertEquals(
+            listOf(
+                BackgroundLine(1L, 1_000L, 3_000L),
+                BackgroundLine(6L, 5_500L, 8_000L),
+            ),
+            queue.lines,
+        )
+        assertTrue("submitting the queue starts no preview", controller.previewCalls.isEmpty())
+        assertEquals(PlaybackState.Idle, controller.state.value)
+    }
+
+    /**
+     * Ticket 03: a displayed-version change and a recording change each replace
+     * the submitted queue wholesale, never merging stale lines; an unavailable
+     * recording drops the queue instead of leaving the old one reachable.
+     */
+    @Test
+    fun displayedVersionAndRecordingChangesReplaceTheBackgroundQueue() {
+        val versionA = listOf(
+            line(order = 1, text = "A first", start = 1_000L, end = 3_000L)
+                .copy(versionUuid = "v1"),
+            line(order = 2, text = "A second", start = 3_000L, end = 5_500L)
+                .copy(versionUuid = "v1"),
+        )
+        val source = FakeLyricLineDataSource(versionA)
+        setDetailContent(
+            lines = versionA,
+            identity = identity().copy(trackDurationMs = 8_000L),
+            dataSource = source,
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            controller.queueSubmissions.lastOrNull() != null
+        }
+        val opened = controller.queueSubmissions.last()!!
+        assertEquals("v1", opened.versionUuid)
+        assertEquals(listOf(1L, 2L), opened.lines.map { it.lineId })
+
+        // Switching the displayed lyric version replaces the whole queue.
+        val submittedBeforeVersion = controller.queueSubmissions.size
+        source.emit(
+            listOf(
+                line(order = 1, text = "B first", start = 500L, end = 2_500L)
+                    .copy(lyricLineId = 11L, versionUuid = "v2"),
+                line(order = 2, text = "B second", start = 2_500L, end = 4_500L)
+                    .copy(lyricLineId = 12L, versionUuid = "v2"),
+            ),
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            controller.queueSubmissions.lastOrNull()?.versionUuid == "v2"
+        }
+        val afterVersion = controller.queueSubmissions.last()!!
+        assertEquals("v2", afterVersion.versionUuid)
+        assertEquals(
+            listOf(
+                BackgroundLine(11L, 500L, 2_500L),
+                BackgroundLine(12L, 2_500L, 4_500L),
+            ),
+            afterVersion.lines,
+        )
+        val versionSubmissions = controller.queueSubmissions.drop(submittedBeforeVersion).filterNotNull()
+        assertTrue(versionSubmissions.isNotEmpty())
+        assertTrue(
+            "a stale version must never be merged into the new queue",
+            versionSubmissions.all { queue -> queue.lines.none { it.lineId == 1L || it.lineId == 2L } },
+        )
+
+        // Changing the recording locator replaces the queue with that locator.
+        val submittedBeforeRecording = controller.queueSubmissions.size
+        mediaSource.value = healthySource().copy(
+            locator = "content://media/t05-track-relinked",
+            recordingRevision = 2,
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            controller.queueSubmissions.lastOrNull()?.uri == "content://media/t05-track-relinked"
+        }
+        val afterRecording = controller.queueSubmissions.last()!!
+        assertEquals("v2", afterRecording.versionUuid)
+        assertEquals(2, afterRecording.recordingRevision)
+        assertEquals(listOf(11L, 12L), afterRecording.lines.map { it.lineId })
+        val recordingSubmissions = controller.queueSubmissions.drop(submittedBeforeRecording).filterNotNull()
+        assertTrue(recordingSubmissions.all { it.uri == "content://media/t05-track-relinked" })
+
+        // A revision bump without a locator change still replaces the queue.
+        mediaSource.value = healthySource().copy(
+            locator = "content://media/t05-track-relinked",
+            recordingRevision = 3,
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            controller.queueSubmissions.lastOrNull()?.recordingRevision == 3
+        }
+
+        // An unavailable recording drops the queue instead of leaving it stale.
+        val submittedBeforeUnavailable = controller.queueSubmissions.size
+        mediaSource.value = healthySource(health = MediaHealthState.ERROR)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            controller.queueSubmissions.size > submittedBeforeUnavailable &&
+                controller.queueSubmissions.last() == null
+        }
+        assertNull(controller.queueSubmissions.last())
+    }
+
     private class StubWaveformLoader(
         private val result: PracticeWaveformLoadResult =
             PracticeWaveformLoadResult.Failed(WaveformFailure.DECODE_FAILED),
@@ -3235,12 +3364,13 @@ class TrackDetailPlaybackUiTest {
         lexemes: List<LineLexeme> = emptyList(),
         wordTimings: List<PracticeWordTiming> = emptyList(),
         clipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
+        dataSource: FakeLyricLineDataSource? = null,
     ) {
         composeRule.setContent {
             MaterialTheme {
                 TrackDetailScreen(
                     track = identity,
-                    lyricLineDataSource = FakeLyricLineDataSource(lines),
+                    lyricLineDataSource = dataSource ?: FakeLyricLineDataSource(lines),
                     onBack = {},
                     mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
                     playback = controller,
@@ -3494,6 +3624,11 @@ class TrackDetailPlaybackUiTest {
     ) : LyricLineDataSource {
         private val lines = MutableStateFlow(initialLines)
 
+        /** Ticket 03: emits a new active snapshot, e.g. another lyric version. */
+        fun emit(nextLines: List<LyricLineEntity>) {
+            lines.value = nextLines
+        }
+
         override fun observeLyricLines(trackId: Long): Flow<List<LyricLineEntity>> = lines
 
         override fun observeLyricLineContexts(trackId: Long): Flow<List<LyricLineContext>> =
@@ -3535,6 +3670,8 @@ class TrackDetailPlaybackUiTest {
     private class FakePlaybackController : PlaybackController {
         override val state = MutableStateFlow<PlaybackState>(PlaybackState.Idle)
         val previewCalls = mutableListOf<PreviewCall>()
+        /** Ticket 03: every background queue submission, in order. */
+        val queueSubmissions = mutableListOf<BackgroundLineQueue?>()
         var stopPreviewCalls = 0
         var releaseCalls = 0
         var playTrackCalls = 0
@@ -3559,6 +3696,11 @@ class TrackDetailPlaybackUiTest {
             retryPreviewCalls = 0
             restoreMainCalls = 0
             previewCalls.clear()
+            queueSubmissions.clear()
+        }
+
+        override fun submitBackgroundQueue(queue: BackgroundLineQueue?) {
+            queueSubmissions += queue
         }
 
         /**

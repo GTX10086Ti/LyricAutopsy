@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -818,6 +819,252 @@ class DefaultPlaybackCoordinatorTest {
         assertEquals(PlaybackState.PlayingMain(TRACK, 20_000L), coordinator.state.value)
     }
 
+    // ---- Ticket 03: background line queue navigation --------------------
+
+    @Test
+    fun backgroundQueueNextAndPreviousStepThroughPlayableLinesAsCurrentLine() {
+        coordinator.previewLine(currentLineLoop(gapMs = 1_000L))
+        coordinator.submitBackgroundQueue(
+            queueOf(
+                BackgroundLine(LINE_1, 1_000L, 2_200L),
+                BackgroundLine(LINE_2, 3_000L, 5_000L),
+                BackgroundLine(LINE_3, 5_500L, 8_000L),
+            ),
+        )
+
+        coordinator.playNextLine()
+
+        val second = factory.preview!!
+        assertEquals(ClipRange(3_000L, 5_000L), second.clip)
+        assertEquals(URI, second.preparedUri)
+        assertEquals(0.5f, second.appliedSpeed)
+        assertFalse("current-line passes stay policy counted", second.loop)
+        assertTrue(second.playing)
+        val secondState = coordinator.state.value as PlaybackState.Previewing
+        assertEquals(LINE_2, secondState.lineId)
+        assertTrue(secondState.loop)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, secondState.purpose)
+        assertEquals(0.5f, secondState.speed)
+        assertEquals(3, secondState.repeatCount)
+        assertEquals(1_000L, secondState.gapMs)
+        assertEquals(3, secondState.totalPasses)
+        assertEquals(1, secondState.pass)
+
+        coordinator.playNextLine()
+        assertEquals(ClipRange(5_500L, 8_000L), factory.preview!!.clip)
+        assertEquals(LINE_3, (coordinator.state.value as PlaybackState.Previewing).lineId)
+
+        coordinator.playPreviousLine()
+        assertEquals(ClipRange(3_000L, 5_000L), factory.preview!!.clip)
+        assertEquals(LINE_2, (coordinator.state.value as PlaybackState.Previewing).lineId)
+
+        coordinator.playPreviousLine()
+        assertEquals(ClipRange(1_000L, 2_200L), factory.preview!!.clip)
+        val firstState = coordinator.state.value as PlaybackState.Previewing
+        assertEquals(LINE_1, firstState.lineId)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, firstState.purpose)
+        assertTrue(firstState.loop)
+        assertEquals(3, firstState.totalPasses)
+    }
+
+    @Test
+    fun backgroundQueueNavigationKeepsAOneShotOneShot() {
+        coordinator.previewLine(currentLineOneShot())
+        coordinator.submitBackgroundQueue(
+            queueOf(
+                BackgroundLine(LINE_1, 1_000L, 3_000L),
+                BackgroundLine(LINE_2, 3_000L, 5_000L),
+            ),
+        )
+
+        coordinator.playNextLine()
+
+        val state = coordinator.state.value as PlaybackState.Previewing
+        assertEquals(LINE_2, state.lineId)
+        assertFalse(state.loop)
+        assertEquals(1, state.totalPasses)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, state.purpose)
+        assertFalse(factory.preview!!.loop)
+        assertEquals(ClipRange(3_000L, 5_000L), factory.preview!!.clip)
+    }
+
+    @Test
+    fun boundaryNavigationLeavesPlaybackAndEnginesUntouched() {
+        coordinator.submitBackgroundQueue(
+            queueOf(
+                BackgroundLine(LINE_1, 1_000L, 3_000L),
+                BackgroundLine(LINE_2, 3_000L, 5_000L),
+            ),
+        )
+        coordinator.previewLine(currentLineOneShot())
+        val firstEngine = factory.preview!!
+        val firstState = coordinator.state.value
+        val firstPrepareCount = firstEngine.prepareCount
+
+        coordinator.playPreviousLine()
+
+        assertSame(firstEngine, factory.preview)
+        assertFalse(firstEngine.released)
+        assertEquals(firstPrepareCount, firstEngine.prepareCount)
+        assertEquals(firstState, coordinator.state.value)
+        assertTrue(firstEngine.playing)
+
+        coordinator.playNextLine()
+        val lastEngine = factory.preview!!
+        val lastState = coordinator.state.value
+        val lastPrepareCount = lastEngine.prepareCount
+        assertEquals(LINE_2, (lastState as PlaybackState.Previewing).lineId)
+
+        coordinator.playNextLine()
+
+        assertSame(lastEngine, factory.preview)
+        assertFalse(lastEngine.released)
+        assertEquals(lastPrepareCount, lastEngine.prepareCount)
+        assertEquals(lastState, coordinator.state.value)
+        assertTrue(lastEngine.playing)
+    }
+
+    @Test
+    fun navigationWithoutALivePreviewLeavesPlaybackUntouched() {
+        coordinator.submitBackgroundQueue(
+            queueOf(
+                BackgroundLine(LINE_1, 1_000L, 3_000L),
+                BackgroundLine(LINE_2, 3_000L, 5_000L),
+            ),
+        )
+        coordinator.playTrack(TRACK, URI)
+        val main = factory.main
+        val state = coordinator.state.value
+
+        coordinator.playNextLine()
+        coordinator.playPreviousLine()
+
+        assertNull(factory.preview)
+        assertEquals(state, coordinator.state.value)
+        assertTrue(main.playing)
+        assertNull(coordinator.previewPositionMs())
+    }
+
+    @Test
+    fun aPlayingLineOutsideTheQueueDoesNotMove() {
+        coordinator.submitBackgroundQueue(
+            queueOf(
+                BackgroundLine(LINE_1, 1_000L, 3_000L),
+                BackgroundLine(LINE_2, 3_000L, 5_000L),
+            ),
+        )
+        coordinator.previewLine(currentLineOneShot(lineId = 999L))
+        val engine = factory.preview!!
+        val state = coordinator.state.value
+
+        coordinator.playNextLine()
+        coordinator.playPreviousLine()
+
+        assertSame(engine, factory.preview)
+        assertFalse(engine.released)
+        assertEquals(state, coordinator.state.value)
+    }
+
+    @Test
+    fun aNewSubmissionReplacesThePreviousQueue() {
+        coordinator.submitBackgroundQueue(
+            queueOf(
+                BackgroundLine(LINE_1, 1_000L, 3_000L),
+                BackgroundLine(LINE_2, 3_000L, 5_000L),
+            ),
+        )
+        coordinator.previewLine(currentLineOneShot())
+
+        coordinator.submitBackgroundQueue(
+            BackgroundLineQueue(
+                trackId = TRACK,
+                uri = OTHER_URI,
+                lines = listOf(
+                    BackgroundLine(LINE_1, 1_000L, 3_000L),
+                    BackgroundLine(LINE_3, 5_500L, 8_000L),
+                ),
+                versionUuid = "v2",
+            ),
+        )
+
+        coordinator.playNextLine()
+
+        assertEquals(LINE_3, (coordinator.state.value as PlaybackState.Previewing).lineId)
+        assertEquals(OTHER_URI, factory.preview!!.preparedUri)
+        assertEquals(ClipRange(5_500L, 8_000L), factory.preview!!.clip)
+
+        // The old line 2 is gone: previous returns to line 1 and next skips
+        // straight to line 3 again instead of merging the previous queue.
+        coordinator.playPreviousLine()
+        assertEquals(LINE_1, (coordinator.state.value as PlaybackState.Previewing).lineId)
+        coordinator.playNextLine()
+        assertEquals(LINE_3, (coordinator.state.value as PlaybackState.Previewing).lineId)
+        assertEquals(ClipRange(5_500L, 8_000L), factory.preview!!.clip)
+
+        // Dropping the queue leaves navigation inert.
+        coordinator.submitBackgroundQueue(null)
+        val engine = factory.preview!!
+        coordinator.playPreviousLine()
+        assertSame(engine, factory.preview)
+        assertEquals(LINE_3, (coordinator.state.value as PlaybackState.Previewing).lineId)
+    }
+
+    @Test
+    fun releaseDropsTheBackgroundQueue() {
+        coordinator.submitBackgroundQueue(
+            queueOf(
+                BackgroundLine(LINE_1, 1_000L, 3_000L),
+                BackgroundLine(LINE_2, 3_000L, 5_000L),
+            ),
+        )
+        coordinator.previewLine(currentLineOneShot())
+        coordinator.release()
+
+        coordinator.previewLine(currentLineOneShot())
+        val engine = factory.preview!!
+        val state = coordinator.state.value
+
+        coordinator.playNextLine()
+
+        assertSame(engine, factory.preview)
+        assertFalse(engine.released)
+        assertEquals(state, coordinator.state.value)
+        assertEquals(LINE_1, (coordinator.state.value as PlaybackState.Previewing).lineId)
+        assertTrue(engine.playing)
+    }
+
+    @Test
+    fun navigatingFromAPausedLineStartsTheAdjacentLinePlaying() {
+        coordinator.submitBackgroundQueue(
+            queueOf(
+                BackgroundLine(LINE_1, 1_000L, 3_000L),
+                BackgroundLine(LINE_2, 3_000L, 5_000L),
+            ),
+        )
+        coordinator.previewLine(currentLineLoop(gapMs = 1_000L).copy(endMs = 3_000L))
+        coordinator.pausePreview()
+        assertTrue((coordinator.state.value as PlaybackState.Previewing).paused)
+        val pausedEngine = factory.preview!!
+
+        coordinator.playNextLine()
+
+        val next = coordinator.state.value as PlaybackState.Previewing
+        assertEquals(LINE_2, next.lineId)
+        assertFalse(next.paused)
+        assertEquals(1, next.pass)
+        assertEquals(3, next.totalPasses)
+        assertEquals(1_000L, next.gapMs)
+        assertTrue(pausedEngine.released)
+        assertTrue(factory.preview!!.playing)
+        assertFalse(coordinator.isMainPlaying())
+    }
+
+    private fun queueOf(vararg lines: BackgroundLine) = BackgroundLineQueue(
+        trackId = TRACK,
+        uri = URI,
+        lines = lines.toList(),
+    )
+
     private fun currentLineOneShot(
         lineId: Long = LINE_1,
         startMs: Long = 1_000L,
@@ -957,6 +1204,7 @@ class DefaultPlaybackCoordinatorTest {
         const val TRACK = 7L
         const val LINE_1 = 101L
         const val LINE_2 = 102L
+        const val LINE_3 = 103L
         const val URI = "content://audio/track"
         const val OTHER_TRACK = 8L
         const val OTHER_URI = "content://audio/other-track"

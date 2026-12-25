@@ -140,6 +140,7 @@ import com.lyricautopsy.app.lexicon.LexemeExtractionResult
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
 import com.lyricautopsy.app.playback.BoundaryEdit
+import com.lyricautopsy.app.playback.buildBackgroundLineQueue
 import com.lyricautopsy.app.playback.PracticeAuditionCoordinator
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
@@ -889,6 +890,42 @@ fun TrackDetailScreen(
     val canPlayAudio = playback != null && audioUri != null && !audioBlocked
 
     val annotationRecordingRevision = mediaSource?.recordingRevision
+    // Ticket 03: the playback layer owns the background line queue, never the
+    // composition. Song detail submits the playable lines whenever the song
+    // opens, the displayed lyric version changes or the recording (locator,
+    // revision or known duration) changes. Each submission replaces the whole
+    // queue, so a stale version or recording can never be merged in; without a
+    // playable recording or an emitted snapshot the queue is dropped instead.
+    LaunchedEffect(
+        playback,
+        track.trackId,
+        displayedVersion,
+        annotationRecordingRevision,
+        recordingDurationMs,
+        audioUri,
+        contexts,
+        focusedOccurrence,
+    ) {
+        // The example reader borrows the parked player from its originating
+        // reader, so it must not replace that reader's background queue.
+        if (playback == null || focusedOccurrence != null) return@LaunchedEffect
+        val currentContexts = contexts
+        val currentUri = audioUri
+        playback.submitBackgroundQueue(
+            if (currentContexts != null && currentUri != null) {
+                buildBackgroundLineQueue(
+                    trackId = track.trackId,
+                    uri = currentUri,
+                    lines = currentContexts.map { it.current },
+                    recordingDurationMs = recordingDurationMs,
+                    versionUuid = displayedVersion,
+                    recordingRevision = annotationRecordingRevision,
+                )
+            } else {
+                null
+            },
+        )
+    }
     var pendingExternalAnnotationOpen by remember(track.trackId) { mutableStateOf(false) }
     /** Version shown by the preview; the first line's version is the fallback for untagged fakes. */
     fun annotationTargetVersion(ofLines: List<LyricLineEntity>): String =

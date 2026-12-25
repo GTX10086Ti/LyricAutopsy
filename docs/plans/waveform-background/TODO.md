@@ -49,18 +49,20 @@ Work the frontier: any ticket whose blockers are all done. Tickets 01 and 02 can
 
 ## Ticket 03 — A background line queue with previous and next navigation
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 02
 - **What to build:** The playback layer holds an in-memory queue of the lines the learner can step through while the screen is off, independent of whether any composition is alive. Song detail submits it whenever the song opens, the displayed lyric version changes or the recording changes. Stepping forward or back moves to the adjacent playable line, keeps the current line at either end, skips lines that cannot be played, and carries over whether the line was looping. The queue is in-memory only; it is not persisted and does not survive process death.
 
 ### Acceptance criteria
-- [ ] The queue holds the song, the audio locator and, for every playable line, the line identity with its start and end; it lives in the playback layer, not in a composable.
-- [ ] Song detail submits the queue when the song opens, when the displayed lyric version changes and when the recording changes; a stale queue for a previous version or recording is replaced, never merged.
-- [ ] A line is playable only when its timing is usable and its range lies within the known recording; unplayable lines are skipped by navigation.
-- [ ] Next and previous move to the adjacent playable line and carry over the loop flag of the request that was playing.
-- [ ] At the first and last playable line, next and previous keep the current line and leave playback untouched.
-- [ ] Navigation is a pure decision layer, unit tested without Android: adjacency, boundary behaviour, skipping and loop carry-over.
-- [ ] The queue is dropped when playback is released, so no stale line can be reached after leaving the song.
+- [x] The queue holds the song, the audio locator and, for every playable line, the line identity with its start and end; it lives in the playback layer, not in a composable.
+- [x] Song detail submits the queue when the song opens, when the displayed lyric version changes and when the recording changes; a stale queue for a previous version or recording is replaced, never merged.
+- [x] A line is playable only when its timing is usable and its range lies within the known recording; unplayable lines are skipped by navigation.
+- [x] Next and previous move to the adjacent playable line and carry over the loop flag of the request that was playing.
+- [x] At the first and last playable line, next and previous keep the current line and leave playback untouched.
+- [x] Navigation is a pure decision layer, unit tested without Android: adjacency, boundary behaviour, skipping and loop carry-over.
+- [x] The queue is dropped when playback is released, so no stale line can be reached after leaving the song.
+
+**Verification** — Added `BackgroundLineQueue.kt` in the playback package: `BackgroundLine(lineId, startMs, endMs)`, `BackgroundLineQueue` (song id, audio locator, ordered playable lines, optional displayed-version and recording-revision identity), pure `isBackgroundPlayableLine`/`buildBackgroundLineQueue` (reusing `isPracticeRange` and `isLyricRangeAvailable`) and `BackgroundLineQueuePolicy` (`submit` wholesale replace, `clear`, `navigate` returning the adjacent playable line's `CURRENT_LINE` request carrying the playing request's loop flag, speed, repeat count and gap, or null at a boundary). `PlaybackController` gained default `submitBackgroundQueue`/`playNextLine`/`playPreviousLine`; `DefaultPlaybackCoordinator` holds the queue, navigates only from a live preview, leaves the engines untouched at boundaries and drops the queue in `release()`. Song detail submits the queue from a `LaunchedEffect` keyed on the song, displayed version, recording locator/revision/duration and the displayed lines; a version or recording change replaces the queue wholesale and a missing recording drops it. Added `BackgroundLineQueueTest` (12 JVM tests), 8 coordinator tests and 2 device tests in `TrackDetailPlaybackUiTest`. `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` passed; `:app:testDebugUnitTest` passed 1364 tests with 0 failures; on emulator-5554 `TrackDetailPlaybackUiTest` 94/94 and `TrackDetailTranslationUiTest` + `PlaybackCoordinatorInstrumentedTest` + `PracticeWaveformRestartDeviceTest` 23/23 passed. `LyricVersionSwitchShellDeviceTest` has one pre-existing timeout (`openSongAndPlayAtSixSeconds`) that reproduces at the pre-Ticket-03 tree; the known 16 pre-existing lexeme/review failures are unchanged.
 
 ---
 
