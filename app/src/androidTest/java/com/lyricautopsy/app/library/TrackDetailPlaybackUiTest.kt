@@ -1412,6 +1412,122 @@ class TrackDetailPlaybackUiTest {
         assertEquals(PlaybackState.Idle, controller.state.value)
     }
 
+    // ---- Ticket 06: returning to the playing line ----
+
+    /**
+     * Ticket 06: a line reached from the notification or the headphones while
+     * the screen was away is the selected line when the reader returns, and
+     * returning only selects: playback, draft and preferences stay untouched.
+     */
+    @Test
+    fun returningToForegroundSelectsTheLineReachedWhileAway() {
+        val owner = setBackgroundDetailContent()
+        composeRule.waitForIdle()
+        scrollToLyricAction("lyric_line_1")
+        composeRule.onNodeWithTag("lyric_line_1").assertIsSelected()
+        controller.resetCalls()
+        leaveForeground(owner)
+
+        // The background queue already moved playback to the second line.
+        controller.state.value = PlaybackState.Previewing(
+            lineId = 2L,
+            loop = true,
+            startMs = 3_000L,
+            endMs = 5_500L,
+            purpose = PlaybackPurpose.CURRENT_LINE,
+            repeatCount = 3,
+            totalPasses = 3,
+        )
+        composeRule.waitForIdle()
+        returnToForeground(owner)
+
+        composeRule.onNodeWithTag("lyric_line_2").assertIsSelected()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
+        val playing = controller.state.value as PlaybackState.Previewing
+        assertEquals(2L, playing.lineId)
+        assertTrue(playing.loop)
+        assertEquals(3, playing.totalPasses)
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(0, controller.pauseMainCalls)
+        assertEquals(0, controller.releaseCalls)
+        assertTrue("returning selects only and starts no audio", controller.previewCalls.isEmpty())
+    }
+
+    /**
+     * Ticket 06: a line change reported while the reader is alive (from the
+     * notification or the headphones) selects the playing line; practice,
+     * audition and ordinary previews keep the existing reader selection.
+     */
+    @Test
+    fun lineChangeWhileTheScreenIsAliveSelectsThePlayingLineWithoutTouchingAudio() {
+        setBackgroundDetailContent()
+        composeRule.waitForIdle()
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, controller.previewCalls.size)
+        controller.resetCalls()
+
+        controller.state.value = PlaybackState.Previewing(
+            lineId = 3L,
+            loop = false,
+            startMs = 5_500L,
+            endMs = 8_000L,
+            purpose = PlaybackPurpose.CURRENT_LINE,
+        )
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("lyric_line_3").assertIsSelected()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
+        assertTrue(controller.state.value is PlaybackState.Previewing)
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(0, controller.pauseMainCalls)
+        assertEquals(0, controller.releaseCalls)
+        assertTrue("a line change starts no audio", controller.previewCalls.isEmpty())
+
+        listOf(
+            PlaybackPurpose.PRACTICE,
+            PlaybackPurpose.AUDITION,
+            PlaybackPurpose.LYRIC_PREVIEW,
+        ).forEach { purpose ->
+            controller.state.value = PlaybackState.Previewing(
+                lineId = 2L,
+                loop = false,
+                startMs = 3_000L,
+                endMs = 5_500L,
+                purpose = purpose,
+            )
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("lyric_line_3").assertIsSelected()
+        }
+    }
+
+    /**
+     * Ticket 06: a notification tap carries the song and line through the app's
+     * reader entry point, so opening that identity selects the requested line.
+     */
+    @Test
+    fun openingTheNotificationLineIdentitySelectsThatLine() {
+        composeRule.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = identity().copy(initialLineId = 2L),
+                    lyricLineDataSource = FakeLyricLineDataSource(threeLines()),
+                    onBack = {},
+                    mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
+                    playback = controller,
+                    practicePreferencesStore = practicePrefsStore,
+                    practiceWaveformLoader = defaultWaveformLoader,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("lyric_line_2").assertIsSelected()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
+        assertTrue(controller.previewCalls.isEmpty())
+    }
+
     @Test
     fun stalePermissionDisablesMainPlaybackAndSaysHowToRecover() {
         mediaSource.value = healthySource(MediaHealthState.STALE_PERMISSION)

@@ -2,7 +2,11 @@ package com.lyricautopsy.app.playback
 
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -24,6 +28,11 @@ import javax.inject.Inject
  * non-idle item: the song while playing or paused and the current line while
  * playing, held or paused. Idle, parked and error states expose no item, so no
  * notification is left behind for audio that is not playing.
+ *
+ * Ticket 06: tapping the notification opens [com.lyricautopsy.app.MainActivity]
+ * through the session activity, which carries the song and current line
+ * identity the notification is showing. The activity is refreshed whenever the
+ * coordinator publishes a new song or line.
  */
 @AndroidEntryPoint
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
@@ -33,6 +42,21 @@ class PlaybackSessionService : MediaSessionService() {
 
     private var sessionPlayer: PlaybackSessionPlayer? = null
     private var session: MediaSession? = null
+    private var sessionEntryPoint: PlaybackSessionEntryPoint? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * Ticket 06: called on the main thread whenever the coordinator publishes a
+     * state or metadata change. The activity update is posted rather than run
+     * inline: a previous/next command arrives while Media3 is already inside a
+     * controller command, and updating the session activity from inside that
+     * callback would interleave with the controller callbacks that refresh the
+     * notification. Posting keeps the session activity one main-loop turn ahead
+     * of the notification rebuild it belongs to.
+     */
+    private val contentChanged: () -> Unit = {
+        mainHandler.post { updateSessionActivity() }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -40,8 +64,16 @@ class PlaybackSessionService : MediaSessionService() {
         // Ticket 04: notification title is the song, notification text is the
         // current line (falling back to the artist for the full song).
         setMediaNotificationProvider(PlaybackNotificationProvider(this))
+        val initialEntryPoint = currentEntryPoint()
+        sessionEntryPoint = initialEntryPoint
+        playback.addActiveEngineListener(contentChanged)
         val player = PlaybackSessionPlayer(playback)
-        val created = MediaSession.Builder(this, player).build()
+        val created = MediaSession.Builder(this, player)
+            // Ticket 06: a tap opens that song with that line selected.
+            .setSessionActivity(PlaybackSessionEntry.pendingIntent(this, initialEntryPoint))
+            // Ticket 06: a single headphone click pauses or resumes the line.
+            .setCallback(HeadsethookPlayPauseCallback(player))
+            .build()
         sessionPlayer = player
         session = created
         // Registered directly so the notification controller connects even
@@ -52,12 +84,26 @@ class PlaybackSessionService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        playback.removeActiveEngineListener(contentChanged)
+        mainHandler.removeCallbacksAndMessages(null)
         session?.release()
         session = null
         sessionPlayer?.release()
         sessionPlayer = null
+        sessionEntryPoint = null
         isRunning = false
         super.onDestroy()
+    }
+
+    private fun currentEntryPoint(): PlaybackSessionEntryPoint? =
+        playbackSessionEntryPoint(playback.state.value, playback.nowPlaying())
+
+    private fun updateSessionActivity() {
+        val currentSession = session ?: return
+        val current = currentEntryPoint()
+        if (current == sessionEntryPoint) return
+        sessionEntryPoint = current
+        currentSession.setSessionActivity(PlaybackSessionEntry.pendingIntent(this, current))
     }
 
     companion object {
@@ -89,4 +135,38 @@ private class PlaybackNotificationProvider(context: Context) :
     DefaultMediaNotificationProvider(context) {
     override fun getNotificationContentText(metadata: MediaMetadata): CharSequence? =
         metadata.subtitle ?: super.getNotificationContentText(metadata)
+}
+
+/**
+ * Ticket 06: a single headphone click is [KeyEvent.KEYCODE_HEADSETHOOK]. With
+ * the media notification controller connected, Media3 1.4.1 only maps that key
+ * to a double-tap "next line" and drops the single click, so the hook is routed
+ * here through the session player's own play/pause path — the same resumable
+ * pause/resume the notification and [KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE] use.
+ * Other keys stay with Media3, and the key is not consumed while no audio is
+ * active, so nothing answers for silent playback.
+ *
+ * Callbacks arrive on the application handler, the main thread the coordinator
+ * and the session player already require.
+ */
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+private class HeadsethookPlayPauseCallback(
+    private val player: PlaybackSessionPlayer,
+) : MediaSession.Callback {
+    override fun onMediaButtonEvent(
+        session: MediaSession,
+        controllerInfo: MediaSession.ControllerInfo,
+        mediaButtonIntent: Intent,
+    ): Boolean {
+        val keyEvent = keyEventOf(mediaButtonIntent) ?: return false
+        if (keyEvent.action != KeyEvent.ACTION_DOWN || keyEvent.repeatCount != 0) return false
+        if (keyEvent.keyCode != KeyEvent.KEYCODE_HEADSETHOOK) return false
+        if (!player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) return false
+        player.playWhenReady = !player.playWhenReady
+        return true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun keyEventOf(intent: Intent): KeyEvent? =
+        intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
 }

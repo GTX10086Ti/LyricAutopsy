@@ -76,6 +76,38 @@ fun playbackSessionPresentation(
     -> PlaybackSessionPresentation.INACTIVE
 }
 
+/**
+ * Ticket 06: song and line identity the notification's tap opens. [lineId] is
+ * null for the full song, which has no current line to select.
+ */
+data class PlaybackSessionEntryPoint(
+    val trackId: Long,
+    val lineId: Long? = null,
+)
+
+/**
+ * Ticket 06: the song and line the media notification's tap-to-return entry
+ * point carries. Mirrors [playbackSessionPresentation]'s notion of active
+ * audio: the full song opens its song (no line), a line preview opens the song
+ * with that line selected. Idle, parked and error states name nothing, so a
+ * stale entry point is never offered once playback stops for good. A line
+ * without submitted song metadata has no song identity to open.
+ */
+fun playbackSessionEntryPoint(
+    state: PlaybackState,
+    nowPlaying: NowPlayingMetadata?,
+): PlaybackSessionEntryPoint? = when (state) {
+    is PlaybackState.PlayingMain -> PlaybackSessionEntryPoint(trackId = state.trackId)
+    is PlaybackState.MainPaused -> PlaybackSessionEntryPoint(trackId = state.trackId)
+    is PlaybackState.Previewing -> nowPlaying?.trackId?.let { trackId ->
+        PlaybackSessionEntryPoint(trackId = trackId, lineId = state.lineId)
+    }
+    PlaybackState.Idle,
+    is PlaybackState.MainPausedForPreview,
+    is PlaybackState.Error,
+    -> null
+}
+
 private fun mainPresentation(
     trackId: Long,
     playing: Boolean,

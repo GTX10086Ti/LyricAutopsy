@@ -166,6 +166,88 @@ class PlaybackSessionPresentationTest {
         }
     }
 
+    @Test
+    fun playingSongEntryPointNamesTheSongWithoutALine() {
+        val entryPoint = playbackSessionEntryPoint(
+            PlaybackState.PlayingMain(TRACK, 1_000L),
+            metadata,
+        )
+
+        assertEquals(PlaybackSessionEntryPoint(trackId = TRACK, lineId = null), entryPoint)
+    }
+
+    @Test
+    fun pausedSongEntryPointStillNamesTheSong() {
+        val entryPoint = playbackSessionEntryPoint(
+            PlaybackState.MainPaused(TRACK, 1_000L),
+            metadata,
+        )
+
+        assertEquals(PlaybackSessionEntryPoint(trackId = TRACK), entryPoint)
+    }
+
+    @Test
+    fun playingLineEntryPointNamesTheSongAndTheCurrentLine() {
+        val entryPoint = playbackSessionEntryPoint(
+            PlaybackState.Previewing(
+                lineId = LINE_1,
+                loop = true,
+                startMs = 1_000L,
+                endMs = 3_000L,
+                purpose = PlaybackPurpose.CURRENT_LINE,
+            ),
+            metadata,
+        )
+
+        assertEquals(PlaybackSessionEntryPoint(trackId = TRACK, lineId = LINE_1), entryPoint)
+    }
+
+    @Test
+    fun pausedLineEntryPointStillNamesTheSongAndLine() {
+        val entryPoint = playbackSessionEntryPoint(
+            PlaybackState.Previewing(
+                lineId = LINE_1,
+                loop = false,
+                startMs = 1_000L,
+                endMs = 3_000L,
+                purpose = PlaybackPurpose.CURRENT_LINE,
+                paused = true,
+            ),
+            metadata,
+        )
+
+        assertEquals(PlaybackSessionEntryPoint(trackId = TRACK, lineId = LINE_1), entryPoint)
+    }
+
+    @Test
+    fun lineEntryPointWithoutSongMetadataNamesNothing() {
+        val entryPoint = playbackSessionEntryPoint(
+            PlaybackState.Previewing(
+                lineId = LINE_1,
+                loop = false,
+                startMs = 1_000L,
+                endMs = 3_000L,
+            ),
+            nowPlaying = null,
+        )
+
+        assertNull(entryPoint)
+    }
+
+    @Test
+    fun parkedIdleAndErrorStatesNameNoEntryPoint() {
+        val states = listOf(
+            PlaybackState.Idle,
+            PlaybackState.MainPausedForPreview(TRACK, 1_000L, wasPlaying = true),
+            PlaybackState.Error(PlaybackStage.MAIN, "failed"),
+            PlaybackState.Error(PlaybackStage.PREVIEW, "failed"),
+        )
+
+        states.forEach { state ->
+            assertNull("$state must name no entry point", playbackSessionEntryPoint(state, metadata))
+        }
+    }
+
     private companion object {
         const val TRACK = 7L
         const val OTHER_TRACK = 8L

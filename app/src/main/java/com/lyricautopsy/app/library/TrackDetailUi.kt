@@ -900,6 +900,37 @@ fun TrackDetailScreen(
     val audioBlocked = healthDecision.isUnavailable
     val canPlayAudio = playback != null && audioUri != null && !audioBlocked
 
+    /**
+     * Ticket 06: selects the line named by a live current-line preview so the
+     * reader and the audio agree after a change made from the notification, the
+     * headphones or the background. Only the reader's own current line
+     * ([PlaybackPurpose.CURRENT_LINE]) moves the selection; practice, auditions
+     * and ordinary previews keep their existing behaviour, and no playback,
+     * draft range, focused endpoint, speed, repeat plan or preference is touched
+     * here. The example reader borrows its originating reader's player, so it
+     * never follows this selection.
+     */
+    fun selectPlayingCurrentLine(availableLines: List<LyricLineContext>?) {
+        if (focusedOccurrence != null) return
+        val previewing = playback?.state?.value as? PlaybackState.Previewing ?: return
+        if (previewing.purpose != PlaybackPurpose.CURRENT_LINE) return
+        val lines = availableLines ?: return
+        if (lines.isEmpty()) return
+        val index = lines.indexOfFirst { it.current.lyricLineId == previewing.lineId }
+        if (index < 0) return
+        if (index != selectedIndex) {
+            selectedIndex = index
+            // Reveal the line even if the reader is in lexeme mode or off
+            // screen: the flag stays set until the lyrics browser composes.
+            revealSelectedContextOnLyricsOpen = true
+        }
+    }
+    // Ticket 06: a line reached while the screen is alive (headphones or the
+    // notification) becomes the selected line as soon as playback reports it.
+    LaunchedEffect(playbackState, contexts, focusedOccurrence) {
+        selectPlayingCurrentLine(contexts)
+    }
+
     val annotationRecordingRevision = mediaSource?.recordingRevision
     // Ticket 03: the playback layer owns the background line queue, never the
     // composition. Song detail submits the playable lines whenever the song
@@ -1060,14 +1091,26 @@ fun TrackDetailScreen(
         )
     }
 
-    var previousAudioUri by remember(track.trackId) { mutableStateOf(audioUri) }
+    var previousAudioUri by remember(track.trackId) { mutableStateOf<String?>(null) }
+    var audioSourceObserved by remember(track.trackId) { mutableStateOf(false) }
     LaunchedEffect(audioUri, canPlayAudio) {
         cancelBoundaryAudition()
-        val sourceChanged = previousAudioUri != audioUri
-        if ((!canPlayAudio || sourceChanged) && playbackState is PlaybackState.Previewing) {
+        // Ticket 06: a reader opened by a notification tap (or a cold start)
+        // observes the media source asynchronously. Its first missing emission
+        // must not stop the line that is already playing in the background;
+        // only an observed source that becomes blocked or changes does.
+        val awaitingFirstSource =
+            mediaSourceDataSource != null && !audioSourceObserved && audioUri == null
+        val sourceChanged = audioSourceObserved && previousAudioUri != audioUri
+        if (!awaitingFirstSource && (!canPlayAudio || sourceChanged) &&
+            playbackState is PlaybackState.Previewing
+        ) {
             stopPracticeAudio()
         }
-        previousAudioUri = audioUri
+        if (!awaitingFirstSource) {
+            audioSourceObserved = true
+            previousAudioUri = audioUri
+        }
     }
     // Ticket 22 / P17, P19: with Waveform preferred, prepare this song's
     // recording as soon as it has a playable source, without waiting for the
@@ -1315,16 +1358,25 @@ fun TrackDetailScreen(
     var previousRelinkDuration by remember(track.trackId) {
         mutableStateOf(recordingDurationMs)
     }
+    var relinkDurationObserved by remember(track.trackId) {
+        mutableStateOf(recordingDurationMs != null)
+    }
     LaunchedEffect(recordingDurationMs) {
-        if (previousRelinkDuration != recordingDurationMs) {
-            cancelBoundaryAudition()
-            // P11: a relink can make previously rejected words playable again.
-            // Drop the stale "out of range" explanation instead of leaving a
-            // misleading error after the longer recording is restored.
-            songWordHint = PRACTICE_WORD_HINT_START
-            if (playbackState is PlaybackState.Previewing) stopPracticeAudio()
+        // Ticket 06: a reader opened from a notification tap starts before the
+        // song's duration is resolved; the first known duration is not a
+        // relink and must not stop the line already playing in the background.
+        if (recordingDurationMs != null || relinkDurationObserved) {
+            if (relinkDurationObserved && previousRelinkDuration != recordingDurationMs) {
+                cancelBoundaryAudition()
+                // P11: a relink can make previously rejected words playable again.
+                // Drop the stale "out of range" explanation instead of leaving a
+                // misleading error after the longer recording is restored.
+                songWordHint = PRACTICE_WORD_HINT_START
+                if (playbackState is PlaybackState.Previewing) stopPracticeAudio()
+            }
+            relinkDurationObserved = true
+            previousRelinkDuration = recordingDurationMs
         }
-        previousRelinkDuration = recordingDurationMs
     }
     val lexemePracticeHost = remember(
         audioUri,
@@ -1604,8 +1656,14 @@ fun TrackDetailScreen(
     }
     val currentBackgroundAvailable = rememberUpdatedState(backgroundPlaybackAvailable)
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, playback) {
+    DisposableEffect(lifecycleOwner, playback, contexts) {
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) {
+                // Ticket 06: returning to the reader shows the line that is
+                // playing, including one reached from the notification or the
+                // headphones while the screen was away.
+                selectPlayingCurrentLine(contexts)
+            }
             if (event == Lifecycle.Event.ON_STOP) {
                 // Ticket 05: a pending boundary audition only makes sense on
                 // screen and never survives leaving the foreground.

@@ -48,11 +48,12 @@ class PlaybackSessionPlayer(
     }
 
     override fun getState(): State {
+        val state = coordinator.state.value
         val presentation = playbackSessionPresentation(
-            state = coordinator.state.value,
+            state = state,
             nowPlaying = coordinator.nowPlaying(),
         )
-        val builder = State.Builder().setAvailableCommands(AVAILABLE_COMMANDS)
+        val builder = State.Builder().setAvailableCommands(availableCommandsFor(state))
         if (!presentation.active) {
             // Media3 hides the notification while the playlist is empty and the
             // playback state is idle.
@@ -102,11 +103,56 @@ class PlaybackSessionPlayer(
         return Futures.immediateVoidFuture()
     }
 
+    override fun handleSeek(
+        mediaItemIndex: Int,
+        positionMs: Long,
+        seekCommand: Int,
+    ): ListenableFuture<*> {
+        // Ticket 06: previous/next line arrive from the headphone keys and the
+        // notification's line controls. The session exposes one stable item, so
+        // Media3 has no adjacent item to move to and routes both the
+        // seek-to-next/previous and the media-item variants here. The
+        // coordinator's background queue owns the actual line navigation and
+        // leaves everything untouched at either boundary; no position inside the
+        // line is ever seeked.
+        when (seekCommand) {
+            Player.COMMAND_SEEK_TO_NEXT,
+            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            -> coordinator.playNextLine()
+            Player.COMMAND_SEEK_TO_PREVIOUS,
+            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+            -> coordinator.playPreviousLine()
+            else -> return Futures.immediateVoidFuture()
+        }
+        // The coordinator publishes a new preview synchronously, so the
+        // ownership listener already follows the replacement engine and
+        // refreshes the state; the completed future makes SimpleBasePlayer read
+        // the new coordinator state as well. At a boundary nothing published,
+        // so the state and the playing engine stay untouched.
+        return Futures.immediateVoidFuture()
+    }
+
     override fun handleRelease(): ListenableFuture<*> {
         coordinator.removeActiveEngineListener(ownershipChanged)
         observedPlatformPlayer?.removeListener(engineEvents)
         observedPlatformPlayer = null
         return Futures.immediateVoidFuture()
+    }
+
+    /**
+     * Ticket 06: the commands each state may offer. Nothing but release while
+     * no audio is active, so no controller or notification can offer a control
+     * for silent audio; play/pause for the full song; and play/pause plus
+     * previous/next line only while a line is previewed, where the background
+     * queue navigation applies.
+     */
+    private fun availableCommandsFor(state: PlaybackState): Player.Commands = when (state) {
+        is PlaybackState.Previewing -> LINE_COMMANDS
+        is PlaybackState.PlayingMain, is PlaybackState.MainPaused -> SONG_COMMANDS
+        PlaybackState.Idle,
+        is PlaybackState.MainPausedForPreview,
+        is PlaybackState.Error,
+        -> IDLE_COMMANDS
     }
 
     /** Follows a change of ownership between the main and preview engines. */
@@ -122,17 +168,34 @@ class PlaybackSessionPlayer(
         /** One stable timeline item; the line identity travels in the media id. */
         const val ITEM_UID = "lyricautopsy-playback"
 
+        /** No active audio: nothing can be played, paused or skipped. */
+        val IDLE_COMMANDS: Player.Commands = Player.Commands.Builder()
+            .add(Player.COMMAND_RELEASE)
+            .build()
+
         /**
-         * Ticket 04: only play/pause plus the read-only getters the notification
-         * needs. Seeking and previous/next are deliberately absent until later
-         * tickets add them.
+         * Ticket 04: play/pause plus the read-only getters the notification
+         * needs for the full song. There is no current line to step through, so
+         * the notification offers no previous/next line for the full song.
          */
-        val AVAILABLE_COMMANDS: Player.Commands = Player.Commands.Builder()
+        val SONG_COMMANDS: Player.Commands = Player.Commands.Builder()
             .add(Player.COMMAND_PLAY_PAUSE)
             .add(Player.COMMAND_GET_TIMELINE)
             .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
             .add(Player.COMMAND_GET_METADATA)
             .add(Player.COMMAND_RELEASE)
+            .build()
+
+        /**
+         * Ticket 06: while a line is previewed the notification adds previous
+         * and next line. Media3's default provider shows those two buttons for
+         * COMMAND_SEEK_TO_PREVIOUS/NEXT, and both the notification actions and
+         * the headphone keys reach the coordinator's queue navigation; seeking
+         * inside the line stays absent.
+         */
+        val LINE_COMMANDS: Player.Commands = SONG_COMMANDS.buildUpon()
+            .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+            .add(Player.COMMAND_SEEK_TO_NEXT)
             .build()
     }
 }
