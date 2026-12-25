@@ -1,5 +1,7 @@
 package com.lyricautopsy.app.playback
 
+import androidx.media3.common.Player
+
 /** Media3 clipping range: sentence-level precision, never sample-level. */
 data class ClipRange(
     val startMs: Long,
@@ -20,6 +22,14 @@ interface PlaybackEngineListener {
  */
 interface PlaybackEngine {
     val isPreview: Boolean
+
+    /**
+     * Ticket 04: the platform player behind this engine, or null for test
+     * engines. The media session only reads and observes it; the coordinator
+     * remains the only owner of the engine and its lifetime.
+     */
+    val platformPlayer: Player?
+        get() = null
 
     var listener: PlaybackEngineListener?
 

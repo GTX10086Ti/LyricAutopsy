@@ -1,12 +1,17 @@
 package com.lyricautopsy.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
 import com.lyricautopsy.app.baseline.BaselineContentProvider
@@ -32,6 +37,7 @@ import com.lyricautopsy.app.lyricimport.LyricImportPreferencesStore
 import com.lyricautopsy.app.migration.MigrationExportUiController
 import com.lyricautopsy.app.migration.MigrationImportUiController
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackSessionService
 import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewRepository
 import com.lyricautopsy.app.search.SearchRepository
@@ -157,8 +163,17 @@ class MainActivity : ComponentActivity() {
         RoomGrammarPackStateSource(grammarPackDao, lyricLineDataSource)
     }
 
+    /**
+     * Ticket 04: Android 13+ notification permission requested on launch,
+     * before background playback is ever relied on. Denial stays non-blocking.
+     */
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestNotificationPermissionIfNeeded()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
             LyricAutopsyTheme {
@@ -201,6 +216,23 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Ticket 04: the session service is a thin shell around the singleton
+        // coordinator; starting it is idempotent and Media3 posts no
+        // notification until audio is actually playing.
+        PlaybackSessionService.start(this)
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 }

@@ -1,6 +1,8 @@
 package com.lyricautopsy.app.playback
 
 import android.content.Context
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -26,7 +28,25 @@ class Media3PlaybackEngine(
     context: Context,
     override val isPreview: Boolean,
 ) : PlaybackEngine {
-    private val player: ExoPlayer = ExoPlayer.Builder(context).build()
+    /**
+     * Ticket 04: media audio focus and a local wake lock keep a playing line
+     * or song audible with the screen off; focus loss follows Media3's own
+     * pause/duck/resume policy.
+     */
+    private val player: ExoPlayer = ExoPlayer.Builder(context)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build(),
+            /* handleAudioFocus= */ true,
+        )
+        .setWakeMode(C.WAKE_MODE_LOCAL)
+        .build()
+
+    /** Ticket 04: the media session follows this player while the engine is audible. */
+    override val platformPlayer: Player
+        get() = player
 
     override var listener: PlaybackEngineListener? = null
 

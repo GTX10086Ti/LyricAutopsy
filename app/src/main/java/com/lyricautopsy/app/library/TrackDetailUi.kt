@@ -141,6 +141,7 @@ import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
 import com.lyricautopsy.app.playback.BoundaryEdit
 import com.lyricautopsy.app.playback.buildBackgroundLineQueue
+import com.lyricautopsy.app.playback.NowPlayingMetadata
 import com.lyricautopsy.app.playback.PracticeAuditionCoordinator
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
@@ -920,6 +921,36 @@ fun TrackDetailScreen(
                     recordingDurationMs = recordingDurationMs,
                     versionUuid = displayedVersion,
                     recordingRevision = annotationRecordingRevision,
+                )
+            } else {
+                null
+            },
+        )
+    }
+    // Ticket 04: the media notification names the song and the current line.
+    // Song detail owns these texts; the playback layer only holds them for the
+    // session shell. The same guard as the queue keeps the example reader from
+    // replacing its originating reader's now-playing text.
+    LaunchedEffect(
+        playback,
+        track.trackId,
+        track.displayTitle,
+        track.displayArtist,
+        contexts,
+        focusedOccurrence,
+    ) {
+        if (playback == null || focusedOccurrence != null) return@LaunchedEffect
+        val currentContexts = contexts
+        playback.submitNowPlaying(
+            if (currentContexts != null) {
+                NowPlayingMetadata(
+                    trackId = track.trackId,
+                    title = track.displayTitle,
+                    artist = track.displayArtist,
+                    lines = currentContexts.associate {
+                        it.current.lyricLineId to
+                            it.current.normalizedText.ifBlank { it.current.rawText }
+                    },
                 )
             } else {
                 null

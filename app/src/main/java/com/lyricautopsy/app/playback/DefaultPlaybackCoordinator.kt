@@ -28,6 +28,9 @@ class DefaultPlaybackCoordinator(
     private var lastMainPositionMs = 0L
     private var lastPreviewRequest: PreviewRequest? = null
     private var lastPreviewEnd: Long? = null
+    private var mainUri: String? = null
+    private var nowPlayingMetadata: NowPlayingMetadata? = null
+    private val activeEngineListeners = mutableListOf<() -> Unit>()
     private var volume: Float = 1f
 
     private val listener = object : PlaybackEngineListener {
@@ -87,6 +90,7 @@ class DefaultPlaybackCoordinator(
                 ?.resumePositionMs
         val engine = ensureMainEngine()
         mainTrackId = trackId
+        mainUri = uri
         mainPrepared = false
         engine.prepare(uri = uri, clip = null, loop = false)
         mainPrepared = true
@@ -116,6 +120,7 @@ class DefaultPlaybackCoordinator(
             ?.positionMs
             ?: lastMainPositionMs
         mainTrackId = trackId
+        mainUri = uri
         mainPrepared = false
         engine.prepare(uri = uri, clip = null, loop = false)
         mainPrepared = true
@@ -231,12 +236,48 @@ class DefaultPlaybackCoordinator(
         applyCommands(policy.restoreMain())
     }
 
+    override fun activePlaybackEngine(): PlaybackEngine? = when (policy.state) {
+        // Ticket 04: the session follows the audible engine; a paused pass is
+        // still held by the preview engine and a waiting gap by the same one.
+        is PlaybackState.Previewing -> previewEngine
+        is PlaybackState.PlayingMain, is PlaybackState.MainPaused -> mainEngine
+        else -> null
+    }
+
+    override fun addActiveEngineListener(listener: () -> Unit) {
+        if (listener !in activeEngineListeners) activeEngineListeners += listener
+    }
+
+    override fun removeActiveEngineListener(listener: () -> Unit) {
+        activeEngineListeners -= listener
+    }
+
+    override fun resumeMain() {
+        // Ticket 04: the media session's play action; the coordinator still
+        // owns the main engine and the remembered recording locator.
+        val paused = policy.state as? PlaybackState.MainPaused ?: return
+        val uri = mainUri ?: return
+        playTrack(paused.trackId, uri)
+    }
+
+    override fun submitNowPlaying(metadata: NowPlayingMetadata?) {
+        // Ticket 04: song detail owns the displayed texts; the playback layer
+        // only holds them for the media notification.
+        nowPlayingMetadata = metadata
+        publish()
+    }
+
+    override fun nowPlaying(): NowPlayingMetadata? = nowPlayingMetadata
+
     override fun release() {
+        // Ticket 04: notification metadata ends with the song, like the queue.
+        nowPlayingMetadata = null
         applyCommands(policy.release())
         // Ticket 03: leaving the song drops the queue so no stale line can be
         // reached afterwards.
         backgroundQueue.clear()
         mainTrackId = null
+        mainUri = null
         mainPrepared = false
         lastMainPositionMs = 0L
         lastPreviewRequest = null
@@ -376,5 +417,8 @@ class DefaultPlaybackCoordinator(
 
     private fun publish() {
         _state.value = policy.state
+        // Ticket 04: notify even when the published state value is unchanged,
+        // because a same-state preview request replaces the preview engine.
+        activeEngineListeners.toList().forEach { it() }
     }
 }

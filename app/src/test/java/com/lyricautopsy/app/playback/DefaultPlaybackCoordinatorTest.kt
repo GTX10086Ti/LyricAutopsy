@@ -3,6 +3,7 @@ package com.lyricautopsy.app.playback
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -1057,6 +1058,128 @@ class DefaultPlaybackCoordinatorTest {
         assertTrue(pausedEngine.released)
         assertTrue(factory.preview!!.playing)
         assertFalse(coordinator.isMainPlaying())
+    }
+
+    // ---- Ticket 04: media session ownership seam -------------------------
+
+    @Test
+    fun activeEngineFollowsOwnershipBetweenMainAndPreview() {
+        assertNull(coordinator.activePlaybackEngine())
+
+        coordinator.playTrack(TRACK, URI)
+        assertSame(factory.main, coordinator.activePlaybackEngine())
+
+        factory.main.position = 20_000L
+        coordinator.previewLine(TRACK, URI, LINE_1, 1_000L, 3_000L, loop = false)
+        assertSame(factory.preview, coordinator.activePlaybackEngine())
+
+        coordinator.pausePreview()
+        assertSame(factory.preview, coordinator.activePlaybackEngine())
+
+        // A parked song after a preview is not audible: no session item.
+        coordinator.stopPreview()
+        assertNull(coordinator.activePlaybackEngine())
+
+        // A natural preview end hands the audio back to the main engine.
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 20_000L
+        coordinator.previewLine(TRACK, URI, LINE_1, 1_000L, 3_000L, loop = false)
+        factory.preview?.end()
+        assertEquals(PlaybackState.PlayingMain(TRACK, 20_000L), coordinator.state.value)
+        assertSame(factory.main, coordinator.activePlaybackEngine())
+
+        coordinator.release()
+        assertNull(coordinator.activePlaybackEngine())
+    }
+
+    @Test
+    fun activeEngineListenerIsNotifiedOnOwnershipChangeAndSameStateReplacement() {
+        var notifications = 0
+        val listener = { notifications += 1 }
+        coordinator.addActiveEngineListener(listener)
+
+        coordinator.playTrack(TRACK, URI)
+        assertTrue(notifications >= 1)
+
+        coordinator.previewLine(TRACK, URI, LINE_1, 1_000L, 3_000L, loop = false)
+        val firstEngine = factory.preview
+        val beforeReplacement = notifications
+        coordinator.previewLine(TRACK, URI, LINE_1, 1_000L, 3_000L, loop = false)
+
+        // The state value is identical, yet the coordinator replaced the
+        // preview engine; the session must still follow the new one.
+        assertEquals(
+            PlaybackState.Previewing(LINE_1, loop = false, startMs = 1_000L, endMs = 3_000L),
+            coordinator.state.value,
+        )
+        assertNotSame(firstEngine, factory.preview)
+        assertSame(factory.preview, coordinator.activePlaybackEngine())
+        assertTrue(notifications > beforeReplacement)
+
+        coordinator.removeActiveEngineListener(listener)
+        val afterRemoval = notifications
+        coordinator.stopPreview()
+        assertEquals(afterRemoval, notifications)
+    }
+
+    @Test
+    fun resumeMainResumesThePausedSongWithItsRememberedRecording() {
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 12_500L
+        coordinator.pauseMain()
+        assertEquals(PlaybackState.MainPaused(TRACK, 12_500L), coordinator.state.value)
+
+        coordinator.resumeMain()
+
+        assertTrue(factory.main.playing)
+        assertEquals(URI, factory.main.preparedUri)
+        assertEquals(12_500L, factory.main.position)
+        assertEquals(PlaybackState.PlayingMain(TRACK, 12_500L), coordinator.state.value)
+
+        // The remembered recording is the last full-song request.
+        coordinator.playTrack(OTHER_TRACK, OTHER_URI)
+        factory.main.position = 3_000L
+        coordinator.pauseMain()
+        coordinator.resumeMain()
+        assertEquals(OTHER_URI, factory.main.preparedUri)
+        assertEquals(PlaybackState.PlayingMain(OTHER_TRACK, 3_000L), coordinator.state.value)
+    }
+
+    @Test
+    fun resumeMainIsInertUnlessTheFullSongIsPaused() {
+        coordinator.resumeMain()
+        assertNull(factory.mainOrNull())
+
+        coordinator.previewLine(TRACK, URI, LINE_1, 1_000L, 3_000L, loop = false)
+        val state = coordinator.state.value
+        coordinator.resumeMain()
+
+        assertEquals(state, coordinator.state.value)
+        assertFalse(coordinator.isMainPlaying())
+        assertNull(factory.mainOrNull())
+    }
+
+    @Test
+    fun nowPlayingMetadataIsHeldUntilReplacedOrReleased() {
+        val metadata = NowPlayingMetadata(
+            trackId = TRACK,
+            title = "Song",
+            artist = "Artist",
+            lines = mapOf(LINE_1 to "Current line"),
+        )
+        assertEquals(PlaybackState.Idle, coordinator.state.value)
+
+        coordinator.submitNowPlaying(metadata)
+        assertSame(metadata, coordinator.nowPlaying())
+        assertEquals(PlaybackState.Idle, coordinator.state.value)
+
+        coordinator.playTrack(TRACK, URI)
+        coordinator.release()
+        assertNull(coordinator.nowPlaying())
+
+        coordinator.submitNowPlaying(metadata)
+        coordinator.submitNowPlaying(null)
+        assertNull(coordinator.nowPlaying())
     }
 
     private fun queueOf(vararg lines: BackgroundLine) = BackgroundLineQueue(

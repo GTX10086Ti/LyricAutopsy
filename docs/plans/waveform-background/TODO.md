@@ -68,20 +68,22 @@ Work the frontier: any ticket whose blockers are all done. Tickets 01 and 02 can
 
 ## Ticket 04 — Media session service, notification, audio focus and wake mode
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 02
 - **What to build:** Playback becomes visible and controllable outside the app. A media session service hosts the existing single playback coordinator, and the system is handed whichever player is currently producing sound — the long-lived main player or the short-lived preview player. Locking the screen no longer stops audio, the notification names the song and the current line and offers play/pause, and the app asks for notification permission where the platform requires it. The service is a thin shell: the coordinator stays the only owner of the players.
 
 ### Acceptance criteria
-- [ ] A media session library is added at the same version as the existing ExoPlayer dependency, and a media session service hosts the existing coordinator without duplicating player ownership.
-- [ ] The session's player delegates to whichever engine is currently audible and follows a change of ownership between the main and preview engines.
-- [ ] The engine enables audio focus handling and a local wake mode, so playback does not stop when the screen turns off; focus loss follows the platform policy.
-- [ ] The manifest declares the media playback foreground service, the notification, the wake lock permission and the media-playback foreground service type.
-- [ ] On Android 13 and later the notification permission is requested before background playback is relied on.
-- [ ] The notification shows the song and the current line and offers play and pause; play/pause maps onto the resumable pause from Ticket 02.
-- [ ] Session callbacks arrive on the thread the coordinator already requires; the threading contract is unchanged.
-- [ ] Device tests cover the session service, the notification's content and its play/pause action.
-- [ ] Foreground behaviour is unchanged when the app is in front; no notification is shown for audio that is not playing.
+- [x] A media session library is added at the same version as the existing ExoPlayer dependency, and a media session service hosts the existing coordinator without duplicating player ownership.
+- [x] The session's player delegates to whichever engine is currently audible and follows a change of ownership between the main and preview engines.
+- [x] The engine enables audio focus handling and a local wake mode, so playback does not stop when the screen turns off; focus loss follows the platform policy.
+- [x] The manifest declares the media playback foreground service, the notification, the wake lock permission and the media-playback foreground service type.
+- [x] On Android 13 and later the notification permission is requested before background playback is relied on.
+- [x] The notification shows the song and the current line and offers play and pause; play/pause maps onto the resumable pause from Ticket 02.
+- [x] Session callbacks arrive on the thread the coordinator already requires; the threading contract is unchanged.
+- [x] Device tests cover the session service, the notification's content and its play/pause action.
+- [x] Foreground behaviour is unchanged when the app is in front; no notification is shown for audio that is not playing.
+
+**Verification** — Added `androidx.media3:media3-session:1.4.1`; `Media3PlaybackEngine` builds its ExoPlayer with media `AudioAttributes` and `handleAudioFocus = true` plus `C.WAKE_MODE_LOCAL`. `PlaybackSessionService` (Hilt `@AndroidEntryPoint` thin `MediaSessionService`) hosts one `MediaSession` around `PlaybackSessionPlayer`, a `SimpleBasePlayer` on the main looper that reads the coordinator state, follows the currently audible engine (preview while a line is previewed, held or paused; main while the song plays or is paused) through `activePlaybackEngine()` / `addActiveEngineListener`, and routes play/pause to `resumePreview`/`pausePreview` or `pauseMain`/`resumeMain`; it never owns the engines. `PlaybackSessionPresentation` is the pure state + metadata → title/artist/current-line mapping, and `TrackDetailScreen` submits `NowPlayingMetadata` (song title/artist and line texts) beside the background queue. The notification title is the song and its text is the current line (artist for the full song), offering only play/pause (previous/next belongs to Ticket 06); idle, parked and error states expose no item so no notification is shown for audio that is not playing. Manifest declares `WAKE_LOCK`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `POST_NOTIFICATIONS` and the non-exported `PlaybackSessionService` with `foregroundServiceType="mediaPlayback"` and the Media3 service action. `MainActivity` requests `POST_NOTIFICATIONS` on API 33+ at launch and starts the session service in `onStart`; the androidTest runner grants the permission before the suite so the system dialog cannot cover tests. Added 9 presentation JVM tests, 5 coordinator tests and `PlaybackSessionServiceDeviceTest` (notification content, notification play/pause action on a looping current line, and the session following main→preview→parked ownership with play/pause through `MediaController`). `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` passed; `:app:testDebugUnitTest` passed 1378 tests; on emulator-5554 `PlaybackSessionServiceDeviceTest` + `PlaybackCoordinatorInstrumentedTest` + `MainActivityTest` passed 25/25. Remaining gap: the audio-focus/wake-mode flags live on the private ExoPlayer builder and are verified by code review rather than a device assertion.
 
 ---
 
