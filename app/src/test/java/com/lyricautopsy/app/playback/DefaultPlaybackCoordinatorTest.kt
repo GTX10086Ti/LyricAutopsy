@@ -516,6 +516,359 @@ class DefaultPlaybackCoordinatorTest {
         )
     }
 
+    // ---- Ticket 02: the reader's current line and pause/resume ----------
+
+    @Test
+    fun currentLineOneShotParksMainWithoutAutoResume() {
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 20_000L
+
+        coordinator.previewLine(currentLineOneShot())
+
+        val previewing = coordinator.state.value as PlaybackState.Previewing
+        assertEquals(PlaybackPurpose.CURRENT_LINE, previewing.purpose)
+        assertEquals(1, previewing.totalPasses)
+        assertFalse(coordinator.isMainPlaying())
+        assertEquals(20_000L, factory.main.position)
+        factory.preview?.end()
+
+        assertFalse(coordinator.isMainPlaying())
+        assertEquals(20_000L, factory.main.position)
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 20_000L, wasPlaying = false),
+            coordinator.state.value,
+        )
+        assertTrue(factory.preview?.released == true)
+    }
+
+    @Test
+    fun currentLineLoopIsPolicyCountedAndNotEngineLooped() {
+        val scheduler = ManualGapScheduler()
+        val recording = RecordingEngineFactory()
+        val subject = DefaultPlaybackCoordinator(recording, gapScheduler = scheduler)
+        subject.playTrack(TRACK, URI)
+        subject.previewLine(currentLineLoop(gapMs = -1L))
+
+        val preview = recording.preview!!
+        assertEquals(0.5f, preview.appliedSpeed)
+        assertFalse("current-line passes are counted, not engine-looped", preview.loop)
+        assertEquals(ClipRange(1_000L, 2_200L), preview.clip)
+        val firstState = subject.state.value as PlaybackState.Previewing
+        assertEquals(PlaybackPurpose.CURRENT_LINE, firstState.purpose)
+        assertEquals(1, firstState.pass)
+        assertEquals(3, firstState.totalPasses)
+
+        preview.end()
+        assertEquals(2_400L, scheduler.waitMs)
+        val waiting = subject.state.value as PlaybackState.Previewing
+        assertEquals(PlaybackPurpose.CURRENT_LINE, waiting.purpose)
+        assertTrue(waiting.waiting)
+        assertEquals(1, waiting.pass)
+
+        scheduler.elapse()
+        assertEquals(2, (subject.state.value as PlaybackState.Previewing).pass)
+        assertEquals(
+            PlaybackPurpose.CURRENT_LINE,
+            (subject.state.value as PlaybackState.Previewing).purpose,
+        )
+        assertTrue(preview.playing)
+
+        preview.end()
+        scheduler.elapse()
+        assertEquals(3, (subject.state.value as PlaybackState.Previewing).pass)
+
+        preview.end()
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 0L, wasPlaying = false),
+            subject.state.value,
+        )
+        assertTrue(preview.released)
+        assertFalse(subject.isMainPlaying())
+    }
+
+    @Test
+    fun pausingAndResumingACurrentLineOneShotKeepsItsPassAndParkedSong() {
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 20_000L
+        coordinator.previewLine(currentLineOneShot())
+        val preview = factory.preview!!
+        preview.position = 900L
+
+        coordinator.pausePreview()
+
+        assertFalse("a paused pass is not playing", preview.playing)
+        val paused = coordinator.state.value as PlaybackState.Previewing
+        assertTrue(paused.paused)
+        assertEquals(1, paused.pass)
+        assertEquals(1, paused.totalPasses)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, paused.purpose)
+        assertFalse(coordinator.isMainPlaying())
+        assertEquals(20_000L, factory.main.position)
+
+        coordinator.resumePreview()
+
+        assertTrue(preview.playing)
+        assertTrue(coordinator.isPreviewPlaying())
+        val resumed = coordinator.state.value as PlaybackState.Previewing
+        assertFalse(resumed.paused)
+        assertEquals(1, resumed.pass)
+        assertEquals(1, resumed.totalPasses)
+        // Resuming continues the pass in place: no seek back to the start.
+        assertEquals(900L, preview.position)
+        assertFalse(coordinator.isMainPlaying())
+        assertEquals(20_000L, factory.main.position)
+    }
+
+    @Test
+    fun pausingAndResumingACurrentLineLoopKeepsItsPlanAndNeverAddsAPass() {
+        val scheduler = ManualGapScheduler()
+        val recording = RecordingEngineFactory()
+        val subject = DefaultPlaybackCoordinator(recording, gapScheduler = scheduler)
+        subject.playTrack(TRACK, URI)
+        recording.main.position = 20_000L
+        subject.previewLine(currentLineLoop(gapMs = 1_000L))
+        val preview = recording.preview!!
+
+        preview.end()
+        scheduler.elapse() // pass 2 starts
+        preview.position = 1_150L
+        val running = subject.state.value as PlaybackState.Previewing
+        assertEquals(2, running.pass)
+        assertEquals(3, running.totalPasses)
+
+        subject.pausePreview()
+
+        val paused = subject.state.value as PlaybackState.Previewing
+        assertEquals(running.copy(paused = true), paused)
+        assertFalse(preview.playing)
+        assertEquals(2, paused.pass)
+        assertEquals(3, paused.totalPasses)
+        assertEquals(0.5f, paused.speed)
+        assertEquals(1_000L, paused.gapMs)
+        assertFalse(subject.isMainPlaying())
+        assertEquals(20_000L, recording.main.position)
+
+        // A late completion from the paused pass changes nothing and resumes nothing.
+        preview.end()
+        assertEquals(paused, subject.state.value)
+        assertFalse(subject.isMainPlaying())
+        assertEquals(20_000L, recording.main.position)
+
+        subject.resumePreview()
+
+        assertEquals(running, subject.state.value)
+        val resumed = subject.state.value as PlaybackState.Previewing
+        assertEquals(2, resumed.pass)
+        assertEquals(3, resumed.totalPasses)
+        assertEquals(1_150L, preview.position)
+        assertTrue(subject.isPreviewPlaying())
+        assertFalse(subject.isMainPlaying())
+        assertEquals(1, scheduler.scheduleCount)
+
+        // The remaining plan still runs exactly one pass at a time.
+        preview.end()
+        assertEquals(1_000L, scheduler.waitMs)
+        scheduler.elapse()
+        assertEquals(3, (subject.state.value as PlaybackState.Previewing).pass)
+        preview.end()
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 20_000L, wasPlaying = false),
+            subject.state.value,
+        )
+        assertTrue(preview.released)
+    }
+
+    @Test
+    fun pausingDuringAGapCancelsTheQueuedPassAndResumeRequeuesTheWait() {
+        val scheduler = ManualGapScheduler()
+        val recording = RecordingEngineFactory()
+        val subject = DefaultPlaybackCoordinator(recording, gapScheduler = scheduler)
+        subject.playTrack(TRACK, URI)
+        subject.previewLine(currentLineLoop(gapMs = 1_000L))
+        val preview = recording.preview!!
+        preview.end()
+        val staleTimer = scheduler.callback!!
+        assertEquals(1_000L, scheduler.waitMs)
+
+        subject.pausePreview()
+
+        val paused = subject.state.value as PlaybackState.Previewing
+        assertTrue(paused.paused)
+        assertTrue(paused.waiting)
+        assertEquals(1, paused.pass)
+        assertNull(scheduler.waitMs)
+        assertFalse(preview.playing)
+
+        // The cancelled timer cannot start pass 2 while paused.
+        staleTimer()
+        assertEquals(paused, subject.state.value)
+        assertEquals(1, scheduler.scheduleCount)
+
+        subject.resumePreview()
+
+        val resumed = subject.state.value as PlaybackState.Previewing
+        assertFalse(resumed.paused)
+        assertTrue(resumed.waiting)
+        assertEquals(1, resumed.pass)
+        assertEquals(1_000L, scheduler.waitMs)
+        assertEquals(2, scheduler.scheduleCount)
+        assertFalse(preview.playing)
+
+        // The old timer stays inert; the requeued wait releases exactly pass 2.
+        staleTimer()
+        assertEquals(1, (subject.state.value as PlaybackState.Previewing).pass)
+        scheduler.elapse()
+        val secondPass = subject.state.value as PlaybackState.Previewing
+        assertEquals(2, secondPass.pass)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, secondPass.purpose)
+        assertTrue(preview.playing)
+    }
+
+    @Test
+    fun pauseThenStopBehavesLikeStopAndReleasesThePausedPreview() {
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 20_000L
+        coordinator.previewLine(currentLineOneShot())
+        val preview = factory.preview!!
+        coordinator.pausePreview()
+
+        coordinator.stopPreview()
+
+        assertTrue(preview.released)
+        assertFalse(coordinator.isPreviewPlaying())
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 20_000L, wasPlaying = false),
+            coordinator.state.value,
+        )
+        // Stopping an already stopped preview stays a no-op.
+        coordinator.stopPreview()
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 20_000L, wasPlaying = false),
+            coordinator.state.value,
+        )
+    }
+
+    @Test
+    fun pauseThenReplacementReplacesThePreviewAndThePausedEngineCannotTouchIt() {
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 20_000L
+        coordinator.previewLine(currentLineOneShot())
+        val pausedEngine = factory.preview!!
+        coordinator.pausePreview()
+
+        coordinator.previewLine(currentLineOneShot(lineId = LINE_2, startMs = 3_000L, endMs = 5_000L))
+        val newerEngine = factory.preview!!
+        assertTrue(pausedEngine.released)
+
+        // A late completion or stale failure from the paused pass is inert.
+        pausedEngine.end()
+        pausedEngine.fail("late error")
+
+        assertEquals(
+            PlaybackState.Previewing(
+                lineId = LINE_2,
+                loop = false,
+                startMs = 3_000L,
+                endMs = 5_000L,
+                purpose = PlaybackPurpose.CURRENT_LINE,
+            ),
+            coordinator.state.value,
+        )
+        assertTrue(coordinator.isPreviewPlaying())
+        assertTrue(newerEngine.playing)
+        assertFalse(coordinator.isMainPlaying())
+        assertEquals(20_000L, factory.main.position)
+    }
+
+    @Test
+    fun pauseThenPreviewFailureFollowsTodaysErrorPath() {
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 15_000L
+        coordinator.previewLine(currentLineOneShot())
+        val preview = factory.preview!!
+        coordinator.pausePreview()
+
+        preview.fail("解码失败")
+
+        assertTrue(preview.released)
+        assertNull(coordinator.previewPositionMs())
+        assertEquals(
+            PlaybackState.Error(PlaybackStage.PREVIEW, "解码失败"),
+            coordinator.state.value,
+        )
+        // The parked song position survives the failure for an explicit play.
+        coordinator.playTrack(TRACK, URI)
+        assertTrue(coordinator.isMainPlaying())
+        assertEquals(15_000L, factory.main.position)
+    }
+
+    @Test
+    fun pauseAndResumeLeaveAnOrdinaryPreviewAutoResumeUnchanged() {
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 20_000L
+        coordinator.previewLine(TRACK, URI, LINE_1, 1_000L, 3_000L, loop = false)
+        val preview = factory.preview!!
+
+        coordinator.pausePreview()
+        coordinator.resumePreview()
+        preview.end()
+
+        assertTrue(coordinator.isMainPlaying())
+        assertEquals(20_000L, factory.main.position)
+        assertEquals(PlaybackState.PlayingMain(TRACK, 20_000L), coordinator.state.value)
+    }
+
+    private fun currentLineOneShot(
+        lineId: Long = LINE_1,
+        startMs: Long = 1_000L,
+        endMs: Long = 3_000L,
+    ) = PreviewRequest(
+        trackId = TRACK,
+        lineId = lineId,
+        uri = URI,
+        startMs = startMs,
+        endMs = endMs,
+        loop = false,
+        purpose = PlaybackPurpose.CURRENT_LINE,
+    )
+
+    /** Ticket 02: a 1.2 s current-line loop at 0.5× with the chosen gap. */
+    private fun currentLineLoop(gapMs: Long) = PreviewRequest(
+        trackId = TRACK,
+        lineId = LINE_1,
+        uri = URI,
+        startMs = 1_000L,
+        endMs = 2_200L,
+        loop = true,
+        purpose = PlaybackPurpose.CURRENT_LINE,
+        speed = 0.5f,
+        repeatCount = 3,
+        gapMs = gapMs,
+    )
+
+    private class ManualGapScheduler : PracticeGapScheduler {
+        var waitMs: Long? = null
+        var callback: (() -> Unit)? = null
+        var scheduleCount: Int = 0
+            private set
+
+        override fun schedule(waitMs: Long, onElapsed: () -> Unit) {
+            this.waitMs = waitMs
+            this.callback = onElapsed
+            scheduleCount += 1
+        }
+
+        override fun cancel() {
+            waitMs = null
+            callback = null
+        }
+
+        /** The controlled clock: only a test can make a speaking wait elapse. */
+        fun elapse() {
+            callback?.invoke()
+        }
+    }
+
     private class RecordingEngineFactory : PlaybackEngineFactory {
         lateinit var main: FakeEngine
         var preview: FakeEngine? = null
@@ -543,9 +896,14 @@ class DefaultPlaybackCoordinatorTest {
         var playing = false
         var position = 0L
         var appliedVolume = 1f
+        var appliedSpeed = 1f
         var released = false
         var prepareCount = 0
         var endWhenStopped = false
+
+        override fun setSpeed(speed: Float) {
+            appliedSpeed = speed
+        }
 
         override fun prepare(uri: String, clip: ClipRange?, loop: Boolean) {
             preparedUri = uri

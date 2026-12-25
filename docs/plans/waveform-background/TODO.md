@@ -29,19 +29,21 @@ Work the frontier: any ticket whose blockers are all done. Tickets 01 and 02 can
 
 ## Ticket 02 — The current line becomes its own playback purpose and can be paused and resumed
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** The reader's 原句 and 单句循环 are distinguishable from intensive-listening work at the playback layer, and a playing line can be paused and resumed without losing its place. A pause keeps the current pass, the loop plan and the parked full-song position; resuming continues from where the line stopped. Intensive-listening drafts, the speaking gap between passes, boundary auditions and revealed review auditions keep their existing purposes and behaviour, and ordinary one-shot lyric previews are unchanged. This ticket delivers the playback vocabulary the background work depends on; nothing yet continues in the background.
 
 ### Acceptance criteria
-- [ ] A new playback purpose identifies the reader's current line; 原句 and 单句循环 requests carry it, while intensive-listening drafts, boundary auditions and review auditions keep the practice and audition purposes.
-- [ ] The single-line loop and the intensive-listening draft loop are distinguishable by purpose alone, even when both loop a range.
-- [ ] A preview can be paused and resumed through the playback controller, keeping the current pass, the planned pass count, the speed, the gap setting and the parked full-song position.
-- [ ] Pausing and resuming never restarts the pass, never adds a pass, and never resumes the full song by itself.
-- [ ] A pause followed by a stop, a replacement request or a failure behaves exactly as a stop would today; a late completion from a paused pass cannot finish or advance a newer request.
-- [ ] The controller keeps its existing threading contract; no cross-thread messaging is introduced.
-- [ ] Coordinator tests using the existing fake engines cover the new purpose end to end, including pause/resume and the unchanged practice and audition paths.
-- [ ] Existing foreground behaviour — ordinary one-shot lyric previews, intensive-listening editing, review ratings and scheduling — stays green.
+- [x] A new playback purpose identifies the reader's current line; 原句 and 单句循环 requests carry it, while intensive-listening drafts, boundary auditions and review auditions keep the practice and audition purposes.
+- [x] The single-line loop and the intensive-listening draft loop are distinguishable by purpose alone, even when both loop a range.
+- [x] A preview can be paused and resumed through the playback controller, keeping the current pass, the planned pass count, the speed, the gap setting and the parked full-song position.
+- [x] Pausing and resuming never restarts the pass, never adds a pass, and never resumes the full song by itself.
+- [x] A pause followed by a stop, a replacement request or a failure behaves exactly as a stop would today; a late completion from a paused pass cannot finish or advance a newer request.
+- [x] The controller keeps its existing threading contract; no cross-thread messaging is introduced.
+- [x] Coordinator tests using the existing fake engines cover the new purpose end to end, including pause/resume and the unchanged practice and audition paths.
+- [x] Existing foreground behaviour — ordinary one-shot lyric previews, intensive-listening editing, review ratings and scheduling — stays green.
+
+**Verification** — Added `PlaybackPurpose.CURRENT_LINE`; the reader's 原句 (collapsed and expanded 精听) and 单句循环 now carry it, while draft 试听/循环, boundary auditions, `ExternalAnnotationDialog`, `PracticeContextCard` (lexeme context + review) and lexeme-mode `onPlayLine` keep `PRACTICE`/`AUDITION`/`LYRIC_PREVIEW`. `PreviewPolicy` counts passes and gaps for `CURRENT_LINE` loops, lets `CURRENT_LINE` park the full song without auto-resume, and adds `pausePreview()`/`resumePreview()` (new `PlaybackState.Previewing.paused`, `PausePreview`/`ResumePreview` commands) that keep pass, pass plan, speed, gap and the parked snapshot; a paused pass ignores late end/gap events, and pause→stop/replacement/failure behaves like stop. Added 13 policy tests and 9 coordinator tests on the existing fake engines, and updated the existing device tests that assert the reader's 原句/单句循环 purpose (plus one scroll into view before the lexeme card audition because of the taller waveform canvas). `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` passed; `:app:testDebugUnitTest` passed 1344 tests with 0 failures; on emulator-5554 (ABR-AL80, API 35) `TrackDetailPlaybackUiTest` 92/92, `TrackDetailTranslationUiTest` 8/8 and `PlaybackCoordinatorInstrumentedTest` 9/9 passed. The 16 remaining failures in `PracticeClipUiDeviceTest` (4), `Ticket34TouchTargetDeviceTest` (2) and `ReviewPracticeUiTest` (10) are pre-existing on this 720×1280 viewport: they reproduce with the waveform canvas held at its old 48 dp height and at the pre-Ticket-02 tree, in lexeme/review-card tests untouched by this ticket (stale V1.3 reading-layout expectations and off-screen card taps).
 
 ---
 

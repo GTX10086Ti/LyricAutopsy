@@ -1,6 +1,7 @@
 package com.lyricautopsy.app.playback
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -354,6 +355,292 @@ class PreviewPolicyTest {
         assertNull(policy.snapshot)
         assertEquals(PlaybackState.PlayingMain(TRACK, 42_000L), policy.state)
     }
+
+    // ---- Ticket 02: the reader's current line and pause/resume ----------
+
+    @Test
+    fun currentLineOneShotParksTheSongWithoutResumePermission() {
+        val currentLine = request(purpose = PlaybackPurpose.CURRENT_LINE)
+        val commands = policy.startPreview(currentLine, MainPlaybackInfo(TRACK, 42_000L, true))
+
+        assertEquals(listOf(PlaybackCommand.PauseMain(42_000L)), commands.dropLast(1))
+        assertEquals(PlaybackCommand.StartPreview(currentLine), commands.last())
+        assertEquals(MainSnapshot(TRACK, 42_000L, wasPlaying = false), policy.snapshot)
+        assertEquals(
+            PlaybackState.Previewing(
+                LINE_1,
+                loop = false,
+                startMs = 1_000L,
+                endMs = 3_000L,
+                purpose = PlaybackPurpose.CURRENT_LINE,
+            ),
+            policy.state,
+        )
+
+        assertEquals(listOf(PlaybackCommand.FinishPreview), policy.previewEnded())
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = false),
+            policy.state,
+        )
+        assertTrue(policy.restoreMain().isEmpty())
+        assertEquals(42_000L, policy.snapshot?.positionMs)
+    }
+
+    @Test
+    fun currentLineLoopIsCountedPassByPassAndEndsQuietlyLikePractice() {
+        policy.startPreview(currentLineLoop(), MainPlaybackInfo(TRACK, 42_000L, true))
+
+        val first = policy.previewEnded().single() as PlaybackCommand.SchedulePracticeGap
+        assertEquals(1_000L, first.waitMs)
+        var running = policy.state as PlaybackState.Previewing
+        assertEquals(PlaybackPurpose.CURRENT_LINE, running.purpose)
+        assertEquals(1, running.pass)
+        assertEquals(3, running.totalPasses)
+
+        assertEquals(listOf(PlaybackCommand.ReplayPreview), policy.gapElapsed(first.token))
+        running = policy.state as PlaybackState.Previewing
+        assertEquals(2, running.pass)
+        assertEquals(0.5f, running.speed)
+        assertEquals(1_000L, running.gapMs)
+
+        val second = policy.previewEnded().single() as PlaybackCommand.SchedulePracticeGap
+        assertEquals(listOf(PlaybackCommand.ReplayPreview), policy.gapElapsed(second.token))
+        assertEquals(3, (policy.state as PlaybackState.Previewing).pass)
+
+        assertEquals(listOf(PlaybackCommand.FinishPreview), policy.previewEnded())
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = false),
+            policy.state,
+        )
+        assertTrue(policy.restoreMain().isEmpty())
+    }
+
+    @Test
+    fun singleLineLoopAndPracticeLoopAreDistinguishableByPurposeAlone() {
+        val currentLinePolicy = PreviewPolicy()
+        val practicePolicy = PreviewPolicy()
+        val base = currentLineLoop(gapMs = 0L)
+
+        currentLinePolicy.startPreview(base, main = null)
+        practicePolicy.startPreview(base.copy(purpose = PlaybackPurpose.PRACTICE), main = null)
+
+        val currentLine = currentLinePolicy.state as PlaybackState.Previewing
+        val practice = practicePolicy.state as PlaybackState.Previewing
+        assertEquals(PlaybackPurpose.CURRENT_LINE, currentLine.purpose)
+        assertEquals(PlaybackPurpose.PRACTICE, practice.purpose)
+        // Every other field is identical: the difference is purpose alone.
+        assertEquals(practice.copy(purpose = PlaybackPurpose.CURRENT_LINE), currentLine)
+        assertEquals(currentLinePolicy.previewEnded(), practicePolicy.previewEnded())
+    }
+
+    @Test
+    fun pausingAOneShotCurrentLineKeepsItsPlanAndLateEventsAreInert() {
+        policy.startPreview(
+            request(purpose = PlaybackPurpose.CURRENT_LINE),
+            MainPlaybackInfo(TRACK, 42_000L, true),
+        )
+
+        assertEquals(listOf(PlaybackCommand.PausePreview), policy.pausePreview())
+
+        val paused = policy.state as PlaybackState.Previewing
+        assertTrue(paused.paused)
+        assertEquals(1, paused.pass)
+        assertEquals(1, paused.totalPasses)
+        assertEquals(1f, paused.speed)
+        assertEquals(0L, paused.gapMs)
+        assertEquals(MainSnapshot(TRACK, 42_000L, wasPlaying = false), policy.snapshot)
+
+        // A late end or timer while paused cannot finish the pass or resume.
+        assertTrue(policy.previewEnded().isEmpty())
+        assertTrue(policy.gapElapsed(0L).isEmpty())
+        assertEquals(paused, policy.state)
+
+        assertEquals(listOf(PlaybackCommand.ResumePreview), policy.resumePreview())
+        assertEquals(paused.copy(paused = false), policy.state)
+        assertEquals(1, (policy.state as PlaybackState.Previewing).pass)
+        assertFalse(policy.state is PlaybackState.PlayingMain)
+        assertEquals(MainSnapshot(TRACK, 42_000L, wasPlaying = false), policy.snapshot)
+    }
+
+    @Test
+    fun pausingALoopKeepsItsPassPlanSpeedAndGapAndResumeNeverAddsAPass() {
+        policy.startPreview(currentLineLoop(), MainPlaybackInfo(TRACK, 42_000L, true))
+        val wait = policy.previewEnded().single() as PlaybackCommand.SchedulePracticeGap
+        policy.gapElapsed(wait.token) // pass 2 is running
+        val running = policy.state as PlaybackState.Previewing
+        assertEquals(2, running.pass)
+
+        assertEquals(listOf(PlaybackCommand.PausePreview), policy.pausePreview())
+        val paused = policy.state as PlaybackState.Previewing
+        assertEquals(running.copy(paused = true), paused)
+        assertEquals(2, paused.pass)
+        assertEquals(3, paused.totalPasses)
+        assertEquals(0.5f, paused.speed)
+        assertEquals(1_000L, paused.gapMs)
+        assertEquals(42_000L, policy.snapshot?.positionMs)
+
+        // The paused pass cannot finish or advance while held.
+        assertTrue(policy.previewEnded().isEmpty())
+        assertTrue(policy.gapElapsed(wait.token).isEmpty())
+        assertEquals(paused, policy.state)
+
+        assertEquals(listOf(PlaybackCommand.ResumePreview), policy.resumePreview())
+        assertEquals(running, policy.state)
+        assertEquals(2, (policy.state as PlaybackState.Previewing).pass)
+
+        // The next natural end still belongs to pass 2 and only queues its gap.
+        val nextWait = policy.previewEnded().single() as PlaybackCommand.SchedulePracticeGap
+        assertEquals(1_000L, nextWait.waitMs)
+        assertEquals(2, (policy.state as PlaybackState.Previewing).pass)
+        assertEquals(
+            PlaybackState.Previewing(
+                lineId = LINE_1,
+                loop = true,
+                startMs = 1_000L,
+                endMs = 2_200L,
+                purpose = PlaybackPurpose.CURRENT_LINE,
+                speed = 0.5f,
+                repeatCount = 3,
+                pass = 2,
+                totalPasses = 3,
+                waiting = true,
+                gapWaitMs = 1_000L,
+                gapToken = nextWait.token,
+                gapMs = 1_000L,
+            ),
+            policy.state,
+        )
+    }
+
+    @Test
+    fun pausingDuringAGapCancelsTheTimerAndResumeRequeuesTheSameWait() {
+        policy.startPreview(
+            currentLineLoop(gapMs = -1L),
+            MainPlaybackInfo(TRACK, 42_000L, true),
+        )
+        val wait = policy.previewEnded().single() as PlaybackCommand.SchedulePracticeGap
+        assertEquals(2_400L, wait.waitMs)
+
+        assertEquals(
+            listOf(PlaybackCommand.CancelPracticeGap, PlaybackCommand.PausePreview),
+            policy.pausePreview(),
+        )
+        val paused = policy.state as PlaybackState.Previewing
+        assertTrue(paused.paused)
+        assertTrue(paused.waiting)
+        assertEquals(1, paused.pass)
+        // The cancelled timer and any gap callback while paused are inert.
+        assertTrue(policy.gapElapsed(wait.token).isEmpty())
+        assertTrue(policy.gapElapsed(0L).isEmpty())
+        assertEquals(paused, policy.state)
+
+        val resumed = policy.resumePreview().single() as PlaybackCommand.SchedulePracticeGap
+        assertEquals(2_400L, resumed.waitMs)
+        assertTrue(resumed.token != wait.token)
+        val resumedState = policy.state as PlaybackState.Previewing
+        assertFalse(resumedState.paused)
+        assertTrue(resumedState.waiting)
+        assertEquals(1, resumedState.pass)
+
+        // The old timer stays inert; the new one adds exactly one planned pass.
+        assertTrue(policy.gapElapsed(wait.token).isEmpty())
+        assertEquals(listOf(PlaybackCommand.ReplayPreview), policy.gapElapsed(resumed.token))
+        assertEquals(2, (policy.state as PlaybackState.Previewing).pass)
+        assertFalse((policy.state as PlaybackState.Previewing).waiting)
+    }
+
+    @Test
+    fun pauseAndResumeIgnoreAnythingButALivePreview() {
+        assertTrue(policy.pausePreview().isEmpty())
+        assertTrue(policy.resumePreview().isEmpty())
+
+        policy.startPreview(currentLineLoop(), main = null)
+        assertTrue(policy.resumePreview().isEmpty())
+        assertEquals(listOf(PlaybackCommand.PausePreview), policy.pausePreview())
+        assertTrue(policy.pausePreview().isEmpty())
+        assertEquals(listOf(PlaybackCommand.ResumePreview), policy.resumePreview())
+        assertTrue(policy.resumePreview().isEmpty())
+    }
+
+    @Test
+    fun pauseThenStopParksTheSongAndDropsTheQueuedGap() {
+        policy.startPreview(currentLineLoop(), MainPlaybackInfo(TRACK, 42_000L, true))
+        policy.pausePreview()
+
+        assertEquals(listOf(PlaybackCommand.FinishPreview), policy.stopPreview())
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = false),
+            policy.state,
+        )
+        assertTrue(policy.previewEnded().isEmpty())
+        assertTrue(policy.resumePreview().isEmpty())
+        assertTrue(policy.restoreMain().isEmpty())
+        assertEquals(42_000L, policy.snapshot?.positionMs)
+    }
+
+    @Test
+    fun pauseDuringGapThenStopCancelsTheGapAndParksTheSong() {
+        policy.startPreview(currentLineLoop(), MainPlaybackInfo(TRACK, 42_000L, true))
+        policy.previewEnded()
+        policy.pausePreview()
+
+        assertEquals(
+            listOf(PlaybackCommand.CancelPracticeGap, PlaybackCommand.FinishPreview),
+            policy.stopPreview(),
+        )
+        assertEquals(
+            PlaybackState.MainPausedForPreview(TRACK, 42_000L, wasPlaying = false),
+            policy.state,
+        )
+    }
+
+    @Test
+    fun pauseThenReplacementStartsAFreshRequestAndKeepsTheParkedSnapshot() {
+        policy.startPreview(currentLineLoop(), MainPlaybackInfo(TRACK, 42_000L, true))
+        val wait = policy.previewEnded().single() as PlaybackCommand.SchedulePracticeGap
+        policy.gapElapsed(wait.token)
+        policy.pausePreview()
+
+        val replacement = request(lineId = LINE_2, purpose = PlaybackPurpose.CURRENT_LINE)
+        assertEquals(
+            listOf(PlaybackCommand.StartPreview(replacement)),
+            policy.startPreview(replacement, MainPlaybackInfo(TRACK, 42_000L, false)),
+        )
+        val fresh = policy.state as PlaybackState.Previewing
+        assertEquals(LINE_2, fresh.lineId)
+        assertEquals(1, fresh.pass)
+        assertFalse(fresh.paused)
+        assertFalse(fresh.waiting)
+        assertEquals(MainSnapshot(TRACK, 42_000L, wasPlaying = false), policy.snapshot)
+    }
+
+    @Test
+    fun pauseThenPreviewErrorFollowsTodaysErrorPath() {
+        policy.startPreview(currentLineLoop(), MainPlaybackInfo(TRACK, 42_000L, true))
+        policy.pausePreview()
+
+        assertEquals(
+            listOf(PlaybackCommand.FinishPreview),
+            policy.onError(PlaybackStage.PREVIEW, "解码失败"),
+        )
+        assertEquals(PlaybackState.Error(PlaybackStage.PREVIEW, "解码失败"), policy.state)
+        assertEquals(42_000L, policy.snapshot?.positionMs)
+        assertTrue(policy.resumePreview().isEmpty())
+    }
+
+    /** Ticket 02: a 1.2 s current-line loop at 0.5× with a one-second gap. */
+    private fun currentLineLoop(gapMs: Long = 1_000L) = PreviewRequest(
+        trackId = TRACK,
+        lineId = LINE_1,
+        uri = "content://audio/track",
+        startMs = 1_000L,
+        endMs = 2_200L,
+        loop = true,
+        purpose = PlaybackPurpose.CURRENT_LINE,
+        speed = 0.5f,
+        repeatCount = 3,
+        gapMs = gapMs,
+    )
 
     private fun request(
         lineId: Long = LINE_1,

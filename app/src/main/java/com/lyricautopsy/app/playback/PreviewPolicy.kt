@@ -13,9 +13,12 @@ import kotlin.math.roundToLong
  * - An ordinary lyric preview that reaches its own end resumes the full song
  *   automatically when it started while the song was playing (prototype rule:
  *   single slice ends on its own -> stop the slice, resume the full song).
- * - Practice and auditions take the audio over: their snapshot keeps the parked
- *   track and position but never the permission to resume, so a later 原句
- *   preview cannot hand the song back.
+ * - Practice, auditions and the reader's current line take the audio over:
+ *   their snapshot keeps the parked track and position but never the permission
+ *   to resume, so a later 原句 preview cannot hand the song back.
+ * - Ticket 02: the reader's current line ([PlaybackPurpose.CURRENT_LINE]) is
+ *   managed pass by pass like practice and can be paused and resumed on the
+ *   same pass; it never restarts the pass or resumes the full song by itself.
  * - A preview stopped by the user or replaced by another selection parks the
  *   main player instead; it is resumed only on an explicit request, so
  *   consecutive previews never restart the full song in between.
@@ -128,13 +131,18 @@ class PreviewPolicy {
      */
     fun previewEnded(): List<PlaybackCommand> {
         val preview = state as? PlaybackState.Previewing ?: return emptyList()
+        // Ticket 02: a paused pass is not over. A late completion must not
+        // finish it, advance it or resume the full song.
+        if (preview.paused) return emptyList()
         // A completion delivered while the learner is speaking belongs to the
         // pass that already ended; it must not add another pass.
         if (preview.waiting) return emptyList()
-        // A user-managed practice loop counts each pass itself: replay until
-        // the planned pass is reached, then finish quietly on the last one.
-        // repeatCount == 0 means unlimited and never finishes by itself.
-        if (preview.purpose == PlaybackPurpose.PRACTICE && preview.loop) {
+        // A user-managed loop counts each pass itself: replay until the planned
+        // pass is reached, then finish quietly on the last one. Practice and
+        // the reader's current line share the counting rules while keeping
+        // their purposes distinguishable. repeatCount == 0 means unlimited and
+        // never finishes by itself.
+        if (preview.purpose.isManagedLoop() && preview.loop) {
             val hasNextPass = preview.totalPasses == 0 || preview.pass < preview.totalPasses
             if (hasNextPass) {
                 val waitMs = gapDurationMs(preview)
@@ -172,6 +180,7 @@ class PreviewPolicy {
      */
     fun gapElapsed(token: Long): List<PlaybackCommand> {
         val preview = state as? PlaybackState.Previewing ?: return emptyList()
+        if (preview.paused) return emptyList()
         if (!preview.waiting || preview.gapToken != token) return emptyList()
         state = preview.copy(
             pass = preview.pass + 1,
@@ -180,6 +189,41 @@ class PreviewPolicy {
             gapToken = 0L,
         )
         return listOf(PlaybackCommand.ReplayPreview)
+    }
+
+    /**
+     * Ticket 02: pauses the live preview on its current pass. The pass, the
+     * planned pass count, the speed, the gap setting and the parked full-song
+     * snapshot all stay intact. A queued speaking gap is cancelled so the next
+     * pass cannot start while paused; resuming schedules that wait again.
+     */
+    fun pausePreview(): List<PlaybackCommand> {
+        val preview = state as? PlaybackState.Previewing ?: return emptyList()
+        if (preview.paused) return emptyList()
+        val commands = preview.cancelQueuedGap().toMutableList()
+        commands += PlaybackCommand.PausePreview
+        // Clearing the token makes a late timer from the cancelled gap inert.
+        state = preview.copy(paused = true, gapToken = 0L)
+        return commands
+    }
+
+    /**
+     * Ticket 02: resumes only a paused preview. A paused pass continues on the
+     * same engine without a seek or another pass; a paused gap is scheduled
+     * again so the next planned pass still follows its speaking wait. The full
+     * song is never resumed here.
+     */
+    fun resumePreview(): List<PlaybackCommand> {
+        val preview = state as? PlaybackState.Previewing ?: return emptyList()
+        if (!preview.paused) return emptyList()
+        if (preview.waiting) {
+            gapGeneration += 1
+            val token = gapGeneration
+            state = preview.copy(paused = false, gapToken = token)
+            return listOf(PlaybackCommand.SchedulePracticeGap(preview.gapWaitMs, token))
+        }
+        state = preview.copy(paused = false)
+        return listOf(PlaybackCommand.ResumePreview)
     }
 
     /**
@@ -258,6 +302,10 @@ class PreviewPolicy {
         commands += PlaybackCommand.ReleasePlayers
         return commands
     }
+
+    /** Tickets 02/07: purposes whose loops are counted pass by pass here. */
+    private fun PlaybackPurpose.isManagedLoop(): Boolean =
+        this == PlaybackPurpose.PRACTICE || this == PlaybackPurpose.CURRENT_LINE
 
     private fun gapDurationMs(preview: PlaybackState.Previewing): Long = when (preview.gapMs) {
         1_000L, 2_000L -> preview.gapMs

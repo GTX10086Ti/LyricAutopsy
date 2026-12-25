@@ -1211,7 +1211,13 @@ fun TrackDetailScreen(
     LaunchedEffect(playbackState) {
         val preview = playbackState as? PlaybackState.Previewing
         if (preview == null ||
-            preview.purpose !in setOf(PlaybackPurpose.PRACTICE, PlaybackPurpose.AUDITION)
+            preview.purpose !in setOf(
+                PlaybackPurpose.PRACTICE,
+                PlaybackPurpose.AUDITION,
+                // Ticket 02: the collapsed single-line loop used to show the
+                // playhead while it was a practice request.
+                PlaybackPurpose.CURRENT_LINE,
+            )
         ) {
             waveformPlayheadMs = null
             return@LaunchedEffect
@@ -2090,9 +2096,11 @@ private fun ColumnScope.TrackDetailLyricsMode(
                     cancelBoundaryAudition()
                     val line = lineContexts[index].current
                     val preview = playbackState as? PlaybackState.Previewing
+                    // Ticket 02: the reader's 原句 carries the current-line
+                    // purpose whether or not 精听 is open, so one state covers
+                    // its stop/playing indicator again.
                     val previewing = preview?.lineId == line.lyricLineId &&
-                        preview.purpose == PlaybackPurpose.LYRIC_PREVIEW
-                    val samePracticeLine = practiceLineId == line.lyricLineId && index == selectedIndex
+                        preview.purpose.isReaderPreview()
                     when {
                         previewing -> stopPracticeAudio()
                         playback != null && audioUri != null -> {
@@ -2107,11 +2115,7 @@ private fun ColumnScope.TrackDetailLyricsMode(
                                     startMs = line.startTimeMs,
                                     endMs = line.endTimeMs,
                                     loop = false,
-                                    purpose = if (samePracticeLine) {
-                                        PlaybackPurpose.PRACTICE
-                                    } else {
-                                        PlaybackPurpose.LYRIC_PREVIEW
-                                    },
+                                    purpose = PlaybackPurpose.CURRENT_LINE,
                                 ),
                             )
                         }
@@ -2315,7 +2319,9 @@ private fun ColumnScope.TrackDetailLyricsMode(
                                 startMs = line.startTimeMs,
                                 endMs = line.endTimeMs,
                                 loop = loop,
-                                purpose = PlaybackPurpose.PRACTICE,
+                                // Ticket 02: expanded 精听 原句/单句循环 are still
+                                // the reader's current line, not a draft request.
+                                purpose = PlaybackPurpose.CURRENT_LINE,
                                 // 原句 stays a normal-speed one-shot; only the
                                 // full-line loop follows the chosen speed/count.
                                 speed = if (loop) practicePreferences.speed else 1f,
@@ -2351,11 +2357,11 @@ private fun ColumnScope.TrackDetailLyricsMode(
                             recordingDurationMs?.takeIf { it > 0L } ?: practiceDurationMs,
                         )
                     ) {
-                        // Ticket 25: 单句循环 honours the same plan whether or not
-                        // the editor is open. It is a practice request of the
-                        // normalized full line, never the draft A/B range, so a
-                        // collapsed loop also parks the song instead of looping
-                        // forever at normal speed.
+                        // Tickets 02/25: 单句循环 honours the same plan whether or
+                        // not the editor is open. It is the reader's current
+                        // line of the normalized full line, never the draft A/B
+                        // range, so a collapsed loop also parks the song instead
+                        // of looping forever at normal speed.
                         claimPracticePlayback()
                         playback?.previewLine(
                             PreviewRequest(
@@ -2365,7 +2371,7 @@ private fun ColumnScope.TrackDetailLyricsMode(
                                 startMs = line.startTimeMs,
                                 endMs = line.endTimeMs,
                                 loop = true,
-                                purpose = PlaybackPurpose.PRACTICE,
+                                purpose = PlaybackPurpose.CURRENT_LINE,
                                 speed = practicePreferences.speed,
                                 repeatCount = practicePreferences.repeatCount,
                                 gapMs = practicePreferences.gapMs,
@@ -4356,7 +4362,7 @@ private fun LyricLineBrowser(
                         val line = context.current
                         val preview = playbackState as? PlaybackState.Previewing
                         val previewing = preview?.lineId == line.lyricLineId &&
-                            preview.purpose == PlaybackPurpose.LYRIC_PREVIEW
+                            preview.purpose.isReaderPreview()
                         LyricLineRow(
                             context = context,
                             trackDurationMs = trackDurationMs,
@@ -4376,7 +4382,9 @@ private fun LyricLineBrowser(
                             previewing = previewing,
                             practicePlaying = preview?.lineId == line.lyricLineId &&
                                 (preview.purpose == PlaybackPurpose.PRACTICE ||
-                                    preview.purpose == PlaybackPurpose.AUDITION),
+                                    preview.purpose == PlaybackPurpose.AUDITION ||
+                                    // Ticket 02: expanded 原句/单句循环 still show 停止.
+                                    preview.purpose == PlaybackPurpose.CURRENT_LINE),
                             loopEnabled = preview?.let {
                                 it.lineId == line.lyricLineId &&
                                     it.loop &&
@@ -4442,17 +4450,19 @@ private fun LyricLineBrowser(
                             onPracticeLinePlayback = { loop -> onPracticeLinePlayback(line, loop) },
                             onPracticeStop = onPracticeStop,
                             onPracticeSave = onPracticeSave,
+                            // Ticket 02: the reader's current-line loop counts
+                            // passes and gaps exactly like the practice plan.
                             practicePass = preview?.takeIf {
                                 it.lineId == line.lyricLineId &&
-                                    it.purpose == PlaybackPurpose.PRACTICE
+                                    it.purpose.hasLinePassPlan()
                             }?.pass ?: 1,
                             practiceTotalPasses = preview?.takeIf {
                                 it.lineId == line.lyricLineId &&
-                                    it.purpose == PlaybackPurpose.PRACTICE
+                                    it.purpose.hasLinePassPlan()
                             }?.totalPasses ?: practiceRepeatCount,
                             waitingGapMs = preview?.takeIf {
                                 it.lineId == line.lyricLineId &&
-                                    it.purpose == PlaybackPurpose.PRACTICE
+                                    it.purpose.hasLinePassPlan()
                             }?.gapWaitMs ?: 0L,
                         )
                     }
@@ -6577,6 +6587,17 @@ private fun formatPlaybackTime(positionMs: Long): String {
     val totalSeconds = (positionMs.coerceAtLeast(0L) / 1_000L)
     return "%02d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
 }
+
+/**
+ * Ticket 02: purposes that identify the reader's current line in the reader.
+ * Ordinary lexeme previews keep LYRIC_PREVIEW, so both show the same state.
+ */
+private fun PlaybackPurpose.isReaderPreview(): Boolean =
+    this == PlaybackPurpose.CURRENT_LINE || this == PlaybackPurpose.LYRIC_PREVIEW
+
+/** Tickets 02/25: loops whose pass count and gap belong to the reader's line. */
+private fun PlaybackPurpose.hasLinePassPlan(): Boolean =
+    this == PlaybackPurpose.PRACTICE || this == PlaybackPurpose.CURRENT_LINE
 
 private fun previewStatusLabel(state: PlaybackState): String {
     val previewing = state as? PlaybackState.Previewing ?: return "未在预览"

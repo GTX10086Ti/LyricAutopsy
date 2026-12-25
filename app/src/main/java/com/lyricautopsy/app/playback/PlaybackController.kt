@@ -54,6 +54,19 @@ interface PlaybackController {
     /** Stops and releases the preview player; the main player stays parked. */
     fun stopPreview()
 
+    /**
+     * Ticket 02: pauses the current clipped preview without losing its pass,
+     * loop plan or parked full-song position. Follows the same main-thread
+     * contract as every other method here.
+     */
+    fun pausePreview() = Unit
+
+    /**
+     * Ticket 02: resumes a paused preview from the same pass. Never restarts
+     * the pass, never adds one and never resumes the full song.
+     */
+    fun resumePreview() = Unit
+
     /** Explicit "resume full song": only when it was playing before the preview. */
     fun restoreMainIfAppropriate()
 

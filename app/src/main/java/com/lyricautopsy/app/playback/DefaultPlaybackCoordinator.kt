@@ -33,9 +33,14 @@ class DefaultPlaybackCoordinator(
         override fun onEnded(engine: PlaybackEngine) {
             when (engine) {
                 previewEngine -> {
-                    // Read the parked position before the engine is released.
-                    lastPreviewEnd = engine.positionMs().takeIf { it > 0L }
-                        ?: lastPreviewRequest?.let { it.endMs - it.startMs }
+                    // Ticket 02: a late completion from a paused pass is not an
+                    // end, so it neither records an end nor finishes the pass.
+                    val preview = policy.state as? PlaybackState.Previewing
+                    if (preview?.paused != true) {
+                        // Read the parked position before the engine is released.
+                        lastPreviewEnd = engine.positionMs().takeIf { it > 0L }
+                            ?: lastPreviewRequest?.let { it.endMs - it.startMs }
+                    }
                     // Natural end of a slice: stop the slice and resume the
                     // full song when it was playing before the first preview.
                     applyCommands(policy.previewEnded())
@@ -177,6 +182,17 @@ class DefaultPlaybackCoordinator(
         applyCommands(policy.stopPreview())
     }
 
+    override fun pausePreview() {
+        // Ticket 02: the policy keeps the pass, plan and snapshot; the player
+        // is only held on its current position.
+        applyCommands(policy.pausePreview())
+    }
+
+    override fun resumePreview() {
+        // Ticket 02: continues the same paused pass without seeking or replaying.
+        applyCommands(policy.resumePreview())
+    }
+
     override fun restoreMainIfAppropriate() {
         if (policy.state is PlaybackState.Previewing) return
         applyCommands(policy.restoreMain())
@@ -272,6 +288,8 @@ class DefaultPlaybackCoordinator(
                 }
             }
             PlaybackCommand.CancelPracticeGap -> gapScheduler.cancel()
+            PlaybackCommand.PausePreview -> previewEngine?.pause()
+            PlaybackCommand.ResumePreview -> previewEngine?.play()
             PlaybackCommand.FinishPreview -> releasePreviewEngine()
             PlaybackCommand.ReleasePlayers -> {
                 releasePreviewEngine()
@@ -290,10 +308,13 @@ class DefaultPlaybackCoordinator(
         engine.listener = listener
         engine.setVolume(volume)
         engine.setSpeed(request.speed)
-        // Managed practice loops are counted pass by pass by the policy, so
-        // the engine plays each pass once and never loops by itself. Ordinary
-        // lyric single-line loops keep Media3's own repeat mode.
-        val engineLoop = request.loop && request.purpose != PlaybackPurpose.PRACTICE
+        // Managed practice loops and the reader's single-line loop are counted
+        // pass by pass by the policy, so the engine plays each pass once and
+        // never loops by itself. Ordinary lyric single-line loops keep
+        // Media3's own repeat mode.
+        val engineLoop = request.loop &&
+            request.purpose != PlaybackPurpose.PRACTICE &&
+            request.purpose != PlaybackPurpose.CURRENT_LINE
         engine.prepare(
             uri = request.uri,
             clip = ClipRange(startMs = request.startMs, endMs = request.endMs),

@@ -122,7 +122,7 @@ class TrackDetailPlaybackUiTest {
         assertEquals(3_000L, call.endMs)
         assertEquals(1L, call.lineId)
         assertEquals(false, call.loop)
-        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, call.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, call.purpose)
         scrollToLyricAction("preview_status")
         composeRule.onNodeWithTag("preview_status")
             .assertTextContains("预览中：单句", substring = true)
@@ -159,7 +159,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("original_line_1").performClick()
         composeRule.waitForIdle()
         val original = controller.previewCalls.last()
-        assertEquals(PlaybackPurpose.PRACTICE, original.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, original.purpose)
         assertEquals(1_000L, original.startMs)
         assertEquals(3_000L, original.endMs)
     }
@@ -172,6 +172,10 @@ class TrackDetailPlaybackUiTest {
 
         composeRule.onNodeWithTag("lexeme11_practice_expand").performClick()
         composeRule.onNodeWithTag("lexeme11_practice_editor_2").assertIsDisplayed()
+        // Ticket 02: the taller waveform canvas can push the audition button
+        // below a short viewport; bring it into view before tapping it.
+        composeRule.onNodeWithTag("lexeme11_practice_audition").performScrollTo()
+        composeRule.onNodeWithTag("lexeme11_practice_audition").assertIsDisplayed()
         composeRule.onNodeWithTag("lexeme11_practice_audition").performClick()
 
         val call = controller.previewCalls.last()
@@ -183,7 +187,7 @@ class TrackDetailPlaybackUiTest {
 
         // Moving to another lexeme context stops the previous card's audio.
         val stopsBeforeSwitch = controller.stopPreviewCalls
-        composeRule.onNodeWithTag("lexeme_card_12").performClick()
+        composeRule.onNodeWithTag("lexeme_card_12").performScrollTo().performClick()
         assertTrue(controller.stopPreviewCalls > stopsBeforeSwitch)
         composeRule.onNodeWithTag("lexeme11_practice_editor_2").assertDoesNotExist()
     }
@@ -550,7 +554,7 @@ class TrackDetailPlaybackUiTest {
         assertEquals(1_000L, call.startMs)
         assertEquals(3_000L, call.endMs)
         assertEquals(true, call.loop)
-        assertEquals(PlaybackPurpose.PRACTICE, call.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, call.purpose)
         composeRule.onNodeWithTag("stop_practice_1").assertIsDisplayed().performClick()
         assertEquals(1, controller.stopPreviewCalls)
     }
@@ -586,7 +590,7 @@ class TrackDetailPlaybackUiTest {
         assertEquals(1_000L, call.startMs)
         assertEquals(3_000L, call.endMs)
         assertEquals(false, call.loop)
-        assertEquals(PlaybackPurpose.PRACTICE, call.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, call.purpose)
         composeRule.onNodeWithTag("practice_start_time_input")
             .assertTextContains("00:01.500", substring = true)
         composeRule.onNodeWithTag("practice_end_time_input")
@@ -687,9 +691,9 @@ class TrackDetailPlaybackUiTest {
         scrollToLyricAction("single_line_loop_1")
         composeRule.onNodeWithTag("single_line_loop_1").performClick()
         composeRule.waitForIdle()
-        // Ticket 25: the collapsed loop is a planned PRACTICE request of the
-        // full line, so opening 精听 must still stop it rather than hide it.
-        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+        // Tickets 02/25: the collapsed loop is a planned current-line request
+        // of the full line, so opening 精听 must still stop it rather than hide it.
+        assertEquals(PlaybackPurpose.CURRENT_LINE, controller.previewCalls.last().purpose)
         controller.resetCalls()
 
         composeRule.onNodeWithTag("practice_expand_1").performClick()
@@ -732,11 +736,11 @@ class TrackDetailPlaybackUiTest {
         controller.showParkedSong(trackId = 7L, resumePositionMs = 9_876L, wasPlaying = false)
         controller.resetCalls()
 
-        // 原句 is now an ordinary preview of the same song.
+        // 原句 is now the reader's current line of the same song.
         scrollToLyricAction("original_line_1")
         composeRule.onNodeWithTag("original_line_1").performClick()
         composeRule.waitForIdle()
-        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, controller.previewCalls.last().purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, controller.previewCalls.last().purpose)
 
         // Ticket 24: letting that preview finish must not restart or move the
         // parked song; only an explicit play may resume it.
@@ -806,8 +810,8 @@ class TrackDetailPlaybackUiTest {
         composeRule.waitForIdle()
 
         assertEquals(true, controller.previewCalls.last().loop)
-        // Ticket 25: the collapsed loop is a planned practice request now.
-        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+        // Tickets 02/25: the collapsed loop is a planned current-line request now.
+        assertEquals(PlaybackPurpose.CURRENT_LINE, controller.previewCalls.last().purpose)
         assertEquals(1_000L, controller.previewCalls.last().startMs)
         assertEquals(3_000L, controller.previewCalls.last().endMs)
         scrollToLyricAction("preview_status")
@@ -831,11 +835,11 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("single_line_loop_1").performClick()
         composeRule.waitForIdle()
 
-        // One normalized full-line practice request, never an endless
-        // normal-speed LYRIC_PREVIEW of the draft A/B range.
+        // One normalized full-line current-line request, never an endless
+        // normal-speed preview of the draft A/B range.
         assertEquals(1, controller.previewCalls.size)
         val call = controller.previewCalls.single()
-        assertEquals(PlaybackPurpose.PRACTICE, call.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, call.purpose)
         assertEquals(1L, call.lineId)
         assertEquals(1_000L, call.startMs)
         assertEquals(3_000L, call.endMs)
@@ -909,7 +913,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("single_line_loop_1").performClick()
         composeRule.waitForIdle()
         val expanded = controller.previewCalls.single()
-        assertEquals(PlaybackPurpose.PRACTICE, expanded.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, expanded.purpose)
         assertEquals(1_000L, expanded.startMs)
         assertEquals(3_000L, expanded.endMs)
         assertEquals(0.5f, expanded.speed)
@@ -929,7 +933,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("single_line_loop_1").performClick()
         composeRule.waitForIdle()
         val collapsed = controller.previewCalls.single()
-        assertEquals(PlaybackPurpose.PRACTICE, collapsed.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, collapsed.purpose)
         assertEquals(1_000L, collapsed.startMs)
         assertEquals(3_000L, collapsed.endMs)
         assertTrue(collapsed.loop)
@@ -1975,7 +1979,7 @@ class TrackDetailPlaybackUiTest {
                 loop = true,
                 startMs = 1_000L,
                 endMs = 3_000L,
-                purpose = PlaybackPurpose.PRACTICE,
+                purpose = PlaybackPurpose.CURRENT_LINE,
                 speed = 0.5f,
                 repeatCount = 3,
                 pass = pass,
@@ -3395,7 +3399,7 @@ class TrackDetailPlaybackUiTest {
         assertEquals(2L, preview.lineId)
         assertEquals(3_000L, preview.startMs)
         assertEquals(5_500L, preview.endMs)
-        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, preview.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, preview.purpose)
 
         // Reader stays free of version labels and switchers.
         composeRule.onAllNodesWithText("当前版本", substring = true).assertCountEquals(0)

@@ -30,6 +30,12 @@ sealed interface PlaybackCommand {
     /** Drop any queued speaking gap without touching the playing pass. */
     data object CancelPracticeGap : PlaybackCommand
 
+    /** Ticket 02: hold the preview player on the current pass without releasing it. */
+    data object PausePreview : PlaybackCommand
+
+    /** Ticket 02: continue the paused pass on the same engine; no seek or replay. */
+    data object ResumePreview : PlaybackCommand
+
     data object FinishPreview : PlaybackCommand
 
     data object ReleasePlayers : PlaybackCommand
