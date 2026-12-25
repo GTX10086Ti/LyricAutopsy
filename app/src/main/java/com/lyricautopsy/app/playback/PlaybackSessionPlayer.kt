@@ -147,7 +147,11 @@ class PlaybackSessionPlayer(
      * queue navigation applies.
      */
     private fun availableCommandsFor(state: PlaybackState): Player.Commands = when (state) {
-        is PlaybackState.Previewing -> LINE_COMMANDS
+        // Ticket 06: previous/next line belong to the reader's current line
+        // only; practice and audition previews keep play/pause and are never
+        // stepped through the background queue.
+        is PlaybackState.Previewing ->
+            if (state.purpose == PlaybackPurpose.CURRENT_LINE) LINE_COMMANDS else SONG_COMMANDS
         is PlaybackState.PlayingMain, is PlaybackState.MainPaused -> SONG_COMMANDS
         PlaybackState.Idle,
         is PlaybackState.MainPausedForPreview,

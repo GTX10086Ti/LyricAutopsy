@@ -890,6 +890,58 @@ class DefaultPlaybackCoordinatorTest {
     }
 
     @Test
+    fun backgroundNavigationNeverReplacesPracticeOrAuditionRequests() {
+        coordinator.submitBackgroundQueue(
+            queueOf(
+                BackgroundLine(LINE_1, 1_000L, 3_000L),
+                BackgroundLine(LINE_2, 3_000L, 5_000L),
+            ),
+        )
+        val practice = PreviewRequest(
+            trackId = TRACK,
+            lineId = LINE_1,
+            uri = URI,
+            startMs = 1_000L,
+            endMs = 3_000L,
+            loop = true,
+            purpose = PlaybackPurpose.PRACTICE,
+            repeatCount = 3,
+        )
+        coordinator.previewLine(practice)
+        val practiceEngine = factory.preview!!
+        val practiceState = coordinator.state.value
+
+        coordinator.playNextLine()
+        coordinator.playPreviousLine()
+
+        assertSame(practiceEngine, factory.preview)
+        assertFalse(practiceEngine.released)
+        assertEquals(1, practiceEngine.prepareCount)
+        assertEquals(practiceState, coordinator.state.value)
+        assertEquals(
+            PlaybackPurpose.PRACTICE,
+            (coordinator.state.value as PlaybackState.Previewing).purpose,
+        )
+
+        // An audition keeps its purpose too; only the reader's current line is
+        // stepped through the background queue.
+        coordinator.previewLine(
+            practice.copy(purpose = PlaybackPurpose.AUDITION, loop = false, repeatCount = 0),
+        )
+        val auditionEngine = factory.preview!!
+        val auditionState = coordinator.state.value
+
+        coordinator.playNextLine()
+
+        assertSame(auditionEngine, factory.preview)
+        assertEquals(auditionState, coordinator.state.value)
+        assertEquals(
+            PlaybackPurpose.AUDITION,
+            (coordinator.state.value as PlaybackState.Previewing).purpose,
+        )
+    }
+
+    @Test
     fun boundaryNavigationLeavesPlaybackAndEnginesUntouched() {
         coordinator.submitBackgroundQueue(
             queueOf(

@@ -218,6 +218,10 @@ class DefaultPlaybackCoordinator(
         // one, or at a boundary, nothing is called on the engines so playback
         // stays untouched.
         val playing = policy.state as? PlaybackState.Previewing ?: return
+        // Ticket 06: the background queue only steps through the reader's
+        // current line. An intensive-listening draft or an audition keeps its
+        // purpose and is never replaced by a current-line request.
+        if (playing.purpose != PlaybackPurpose.CURRENT_LINE) return
         val request = backgroundQueue.navigate(
             BackgroundPlaybackPlan(
                 lineId = playing.lineId,
