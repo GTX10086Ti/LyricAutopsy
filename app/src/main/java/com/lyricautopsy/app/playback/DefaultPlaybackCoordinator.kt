@@ -422,13 +422,10 @@ class DefaultPlaybackCoordinator(
         engine.listener = listener
         engine.setVolume(volume)
         engine.setSpeed(request.speed)
-        // Managed practice loops and the reader's single-line loop are counted
-        // pass by pass by the policy, so the engine plays each pass once and
-        // never loops by itself. Ordinary lyric single-line loops keep
+        // Policy-managed loops are counted pass by pass, so the engine plays
+        // each pass once and never loops by itself. Other looping purposes keep
         // Media3's own repeat mode.
-        val engineLoop = request.loop &&
-            request.purpose != PlaybackPurpose.PRACTICE &&
-            request.purpose != PlaybackPurpose.CURRENT_LINE
+        val engineLoop = request.loop && !request.purpose.usesManagedPasses()
         engine.prepare(
             uri = request.uri,
             clip = ClipRange(startMs = request.startMs, endMs = request.endMs),

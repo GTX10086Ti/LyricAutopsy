@@ -196,14 +196,16 @@ Work any ticket whose blockers are done. Tickets 01–06 are complete. Start the
 
 ## Ticket 11 — Share the rule for counting loop passes
 
-- **Status:** todo
+- **Status:** done
 - **Category:** Maintainability · Ticket 02
 - **Blocked by:** Ticket 02
 - **What to build:** Give `PlaybackPurpose` one predicate for loops whose passes the policy counts. Use it in `PreviewPolicy`, `DefaultPlaybackCoordinator` and `TrackDetailUi`.
 
 ### Acceptance criteria
-- [ ] Only PRACTICE and CURRENT_LINE use policy-managed passes. The engine never repeats those clips independently, and the reader displays the same plan.
-- [ ] Tests cover all purposes, finite and unlimited loops, gaps and one-shot playback. Background eligibility remains a separate decision.
+- [x] Only PRACTICE and CURRENT_LINE use policy-managed passes. The engine never repeats those clips independently, and the reader displays the same plan.
+- [x] Tests cover all purposes, finite and unlimited loops, gaps and one-shot playback. Background eligibility remains a separate decision.
+
+**Verification** — Added `PlaybackPurpose.usesManagedPasses()` (`PRACTICE` and `CURRENT_LINE` only) and replaced the three duplicated predicates in `PreviewPolicy`, `DefaultPlaybackCoordinator` (`engineLoop = request.loop && !purpose.usesManagedPasses()`) and `TrackDetailUi`'s `LyricLineBrowser` pass/total/gap display. Added 5 JVM tests across `PreviewPolicyTest` and `DefaultPlaybackCoordinatorTest` covering all four purposes, finite/unlimited loops, gaps, one-shot playback, fake-engine loop flags and the independence of `BackgroundPlaybackPolicy`. `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` passed; `:app:testDebugUnitTest` passed 1418 tests with 0 failures; on MuMu V2241A (API 35) `TrackDetailPlaybackUiTest` 107/107 and `PlaybackSessionServiceDeviceTest` 11/11.
 
 ---
 

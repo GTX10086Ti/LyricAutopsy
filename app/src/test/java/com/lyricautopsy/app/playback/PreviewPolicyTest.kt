@@ -628,6 +628,102 @@ class PreviewPolicyTest {
         assertTrue(policy.resumePreview().isEmpty())
     }
 
+    // ---- Ticket 11: one shared rule for policy-counted loop passes -------
+
+    @Test
+    fun onlyPracticeAndCurrentLineUseManagedPasses() {
+        assertEquals(
+            setOf(PlaybackPurpose.PRACTICE, PlaybackPurpose.CURRENT_LINE),
+            PlaybackPurpose.entries.filter { it.usesManagedPasses() }.toSet(),
+        )
+        // Background continuation is a separate decision: PRACTICE uses
+        // managed passes but still stops on foreground loss, while CURRENT_LINE
+        // uses the same pass plan and continues.
+        assertEquals(
+            BackgroundPlaybackDecision.STOP,
+            BackgroundPlaybackPolicy.decide(
+                BackgroundPlaybackSubject.Line(PlaybackPurpose.PRACTICE),
+                backgroundAvailable = true,
+            ),
+        )
+        assertEquals(
+            BackgroundPlaybackDecision.CONTINUE,
+            BackgroundPlaybackPolicy.decide(
+                BackgroundPlaybackSubject.Line(PlaybackPurpose.CURRENT_LINE),
+                backgroundAvailable = true,
+            ),
+        )
+    }
+
+    @Test
+    fun managedPassesCountFiniteAndUnlimitedLoopsGapsAndOneShots() {
+        setOf(PlaybackPurpose.PRACTICE, PlaybackPurpose.CURRENT_LINE).forEach { purpose ->
+            val finite = PreviewPolicy()
+            finite.startPreview(loopRequest(purpose, repeatCount = 3, gapMs = 1_000L), main = null)
+            val firstWait = finite.previewEnded().single() as PlaybackCommand.SchedulePracticeGap
+            assertEquals(1_000L, firstWait.waitMs)
+            assertEquals(listOf(PlaybackCommand.ReplayPreview), finite.gapElapsed(firstWait.token))
+            assertEquals(2, (finite.state as PlaybackState.Previewing).pass)
+            val secondWait = finite.previewEnded().single() as PlaybackCommand.SchedulePracticeGap
+            assertEquals(listOf(PlaybackCommand.ReplayPreview), finite.gapElapsed(secondWait.token))
+            assertEquals(3, (finite.state as PlaybackState.Previewing).pass)
+            assertEquals(listOf(PlaybackCommand.FinishPreview), finite.previewEnded())
+            assertEquals(PlaybackState.Idle, finite.state)
+
+            val unlimited = PreviewPolicy()
+            unlimited.startPreview(loopRequest(purpose, repeatCount = 0, gapMs = 0L), main = null)
+            repeat(4) {
+                assertEquals(listOf(PlaybackCommand.ReplayPreview), unlimited.previewEnded())
+            }
+            val running = unlimited.state as PlaybackState.Previewing
+            assertEquals(0, running.totalPasses)
+            assertEquals(5, running.pass)
+
+            val oneShot = PreviewPolicy()
+            oneShot.startPreview(
+                loopRequest(purpose, loop = false, repeatCount = 3, gapMs = 1_000L),
+                main = null,
+            )
+            assertEquals(1, (oneShot.state as PlaybackState.Previewing).totalPasses)
+            assertEquals(listOf(PlaybackCommand.FinishPreview), oneShot.previewEnded())
+        }
+    }
+
+    @Test
+    fun unmanagedPurposesNeverCountPassesOrQueueGaps() {
+        setOf(PlaybackPurpose.LYRIC_PREVIEW, PlaybackPurpose.AUDITION).forEach { purpose ->
+            val looping = PreviewPolicy()
+            looping.startPreview(loopRequest(purpose, repeatCount = 3, gapMs = 1_000L), main = null)
+            assertEquals(listOf(PlaybackCommand.FinishPreview), looping.previewEnded())
+
+            val oneShot = PreviewPolicy()
+            oneShot.startPreview(
+                loopRequest(purpose, loop = false, repeatCount = 3, gapMs = 1_000L),
+                main = null,
+            )
+            assertEquals(1, (oneShot.state as PlaybackState.Previewing).totalPasses)
+            assertEquals(listOf(PlaybackCommand.FinishPreview), oneShot.previewEnded())
+        }
+    }
+
+    /** Ticket 11: a loop request varying only purpose, loop, passes and gap. */
+    private fun loopRequest(
+        purpose: PlaybackPurpose,
+        loop: Boolean = true,
+        repeatCount: Int = 3,
+        gapMs: Long = 0L,
+    ) = PreviewRequest(
+        trackId = TRACK,
+        lineId = LINE_1,
+        uri = "content://audio/track",
+        startMs = 1_000L,
+        endMs = 3_000L,
+        loop = loop,
+        purpose = purpose,
+        repeatCount = repeatCount,
+        gapMs = gapMs,
+    )
+
     /** Ticket 02: a 1.2 s current-line loop at 0.5× with a one-second gap. */
     private fun currentLineLoop(gapMs: Long = 1_000L) = PreviewRequest(
         trackId = TRACK,

@@ -4622,15 +4622,15 @@ private fun LyricLineBrowser(
                             // passes and gaps exactly like the practice plan.
                             practicePass = preview?.takeIf {
                                 it.lineId == line.lyricLineId &&
-                                    it.purpose.hasLinePassPlan()
+                                    it.purpose.usesManagedPasses()
                             }?.pass ?: 1,
                             practiceTotalPasses = preview?.takeIf {
                                 it.lineId == line.lyricLineId &&
-                                    it.purpose.hasLinePassPlan()
+                                    it.purpose.usesManagedPasses()
                             }?.totalPasses ?: practiceRepeatCount,
                             waitingGapMs = preview?.takeIf {
                                 it.lineId == line.lyricLineId &&
-                                    it.purpose.hasLinePassPlan()
+                                    it.purpose.usesManagedPasses()
                             }?.gapWaitMs ?: 0L,
                         )
                     }
@@ -6762,10 +6762,6 @@ private fun formatPlaybackTime(positionMs: Long): String {
  */
 private fun PlaybackPurpose.isReaderPreview(): Boolean =
     this == PlaybackPurpose.CURRENT_LINE || this == PlaybackPurpose.LYRIC_PREVIEW
-
-/** Tickets 02/25: loops whose pass count and gap belong to the reader's line. */
-private fun PlaybackPurpose.hasLinePassPlan(): Boolean =
-    this == PlaybackPurpose.PRACTICE || this == PlaybackPurpose.CURRENT_LINE
 
 private fun previewStatusLabel(state: PlaybackState): String {
     val previewing = state as? PlaybackState.Previewing ?: return "未在预览"

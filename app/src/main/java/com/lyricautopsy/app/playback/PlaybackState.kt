@@ -40,7 +40,16 @@ enum class PlaybackPurpose {
      * audio like practice and never resumes the song by itself, but it is
      * distinguishable from intensive-listening work by purpose alone.
      */
-    CURRENT_LINE,
+    CURRENT_LINE;
+
+    /**
+     * Tickets 02/11: loops whose passes the policy counts pass by pass instead
+     * of letting the engine repeat the clip. Only practice and the reader's
+     * current line use this plan; background continuation is a separate
+     * decision owned by [BackgroundPlaybackPolicy].
+     */
+    fun usesManagedPasses(): Boolean =
+        this == PRACTICE || this == CURRENT_LINE
 }
 
 /** Live main-player facts read by [PreviewPolicy] at decision time. */

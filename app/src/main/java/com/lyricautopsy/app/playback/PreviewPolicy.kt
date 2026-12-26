@@ -142,7 +142,7 @@ class PreviewPolicy {
         // the reader's current line share the counting rules while keeping
         // their purposes distinguishable. repeatCount == 0 means unlimited and
         // never finishes by itself.
-        if (preview.purpose.isManagedLoop() && preview.loop) {
+        if (preview.purpose.usesManagedPasses() && preview.loop) {
             val hasNextPass = preview.totalPasses == 0 || preview.pass < preview.totalPasses
             if (hasNextPass) {
                 val waitMs = gapDurationMs(preview)
@@ -302,10 +302,6 @@ class PreviewPolicy {
         commands += PlaybackCommand.ReleasePlayers
         return commands
     }
-
-    /** Tickets 02/07: purposes whose loops are counted pass by pass here. */
-    private fun PlaybackPurpose.isManagedLoop(): Boolean =
-        this == PlaybackPurpose.PRACTICE || this == PlaybackPurpose.CURRENT_LINE
 
     private fun gapDurationMs(preview: PlaybackState.Previewing): Long = when (preview.gapMs) {
         1_000L, 2_000L -> preview.gapMs

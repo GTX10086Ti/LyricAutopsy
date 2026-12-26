@@ -1522,6 +1522,73 @@ class DefaultPlaybackCoordinatorTest {
         assertFalse("release clears the stale off-screen flag", subject.isReaderOffScreen())
     }
 
+    // ---- Ticket 11: the engine never repeats a policy-managed loop ------
+
+    @Test
+    fun engineRepeatsOnlyLoopsThePolicyDoesNotCount() {
+        PlaybackPurpose.entries.forEach { purpose ->
+            val request = PreviewRequest(
+                trackId = TRACK,
+                lineId = LINE_1,
+                uri = URI,
+                startMs = 1_000L,
+                endMs = 3_000L,
+                loop = true,
+                purpose = purpose,
+                repeatCount = 3,
+                gapMs = 1_000L,
+            )
+            val engineFactory = RecordingEngineFactory()
+            DefaultPlaybackCoordinator(engineFactory).previewLine(request)
+            assertEquals(
+                "engine loop flag for $purpose",
+                !purpose.usesManagedPasses(),
+                engineFactory.preview?.loop,
+            )
+
+            val oneShotFactory = RecordingEngineFactory()
+            DefaultPlaybackCoordinator(oneShotFactory).previewLine(request.copy(loop = false))
+            assertFalse("one-shot $purpose never repeats itself", oneShotFactory.preview?.loop ?: true)
+        }
+    }
+
+    @Test
+    fun managedPassesReachTheFakeEngineAsReplaysAndGapsNeverAsEngineLoops() {
+        setOf(PlaybackPurpose.PRACTICE, PlaybackPurpose.CURRENT_LINE).forEach { purpose ->
+            val gapScheduler = ManualGapScheduler()
+            val engineFactory = RecordingEngineFactory()
+            val subject = DefaultPlaybackCoordinator(engineFactory, gapScheduler = gapScheduler)
+            val request = PreviewRequest(
+                trackId = TRACK,
+                lineId = LINE_1,
+                uri = URI,
+                startMs = 1_000L,
+                endMs = 3_000L,
+                loop = true,
+                purpose = purpose,
+                repeatCount = 3,
+                gapMs = 1_000L,
+            )
+            subject.previewLine(request)
+            assertFalse("engine must not repeat $purpose", engineFactory.preview?.loop ?: true)
+
+            engineFactory.preview!!.end()
+            assertEquals(1_000L, gapScheduler.waitMs)
+            assertFalse(engineFactory.preview!!.playing)
+            gapScheduler.elapse()
+            assertTrue(engineFactory.preview!!.playing)
+            assertEquals(2, (subject.state.value as PlaybackState.Previewing).pass)
+
+            val unlimitedFactory = RecordingEngineFactory()
+            val unlimited = DefaultPlaybackCoordinator(unlimitedFactory)
+            unlimited.previewLine(request.copy(repeatCount = 0, gapMs = 0L))
+            assertFalse("unlimited engine must not repeat $purpose", unlimitedFactory.preview?.loop ?: true)
+            repeat(3) { unlimitedFactory.preview!!.end() }
+            assertEquals(4, (unlimited.state.value as PlaybackState.Previewing).pass)
+            assertFalse(unlimitedFactory.preview!!.released)
+        }
+    }
+
     private fun readerLine(id: Long, start: Long, end: Long) = LyricLineEntity(
         lyricLineId = id,
         trackId = TRACK,
