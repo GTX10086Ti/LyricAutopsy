@@ -290,6 +290,168 @@ class PlaybackSessionServiceBlockedChannelDeviceTest {
         assertNotNull("the line notification is shown", currentNotification())
     }
 
+    /**
+     * Code-review regression: blocking the playback channel *after* a full song
+     * has already continued off screen must make the service's availability
+     * watcher park the song and withdraw Play, without any reader ON_STOP.
+     * Restoring the channel offers Play again but never starts audio by itself.
+     */
+    @Test
+    fun blockingPlaybackChannelWhileFullSongIsOffScreenPausesItAndRestoresExplicitly() {
+        assertTrue("the playback channel starts available", BackgroundPlaybackAvailability.canContinue(context))
+
+        onMain {
+            playback.setReaderOffScreen(true)
+            playback.playTrack(TRACK, uri())
+        }
+        awaitUntil("off-screen full song plays before blocking") {
+            onMain { playback.mainPositionMs() } >= 400L
+        }
+        assertNotNull("the media notification is shown before blocking", currentNotification())
+        assertTrue(onMain { controller!!.isCommandAvailable(Player.COMMAND_PLAY_PAUSE) })
+
+        // Block only the playback channel externally while the song is already
+        // playing off screen; no reader lifecycle event calls pauseMain.
+        blockPlaybackChannel()
+        awaitUntil("availability watcher pauses the off-screen full song") {
+            playback.state.value is PlaybackState.MainPaused
+        }
+        val pausedPosition = onMain { playback.mainPositionMs() }
+        assertTrue("the song was paused at its live position", pausedPosition >= 400L)
+        assertFalse(onMain { playback.isMainPlaying() })
+        assertNull("no notification while the playback channel is blocked", currentNotification())
+        awaitUntil("session withdraws Play for the blocked full song") {
+            !onMain { controller!!.isCommandAvailable(Player.COMMAND_PLAY_PAUSE) }
+        }
+        // Wait past another watcher tick to prove nothing resumes on its own.
+        Thread.sleep(1_500L)
+        assertEquals(
+            NotificationManager.IMPORTANCE_NONE,
+            notificationManager.getNotificationChannel(PLAYBACK_CHANNEL_ID)?.importance,
+        )
+        assertEquals(pausedPosition, onMain { playback.mainPositionMs() })
+        assertFalse(onMain { playback.isMainPlaying() })
+        assertFalse(onMain { controller!!.playWhenReady })
+        sendMediaButton(KeyEvent.KEYCODE_HEADSETHOOK)
+        Thread.sleep(300L)
+        assertTrue("a late media button cannot restart the song", playback.state.value is PlaybackState.MainPaused)
+        assertFalse(onMain { playback.isMainPlaying() })
+
+        // Restore the channel (delete for Media3 recreation) through the
+        // existing helper, which stops the service so Android clears the
+        // user-blocked channel preference. Nothing starts by itself.
+        setPlaybackChannelImportance(NotificationManager.IMPORTANCE_LOW)
+        assertTrue(BackgroundPlaybackAvailability.canContinue(context))
+        assertNull("no notification while nothing is active", currentNotification())
+        assertFalse(onMain { playback.isMainPlaying() })
+        assertFalse(onMain { playback.isPreviewPlaying() })
+        Thread.sleep(1_500L)
+        assertFalse("no audio starts when availability is restored", onMain { playback.isMainPlaying() })
+
+        // Play is offered again, no audio starts automatically, and an
+        // explicit resume plays with the recreated channel.
+        onMain {
+            playback.playTrack(TRACK, uri())
+            playback.pauseMain()
+        }
+        awaitUntil("Play is offered again after restoring the channel") {
+            onMain { controller!!.isCommandAvailable(Player.COMMAND_PLAY_PAUSE) }
+        }
+        Thread.sleep(1_500L)
+        assertTrue("no audio starts on its own", playback.state.value is PlaybackState.MainPaused)
+        assertFalse(onMain { playback.isMainPlaying() })
+        sendMediaButton(KeyEvent.KEYCODE_HEADSETHOOK)
+        awaitUntil("explicit resume plays the paused song") {
+            playback.state.value is PlaybackState.PlayingMain && onMain { playback.isMainPlaying() }
+        }
+        awaitUntil("Media3 recreates the playback channel with its default importance") {
+            notificationManager.getNotificationChannel(PLAYBACK_CHANNEL_ID)?.importance ==
+                NotificationManager.IMPORTANCE_LOW
+        }
+        assertNotNull("the media notification returns", currentNotification())
+    }
+
+    /**
+     * Same regression for the reader's current line: blocking the playback
+     * channel after the line has continued off screen stops the line and keeps
+     * the parked song position, withdraws Play and leaves no notification.
+     */
+    @Test
+    fun blockingPlaybackChannelWhileCurrentLineIsOffScreenStopsItAndRestoresExplicitly() {
+        assertTrue("the playback channel starts available", BackgroundPlaybackAvailability.canContinue(context))
+
+        onMain {
+            playback.setReaderOffScreen(true)
+            playback.playTrack(TRACK, uri())
+        }
+        awaitUntil("off-screen full song advances before the current line") {
+            onMain { playback.mainPositionMs() } >= 500L
+        }
+        onMain {
+            playback.previewLine(
+                PreviewRequest(
+                    trackId = TRACK,
+                    lineId = LINE_1,
+                    uri = uri(),
+                    startMs = 0L,
+                    endMs = 5_000L,
+                    loop = true,
+                    purpose = PlaybackPurpose.CURRENT_LINE,
+                    repeatCount = 3,
+                ),
+            )
+        }
+        awaitUntil("off-screen current line plays before blocking") {
+            onMain { playback.previewPositionMs() ?: 0L } >= 300L
+        }
+        assertNotNull("the line notification is shown before blocking", currentNotification())
+        assertTrue(onMain { controller!!.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT) })
+        val songBeforeLine = onMain { playback.mainPositionMs() }
+
+        blockPlaybackChannel()
+        awaitUntil("availability watcher stops the off-screen current line") {
+            playback.state.value is PlaybackState.MainPausedForPreview
+        }
+        val parked = playback.state.value as PlaybackState.MainPausedForPreview
+        assertFalse(onMain { playback.isPreviewPlaying() })
+        assertFalse(onMain { playback.isMainPlaying() })
+        assertNull("no notification while the playback channel is blocked", currentNotification())
+        awaitUntil("session withdraws Play for the blocked current line") {
+            !onMain { controller!!.isCommandAvailable(Player.COMMAND_PLAY_PAUSE) }
+        }
+        Thread.sleep(1_500L)
+        assertEquals(parked, playback.state.value)
+        assertTrue("parked song position survived", abs(parked.resumePositionMs - songBeforeLine) <= 600L)
+        assertFalse(onMain { playback.isPreviewPlaying() })
+        sendMediaButton(KeyEvent.KEYCODE_HEADSETHOOK)
+        runCatching { onMain { controller!!.play() } }
+        Thread.sleep(300L)
+        assertEquals(parked, playback.state.value)
+        assertFalse(onMain { playback.isPreviewPlaying() })
+
+        // Restore the channel (delete for Media3 recreation); no audio starts
+        // by itself while availability is back.
+        setPlaybackChannelImportance(NotificationManager.IMPORTANCE_LOW)
+        assertTrue(BackgroundPlaybackAvailability.canContinue(context))
+        Thread.sleep(1_500L)
+        assertFalse("no audio starts when availability is restored", onMain { playback.isPreviewPlaying() })
+        assertFalse(onMain { playback.isMainPlaying() })
+
+        // Explicit resume plays and offers Play with the restored channel.
+        onMain { playback.playTrack(TRACK, uri()) }
+        awaitUntil("explicit resume plays the parked song") {
+            playback.state.value is PlaybackState.PlayingMain && onMain { playback.isMainPlaying() }
+        }
+        awaitUntil("Play is offered again with the restored channel") {
+            onMain { controller!!.isCommandAvailable(Player.COMMAND_PLAY_PAUSE) }
+        }
+        awaitUntil("Media3 recreates the playback channel with its default importance") {
+            notificationManager.getNotificationChannel(PLAYBACK_CHANNEL_ID)?.importance ==
+                NotificationManager.IMPORTANCE_LOW
+        }
+        assertNotNull("the media notification returns", currentNotification())
+    }
+
     /** Disables only the Media3 playback channel, keeping app notifications on. */
     private fun blockPlaybackChannel() {
         notificationManager.createNotificationChannel(

@@ -50,6 +50,11 @@ class PlaybackSessionService : MediaSessionService() {
      * a reliable broadcast to a background service. Watching the boolean
      * availability once a second lets the session restore or withdraw its
      * controls promptly without ever starting audio by itself.
+     *
+     * A true -> false transition while the reader is off screen must also apply
+     * the unavailable fallback that the reader's ON_STOP applies when leaving
+     * the foreground: without a notification or service, the engine must not
+     * keep sounding silently after the controls are withdrawn.
      */
     private var lastBackgroundAvailable = false
     private val availabilityWatcher = object : Runnable {
@@ -57,9 +62,27 @@ class PlaybackSessionService : MediaSessionService() {
             val available = BackgroundPlaybackAvailability.canContinue(this@PlaybackSessionService)
             if (available != lastBackgroundAvailable) {
                 lastBackgroundAvailable = available
+                if (!available && playback.isReaderOffScreen()) {
+                    stopUncontrollableAudio()
+                }
                 sessionPlayer?.refreshState()
             }
             mainHandler.postDelayed(this, AVAILABILITY_CHECK_MS)
+        }
+    }
+
+    /**
+     * Same unavailable fallback as [com.lyricautopsy.app.library.TrackDetailUi]'s
+     * ON_STOP, without touching the reader's lifecycle rules: park the full song
+     * at its position or stop the current line (which cancels a scheduled gap
+     * and preserves the parked song position). The coordinator remains the only
+     * engine owner; restoring availability never resumes audio automatically.
+     */
+    private fun stopUncontrollableAudio() {
+        when (playback.state.value) {
+            is PlaybackState.PlayingMain -> playback.pauseMain()
+            is PlaybackState.Previewing -> playback.stopPreview()
+            else -> Unit
         }
     }
 
