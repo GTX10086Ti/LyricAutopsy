@@ -114,4 +114,100 @@ class BackgroundPlaybackPolicyTest {
             ),
         )
     }
+
+    // ---- Ticket 08: the same decision for commands arriving off screen ----
+
+    private val activeStates = listOf(
+        PlaybackState.PlayingMain(7L, 2_000L),
+        PlaybackState.MainPaused(7L, 2_000L),
+        PlaybackState.Previewing(101L, true, 1_000L, 3_000L, purpose = PlaybackPurpose.CURRENT_LINE),
+        PlaybackState.Previewing(101L, true, 1_000L, 3_000L, purpose = PlaybackPurpose.CURRENT_LINE, paused = true),
+    )
+
+    @Test
+    fun parkedStateAfterUnavailableFallbackIsStoppedForLaterCommands() {
+        assertEquals(
+            BackgroundPlaybackDecision.STOP,
+            BackgroundPlaybackPolicy.decide(PlaybackState.MainPaused(7L, 2_000L), backgroundAvailable = false),
+        )
+        assertEquals(
+            BackgroundPlaybackDecision.STOP,
+            BackgroundPlaybackPolicy.decide(
+                PlaybackState.Previewing(101L, true, 1_000L, 3_000L, purpose = PlaybackPurpose.CURRENT_LINE),
+                backgroundAvailable = false,
+            ),
+        )
+        assertEquals(
+            BackgroundPlaybackDecision.CONTINUE,
+            BackgroundPlaybackPolicy.decide(PlaybackState.MainPaused(7L, 2_000L), backgroundAvailable = true),
+        )
+        assertEquals(
+            BackgroundPlaybackDecision.CONTINUE,
+            BackgroundPlaybackPolicy.decide(
+                PlaybackState.Previewing(101L, true, 1_000L, 3_000L, purpose = PlaybackPurpose.CURRENT_LINE),
+                backgroundAvailable = true,
+            ),
+        )
+    }
+
+    @Test
+    fun offScreenControlsAreWithdrawnWhenBackgroundIsUnavailable() {
+        activeStates.forEach { state ->
+            assertFalse(
+                "$state must not offer off-screen controls when unavailable",
+                BackgroundPlaybackPolicy.mayControlOffScreen(
+                    state = state,
+                    offScreen = true,
+                    backgroundAvailable = false,
+                ),
+            )
+            assertTrue(
+                "$state may be resumed explicitly after returning to the foreground",
+                BackgroundPlaybackPolicy.mayControlOffScreen(
+                    state = state,
+                    offScreen = false,
+                    backgroundAvailable = false,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun offScreenControlsFollowPurposeAndAvailabilityWhenBackgroundIsAvailable() {
+        activeStates.forEach { state ->
+            assertTrue(
+                "$state must keep its off-screen controls when available",
+                BackgroundPlaybackPolicy.mayControlOffScreen(
+                    state = state,
+                    offScreen = true,
+                    backgroundAvailable = true,
+                ),
+            )
+        }
+        listOf(PlaybackPurpose.LYRIC_PREVIEW, PlaybackPurpose.PRACTICE, PlaybackPurpose.AUDITION)
+            .forEach { purpose ->
+                assertFalse(
+                    "on-screen-only $purpose must not offer off-screen controls",
+                    BackgroundPlaybackPolicy.mayControlOffScreen(
+                        state = PlaybackState.Previewing(101L, false, 1_000L, 3_000L, purpose = purpose),
+                        offScreen = true,
+                        backgroundAvailable = true,
+                    ),
+                )
+            }
+        listOf(
+            PlaybackState.Idle,
+            PlaybackState.MainPausedForPreview(7L, 2_000L, wasPlaying = false),
+            PlaybackState.Error(PlaybackStage.MAIN, "failed"),
+        ).forEach { state ->
+            assertFalse(
+                "$state must offer no off-screen controls",
+                BackgroundPlaybackPolicy.mayControlOffScreen(
+                    state = state,
+                    offScreen = true,
+                    backgroundAvailable = true,
+                ),
+            )
+        }
+    }
 }

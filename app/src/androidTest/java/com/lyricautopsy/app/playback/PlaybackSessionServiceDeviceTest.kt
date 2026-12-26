@@ -878,6 +878,32 @@ class PlaybackSessionServiceDeviceTest {
         assertFalse("the session does not resume on focus return", onMain { controller!!.playWhenReady })
     }
 
+    // ---- Ticket 08: available background off screen -----------------------
+
+    /** Ticket 08: with notifications available, off-screen controls still work. */
+    @Test
+    fun availableBackgroundKeepsOffScreenPlayPauseAndHeadphoneToggleWorking() {
+        assertTrue("notifications must be granted", BackgroundPlaybackAvailability.canContinue(context))
+        onMain { playback.setReaderOffScreen(true) }
+        onMain { playback.playTrack(TRACK, uri()) }
+        awaitUntil("full song starts off screen") { onMain { playback.mainPositionMs() } >= 500L }
+        awaitUntil("session keeps Play/Pause off screen") {
+            onMain { controller!!.isCommandAvailable(Player.COMMAND_PLAY_PAUSE) }
+        }
+        sendMediaButton(KeyEvent.KEYCODE_HEADSETHOOK)
+        awaitUntil("headphone click pauses the off-screen song") {
+            playback.state.value is PlaybackState.MainPaused
+        }
+        assertFalse(onMain { playback.isMainPlaying() })
+        val pausedAt = onMain { playback.mainPositionMs() }
+        sendMediaButton(KeyEvent.KEYCODE_HEADSETHOOK)
+        awaitUntil("second headphone click resumes the off-screen song") {
+            playback.state.value is PlaybackState.PlayingMain
+        }
+        assertTrue(onMain { playback.isMainPlaying() })
+        assertTrue(onMain { playback.mainPositionMs() } + 400L >= pausedAt)
+    }
+
     /** Takes permanent or transient focus as another app would. */
     private fun takeAudioFocus(gain: Int): AudioFocusRequest {
         val request = AudioFocusRequest.Builder(gain)

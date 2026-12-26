@@ -147,16 +147,18 @@ Work any ticket whose blockers are done. Tickets 01–06 are complete. Start the
 
 ## Ticket 08 — Prevent off-screen resume when background playback is unavailable
 
-- **Status:** todo
+- **Status:** done
 - **Priority:** P1 · Tickets 05 and 06
 - **Blocked by:** Tickets 05 and 06
 - **What to build:** Enforce the background decision when a session command arrives as well as when the reader stops. A paused song currently accepts Play after the unavailable fallback.
 
 ### Acceptance criteria
-- [ ] With notifications denied and the service running, leaving the reader pauses a playing song and stops a current line. An already paused song also stays silent.
-- [ ] While off screen and unavailable, the session withdraws Play and rejects headset toggles and late controller Play commands, preserving the parked position.
-- [ ] Returning to the foreground or restoring availability permits explicit resume without starting audio automatically. Normal background controls still work when available.
-- [ ] Policy and device tests cover denial, a command after ON_STOP, recovery and the available case.
+- [x] With notifications denied and the service running, leaving the reader pauses a playing song and stops a current line. An already paused song also stays silent.
+- [x] While off screen and unavailable, the session withdraws Play and rejects headset toggles and late controller Play commands, preserving the parked position.
+- [x] Returning to the foreground or restoring availability permits explicit resume without starting audio automatically. Normal background controls still work when available.
+- [x] Policy and device tests cover denial, a command after ON_STOP, recovery and the available case.
+
+**Verification** — Added `BackgroundPlaybackPolicy.subjectOf`/`decide(state, backgroundAvailable)`/`mayControlOffScreen` and `PlaybackController.setReaderOffScreen`/`isReaderOffScreen` interface defaults; `TrackDetailScreen` reports ON_START/ON_STOP and `DefaultPlaybackCoordinator` publishes on transition without touching engines or auto-starting. `PlaybackSessionPlayer` takes a `backgroundAvailable` probe, withdraws Play (`IDLE_COMMANDS`, empty idle playlist) and rejects `handleSetPlayWhenReady`/`handleSeek` when off screen and unavailable; `PlaybackSessionService` supplies `BackgroundPlaybackAvailability.canContinue` and refreshes session state when availability changes (1 s watcher, since permission/channel changes do not deliver a reliable broadcast). Added policy and coordinator JVM tests, `PlaybackSessionServiceDeniedDeviceTest` (external `pm revoke` + `keepNotificationsDenied=true` runner argument, restores permission in `@AfterClass`), and device tests for denial/post-ON_STOP commands, recovery and the available case. `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` passed; `:app:testDebugUnitTest` passed 1404 tests with 0 failures; on MuMu V2241A (API 35) `PlaybackSessionServiceDeviceTest` 11/11, `TrackDetailPlaybackUiTest` 107/107, `PlaybackNotificationReturnDeviceTest,PlaybackCoordinatorInstrumentedTest,PracticeContextCardBackgroundDeviceTest,RelinkAudioPlaybackDeviceTest` 14/14, `PlaybackSessionServiceDeniedDeviceTest` 1/1.
 
 ---
 

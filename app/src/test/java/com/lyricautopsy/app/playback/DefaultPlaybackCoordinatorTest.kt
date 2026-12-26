@@ -1446,6 +1446,39 @@ class DefaultPlaybackCoordinatorTest {
         assertEquals(1, scheduler.scheduleCount)
     }
 
+    // ---- Ticket 08: foreground/background reporting for session controls ----
+
+    @Test
+    fun offScreenTransitionRefreshesSessionWithoutStartingOrStoppingAudio() {
+        val subject = DefaultPlaybackCoordinator(factory)
+        var notifications = 0
+        subject.addActiveEngineListener { notifications += 1 }
+        subject.playTrack(TRACK, URI)
+        factory.main.position = 3_000L
+        subject.pauseMain()
+        val parked = PlaybackState.MainPaused(TRACK, 3_000L)
+        assertEquals(parked, subject.state.value)
+        val before = notifications
+
+        subject.setReaderOffScreen(true)
+
+        assertTrue(subject.isReaderOffScreen())
+        assertEquals(before + 1, notifications)
+        assertEquals(parked, subject.state.value)
+        assertEquals(3_000L, factory.main.position)
+        assertFalse(subject.isMainPlaying())
+
+        subject.setReaderOffScreen(false)
+        assertFalse(subject.isReaderOffScreen())
+        assertEquals(before + 2, notifications)
+        assertEquals(parked, subject.state.value)
+        assertFalse("returning to the foreground starts no audio", subject.isMainPlaying())
+
+        subject.setReaderOffScreen(true)
+        subject.release()
+        assertFalse("release clears the stale off-screen flag", subject.isReaderOffScreen())
+    }
+
     private fun queueOf(vararg lines: BackgroundLine) = BackgroundLineQueue(
         trackId = TRACK,
         uri = URI,

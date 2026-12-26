@@ -140,4 +140,15 @@ interface PlaybackController {
 
     /** Quiet playback, used by instrumented tests so no audio is required. */
     fun setVolume(volume: Float)
+
+    /**
+     * Ticket 08: whether the reader is off screen. Song detail sets this on
+     * lifecycle ON_STOP/ON_START; the media session combines it with
+     * [BackgroundPlaybackAvailability] to withdraw controls when no
+     * notification can be shown. Interface defaults keep test fakes compiling.
+     */
+    fun setReaderOffScreen(offScreen: Boolean) = Unit
+
+    /** Ticket 08: the last foreground/background state reported by the reader. */
+    fun isReaderOffScreen(): Boolean = false
 }

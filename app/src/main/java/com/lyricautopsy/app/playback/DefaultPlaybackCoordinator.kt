@@ -32,6 +32,8 @@ class DefaultPlaybackCoordinator(
     private var nowPlayingMetadata: NowPlayingMetadata? = null
     private val activeEngineListeners = mutableListOf<() -> Unit>()
     private var volume: Float = 1f
+    @Volatile
+    private var readerOffScreen = false
 
     private val listener = object : PlaybackEngineListener {
         override fun onEnded(engine: PlaybackEngine) {
@@ -293,7 +295,18 @@ class DefaultPlaybackCoordinator(
 
     override fun nowPlaying(): NowPlayingMetadata? = nowPlayingMetadata
 
+    override fun setReaderOffScreen(offScreen: Boolean) {
+        // Ticket 08: publish only so the media session re-evaluates its
+        // commands; no engine is touched and no audio starts on ON_START.
+        if (readerOffScreen == offScreen) return
+        readerOffScreen = offScreen
+        publish()
+    }
+
+    override fun isReaderOffScreen(): Boolean = readerOffScreen
+
     override fun release() {
+        readerOffScreen = false
         // Ticket 04: notification metadata ends with the song, like the queue.
         nowPlayingMetadata = null
         applyCommands(policy.release())

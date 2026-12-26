@@ -1361,6 +1361,49 @@ class TrackDetailPlaybackUiTest {
         assertEquals(0, controller.releaseCalls)
     }
 
+    /**
+     * Ticket 08: an already paused song also stays silent when the reader
+     * leaves with notifications denied; foreground return offers an explicit
+     * resume at the same position without starting audio on its own.
+     */
+    @Test
+    fun withoutBackgroundAlreadyPausedSongStaysSilentAndResumesOnlyOnExplicitForegroundAction() {
+        var available = false
+        val owner = setBackgroundDetailContent(backgroundAvailable = { available })
+        controller.playTrack(7L, "content://media/t08-track")
+        controller.seekMain(3_456L)
+        controller.pauseMain()
+        controller.resetCalls()
+        val paused = PlaybackState.MainPaused(7L, 3_456L)
+        assertEquals(paused, controller.state.value)
+
+        leaveForeground(owner)
+
+        assertTrue(controller.readerOffScreen)
+        assertEquals(0, controller.pauseMainCalls)
+        assertEquals(0, controller.playTrackCalls)
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(0, controller.restoreMainCalls)
+        assertEquals(paused, controller.state.value)
+
+        // Restoring availability while still off screen starts no audio.
+        available = true
+        composeRule.waitForIdle()
+        assertEquals(0, controller.playTrackCalls)
+        assertEquals(paused, controller.state.value)
+
+        returnToForeground(owner)
+        assertFalse(controller.readerOffScreen)
+        assertEquals(0, controller.playTrackCalls)
+        assertEquals(paused, controller.state.value)
+
+        scrollToLyricAction("main_play_pause")
+        composeRule.onNodeWithTag("main_play_pause").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, controller.playTrackCalls)
+        assertEquals(PlaybackState.PlayingMain(7L, 3_456L), controller.state.value)
+    }
+
     @Test
     fun parkedFullSongPositionSurvivesBackgroundCurrentLineAndExplicitResumeReturnsToIt() {
         controller.playTrack(trackId = 7L, uri = "content://media/t05-track")
@@ -4292,5 +4335,15 @@ class TrackDetailPlaybackUiTest {
         override fun lastPreviewEndPositionMs(): Long? = null
 
         override fun setVolume(volume: Float) = Unit
+
+        /** Ticket 08: observes the reader's off-screen reporting seam. */
+        var readerOffScreen = false
+            private set
+
+        override fun setReaderOffScreen(offScreen: Boolean) {
+            readerOffScreen = offScreen
+        }
+
+        override fun isReaderOffScreen(): Boolean = readerOffScreen
     }
 }

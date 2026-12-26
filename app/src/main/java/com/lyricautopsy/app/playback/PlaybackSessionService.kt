@@ -46,6 +46,24 @@ class PlaybackSessionService : MediaSessionService() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /**
+     * Ticket 08: POST_NOTIFICATIONS changes and channel blocking do not deliver
+     * a reliable broadcast to a background service. Watching the boolean
+     * availability once a second lets the session restore or withdraw its
+     * controls promptly without ever starting audio by itself.
+     */
+    private var lastBackgroundAvailable = false
+    private val availabilityWatcher = object : Runnable {
+        override fun run() {
+            val available = BackgroundPlaybackAvailability.canContinue(this@PlaybackSessionService)
+            if (available != lastBackgroundAvailable) {
+                lastBackgroundAvailable = available
+                sessionPlayer?.refreshState()
+            }
+            mainHandler.postDelayed(this, AVAILABILITY_CHECK_MS)
+        }
+    }
+
+    /**
      * Ticket 06: called on the main thread whenever the coordinator publishes a
      * state or metadata change. The activity update is posted rather than run
      * inline: a previous/next command arrives while Media3 is already inside a
@@ -67,7 +85,11 @@ class PlaybackSessionService : MediaSessionService() {
         val initialEntryPoint = currentEntryPoint()
         sessionEntryPoint = initialEntryPoint
         playback.addActiveEngineListener(contentChanged)
-        val player = PlaybackSessionPlayer(playback)
+        val player = PlaybackSessionPlayer(playback) {
+            BackgroundPlaybackAvailability.canContinue(this)
+        }
+        lastBackgroundAvailable = BackgroundPlaybackAvailability.canContinue(this)
+        mainHandler.post(availabilityWatcher)
         val created = MediaSession.Builder(this, player)
             // Ticket 06: a tap opens that song with that line selected.
             .setSessionActivity(PlaybackSessionEntry.pendingIntent(this, initialEntryPoint))
@@ -107,6 +129,9 @@ class PlaybackSessionService : MediaSessionService() {
     }
 
     companion object {
+        /** How often the session checks whether background availability changed. */
+        private const val AVAILABILITY_CHECK_MS = 1_000L
+
         /**
          * Ticket 05: true while the session service exists and can host
          * playback. The background policy never continues audio without it.

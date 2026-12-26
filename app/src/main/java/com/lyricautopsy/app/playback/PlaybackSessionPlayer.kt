@@ -28,6 +28,7 @@ import com.google.common.util.concurrent.ListenableFuture
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 class PlaybackSessionPlayer(
     private val coordinator: PlaybackController,
+    private val backgroundAvailable: () -> Boolean = { true },
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
     private var observedPlatformPlayer: Player? = null
 
@@ -54,9 +55,11 @@ class PlaybackSessionPlayer(
             nowPlaying = coordinator.nowPlaying(),
         )
         val builder = State.Builder().setAvailableCommands(availableCommandsFor(state))
-        if (!presentation.active) {
+        if (!presentation.active || !mayControl(state)) {
             // Media3 hides the notification while the playlist is empty and the
-            // playback state is idle.
+            // playback state is idle. Off screen without a notification or
+            // service, the session also withdraws Play so a late controller or
+            // headphone command cannot restart uncontrollable audio.
             return builder
                 .setPlaybackState(Player.STATE_IDLE)
                 .setPlayWhenReady(false, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
@@ -92,7 +95,11 @@ class PlaybackSessionPlayer(
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         // Session callbacks run on the main looper, the coordinator's thread.
-        when (val state = coordinator.state.value) {
+        val state = coordinator.state.value
+        // Ticket 08: reject a command that arrives after the unavailable
+        // fallback, without touching the parked position.
+        if (!mayControl(state)) return Futures.immediateVoidFuture()
+        when (state) {
             is PlaybackState.Previewing ->
                 if (playWhenReady) coordinator.resumePreview() else coordinator.pausePreview()
             is PlaybackState.PlayingMain -> if (!playWhenReady) coordinator.pauseMain()
@@ -115,6 +122,7 @@ class PlaybackSessionPlayer(
         // coordinator's background queue owns the actual line navigation and
         // leaves everything untouched at either boundary; no position inside the
         // line is ever seeked.
+        if (!mayControl(coordinator.state.value)) return Futures.immediateVoidFuture()
         when (seekCommand) {
             Player.COMMAND_SEEK_TO_NEXT,
             Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
@@ -132,6 +140,9 @@ class PlaybackSessionPlayer(
         return Futures.immediateVoidFuture()
     }
 
+    /** Ticket 08: lets the hosting service refresh commands when availability changes. */
+    fun refreshState() = invalidateState()
+
     override fun handleRelease(): ListenableFuture<*> {
         coordinator.removeActiveEngineListener(ownershipChanged)
         observedPlatformPlayer?.removeListener(engineEvents)
@@ -139,24 +150,35 @@ class PlaybackSessionPlayer(
         return Futures.immediateVoidFuture()
     }
 
+    /** Ticket 08: applies the background decision to commands arriving off screen. */
+    private fun mayControl(state: PlaybackState): Boolean =
+        BackgroundPlaybackPolicy.mayControlOffScreen(
+            state = state,
+            offScreen = coordinator.isReaderOffScreen(),
+            backgroundAvailable = backgroundAvailable(),
+        )
+
     /**
-     * Ticket 06: the commands each state may offer. Nothing but release while
-     * no audio is active, so no controller or notification can offer a control
-     * for silent audio; play/pause for the full song; and play/pause plus
-     * previous/next line only while a line is previewed, where the background
-     * queue navigation applies.
+     * Ticket 06/08: nothing but release while no audio is active or while the
+     * reader is off screen without a controllable background, so no controller
+     * or notification can offer a control for silent audio; play/pause for the
+     * full song; and play/pause plus previous/next line only while a line is
+     * previewed, where the background queue navigation applies.
      */
-    private fun availableCommandsFor(state: PlaybackState): Player.Commands = when (state) {
-        // Ticket 06: previous/next line belong to the reader's current line
-        // only; practice and audition previews keep play/pause and are never
-        // stepped through the background queue.
-        is PlaybackState.Previewing ->
-            if (state.purpose == PlaybackPurpose.CURRENT_LINE) LINE_COMMANDS else SONG_COMMANDS
-        is PlaybackState.PlayingMain, is PlaybackState.MainPaused -> SONG_COMMANDS
-        PlaybackState.Idle,
-        is PlaybackState.MainPausedForPreview,
-        is PlaybackState.Error,
-        -> IDLE_COMMANDS
+    private fun availableCommandsFor(state: PlaybackState): Player.Commands {
+        if (!mayControl(state)) return IDLE_COMMANDS
+        return when (state) {
+            // Ticket 06: previous/next line belong to the reader's current line
+            // only; practice and audition previews keep play/pause and are never
+            // stepped through the background queue.
+            is PlaybackState.Previewing ->
+                if (state.purpose == PlaybackPurpose.CURRENT_LINE) LINE_COMMANDS else SONG_COMMANDS
+            is PlaybackState.PlayingMain, is PlaybackState.MainPaused -> SONG_COMMANDS
+            PlaybackState.Idle,
+            is PlaybackState.MainPausedForPreview,
+            is PlaybackState.Error,
+            -> IDLE_COMMANDS
+        }
     }
 
     /** Follows a change of ownership between the main and preview engines. */

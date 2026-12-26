@@ -1659,12 +1659,18 @@ fun TrackDetailScreen(
     DisposableEffect(lifecycleOwner, playback, contexts) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
+                // Ticket 08: foreground controls return explicitly; no audio
+                // starts until the learner asks for it.
+                playback?.setReaderOffScreen(false)
                 // Ticket 06: returning to the reader shows the line that is
                 // playing, including one reached from the notification or the
                 // headphones while the screen was away.
                 selectPlayingCurrentLine(contexts)
             }
             if (event == Lifecycle.Event.ON_STOP) {
+                // Ticket 08: withdraw off-screen session controls before the
+                // unavailable fallback parks the song or stops the line.
+                playback?.setReaderOffScreen(true)
                 // Ticket 05: a pending boundary audition only makes sense on
                 // screen and never survives leaving the foreground.
                 cancelBoundaryAudition()

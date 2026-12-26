@@ -44,4 +44,41 @@ object BackgroundPlaybackPolicy {
             }
         }
     }
+
+    /** The audio subject currently held by the coordinator, if any. */
+    fun subjectOf(state: PlaybackState): BackgroundPlaybackSubject? = when (state) {
+        is PlaybackState.PlayingMain,
+        is PlaybackState.MainPaused,
+        -> BackgroundPlaybackSubject.FullSong
+        is PlaybackState.Previewing -> BackgroundPlaybackSubject.Line(state.purpose)
+        PlaybackState.Idle,
+        is PlaybackState.MainPausedForPreview,
+        is PlaybackState.Error,
+        -> null
+    }
+
+    /**
+     * Ticket 08: the same decision applied to a session command that arrives
+     * after leaving the foreground. A full song that was paused by the
+     * unavailable fallback is still subject to [BackgroundPlaybackDecision.STOP]
+     * while off screen, so a late Play cannot restart uncontrollable audio.
+     */
+    fun decide(
+        state: PlaybackState,
+        backgroundAvailable: Boolean,
+    ): BackgroundPlaybackDecision = subjectOf(state)
+        ?.let { decide(it, backgroundAvailable) }
+        ?: BackgroundPlaybackDecision.STOP
+
+    /**
+     * Ticket 08: whether the media session may offer or accept controls for
+     * [state]. Off screen this is the background decision; in the foreground an
+     * explicit resume stays available even when notifications are denied.
+     * Returning true never starts audio by itself.
+     */
+    fun mayControlOffScreen(
+        state: PlaybackState,
+        offScreen: Boolean,
+        backgroundAvailable: Boolean,
+    ): Boolean = !offScreen || decide(state, backgroundAvailable) == BackgroundPlaybackDecision.CONTINUE
 }
