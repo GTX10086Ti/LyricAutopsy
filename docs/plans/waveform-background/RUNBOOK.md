@@ -3,8 +3,8 @@
 - **Baseline commit (`docs_commit_sha`):** `24fbfd3991bd61cccf3d291c79e896ab2c37afd7`
 - **Spec:** `docs/plans/waveform-background/spec.md`
 - **TODO:** `docs/plans/waveform-background/TODO.md`
-- **Total tickets:** 13 (01–06 done, 07–13 open)
-- **Ready now:** 07, 08, 10, 11 and 12. Start with the two P1 fixes, 07 and 08.
+- **Total tickets:** 13 (01–13 done)
+- **Ready now:** None — all tickets are complete and committed.
 - **Batch policy:** Default `8–12` tickets per session (`5–8` for heavy tickets); `1 ticket = 1 commit`; sequential in a shared working tree unless isolated worktrees are explicitly enabled.
 
 ## Review follow-up
@@ -70,3 +70,7 @@ Run from the repository root in PowerShell.
 - New `PlaybackController` seams are interface defaults (no-op) so every test fake keeps compiling; the real implementations live in `DefaultPlaybackCoordinator`, which remains the only owner of the main and preview engines.
 - `PlaybackSessionPlayer` is a `SimpleBasePlayer` on the main looper with per-state commands: idle/parked/error → release only (empty playlist, no notification), full song → play/pause, current-line preview → play/pause plus previous/next; the notification and headphone keys all reach the coordinator's own methods.
 - Host gotchas: run Gradle with `$env:JAVA_HOME="D:\Software\Java-jdk"`; the androidTest runner pre-grants `POST_NOTIFICATIONS`; on the 720×1280 emulator (API 35) the taller waveform canvas can push controls off screen, so device tests may need `performScrollTo()`; 16 lexeme/review viewport tests (`PracticeClipUiDeviceTest` 4, `Ticket34TouchTargetDeviceTest` 2, `ReviewPracticeUiTest` 10) plus `LyricVersionSwitchShellDeviceTest#openSongAndPlayAtSixSeconds` fail pre-existing at this baseline on this emulator; long emulator runs can abort once with `INSTRUMENTATION_ABORTED: System has crashed` — verify the device and re-run the class.
+- Tickets 07–13 verified on MuMu on `127.0.0.1:16384` (V2241A, API 35, 900×1600) with `JAVA_HOME=C:/LAENV/jdk-17`, `ANDROID_HOME=C:/LAENV/android-sdk`, `GRADLE_USER_HOME=C:/LAENV/gradle`, `local.properties sdk.dir=C:/LAENV/android-sdk`. `INSTRUMENTATION_ABORTED` still recurs occasionally on long `TrackDetailPlaybackUiTest` runs; verify `adb devices` and re-run the class.
+- Availability is one probe: `BackgroundPlaybackAvailability.canContinue(context)` now checks app-wide notifications, `PlaybackSessionService.isRunning` and the Media3 `default_channel_id` importance (awaiting creation ≠ blocked); `PlaybackSessionService` polls it every second and `PlaybackSessionPlayer` uses it to withdraw Play and reject commands when off screen. `PlaybackController.setReaderOffScreen` is the lifecycle seam feeding `BackgroundPlaybackPolicy.mayControlOffScreen`.
+- Focus and pass rules: `PlaybackEngineListener.onPermanentAudioFocusLoss` fires only for Media3's permanent `AUDIO_FOCUS_LOSS` (transient/ducking stay with Media3); `PlaybackPurpose.usesManagedPasses()` (`PRACTICE`, `CURRENT_LINE`) is the single pass-counting rule in `PreviewPolicy`, `DefaultPlaybackCoordinator` and `TrackDetailUi`, separate from background eligibility. `PlaybackSessionSnapshot` derives notification content and tap destination from one resolved active song/line.
+- Queue and denial device checks: `isBackgroundPlayableLine` uses `isPreviewable` + `isLyricRangeAvailable` (50 ms minimum stays in practice editing). Denied-permission checks require `pm revoke ... POST_NOTIFICATIONS` and `-Pandroid.testInstrumentationRunnerArguments.keepNotificationsDenied=true`; blocked-channel checks must block `default_channel_id` only after playback creates it, and restore by deleting the channel for Media3 recreation.
