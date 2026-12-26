@@ -227,7 +227,7 @@ Work any ticket whose blockers are done. Tickets 01–06 are complete. Start the
 
 ## Ticket 13 — Read the displayed line’s pass plan once
 
-- **Status:** todo
+- **Status:** done
 - **Category:** Maintainability · Ticket 02
 - **Blocked by:** Ticket 11
 - **What to build:** In `LyricLineBrowser`, match the preview to the row’s line and managed purpose once. Read the pass, total passes and waiting gap from that same match.
