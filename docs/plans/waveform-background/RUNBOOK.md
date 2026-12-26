@@ -3,9 +3,26 @@
 - **Baseline commit (`docs_commit_sha`):** `24fbfd3991bd61cccf3d291c79e896ab2c37afd7`
 - **Spec:** `docs/plans/waveform-background/spec.md`
 - **TODO:** `docs/plans/waveform-background/TODO.md`
-- **Total tickets:** `6`
-- **Initial frontier:** `Ticket 01, Ticket 02` (independent; both can start immediately)
-- **Batch policy:** Default `8–12` tickets per session (`5–8` for heavy tickets); `1 ticket = 1 commit`; sequential in a shared working tree unless isolated worktrees are explicitly enabled. This plan has only 6 tickets, so one session can cover all of it if the session cap allows.
+- **Total tickets:** 13 (01–06 done, 07–13 open)
+- **Ready now:** 07, 08, 10, 11 and 12. Start with the two P1 fixes, 07 and 08.
+- **Batch policy:** Default `8–12` tickets per session (`5–8` for heavy tickets); `1 ticket = 1 commit`; sequential in a shared working tree unless isolated worktrees are explicitly enabled.
+
+## Review follow-up
+
+The static review compared `main` at `f8eaab7` with `526f9bb`. Tickets 07–10 address spec findings. Tickets 11–13 are suggested refactors with no intended behaviour change. Preserve the original verification records for Tickets 01–06.
+
+| Order | Work | Verification focus |
+| --- | --- | --- |
+| 07, 08 | Fix focus reporting and off-screen resume first. Both touch session controls, so run them sequentially in the shared tree. | `DefaultPlaybackCoordinatorTest`, `PlaybackSessionServiceDeviceTest`, `BackgroundPlaybackPolicyTest`, `TrackDetailPlaybackUiTest` |
+| 09, 10 | After 08, apply its resume guard to a blocked channel. Queue eligibility in 10 is independent. | Test channel blocking separately from app permission denial. Run `BackgroundLineQueueTest` and coordinator navigation tests with a 40 ms line. |
+| 11, 12, 13 | Share the managed-loop rule before simplifying row state in 13. Notification identity in 12 is independent. | `PreviewPolicyTest`, `DefaultPlaybackCoordinatorTest`, `PlaybackSessionPresentationTest`, `PlaybackNotificationReturnDeviceTest`, `TrackDetailPlaybackUiTest` |
+
+### Device checks for Tickets 07–09
+
+- Exercise permanent focus loss using another focus owner. Check the session action and audible result of the first headset toggle. Test transient loss separately.
+- The test runner grants notification permission at startup. For the denial case, verify the denied state before sending Play. Use a separate device check if revoking permission restarts the test process.
+- For channel blocking, allow app notifications and create the playback channel by playing audio first. Block only that channel, then check both leaving the reader and sending a later Play command. Restore the original settings after each case.
+- Record the device API, observed behaviour and any untested cases in the relevant ticket. Run the compilation, lint and JVM checks below and report connected results separately from the known baseline failures.
 
 ## References & Standards
 
@@ -40,7 +57,7 @@ Run from the repository root in PowerShell.
 
 - **Testing seams:** Existing JVM seams plus new pure objects. Waveform: keep locking the existing projection functions and extend them for the new column cap; extract drawing geometry (pitch, bar width, track thickness, canvas height, column count) into pure functions beside them. Playback: keep the existing policy and coordinator tests with their fake engines; add a pure background policy keyed on playback purpose and a pure queue-navigation policy. The media session service stays a thin shell around the existing coordinator. Device tests read drawn columns from the editor's own bitmap and exercise the session, notification and headphone keys.
 - **Confirmed product decisions:** The full song continues in the background alongside the current line. A new playback purpose distinguishes the reader's current line from intensive-listening work; the background policy reads purpose only. The background line queue is submitted by song detail to the playback layer and is in-memory only.
-- **Implementation order:** The discovery record asks for V1.3 vocabulary tickets 23 and 24 to finish before implementation. Both are marked done on `feat/vocabulary-import`, and that branch is merged into this one, so the gate is satisfied and Tickets 01 and 02 can start.
+- **Implementation order:** The discovery record asks for V1.3 vocabulary tickets 23 and 24 to finish before implementation. Both are marked done on `feat/vocabulary-import`, and that branch is merged into this one, so the original prerequisite is satisfied.
 - **Out of scope:** Reading lyrics embedded in audio tags; any change to V1.3 vocabulary import scope; merging this work into `feat/vocabulary-import` or `feat/lyric-formats`; re-decoding, changing the envelope interval, cache format or practice timeline; persisting the background queue or resuming after process death; changing the compact slider, word-selection layout, drag/nudge steps or the practice preferences format; changing review ratings, familiarity, scheduling or the review queue; external media clients such as Android Auto; any network or casting capability.
 - **Evidence:** Record commands, results and remaining gaps in the ticket before marking a criterion complete. Keep screenshots and device captures outside the repository.
 

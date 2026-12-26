@@ -2,7 +2,7 @@
 
 **Spec:** `docs/plans/waveform-background/spec.md`
 
-Work the frontier: any ticket whose blockers are all done. Tickets 01 and 02 can start immediately and in parallel.
+Work any ticket whose blockers are done. Tickets 01–06 are complete. Start the review follow-up with Tickets 07 and 08 (P1). See [the runbook](RUNBOOK.md) for the full execution order.
 
 ---
 
@@ -125,3 +125,102 @@ Work the frontier: any ticket whose blockers are all done. Tickets 01 and 02 can
 - [x] Existing reader playback, intensive-listening editing, review rating and waveform suites stay green.
 
 **Verification** — `PlaybackSessionPlayer` now advertises per-state commands: idle/parked/error offer only release (no control for silent audio), the full song offers play/pause, and a line preview adds `COMMAND_SEEK_TO_PREVIOUS`/`COMMAND_SEEK_TO_NEXT`; `handleSeek` routes previous/next to `coordinator.playPreviousLine()`/`playNextLine()` (the coordinator's queue navigation leaves state and engine untouched at either boundary). `PlaybackSessionService` sets a session activity from the pure `playbackSessionEntryPoint(state, nowPlaying)` mapping (refreshed on coordinator publishes), and a `MediaSession.Callback` routes a single `KEYCODE_HEADSETHOOK` through the player's play/pause path (`pausePreview`/`resumePreview` for a line, preserving pass, loop plan and parked song; `pauseMain`/`resumeMain` for the song). `PlaybackSessionEntry` builds the `MainActivity` PendingIntent/Intent carrying the song and line identity; `MainActivity` is `singleTop`, parses the entry intent on cold `onCreate` and `onNewIntent`, and `LyricAutopsyApp` opens `TrackDetailIdentity(trackId, initialLineId)` through its existing deep-link resolution. `TrackDetailScreen` selects the playing `CURRENT_LINE` line both while alive and on `ON_START` without touching playback, draft range, focus, speed, repeat plan or preferences; a reader freshly opened from a notification tap no longer stops the already-playing line on its first unresolved source/duration emission. Added 6 entry-point JVM tests (13 in `PlaybackSessionPresentationTest`), 5 new session device tests (headphone single click on a looping line; headphone next/previous through the queue and boundary; notification's three actions driving navigation; session activity; notification returning after release) and `PlaybackNotificationReturnDeviceTest` (2 tests: notification tap opens the song with that line selected and next-line updates it; intent round-trip), plus 3 reader device tests. `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` passed; `:app:testDebugUnitTest` passed 1393 tests; on emulator-5554 `PlaybackSessionServiceDeviceTest` + `PlaybackNotificationReturnDeviceTest` + `PlaybackCoordinatorInstrumentedTest` + `MainActivityTest` + `PracticeContextCardBackgroundDeviceTest` passed 34/34, `TrackDetailPlaybackUiTest` 106/106 and `TrackDetailTranslationUiTest` + `PracticeWaveformRestartDeviceTest` 14/14. The known pre-existing 16 lexeme/review viewport failures and `LyricVersionSwitchShellDeviceTest#openSongAndPlayAtSixSeconds` remain unchanged. Remaining gap: cold-start (`onCreate` with entry extras) is covered by parse round-trip and the same effect path, not an end-to-end fresh-process device test.
+
+---
+
+## Ticket 07 — Keep playback controls in sync after audio-focus loss
+
+- **Status:** todo
+- **Priority:** P1 · Ticket 04
+- **Blocked by:** Ticket 04
+- **What to build:** When another app takes audio focus permanently, reflect the active engine’s pause in the coordinator, reader and media session. A single headphone click should resume when focus can be acquired again.
+
+### Acceptance criteria
+- [ ] Permanent focus loss during a full song or current line changes the notification action to Play. The first toggle resumes at the held position, preserving the line’s pass, loop plan and parked song.
+- [ ] Transient suppression and ducking retain Media3’s focus behaviour. A user pause during an interruption stays paused after focus returns.
+- [ ] Events from a replaced engine cannot pause its successor. A scheduled gap still follows the existing pass rules.
+- [ ] Coordinator tests cover both engines and stale events. A device test exercises focus loss and one-click resume through the session.
+
+---
+
+## Ticket 08 — Prevent off-screen resume when background playback is unavailable
+
+- **Status:** todo
+- **Priority:** P1 · Tickets 05 and 06
+- **Blocked by:** Tickets 05 and 06
+- **What to build:** Enforce the background decision when a session command arrives as well as when the reader stops. A paused song currently accepts Play after the unavailable fallback.
+
+### Acceptance criteria
+- [ ] With notifications denied and the service running, leaving the reader pauses a playing song and stops a current line. An already paused song also stays silent.
+- [ ] While off screen and unavailable, the session withdraws Play and rejects headset toggles and late controller Play commands, preserving the parked position.
+- [ ] Returning to the foreground or restoring availability permits explicit resume without starting audio automatically. Normal background controls still work when available.
+- [ ] Policy and device tests cover denial, a command after ON_STOP, recovery and the available case.
+
+---
+
+## Ticket 09 — Detect a blocked playback notification channel
+
+- **Status:** todo
+- **Priority:** P2 · Ticket 05
+- **Blocked by:** Ticket 08
+- **What to build:** Extend `BackgroundPlaybackAvailability` to check the channel used by the Media3 notification provider. App-wide notification access alone cannot establish whether the playback channel is enabled.
+
+### Acceptance criteria
+- [ ] On API 26+, an existing playback channel with `IMPORTANCE_NONE` triggers the unavailable fallback for both a song and a current line, including subsequent resume attempts.
+- [ ] A blocked unrelated channel has no effect. Distinguish a channel awaiting first creation from one the user disabled. Keep the app-wide and service checks.
+- [ ] JVM tests cover the channel states. A device check blocks only the playback channel with app notifications enabled, verifies silence off screen, then restores the channel and verifies normal playback.
+
+---
+
+## Ticket 10 — Navigate every line the reader can preview
+
+- **Status:** todo
+- **Priority:** P2 · Ticket 03
+- **Blocked by:** Ticket 03
+- **What to build:** Use the reader’s 原句 timing and recording checks for queue membership. Keep the 50 ms minimum confined to practice editing.
+
+### Acceptance criteria
+- [ ] A valid 40 ms line between two playable neighbours can be reached from either side. Starting 原句 on that line allows both Previous and Next.
+- [ ] Invalid, empty, reversed and out-of-recording ranges remain excluded. Unknown duration follows the reader’s rule. Boundary behaviour and loop carry-over stay unchanged.
+- [ ] Update the short-range expectations in `BackgroundLineQueueTest`, cover navigation in both directions through the coordinator and retain the practice minimum tests.
+
+---
+
+## Ticket 11 — Share the rule for counting loop passes
+
+- **Status:** todo
+- **Category:** Maintainability · Ticket 02
+- **Blocked by:** Ticket 02
+- **What to build:** Give `PlaybackPurpose` one predicate for loops whose passes the policy counts. Use it in `PreviewPolicy`, `DefaultPlaybackCoordinator` and `TrackDetailUi`.
+
+### Acceptance criteria
+- [ ] Only PRACTICE and CURRENT_LINE use policy-managed passes. The engine never repeats those clips independently, and the reader displays the same plan.
+- [ ] Tests cover all purposes, finite and unlimited loops, gaps and one-shot playback. Background eligibility remains a separate decision.
+
+---
+
+## Ticket 12 — Derive notification content and tap destination together
+
+- **Status:** todo
+- **Category:** Maintainability · Tickets 04 and 06
+- **Blocked by:** Tickets 04 and 06
+- **What to build:** Resolve the active song or line once in `PlaybackSessionPresentation.kt` and use that identity for both visible metadata and the activity entry point.
+
+### Acceptance criteria
+- [ ] Playing, paused and waiting states keep their current actions and destination. A line change updates both the displayed text and the target line.
+- [ ] Missing metadata never sends a tap to a stale song. Idle, parked and error states expose no active item or destination.
+- [ ] Presentation tests check both outputs together. The notification return device tests still pass.
+
+---
+
+## Ticket 13 — Read the displayed line’s pass plan once
+
+- **Status:** todo
+- **Category:** Maintainability · Ticket 02
+- **Blocked by:** Ticket 11
+- **What to build:** In `LyricLineBrowser`, match the preview to the row’s line and managed purpose once. Read the pass, total passes and waiting gap from that same match.
+
+### Acceptance criteria
+- [ ] The matching row shows the active pass, total and gap for practice and current-line loops.
+- [ ] Other rows and unrelated previews retain the existing defaults of pass one, configured repeat count and zero wait.
+- [ ] Reader playback tests cover a line change and a waiting gap without changing draft or repeat settings.
