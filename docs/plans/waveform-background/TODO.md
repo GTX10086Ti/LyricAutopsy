@@ -164,15 +164,17 @@ Work any ticket whose blockers are done. Tickets 01–06 are complete. Start the
 
 ## Ticket 09 — Detect a blocked playback notification channel
 
-- **Status:** todo
+- **Status:** done
 - **Priority:** P2 · Ticket 05
 - **Blocked by:** Ticket 08
 - **What to build:** Extend `BackgroundPlaybackAvailability` to check the channel used by the Media3 notification provider. App-wide notification access alone cannot establish whether the playback channel is enabled.
 
 ### Acceptance criteria
-- [ ] On API 26+, an existing playback channel with `IMPORTANCE_NONE` triggers the unavailable fallback for both a song and a current line, including subsequent resume attempts.
-- [ ] A blocked unrelated channel has no effect. Distinguish a channel awaiting first creation from one the user disabled. Keep the app-wide and service checks.
-- [ ] JVM tests cover the channel states. A device check blocks only the playback channel with app notifications enabled, verifies silence off screen, then restores the channel and verifies normal playback.
+- [x] On API 26+, an existing playback channel with `IMPORTANCE_NONE` triggers the unavailable fallback for both a song and a current line, including subsequent resume attempts.
+- [x] A blocked unrelated channel has no effect. Distinguish a channel awaiting first creation from one the user disabled. Keep the app-wide and service checks.
+- [x] JVM tests cover the channel states. A device check blocks only the playback channel with app notifications enabled, verifies silence off screen, then restores the channel and verifies normal playback.
+
+**Verification** — Added `PlaybackNotificationChannelState` (`NOT_YET_CREATED`/`ENABLED`/`BLOCKED`), `PLAYBACK_CHANNEL_ID` from `DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID` (the provider `PlaybackNotificationProvider` extends without overriding the channel), pure `playbackChannelStateOf` and `canContinue(notificationsEnabled, serviceRunning, channelState)`. `canContinue(context)` now also reads the playback channel's importance, keeping app-wide and service checks; blocked unrelated channels and an uncreated channel stay available. Added 6 channel-state JVM tests in `BackgroundPlaybackPolicyTest` and `PlaybackSessionServiceBlockedChannelDeviceTest` (blocks only `default_channel_id` with app notifications enabled after playback creates the channel, verifies song and current-line silence off screen, withdrawn Play and silent late Play/headphone commands, then restores the channel for Media3 recreation and normal playback). `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` passed; `:app:testDebugUnitTest` passed 1410 tests with 0 failures; on MuMu V2241A (API 35) `PlaybackSessionServiceBlockedChannelDeviceTest` 1/1, `PlaybackSessionServiceDeviceTest,PlaybackNotificationReturnDeviceTest,PlaybackCoordinatorInstrumentedTest` 23/23 combined, library playback classes 110/110, `PlaybackSessionServiceDeniedDeviceTest` 1/1. Android can re-enable a blocked channel on foreground-service notification post, so the device test blocks after channel creation and restores by deleting the channel for recreation.
 
 ---
 

@@ -1,5 +1,6 @@
 package com.lyricautopsy.app.playback
 
+import android.app.NotificationManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -206,6 +207,140 @@ class BackgroundPlaybackPolicyTest {
                     state = state,
                     offScreen = true,
                     backgroundAvailable = true,
+                ),
+            )
+        }
+    }
+
+    // ---- Ticket 09: the playback notification channel ---------------------
+
+    @Test
+    fun playbackChannelIdMatchesTheMedia3NotificationProvider() {
+        assertEquals("default_channel_id", BackgroundPlaybackAvailability.PLAYBACK_CHANNEL_ID)
+    }
+
+    @Test
+    fun blockedPlaybackChannelStopsSongAndCurrentLineIncludingLaterResume() {
+        val channelState = BackgroundPlaybackAvailability.playbackChannelStateOf(
+            mapOf(BackgroundPlaybackAvailability.PLAYBACK_CHANNEL_ID to NotificationManager.IMPORTANCE_NONE),
+        )
+        assertEquals(PlaybackNotificationChannelState.BLOCKED, channelState)
+        assertFalse(
+            BackgroundPlaybackAvailability.canContinue(
+                notificationsEnabled = true,
+                serviceRunning = true,
+                channelState = channelState,
+            ),
+        )
+        assertEquals(
+            BackgroundPlaybackDecision.STOP,
+            BackgroundPlaybackPolicy.decide(
+                BackgroundPlaybackSubject.FullSong,
+                backgroundAvailable = false,
+            ),
+        )
+        assertEquals(
+            BackgroundPlaybackDecision.STOP,
+            BackgroundPlaybackPolicy.decide(
+                BackgroundPlaybackSubject.Line(PlaybackPurpose.CURRENT_LINE),
+                backgroundAvailable = false,
+            ),
+        )
+        activeStates.forEach { state ->
+            assertFalse(
+                "no off-screen control for $state with a blocked playback channel",
+                BackgroundPlaybackPolicy.mayControlOffScreen(
+                    state = state,
+                    offScreen = true,
+                    backgroundAvailable = false,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun uncreatedPlaybackChannelIsDistinctFromDisabledAndDoesNotBlockBackground() {
+        assertEquals(
+            PlaybackNotificationChannelState.NOT_YET_CREATED,
+            BackgroundPlaybackAvailability.playbackChannelStateOf(emptyMap()),
+        )
+        assertTrue(
+            "a channel awaiting first creation can still be created by Media3",
+            BackgroundPlaybackAvailability.canContinue(
+                notificationsEnabled = true,
+                serviceRunning = true,
+                channelState = PlaybackNotificationChannelState.NOT_YET_CREATED,
+            ),
+        )
+    }
+
+    @Test
+    fun enabledPlaybackChannelKeepsBackgroundAvailable() {
+        listOf(NotificationManager.IMPORTANCE_DEFAULT, NotificationManager.IMPORTANCE_LOW).forEach { importance ->
+            val channelState = BackgroundPlaybackAvailability.playbackChannelStateOf(
+                mapOf(BackgroundPlaybackAvailability.PLAYBACK_CHANNEL_ID to importance),
+            )
+            assertEquals(PlaybackNotificationChannelState.ENABLED, channelState)
+            assertTrue(
+                BackgroundPlaybackAvailability.canContinue(
+                    notificationsEnabled = true,
+                    serviceRunning = true,
+                    channelState = channelState,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun blockedUnrelatedChannelHasNoEffect() {
+        val enabledPlayback = BackgroundPlaybackAvailability.playbackChannelStateOf(
+            mapOf(
+                "other_channel" to NotificationManager.IMPORTANCE_NONE,
+                BackgroundPlaybackAvailability.PLAYBACK_CHANNEL_ID to NotificationManager.IMPORTANCE_LOW,
+            ),
+        )
+        assertEquals(PlaybackNotificationChannelState.ENABLED, enabledPlayback)
+        assertTrue(
+            BackgroundPlaybackAvailability.canContinue(
+                notificationsEnabled = true,
+                serviceRunning = true,
+                channelState = enabledPlayback,
+            ),
+        )
+        val uncreatedPlayback = BackgroundPlaybackAvailability.playbackChannelStateOf(
+            mapOf("other_channel" to NotificationManager.IMPORTANCE_NONE),
+        )
+        assertEquals(PlaybackNotificationChannelState.NOT_YET_CREATED, uncreatedPlayback)
+        assertTrue(
+            BackgroundPlaybackAvailability.canContinue(
+                notificationsEnabled = true,
+                serviceRunning = true,
+                channelState = uncreatedPlayback,
+            ),
+        )
+    }
+
+    @Test
+    fun channelCheckKeepsAppWideAndServiceChecks() {
+        listOf(
+            PlaybackNotificationChannelState.ENABLED,
+            PlaybackNotificationChannelState.NOT_YET_CREATED,
+            PlaybackNotificationChannelState.BLOCKED,
+        ).forEach { channelState ->
+            assertFalse(
+                "$channelState still requires app notifications",
+                BackgroundPlaybackAvailability.canContinue(
+                    notificationsEnabled = false,
+                    serviceRunning = true,
+                    channelState = channelState,
+                ),
+            )
+            assertFalse(
+                "$channelState still requires the running service",
+                BackgroundPlaybackAvailability.canContinue(
+                    notificationsEnabled = true,
+                    serviceRunning = false,
+                    channelState = channelState,
                 ),
             )
         }
