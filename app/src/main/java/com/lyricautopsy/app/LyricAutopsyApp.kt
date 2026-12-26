@@ -110,7 +110,9 @@ import com.lyricautopsy.app.migration.MigrationExportControls
 import com.lyricautopsy.app.migration.MigrationExportUiController
 import com.lyricautopsy.app.migration.MigrationImportControls
 import com.lyricautopsy.app.migration.MigrationImportUiController
+import com.lyricautopsy.app.playback.BackgroundPlaybackAvailability
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackSessionEntryPoint
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.review.REVIEW_EVENT_WRITE_ERROR_TEST_TAG
 import com.lyricautopsy.app.review.ReviewEventWriter
@@ -226,6 +228,13 @@ fun LyricAutopsyApp(
      * previews without either keep the preview explicitly unavailable.
      */
     reextractionPreviewSource: ReextractionPreviewSource? = null,
+    /**
+     * Ticket 06: song and line carried by a tap on the media notification.
+     * [MainActivity] parses the entry-point intent into this and clears it
+     * through [onPlaybackEntryConsumed] once the reader opened the passage.
+     */
+    playbackEntryRequest: PlaybackSessionEntryPoint? = null,
+    onPlaybackEntryConsumed: () -> Unit = {},
 ) {
     // Ticket 22 / P17, P19: one preparation seam for the whole app. Song detail,
     // a lexeme context and a revealed review answer all prepare the same
@@ -746,6 +755,38 @@ fun LyricAutopsyApp(
         }
     }
 
+    // Ticket 06: the media notification's tap opens that song with that line
+    // selected. Any overlay that would cover the reader closes first, and the
+    // request is consumed once so a later launch does not reopen the passage.
+    // The reader resolves the title/artist/version identity from the library
+    // through the existing deep-link effect, exactly like search and review.
+    LaunchedEffect(playbackEntryRequest) {
+        val request = playbackEntryRequest ?: return@LaunchedEffect
+        onPlaybackEntryConsumed()
+        if (detailDataSource == null) {
+            unavailableMessage =
+                "无法打开逐句浏览：歌词数据层不可用，请重新导入该歌曲后重试。"
+            return@LaunchedEffect
+        }
+        unavailableMessage = null
+        searchOpen = false
+        searchNotice = null
+        lookupId = null
+        lookupOccurrenceId = null
+        dictionaryLookupLanguage = null
+        dictionaryLookupForm = null
+        dictionaryLookupDisplay = null
+        dataSheetOpen = false
+        vocabularyManagementOpen = false
+        managedTrack = TrackDetailIdentity(trackId = 0L)
+        reextractionPreviewTrackId = 0L
+        reextractionPreviewVersionUuid = null
+        openTrack = TrackDetailIdentity(
+            trackId = request.trackId,
+            initialLineId = request.lineId,
+        )
+    }
+
     BackHandler(enabled = dataSheetOpen) { dataSheetOpen = false }
     BackHandler(enabled = vocabularyManagementOpen) { vocabularyManagementOpen = false }
     BackHandler(enabled = searchOpen) {
@@ -928,6 +969,11 @@ fun LyricAutopsyApp(
                             onBack = { closeDetail() },
                             mediaSourceDataSource = trackMediaSourceDataSource,
                             playback = playbackController,
+                            // Ticket 05: background continuation only while the
+                            // media notification and session service exist.
+                            backgroundPlaybackAvailable = {
+                                BackgroundPlaybackAvailability.canContinue(applicationContext)
+                            },
                             practiceClipDao = practiceClipDao,
                             // Ticket 14: apply revalidates owner, active
                             // version, live lines and recording revision in

@@ -16,6 +16,7 @@ class DefaultPlaybackCoordinator(
     private val engineFactory: PlaybackEngineFactory,
     private val policy: PreviewPolicy = PreviewPolicy(),
     private val gapScheduler: PracticeGapScheduler = NoOpPracticeGapScheduler,
+    private val backgroundQueue: BackgroundLineQueuePolicy = BackgroundLineQueuePolicy(),
 ) : PlaybackController {
     private val _state = MutableStateFlow<PlaybackState>(PlaybackState.Idle)
     override val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -27,15 +28,25 @@ class DefaultPlaybackCoordinator(
     private var lastMainPositionMs = 0L
     private var lastPreviewRequest: PreviewRequest? = null
     private var lastPreviewEnd: Long? = null
+    private var mainUri: String? = null
+    private var nowPlayingMetadata: NowPlayingMetadata? = null
+    private val activeEngineListeners = mutableListOf<() -> Unit>()
     private var volume: Float = 1f
+    @Volatile
+    private var readerOffScreen = false
 
     private val listener = object : PlaybackEngineListener {
         override fun onEnded(engine: PlaybackEngine) {
             when (engine) {
                 previewEngine -> {
-                    // Read the parked position before the engine is released.
-                    lastPreviewEnd = engine.positionMs().takeIf { it > 0L }
-                        ?: lastPreviewRequest?.let { it.endMs - it.startMs }
+                    // Ticket 02: a late completion from a paused pass is not an
+                    // end, so it neither records an end nor finishes the pass.
+                    val preview = policy.state as? PlaybackState.Previewing
+                    if (preview?.paused != true) {
+                        // Read the parked position before the engine is released.
+                        lastPreviewEnd = engine.positionMs().takeIf { it > 0L }
+                            ?: lastPreviewRequest?.let { it.endMs - it.startMs }
+                    }
                     // Natural end of a slice: stop the slice and resume the
                     // full song when it was playing before the first preview.
                     applyCommands(policy.previewEnded())
@@ -63,6 +74,26 @@ class DefaultPlaybackCoordinator(
             // The snapshot and all learning data survive an error untouched.
             applyCommands(policy.onError(stage, message))
         }
+
+        override fun onPermanentAudioFocusLoss(engine: PlaybackEngine) {
+            // Ticket 07: Media3 paused this engine itself; reflect that pause
+            // in the policy so the reader, notification and media session offer
+            // Play and the first headphone click resumes at the held position.
+            // A replaced engine is no longer the owned one, so its callback is
+            // inert; a parked main engine must not overwrite a live preview.
+            when (engine) {
+                previewEngine -> applyCommands(policy.pausePreview())
+                mainEngine -> {
+                    // Only a live full song can be paused by focus loss; a
+                    // parked main player during a preview has no focus to lose.
+                    if (policy.state !is PlaybackState.PlayingMain) return
+                    val position = engine.positionMs()
+                    lastMainPositionMs = position
+                    applyCommands(policy.onMainPaused(mainTrackId ?: 0L, position))
+                }
+                else -> Unit
+            }
+        }
     }
 
     override fun playTrack(trackId: Long, uri: String) {
@@ -81,6 +112,7 @@ class DefaultPlaybackCoordinator(
                 ?.resumePositionMs
         val engine = ensureMainEngine()
         mainTrackId = trackId
+        mainUri = uri
         mainPrepared = false
         engine.prepare(uri = uri, clip = null, loop = false)
         mainPrepared = true
@@ -110,6 +142,7 @@ class DefaultPlaybackCoordinator(
             ?.positionMs
             ?: lastMainPositionMs
         mainTrackId = trackId
+        mainUri = uri
         mainPrepared = false
         engine.prepare(uri = uri, clip = null, loop = false)
         mainPrepared = true
@@ -177,14 +210,111 @@ class DefaultPlaybackCoordinator(
         applyCommands(policy.stopPreview())
     }
 
+    override fun pausePreview() {
+        // Ticket 02: the policy keeps the pass, plan and snapshot; the player
+        // is only held on its current position.
+        applyCommands(policy.pausePreview())
+    }
+
+    override fun resumePreview() {
+        // Ticket 02: continues the same paused pass without seeking or replaying.
+        applyCommands(policy.resumePreview())
+    }
+
+    override fun submitBackgroundQueue(queue: BackgroundLineQueue?) {
+        // Ticket 03: the playback layer owns the queue independently of any
+        // composition; a submission replaces the previous one wholesale.
+        backgroundQueue.submit(queue)
+    }
+
+    override fun playNextLine() {
+        navigateBackgroundLine(BackgroundLineDirection.NEXT)
+    }
+
+    override fun playPreviousLine() {
+        navigateBackgroundLine(BackgroundLineDirection.PREVIOUS)
+    }
+
+    private fun navigateBackgroundLine(direction: BackgroundLineDirection) {
+        // Ticket 03: only a live preview names the line being played. Without
+        // one, or at a boundary, nothing is called on the engines so playback
+        // stays untouched.
+        val playing = policy.state as? PlaybackState.Previewing ?: return
+        // Ticket 06: the background queue only steps through the reader's
+        // current line. An intensive-listening draft or an audition keeps its
+        // purpose and is never replaced by a current-line request.
+        if (playing.purpose != PlaybackPurpose.CURRENT_LINE) return
+        val request = backgroundQueue.navigate(
+            BackgroundPlaybackPlan(
+                lineId = playing.lineId,
+                loop = playing.loop,
+                speed = playing.speed,
+                repeatCount = playing.repeatCount,
+                gapMs = playing.gapMs,
+            ),
+            direction,
+        ) ?: return
+        previewLine(request)
+    }
+
     override fun restoreMainIfAppropriate() {
         if (policy.state is PlaybackState.Previewing) return
         applyCommands(policy.restoreMain())
     }
 
+    override fun activePlaybackEngine(): PlaybackEngine? = when (policy.state) {
+        // Ticket 04: the session follows the audible engine; a paused pass is
+        // still held by the preview engine and a waiting gap by the same one.
+        is PlaybackState.Previewing -> previewEngine
+        is PlaybackState.PlayingMain, is PlaybackState.MainPaused -> mainEngine
+        else -> null
+    }
+
+    override fun addActiveEngineListener(listener: () -> Unit) {
+        if (listener !in activeEngineListeners) activeEngineListeners += listener
+    }
+
+    override fun removeActiveEngineListener(listener: () -> Unit) {
+        activeEngineListeners -= listener
+    }
+
+    override fun resumeMain() {
+        // Ticket 04: the media session's play action; the coordinator still
+        // owns the main engine and the remembered recording locator.
+        val paused = policy.state as? PlaybackState.MainPaused ?: return
+        val uri = mainUri ?: return
+        playTrack(paused.trackId, uri)
+    }
+
+    override fun submitNowPlaying(metadata: NowPlayingMetadata?) {
+        // Ticket 04: song detail owns the displayed texts; the playback layer
+        // only holds them for the media notification.
+        nowPlayingMetadata = metadata
+        publish()
+    }
+
+    override fun nowPlaying(): NowPlayingMetadata? = nowPlayingMetadata
+
+    override fun setReaderOffScreen(offScreen: Boolean) {
+        // Ticket 08: publish only so the media session re-evaluates its
+        // commands; no engine is touched and no audio starts on ON_START.
+        if (readerOffScreen == offScreen) return
+        readerOffScreen = offScreen
+        publish()
+    }
+
+    override fun isReaderOffScreen(): Boolean = readerOffScreen
+
     override fun release() {
+        readerOffScreen = false
+        // Ticket 04: notification metadata ends with the song, like the queue.
+        nowPlayingMetadata = null
         applyCommands(policy.release())
+        // Ticket 03: leaving the song drops the queue so no stale line can be
+        // reached afterwards.
+        backgroundQueue.clear()
         mainTrackId = null
+        mainUri = null
         mainPrepared = false
         lastMainPositionMs = 0L
         lastPreviewRequest = null
@@ -272,6 +402,8 @@ class DefaultPlaybackCoordinator(
                 }
             }
             PlaybackCommand.CancelPracticeGap -> gapScheduler.cancel()
+            PlaybackCommand.PausePreview -> previewEngine?.pause()
+            PlaybackCommand.ResumePreview -> previewEngine?.play()
             PlaybackCommand.FinishPreview -> releasePreviewEngine()
             PlaybackCommand.ReleasePlayers -> {
                 releasePreviewEngine()
@@ -290,10 +422,10 @@ class DefaultPlaybackCoordinator(
         engine.listener = listener
         engine.setVolume(volume)
         engine.setSpeed(request.speed)
-        // Managed practice loops are counted pass by pass by the policy, so
-        // the engine plays each pass once and never loops by itself. Ordinary
-        // lyric single-line loops keep Media3's own repeat mode.
-        val engineLoop = request.loop && request.purpose != PlaybackPurpose.PRACTICE
+        // Policy-managed loops are counted pass by pass, so the engine plays
+        // each pass once and never loops by itself. Other looping purposes keep
+        // Media3's own repeat mode.
+        val engineLoop = request.loop && !request.purpose.usesManagedPasses()
         engine.prepare(
             uri = request.uri,
             clip = ClipRange(startMs = request.startMs, endMs = request.endMs),
@@ -319,5 +451,8 @@ class DefaultPlaybackCoordinator(
 
     private fun publish() {
         _state.value = policy.state
+        // Ticket 04: notify even when the published state value is unchanged,
+        // because a same-state preview request replaces the preview engine.
+        activeEngineListeners.toList().forEach { it() }
     }
 }

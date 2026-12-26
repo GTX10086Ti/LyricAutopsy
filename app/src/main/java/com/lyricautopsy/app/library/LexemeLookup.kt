@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -26,6 +27,7 @@ import com.lyricautopsy.app.data.LexemeProvenance
 import com.lyricautopsy.app.data.LyricLineDataSource
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserOverrideField
+import com.lyricautopsy.app.playback.BackgroundPlaybackAvailability
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.review.ReviewLexemeContext
 import com.lyricautopsy.app.review.observeReviewUserContent
@@ -140,6 +142,7 @@ internal fun LexemeLookup(
         }
     }
     var selected by rememberSaveable(id) { mutableStateOf<Long?>(null) }
+    val context = LocalContext.current
     val focusedOccurrenceId = initialOccurrenceId
     var previewLine by remember { mutableStateOf<Long?>(null) }
     var showCorrectionEditor by rememberSaveable(id) { mutableStateOf(false) }
@@ -179,6 +182,11 @@ internal fun LexemeLookup(
                         mediaSourceDataSource = media,
                         playback = playback,
                         focusedOccurrence = target.occurrenceId,
+                        // Ticket 05: the example reader obeys the same
+                        // background availability rule as the main reader.
+                        backgroundPlaybackAvailable = {
+                            BackgroundPlaybackAvailability.canContinue(context)
+                        },
                         userContentRepository = userContentRepository,
                         importedFieldsLookup = remember(dao) { RoomImportedFieldsLookup(dao) },
                         onBack = back,

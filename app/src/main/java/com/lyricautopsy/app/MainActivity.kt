@@ -1,12 +1,21 @@
 package com.lyricautopsy.app
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.lyricautopsy.app.audioimport.AudioImportDraftFactory
 import com.lyricautopsy.app.baseline.BaselineContentProvider
@@ -32,6 +41,9 @@ import com.lyricautopsy.app.lyricimport.LyricImportPreferencesStore
 import com.lyricautopsy.app.migration.MigrationExportUiController
 import com.lyricautopsy.app.migration.MigrationImportUiController
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackSessionEntry
+import com.lyricautopsy.app.playback.PlaybackSessionEntryPoint
+import com.lyricautopsy.app.playback.PlaybackSessionService
 import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewRepository
 import com.lyricautopsy.app.search.SearchRepository
@@ -157,8 +169,30 @@ class MainActivity : ComponentActivity() {
         RoomGrammarPackStateSource(grammarPackDao, lyricLineDataSource)
     }
 
+    /**
+     * Ticket 06: song and line requested by a tap on the media notification.
+     * Compose state on the main thread so a cold start ([onCreate]) and a tap
+     * while the activity already exists ([onNewIntent]) reach the same reader
+     * entry; the app clears it once consumed.
+     */
+    private var playbackEntryRequest by mutableStateOf<PlaybackSessionEntryPoint?>(null)
+
+    /**
+     * Ticket 04: Android 13+ notification permission requested on launch,
+     * before background playback is ever relied on. Denial stays non-blocking.
+     */
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestNotificationPermissionIfNeeded()
+        // Ticket 06: a fresh launch carries the notification's song and line;
+        // a restored activity already kept its own reader state in rememberSaveable.
+        if (savedInstanceState == null) {
+            playbackEntryRequest = PlaybackSessionEntry.parse(intent)
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
             LyricAutopsyTheme {
@@ -198,9 +232,37 @@ class MainActivity : ComponentActivity() {
                         database = database,
                         lyricVersionManagementSource = lyricVersionManagementSource,
                         vocabularyImportInteractor = vocabularyImportInteractor,
+                        playbackEntryRequest = playbackEntryRequest,
+                        onPlaybackEntryConsumed = { playbackEntryRequest = null },
                     )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // Ticket 06: singleTop delivers a tap on the notification here while the
+        // app is already alive; open the song and line the notification shows.
+        // The launch intent is left untouched: the request travels through the
+        // Compose state below, and the original launch identity stays stable.
+        PlaybackSessionEntry.parse(intent)?.let { playbackEntryRequest = it }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Ticket 04: the session service is a thin shell around the singleton
+        // coordinator; starting it is idempotent and Media3 posts no
+        // notification until audio is actually playing.
+        PlaybackSessionService.start(this)
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 }

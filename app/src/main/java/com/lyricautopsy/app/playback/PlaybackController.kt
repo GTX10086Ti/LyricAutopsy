@@ -54,8 +54,69 @@ interface PlaybackController {
     /** Stops and releases the preview player; the main player stays parked. */
     fun stopPreview()
 
+    /**
+     * Ticket 02: pauses the current clipped preview without losing its pass,
+     * loop plan or parked full-song position. Follows the same main-thread
+     * contract as every other method here.
+     */
+    fun pausePreview() = Unit
+
+    /**
+     * Ticket 02: resumes a paused preview from the same pass. Never restarts
+     * the pass, never adds one and never resumes the full song.
+     */
+    fun resumePreview() = Unit
+
+    /**
+     * Ticket 03: song detail submits the playable line queue for background
+     * previous/next navigation. A new submission replaces the previous queue
+     * wholesale, never merges; null drops it. In-memory only, dropped on
+     * [release], and the same main-thread contract as every other method here.
+     */
+    fun submitBackgroundQueue(queue: BackgroundLineQueue?) = Unit
+
+    /** Ticket 03: steps to the next playable line, carrying over the loop plan. */
+    fun playNextLine() = Unit
+
+    /** Ticket 03: steps to the previous playable line, carrying over the loop plan. */
+    fun playPreviousLine() = Unit
+
     /** Explicit "resume full song": only when it was playing before the preview. */
     fun restoreMainIfAppropriate()
+
+    /**
+     * Ticket 04: the engine the system media session should follow right now:
+     * the preview engine while a line is played, held or paused, the main
+     * engine while the full song is playing or paused, and null when no audio
+     * is active. The coordinator stays the only owner of the engines.
+     */
+    fun activePlaybackEngine(): PlaybackEngine? = null
+
+    /**
+     * Ticket 04: called on the main thread whenever the active engine may have
+     * changed, including a same-state replacement of the preview engine. Lets
+     * the thin media session shell follow ownership changes without polling.
+     */
+    fun addActiveEngineListener(listener: () -> Unit) = Unit
+
+    fun removeActiveEngineListener(listener: () -> Unit) = Unit
+
+    /**
+     * Ticket 04: resumes the paused full song from its paused position using
+     * the recording remembered from the last [playTrack]/[retryMain]. No-op
+     * unless the full song is paused; used by the session's play action.
+     */
+    fun resumeMain() = Unit
+
+    /**
+     * Ticket 04: song title, artist and line texts shown by the media
+     * notification. Submitted by song detail; null drops it. In-memory only,
+     * dropped on [release], same main-thread contract as every other method.
+     */
+    fun submitNowPlaying(metadata: NowPlayingMetadata?) = Unit
+
+    /** Ticket 04: the submitted notification metadata, or null when none. */
+    fun nowPlaying(): NowPlayingMetadata? = null
 
     /** Stops everything and frees both players; safe to call twice. */
     fun release()
@@ -79,4 +140,15 @@ interface PlaybackController {
 
     /** Quiet playback, used by instrumented tests so no audio is required. */
     fun setVolume(volume: Float)
+
+    /**
+     * Ticket 08: whether the reader is off screen. Song detail sets this on
+     * lifecycle ON_STOP/ON_START; the media session combines it with
+     * [BackgroundPlaybackAvailability] to withdraw controls when no
+     * notification can be shown. Interface defaults keep test fakes compiling.
+     */
+    fun setReaderOffScreen(offScreen: Boolean) = Unit
+
+    /** Ticket 08: the last foreground/background state reported by the reader. */
+    fun isReaderOffScreen(): Boolean = false
 }

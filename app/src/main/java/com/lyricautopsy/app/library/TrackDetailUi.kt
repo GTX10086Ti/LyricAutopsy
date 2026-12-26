@@ -138,8 +138,13 @@ import com.lyricautopsy.app.interop.AnkiCsvExportControls
 import com.lyricautopsy.app.interop.AnkiCsvExportSource
 import com.lyricautopsy.app.lexicon.LexemeExtractionResult
 import com.lyricautopsy.app.lexicon.LexemeExtraction
+import com.lyricautopsy.app.playback.BackgroundPlaybackDecision
+import com.lyricautopsy.app.playback.BackgroundPlaybackPolicy
+import com.lyricautopsy.app.playback.BackgroundPlaybackSubject
 import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
 import com.lyricautopsy.app.playback.BoundaryEdit
+import com.lyricautopsy.app.playback.buildBackgroundLineQueue
+import com.lyricautopsy.app.playback.NowPlayingMetadata
 import com.lyricautopsy.app.playback.PracticeAuditionCoordinator
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
@@ -424,6 +429,13 @@ fun TrackDetailScreen(
     activeVersionUuid: String? = null,
     onLookup: ((LexemeLookupTarget) -> Unit)? = null,
     focusedOccurrence: Long? = null,
+    /**
+     * Ticket 05 seam: whether the media notification can be shown and the
+     * playback session service can run when the screen leaves the foreground.
+     * Production passes the real probe; tests inject true/false. The default
+     * keeps preview compositions on the background-capable path.
+     */
+    backgroundPlaybackAvailable: () -> Boolean = { true },
     /**
      * Ticket 18: Song details → ⋮ → 歌词管理 entry. The shell owns the
      * destination; the reader, title bar and library rows stay free of version
@@ -888,7 +900,104 @@ fun TrackDetailScreen(
     val audioBlocked = healthDecision.isUnavailable
     val canPlayAudio = playback != null && audioUri != null && !audioBlocked
 
+    /**
+     * Ticket 06: selects the line named by a live current-line preview so the
+     * reader and the audio agree after a change made from the notification, the
+     * headphones or the background. Only the reader's own current line
+     * ([PlaybackPurpose.CURRENT_LINE]) moves the selection; practice, auditions
+     * and ordinary previews keep their existing behaviour, and no playback,
+     * draft range, focused endpoint, speed, repeat plan or preference is touched
+     * here. The example reader borrows its originating reader's player, so it
+     * never follows this selection.
+     */
+    fun selectPlayingCurrentLine(availableLines: List<LyricLineContext>?) {
+        if (focusedOccurrence != null) return
+        val previewing = playback?.state?.value as? PlaybackState.Previewing ?: return
+        if (previewing.purpose != PlaybackPurpose.CURRENT_LINE) return
+        val lines = availableLines ?: return
+        if (lines.isEmpty()) return
+        val index = lines.indexOfFirst { it.current.lyricLineId == previewing.lineId }
+        if (index < 0) return
+        if (index != selectedIndex) {
+            selectedIndex = index
+            // Reveal the line even if the reader is in lexeme mode or off
+            // screen: the flag stays set until the lyrics browser composes.
+            revealSelectedContextOnLyricsOpen = true
+        }
+    }
+    // Ticket 06: a line reached while the screen is alive (headphones or the
+    // notification) becomes the selected line as soon as playback reports it.
+    LaunchedEffect(playbackState, contexts, focusedOccurrence) {
+        selectPlayingCurrentLine(contexts)
+    }
+
     val annotationRecordingRevision = mediaSource?.recordingRevision
+    // Ticket 03: the playback layer owns the background line queue, never the
+    // composition. Song detail submits the playable lines whenever the song
+    // opens, the displayed lyric version changes or the recording (locator,
+    // revision or known duration) changes. Each submission replaces the whole
+    // queue, so a stale version or recording can never be merged in; without a
+    // playable recording or an emitted snapshot the queue is dropped instead.
+    LaunchedEffect(
+        playback,
+        track.trackId,
+        displayedVersion,
+        annotationRecordingRevision,
+        recordingDurationMs,
+        audioUri,
+        contexts,
+        focusedOccurrence,
+    ) {
+        // The example reader borrows the parked player from its originating
+        // reader, so it must not replace that reader's background queue.
+        if (playback == null || focusedOccurrence != null) return@LaunchedEffect
+        val currentContexts = contexts
+        val currentUri = audioUri
+        playback.submitBackgroundQueue(
+            if (currentContexts != null && currentUri != null) {
+                buildBackgroundLineQueue(
+                    trackId = track.trackId,
+                    uri = currentUri,
+                    lines = currentContexts.map { it.current },
+                    recordingDurationMs = recordingDurationMs,
+                    versionUuid = displayedVersion,
+                    recordingRevision = annotationRecordingRevision,
+                )
+            } else {
+                null
+            },
+        )
+    }
+    // Ticket 04: the media notification names the song and the current line.
+    // Song detail owns these texts; the playback layer only holds them for the
+    // session shell. The same guard as the queue keeps the example reader from
+    // replacing its originating reader's now-playing text.
+    LaunchedEffect(
+        playback,
+        track.trackId,
+        track.displayTitle,
+        track.displayArtist,
+        contexts,
+        focusedOccurrence,
+    ) {
+        if (playback == null || focusedOccurrence != null) return@LaunchedEffect
+        val currentContexts = contexts
+        playback.submitNowPlaying(
+            if (currentContexts != null) {
+                NowPlayingMetadata(
+                    trackId = track.trackId,
+                    title = track.displayTitle,
+                    artist = track.displayArtist,
+                    lines = currentContexts.associate {
+                        it.current.lyricLineId to
+                            it.current.normalizedText.ifBlank { it.current.rawText }
+                    },
+                )
+            } else {
+                null
+            },
+        )
+    }
     var pendingExternalAnnotationOpen by remember(track.trackId) { mutableStateOf(false) }
     /** Version shown by the preview; the first line's version is the fallback for untagged fakes. */
     fun annotationTargetVersion(ofLines: List<LyricLineEntity>): String =
@@ -982,14 +1091,26 @@ fun TrackDetailScreen(
         )
     }
 
-    var previousAudioUri by remember(track.trackId) { mutableStateOf(audioUri) }
+    var previousAudioUri by remember(track.trackId) { mutableStateOf<String?>(null) }
+    var audioSourceObserved by remember(track.trackId) { mutableStateOf(false) }
     LaunchedEffect(audioUri, canPlayAudio) {
         cancelBoundaryAudition()
-        val sourceChanged = previousAudioUri != audioUri
-        if ((!canPlayAudio || sourceChanged) && playbackState is PlaybackState.Previewing) {
+        // Ticket 06: a reader opened by a notification tap (or a cold start)
+        // observes the media source asynchronously. Its first missing emission
+        // must not stop the line that is already playing in the background;
+        // only an observed source that becomes blocked or changes does.
+        val awaitingFirstSource =
+            mediaSourceDataSource != null && !audioSourceObserved && audioUri == null
+        val sourceChanged = audioSourceObserved && previousAudioUri != audioUri
+        if (!awaitingFirstSource && (!canPlayAudio || sourceChanged) &&
+            playbackState is PlaybackState.Previewing
+        ) {
             stopPracticeAudio()
         }
-        previousAudioUri = audioUri
+        if (!awaitingFirstSource) {
+            audioSourceObserved = true
+            previousAudioUri = audioUri
+        }
     }
     // Ticket 22 / P17, P19: with Waveform preferred, prepare this song's
     // recording as soon as it has a playable source, without waiting for the
@@ -1211,7 +1332,13 @@ fun TrackDetailScreen(
     LaunchedEffect(playbackState) {
         val preview = playbackState as? PlaybackState.Previewing
         if (preview == null ||
-            preview.purpose !in setOf(PlaybackPurpose.PRACTICE, PlaybackPurpose.AUDITION)
+            preview.purpose !in setOf(
+                PlaybackPurpose.PRACTICE,
+                PlaybackPurpose.AUDITION,
+                // Ticket 02: the collapsed single-line loop used to show the
+                // playhead while it was a practice request.
+                PlaybackPurpose.CURRENT_LINE,
+            )
         ) {
             waveformPlayheadMs = null
             return@LaunchedEffect
@@ -1231,16 +1358,25 @@ fun TrackDetailScreen(
     var previousRelinkDuration by remember(track.trackId) {
         mutableStateOf(recordingDurationMs)
     }
+    var relinkDurationObserved by remember(track.trackId) {
+        mutableStateOf(recordingDurationMs != null)
+    }
     LaunchedEffect(recordingDurationMs) {
-        if (previousRelinkDuration != recordingDurationMs) {
-            cancelBoundaryAudition()
-            // P11: a relink can make previously rejected words playable again.
-            // Drop the stale "out of range" explanation instead of leaving a
-            // misleading error after the longer recording is restored.
-            songWordHint = PRACTICE_WORD_HINT_START
-            if (playbackState is PlaybackState.Previewing) stopPracticeAudio()
+        // Ticket 06: a reader opened from a notification tap starts before the
+        // song's duration is resolved; the first known duration is not a
+        // relink and must not stop the line already playing in the background.
+        if (recordingDurationMs != null || relinkDurationObserved) {
+            if (relinkDurationObserved && previousRelinkDuration != recordingDurationMs) {
+                cancelBoundaryAudition()
+                // P11: a relink can make previously rejected words playable again.
+                // Drop the stale "out of range" explanation instead of leaving a
+                // misleading error after the longer recording is restored.
+                songWordHint = PRACTICE_WORD_HINT_START
+                if (playbackState is PlaybackState.Previewing) stopPracticeAudio()
+            }
+            relinkDurationObserved = true
+            previousRelinkDuration = recordingDurationMs
         }
-        previousRelinkDuration = recordingDurationMs
     }
     val lexemePracticeHost = remember(
         audioUri,
@@ -1518,12 +1654,50 @@ fun TrackDetailScreen(
             if (focusedOccurrence == null) playback?.release()
         }
     }
+    val currentBackgroundAvailable = rememberUpdatedState(backgroundPlaybackAvailable)
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, playback) {
+    DisposableEffect(lifecycleOwner, playback, contexts) {
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) {
+                // Ticket 08: foreground controls return explicitly; no audio
+                // starts until the learner asks for it.
+                playback?.setReaderOffScreen(false)
+                // Ticket 06: returning to the reader shows the line that is
+                // playing, including one reached from the notification or the
+                // headphones while the screen was away.
+                selectPlayingCurrentLine(contexts)
+            }
             if (event == Lifecycle.Event.ON_STOP) {
+                // Ticket 08: withdraw off-screen session controls before the
+                // unavailable fallback parks the song or stops the line.
+                playback?.setReaderOffScreen(true)
+                // Ticket 05: a pending boundary audition only makes sense on
+                // screen and never survives leaving the foreground.
                 cancelBoundaryAudition()
-                stopPracticeAudio()
+                val available = currentBackgroundAvailable.value()
+                when (val state = playback?.state?.value) {
+                    is PlaybackState.Previewing -> {
+                        val decision = BackgroundPlaybackPolicy.decide(
+                            BackgroundPlaybackSubject.Line(state.purpose),
+                            backgroundAvailable = available,
+                        )
+                        // Only the reader's current line may continue; practice,
+                        // auditions, ordinary previews and the unavailable case
+                        // stop exactly as before. Draft, focus, speed, repeat
+                        // plan, selection and clips are never touched here.
+                        if (decision == BackgroundPlaybackDecision.STOP) stopPracticeAudio()
+                    }
+                    is PlaybackState.PlayingMain -> {
+                        val decision = BackgroundPlaybackPolicy.decide(
+                            BackgroundPlaybackSubject.FullSong,
+                            backgroundAvailable = available,
+                        )
+                        // Without a notification or service the song must not
+                        // keep sounding off screen; it stays parked at its position.
+                        if (decision == BackgroundPlaybackDecision.STOP) playback?.pauseMain()
+                    }
+                    else -> Unit
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -2090,9 +2264,11 @@ private fun ColumnScope.TrackDetailLyricsMode(
                     cancelBoundaryAudition()
                     val line = lineContexts[index].current
                     val preview = playbackState as? PlaybackState.Previewing
+                    // Ticket 02: the reader's 原句 carries the current-line
+                    // purpose whether or not 精听 is open, so one state covers
+                    // its stop/playing indicator again.
                     val previewing = preview?.lineId == line.lyricLineId &&
-                        preview.purpose == PlaybackPurpose.LYRIC_PREVIEW
-                    val samePracticeLine = practiceLineId == line.lyricLineId && index == selectedIndex
+                        preview.purpose.isReaderPreview()
                     when {
                         previewing -> stopPracticeAudio()
                         playback != null && audioUri != null -> {
@@ -2107,11 +2283,7 @@ private fun ColumnScope.TrackDetailLyricsMode(
                                     startMs = line.startTimeMs,
                                     endMs = line.endTimeMs,
                                     loop = false,
-                                    purpose = if (samePracticeLine) {
-                                        PlaybackPurpose.PRACTICE
-                                    } else {
-                                        PlaybackPurpose.LYRIC_PREVIEW
-                                    },
+                                    purpose = PlaybackPurpose.CURRENT_LINE,
                                 ),
                             )
                         }
@@ -2315,7 +2487,9 @@ private fun ColumnScope.TrackDetailLyricsMode(
                                 startMs = line.startTimeMs,
                                 endMs = line.endTimeMs,
                                 loop = loop,
-                                purpose = PlaybackPurpose.PRACTICE,
+                                // Ticket 02: expanded 精听 原句/单句循环 are still
+                                // the reader's current line, not a draft request.
+                                purpose = PlaybackPurpose.CURRENT_LINE,
                                 // 原句 stays a normal-speed one-shot; only the
                                 // full-line loop follows the chosen speed/count.
                                 speed = if (loop) practicePreferences.speed else 1f,
@@ -2351,11 +2525,11 @@ private fun ColumnScope.TrackDetailLyricsMode(
                             recordingDurationMs?.takeIf { it > 0L } ?: practiceDurationMs,
                         )
                     ) {
-                        // Ticket 25: 单句循环 honours the same plan whether or not
-                        // the editor is open. It is a practice request of the
-                        // normalized full line, never the draft A/B range, so a
-                        // collapsed loop also parks the song instead of looping
-                        // forever at normal speed.
+                        // Tickets 02/25: 单句循环 honours the same plan whether or
+                        // not the editor is open. It is the reader's current
+                        // line of the normalized full line, never the draft A/B
+                        // range, so a collapsed loop also parks the song instead
+                        // of looping forever at normal speed.
                         claimPracticePlayback()
                         playback?.previewLine(
                             PreviewRequest(
@@ -2365,7 +2539,7 @@ private fun ColumnScope.TrackDetailLyricsMode(
                                 startMs = line.startTimeMs,
                                 endMs = line.endTimeMs,
                                 loop = true,
-                                purpose = PlaybackPurpose.PRACTICE,
+                                purpose = PlaybackPurpose.CURRENT_LINE,
                                 speed = practicePreferences.speed,
                                 repeatCount = practicePreferences.repeatCount,
                                 gapMs = practicePreferences.gapMs,
@@ -4355,8 +4529,14 @@ private fun LyricLineBrowser(
                     ) { index, context ->
                         val line = context.current
                         val preview = playbackState as? PlaybackState.Previewing
+                        // Ticket 13: one match for the row's line and managed
+                        // pass plan; pass, total and gap all read from it.
+                        val managedPassPreview = preview?.takeIf {
+                            it.lineId == line.lyricLineId &&
+                                it.purpose.usesManagedPasses()
+                        }
                         val previewing = preview?.lineId == line.lyricLineId &&
-                            preview.purpose == PlaybackPurpose.LYRIC_PREVIEW
+                            preview.purpose.isReaderPreview()
                         LyricLineRow(
                             context = context,
                             trackDurationMs = trackDurationMs,
@@ -4376,7 +4556,9 @@ private fun LyricLineBrowser(
                             previewing = previewing,
                             practicePlaying = preview?.lineId == line.lyricLineId &&
                                 (preview.purpose == PlaybackPurpose.PRACTICE ||
-                                    preview.purpose == PlaybackPurpose.AUDITION),
+                                    preview.purpose == PlaybackPurpose.AUDITION ||
+                                    // Ticket 02: expanded 原句/单句循环 still show 停止.
+                                    preview.purpose == PlaybackPurpose.CURRENT_LINE),
                             loopEnabled = preview?.let {
                                 it.lineId == line.lyricLineId &&
                                     it.loop &&
@@ -4442,18 +4624,11 @@ private fun LyricLineBrowser(
                             onPracticeLinePlayback = { loop -> onPracticeLinePlayback(line, loop) },
                             onPracticeStop = onPracticeStop,
                             onPracticeSave = onPracticeSave,
-                            practicePass = preview?.takeIf {
-                                it.lineId == line.lyricLineId &&
-                                    it.purpose == PlaybackPurpose.PRACTICE
-                            }?.pass ?: 1,
-                            practiceTotalPasses = preview?.takeIf {
-                                it.lineId == line.lyricLineId &&
-                                    it.purpose == PlaybackPurpose.PRACTICE
-                            }?.totalPasses ?: practiceRepeatCount,
-                            waitingGapMs = preview?.takeIf {
-                                it.lineId == line.lyricLineId &&
-                                    it.purpose == PlaybackPurpose.PRACTICE
-                            }?.gapWaitMs ?: 0L,
+                            // Ticket 02: the reader's current-line loop counts
+                            // passes and gaps exactly like the practice plan.
+                            practicePass = managedPassPreview?.pass ?: 1,
+                            practiceTotalPasses = managedPassPreview?.totalPasses ?: practiceRepeatCount,
+                            waitingGapMs = managedPassPreview?.gapWaitMs ?: 0L,
                         )
                     }
                     }
@@ -5970,7 +6145,16 @@ internal fun PracticeCompactEditor(
                 Canvas(
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        // Ticket 01: only the waveform layout grows into the
+                        // agreed 64–72 dp range; the compact slider and the
+                        // word-selection layout keep their 48 dp canvas.
+                        .height(
+                            if (layout == PracticeLayout.WAVEFORM) {
+                                waveformCanvasHeightDp().dp
+                            } else {
+                                48.dp
+                            },
+                        )
                         .pointerInput(line.lyricLineId, max, dragStepMs) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -6086,6 +6270,30 @@ internal fun PracticeCompactEditor(
                     val endX = waveformTimeToX(safeEnd.toDouble(), windowStart, windowEnd, size.width)
                     val inactive = colors.outlineVariant
                     val accent = colors.primary
+                    // Ticket 01: in the waveform layout the track is drawn
+                    // underneath the bars and stays clearly thinner than a bar,
+                    // so it can no longer flatten the amplitude in the selection.
+                    if (layout == PracticeLayout.WAVEFORM) {
+                        val trackThickness = with(density) { waveformTrackThicknessDp().dp.toPx() }
+                        drawLine(
+                            inactive,
+                            Offset(0f, trackY),
+                            Offset(size.width, trackY),
+                            strokeWidth = trackThickness,
+                        )
+                        drawLine(
+                            accent,
+                            Offset(startX, trackY),
+                            Offset(endX, trackY),
+                            strokeWidth = trackThickness,
+                        )
+                    } else {
+                        // The compact slider and the word-selection layout keep
+                        // their existing track drawing unchanged.
+                        drawLine(inactive, Offset(0f, trackY), Offset(size.width, trackY), strokeWidth = 4.dp.toPx())
+                        drawLine(accent.copy(alpha = 0.18f), Offset(startX, trackY), Offset(endX, trackY), strokeWidth = 11.dp.toPx())
+                        drawLine(accent, Offset(startX, trackY), Offset(endX, trackY), strokeWidth = 5.dp.toPx())
+                    }
                     // Real amplitude peaks of the chosen recording: the visible
                     // window is sliced first, then reduced to one maximum per
                     // display column, so a short late passage keeps its detail.
@@ -6094,7 +6302,12 @@ internal fun PracticeCompactEditor(
                         readyWave.envelope.intervalCount > 0 && readyWave.envelope.durationMs > 0L
                     ) {
                         val envelope = readyWave.envelope
-                        val columns = waveformColumnCount(size.width, with(density) { 1.dp.toPx() })
+                        // Ticket 01: columns follow the canvas width at the column
+                        // pitch, and a bar is strictly narrower than that pitch so
+                        // neighbouring bars leave a visible gap.
+                        val pitchPx = with(density) { waveformColumnPitchDp().dp.toPx() }
+                        val barWidthPx = with(density) { waveformBarWidthDp().dp.toPx() }
+                        val columns = waveformColumnCount(size.width, pitchPx)
                         val projected = projectWaveformColumns(
                             envelope = envelope,
                             windowStartMs = windowStart,
@@ -6114,13 +6327,10 @@ internal fun PracticeCompactEditor(
                                 color = if (insideSelection) accent else inactive,
                                 start = Offset(x, trackY - halfHeight),
                                 end = Offset(x, trackY + halfHeight),
-                                strokeWidth = 2.dp.toPx(),
+                                strokeWidth = barWidthPx,
                             )
                         }
                     }
-                    drawLine(inactive, Offset(0f, trackY), Offset(size.width, trackY), strokeWidth = 4.dp.toPx())
-                    drawLine(accent.copy(alpha = 0.18f), Offset(startX, trackY), Offset(endX, trackY), strokeWidth = 11.dp.toPx())
-                    drawLine(accent, Offset(startX, trackY), Offset(endX, trackY), strokeWidth = 5.dp.toPx())
                     val handlesOverlap = kotlin.math.abs(startX - endX) < thumbHitRadius
                     val handleOffset = if (handlesOverlap) 5.dp.toPx() else 0f
                     val startCenter = Offset(startX, trackY - handleOffset)
@@ -6542,6 +6752,13 @@ private fun formatPlaybackTime(positionMs: Long): String {
     val totalSeconds = (positionMs.coerceAtLeast(0L) / 1_000L)
     return "%02d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
 }
+
+/**
+ * Ticket 02: purposes that identify the reader's current line in the reader.
+ * Ordinary lexeme previews keep LYRIC_PREVIEW, so both show the same state.
+ */
+private fun PlaybackPurpose.isReaderPreview(): Boolean =
+    this == PlaybackPurpose.CURRENT_LINE || this == PlaybackPurpose.LYRIC_PREVIEW
 
 private fun previewStatusLabel(state: PlaybackState): String {
     val previewing = state as? PlaybackState.Previewing ?: return "未在预览"

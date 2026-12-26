@@ -582,10 +582,18 @@ internal fun PracticeContextCard(
             if (event == Lifecycle.Event.ON_STOP) {
                 effectiveCoordinator.invalidateAuditions()
                 // Ticket 37: only stop if this card still owns the newest
-                // playback; otherwise the parked/live request stays intact.
-                if (currentOwner == contextKey &&
+                // playback; otherwise another card's newer request stays intact.
+                val ownsNewest = currentOwner == contextKey &&
                     effectiveCoordinator.isCurrentPlayback(currentPlaybackClaim)
-                ) {
+                // Ticket 05: leaving the foreground stops every short audition
+                // on screen, including one started by a collapsed card that
+                // never requested practice ownership. The reader's current line
+                // is not a card audition and is never stopped here.
+                val playing = stateFlow.value as? PlaybackState.Previewing
+                val shortAudition = playing != null &&
+                    playing.purpose in setOf(PlaybackPurpose.PRACTICE, PlaybackPurpose.AUDITION) &&
+                    (ownsNewest || playing.lineId == line.lyricLineId)
+                if (shortAudition) {
                     playback?.stopPreview()
                 }
             }

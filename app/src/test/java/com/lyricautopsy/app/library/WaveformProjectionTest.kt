@@ -193,4 +193,13 @@ class WaveformProjectionTest {
         assertEquals(100, waveformColumnCount(widthPx = 500f, columnWidthPx = 5f))
         assertEquals(WAVEFORM_MAX_COLUMNS, waveformColumnCount(100_000f, 5f))
     }
+
+    @Test
+    fun theColumnCapIsRaisedButStillBounded() {
+        // Ticket 01: a wide canvas must no longer clamp at the old 600-column cap.
+        assertTrue(WAVEFORM_MAX_COLUMNS > 600)
+        assertEquals(1, waveformColumnCount(widthPx = 0f, columnWidthPx = 2f))
+        assertEquals(WAVEFORM_MAX_COLUMNS, waveformColumnCount(widthPx = 100_000f, columnWidthPx = 2f))
+        assertEquals(WAVEFORM_MAX_COLUMNS, waveformColumnCount(widthPx = Float.MAX_VALUE, columnWidthPx = 2f))
+    }
 }

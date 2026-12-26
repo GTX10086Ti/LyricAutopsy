@@ -186,7 +186,7 @@ class PracticeClipUiDeviceTest {
         val original = playback.requests.last()
         assertEquals(7_200L, original.startMs)
         assertEquals(10_800L, original.endMs)
-        assertEquals(PlaybackPurpose.PRACTICE, original.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, original.purpose)
         assertEquals(1f, original.speed)
         // The editor above grew while the waveform arrived; the neighbor is
         // still readable once scrolled into view (P03).
@@ -971,7 +971,7 @@ class PracticeClipUiDeviceTest {
         assertEquals(12_000L, original.startMs)
         assertEquals(14_000L, original.endMs)
         assertEquals(1f, original.speed)
-        assertEquals(PlaybackPurpose.PRACTICE, original.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, original.purpose)
     }
 
     /** Ticket 32 / P07, P10, P11, P20: the lexeme card follows its recording. */

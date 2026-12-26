@@ -43,6 +43,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lyricautopsy.app.data.LexemeDataSource
@@ -58,6 +62,8 @@ import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.MediaSourceKind
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
+import com.lyricautopsy.app.playback.BackgroundLine
+import com.lyricautopsy.app.playback.BackgroundLineQueue
 import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
@@ -122,7 +128,7 @@ class TrackDetailPlaybackUiTest {
         assertEquals(3_000L, call.endMs)
         assertEquals(1L, call.lineId)
         assertEquals(false, call.loop)
-        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, call.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, call.purpose)
         scrollToLyricAction("preview_status")
         composeRule.onNodeWithTag("preview_status")
             .assertTextContains("预览中：单句", substring = true)
@@ -159,7 +165,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("original_line_1").performClick()
         composeRule.waitForIdle()
         val original = controller.previewCalls.last()
-        assertEquals(PlaybackPurpose.PRACTICE, original.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, original.purpose)
         assertEquals(1_000L, original.startMs)
         assertEquals(3_000L, original.endMs)
     }
@@ -172,6 +178,10 @@ class TrackDetailPlaybackUiTest {
 
         composeRule.onNodeWithTag("lexeme11_practice_expand").performClick()
         composeRule.onNodeWithTag("lexeme11_practice_editor_2").assertIsDisplayed()
+        // Ticket 02: the taller waveform canvas can push the audition button
+        // below a short viewport; bring it into view before tapping it.
+        composeRule.onNodeWithTag("lexeme11_practice_audition").performScrollTo()
+        composeRule.onNodeWithTag("lexeme11_practice_audition").assertIsDisplayed()
         composeRule.onNodeWithTag("lexeme11_practice_audition").performClick()
 
         val call = controller.previewCalls.last()
@@ -183,7 +193,7 @@ class TrackDetailPlaybackUiTest {
 
         // Moving to another lexeme context stops the previous card's audio.
         val stopsBeforeSwitch = controller.stopPreviewCalls
-        composeRule.onNodeWithTag("lexeme_card_12").performClick()
+        composeRule.onNodeWithTag("lexeme_card_12").performScrollTo().performClick()
         assertTrue(controller.stopPreviewCalls > stopsBeforeSwitch)
         composeRule.onNodeWithTag("lexeme11_practice_editor_2").assertDoesNotExist()
     }
@@ -550,7 +560,7 @@ class TrackDetailPlaybackUiTest {
         assertEquals(1_000L, call.startMs)
         assertEquals(3_000L, call.endMs)
         assertEquals(true, call.loop)
-        assertEquals(PlaybackPurpose.PRACTICE, call.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, call.purpose)
         composeRule.onNodeWithTag("stop_practice_1").assertIsDisplayed().performClick()
         assertEquals(1, controller.stopPreviewCalls)
     }
@@ -586,7 +596,7 @@ class TrackDetailPlaybackUiTest {
         assertEquals(1_000L, call.startMs)
         assertEquals(3_000L, call.endMs)
         assertEquals(false, call.loop)
-        assertEquals(PlaybackPurpose.PRACTICE, call.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, call.purpose)
         composeRule.onNodeWithTag("practice_start_time_input")
             .assertTextContains("00:01.500", substring = true)
         composeRule.onNodeWithTag("practice_end_time_input")
@@ -687,9 +697,9 @@ class TrackDetailPlaybackUiTest {
         scrollToLyricAction("single_line_loop_1")
         composeRule.onNodeWithTag("single_line_loop_1").performClick()
         composeRule.waitForIdle()
-        // Ticket 25: the collapsed loop is a planned PRACTICE request of the
-        // full line, so opening 精听 must still stop it rather than hide it.
-        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+        // Tickets 02/25: the collapsed loop is a planned current-line request
+        // of the full line, so opening 精听 must still stop it rather than hide it.
+        assertEquals(PlaybackPurpose.CURRENT_LINE, controller.previewCalls.last().purpose)
         controller.resetCalls()
 
         composeRule.onNodeWithTag("practice_expand_1").performClick()
@@ -732,11 +742,11 @@ class TrackDetailPlaybackUiTest {
         controller.showParkedSong(trackId = 7L, resumePositionMs = 9_876L, wasPlaying = false)
         controller.resetCalls()
 
-        // 原句 is now an ordinary preview of the same song.
+        // 原句 is now the reader's current line of the same song.
         scrollToLyricAction("original_line_1")
         composeRule.onNodeWithTag("original_line_1").performClick()
         composeRule.waitForIdle()
-        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, controller.previewCalls.last().purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, controller.previewCalls.last().purpose)
 
         // Ticket 24: letting that preview finish must not restart or move the
         // parked song; only an explicit play may resume it.
@@ -806,8 +816,8 @@ class TrackDetailPlaybackUiTest {
         composeRule.waitForIdle()
 
         assertEquals(true, controller.previewCalls.last().loop)
-        // Ticket 25: the collapsed loop is a planned practice request now.
-        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+        // Tickets 02/25: the collapsed loop is a planned current-line request now.
+        assertEquals(PlaybackPurpose.CURRENT_LINE, controller.previewCalls.last().purpose)
         assertEquals(1_000L, controller.previewCalls.last().startMs)
         assertEquals(3_000L, controller.previewCalls.last().endMs)
         scrollToLyricAction("preview_status")
@@ -831,11 +841,11 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("single_line_loop_1").performClick()
         composeRule.waitForIdle()
 
-        // One normalized full-line practice request, never an endless
-        // normal-speed LYRIC_PREVIEW of the draft A/B range.
+        // One normalized full-line current-line request, never an endless
+        // normal-speed preview of the draft A/B range.
         assertEquals(1, controller.previewCalls.size)
         val call = controller.previewCalls.single()
-        assertEquals(PlaybackPurpose.PRACTICE, call.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, call.purpose)
         assertEquals(1L, call.lineId)
         assertEquals(1_000L, call.startMs)
         assertEquals(3_000L, call.endMs)
@@ -883,6 +893,91 @@ class TrackDetailPlaybackUiTest {
     }
 
     /**
+     * Ticket 13: the row whose line and managed purpose match the preview
+     * reads its pass, total and gap from that one match; a line change or a
+     * speaking wait leaves other rows at the defaults and never rewrites the
+     * draft or repeat settings.
+     */
+    @Test
+    fun readerPlaybackShowsOneMatchedLinePassPlanAcrossLineChangesAndWaits() {
+        practicePrefsStore.setSpeed(0.5f)
+        practicePrefsStore.setRepeatCount(3)
+        practicePrefsStore.setGapMs(-1L)
+        setDetailContent()
+
+        // Both managed purposes show their own active pass, total and gap.
+        publishManagedLinePreview(
+            lineId = 1L,
+            startMs = 1_000L,
+            endMs = 3_000L,
+            purpose = PlaybackPurpose.PRACTICE,
+            pass = 2,
+            totalPasses = 3,
+            waitingGapMs = 2_400L,
+        )
+        scrollToLyricAction("single_line_loop_progress_1")
+        composeRule.onNodeWithTag("single_line_loop_progress_1")
+            .assertIsDisplayed()
+            .assertTextContains("0.5× · 2 / 3 次", substring = true)
+            .assertTextContains("跟读留白 2.400s", substring = true)
+        composeRule.onNodeWithTag("single_line_loop_progress_2").assertDoesNotExist()
+        composeRule.onNodeWithTag("single_line_loop_progress_3").assertDoesNotExist()
+
+        publishManagedLinePreview(
+            lineId = 1L,
+            startMs = 1_000L,
+            endMs = 3_000L,
+            purpose = PlaybackPurpose.CURRENT_LINE,
+            pass = 3,
+            totalPasses = 3,
+            waitingGapMs = 1_200L,
+        )
+        composeRule.onNodeWithTag("single_line_loop_progress_1")
+            .assertTextContains("0.5× · 3 / 3 次", substring = true)
+            .assertTextContains("跟读留白 1.200s", substring = true)
+
+        // A line change moves the pass plan to the new row; no draft or repeat
+        // setting is touched while the gap state changes.
+        publishManagedLinePreview(
+            lineId = 2L,
+            startMs = 3_000L,
+            endMs = 5_500L,
+            purpose = PlaybackPurpose.CURRENT_LINE,
+            pass = 2,
+            totalPasses = 3,
+            waitingGapMs = 2_400L,
+        )
+        scrollToLyricAction("single_line_loop_progress_2")
+        composeRule.onNodeWithTag("single_line_loop_progress_2")
+            .assertIsDisplayed()
+            .assertTextContains("0.5× · 2 / 3 次", substring = true)
+            .assertTextContains("跟读留白 2.400s", substring = true)
+        composeRule.onNodeWithTag("single_line_loop_progress_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("single_line_loop_progress_3").assertDoesNotExist()
+        assertEquals(3, practicePrefsStore.preferences.value.repeatCount)
+        assertEquals(-1L, practicePrefsStore.preferences.value.gapMs)
+        assertEquals(0.5f, practicePrefsStore.preferences.value.speed, 0.001f)
+
+        // An unrelated preview on a matching line still leaves the defaults:
+        // pass one, configured repeat count, zero wait.
+        publishManagedLinePreview(
+            lineId = 2L,
+            startMs = 3_000L,
+            endMs = 5_500L,
+            purpose = PlaybackPurpose.LYRIC_PREVIEW,
+            pass = 3,
+            totalPasses = 3,
+            waitingGapMs = 2_400L,
+        )
+        composeRule.onNodeWithTag("single_line_loop_progress_2")
+            .assertTextEquals("0.5× · 1 / 3 次")
+        scrollToLyricAction("practice_expand_2")
+        composeRule.onNodeWithTag("practice_expand_2").performClick()
+        composeRule.onNodeWithTag("practice_duration")
+            .assertTextEquals("0.5× · 2.500s · 1 / 3 次")
+    }
+
+    /**
      * Ticket 25: both full-line actions ignore the draft A/B, so a narrower
      * selection open in 精听 must not narrow the loop plan.
      */
@@ -909,7 +1004,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("single_line_loop_1").performClick()
         composeRule.waitForIdle()
         val expanded = controller.previewCalls.single()
-        assertEquals(PlaybackPurpose.PRACTICE, expanded.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, expanded.purpose)
         assertEquals(1_000L, expanded.startMs)
         assertEquals(3_000L, expanded.endMs)
         assertEquals(0.5f, expanded.speed)
@@ -929,7 +1024,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("single_line_loop_1").performClick()
         composeRule.waitForIdle()
         val collapsed = controller.previewCalls.single()
-        assertEquals(PlaybackPurpose.PRACTICE, collapsed.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, collapsed.purpose)
         assertEquals(1_000L, collapsed.startMs)
         assertEquals(3_000L, collapsed.endMs)
         assertTrue(collapsed.loop)
@@ -1100,9 +1195,13 @@ class TrackDetailPlaybackUiTest {
                 }
             }
         }
-        scrollToLyricAction("original_line_1")
-        composeRule.onNodeWithTag("original_line_1").performClick()
+        // Ticket 05: leaving the song back to the library still ends intensive
+        // listening; only leaving the foreground narrows to the current line.
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().performClick()
         composeRule.waitForIdle()
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
         controller.resetCalls()
 
         visible.value = false
@@ -1110,6 +1209,451 @@ class TrackDetailPlaybackUiTest {
         assertTrue(controller.stopPreviewCalls >= 1)
         assertTrue(controller.releaseCalls >= 1)
         assertEquals(PlaybackState.Idle, controller.state.value)
+    }
+
+    // ---- Ticket 05: leaving the foreground and returning to the library ----
+
+    @Test
+    fun leavingForegroundKeepsFullSongPlaying() {
+        val owner = setBackgroundDetailContent()
+        composeRule.onNodeWithTag("main_play_pause").performClick()
+        composeRule.waitForIdle()
+        assertEquals(PlaybackState.PlayingMain(7L, 0L), controller.state.value)
+        controller.resetCalls()
+
+        leaveForeground(owner)
+
+        assertEquals(PlaybackState.PlayingMain(7L, 0L), controller.state.value)
+        assertEquals("the full song keeps playing", 0, controller.pauseMainCalls)
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(0, controller.releaseCalls)
+    }
+
+    @Test
+    fun leavingForegroundKeepsOriginalLinePlayingAndLeavesTheDraftUntouched() {
+        practicePrefsStore.setAutoAudition(false)
+        val clipDao = FakePracticeClipDao()
+        kotlinx.coroutines.runBlocking {
+            clipDao.insert(
+                PracticeClipEntity(
+                    externalUuid = "clip-bg-1",
+                    trackId = 7L,
+                    lyricLineId = 2L,
+                    lineKey = "en|Second line|2",
+                    lineOrder = 2,
+                    contextText = "Second line",
+                    occurrenceId = null,
+                    utf16Start = null,
+                    utf16End = null,
+                    selectedText = null,
+                    name = "Saved clip",
+                    startMs = 3_100L,
+                    endMs = 4_200L,
+                    source = PRACTICE_CLIP_SOURCE_EXTERNAL,
+                    estimated = false,
+                    createdAt = 1L,
+                ),
+            )
+        }
+        val clipsBefore = clipDao.all
+        val owner = setBackgroundDetailContent(clipDao = clipDao)
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_end_time")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(2_500f) }
+        composeRule.onNodeWithTag("practice_start_time")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(1_500f) }
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_speed_0.5").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_count_5").performScrollTo().performClick()
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
+        composeRule.waitForIdle()
+        val request = controller.previewCalls.last()
+        assertEquals(PlaybackPurpose.CURRENT_LINE, request.purpose)
+        assertFalse(request.loop)
+        controller.resetCalls()
+
+        leaveForeground(owner)
+
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(0, controller.pauseMainCalls)
+        val previewing = controller.state.value as PlaybackState.Previewing
+        assertEquals(PlaybackPurpose.CURRENT_LINE, previewing.purpose)
+        assertEquals(1L, previewing.lineId)
+        assertFalse(previewing.loop)
+        // Draft range, focused endpoint, speed and repeat plan are untouched.
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:01.500", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:02.500", substring = true)
+        composeRule.onNodeWithTag("practice_end_time").assertIsSelected()
+        composeRule.onNodeWithTag("practice_start_time").assertIsNotSelected()
+        composeRule.onNodeWithTag("practice_speed_0.5").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_count_5").performScrollTo().assertIsSelected()
+        assertEquals(0.5f, practicePrefsStore.preferences.value.speed)
+        assertEquals(5, practicePrefsStore.preferences.value.repeatCount)
+        assertEquals("saved clips survive leaving the foreground", clipsBefore, clipDao.all)
+    }
+
+    @Test
+    fun leavingForegroundKeepsSingleLineLoopPlayingAndLeavesThePlanUntouched() {
+        practicePrefsStore.setAutoAudition(false)
+        val owner = setBackgroundDetailContent()
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_end_time")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(2_500f) }
+        composeRule.onNodeWithTag("practice_start_time")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(1_500f) }
+        composeRule.onNodeWithTag("practice_speed_0.5").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_count_5").performScrollTo().performClick()
+        scrollToLyricAction("single_line_loop_1")
+        composeRule.onNodeWithTag("single_line_loop_1").performClick()
+        composeRule.waitForIdle()
+        val request = controller.previewCalls.last()
+        assertEquals(PlaybackPurpose.CURRENT_LINE, request.purpose)
+        assertTrue(request.loop)
+        assertEquals(1_000L, request.startMs)
+        assertEquals(3_000L, request.endMs)
+        assertEquals(0.5f, request.speed)
+        assertEquals(5, request.repeatCount)
+        controller.resetCalls()
+
+        leaveForeground(owner)
+
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(0, controller.pauseMainCalls)
+        val previewing = controller.state.value as PlaybackState.Previewing
+        assertEquals(PlaybackPurpose.CURRENT_LINE, previewing.purpose)
+        assertTrue(previewing.loop)
+        assertEquals(5, previewing.totalPasses)
+        // The draft range and repeat plan survive the background loop.
+        composeRule.onNodeWithTag("practice_start_time_input")
+            .assertTextContains("00:01.500", substring = true)
+        composeRule.onNodeWithTag("practice_end_time_input")
+            .assertTextContains("00:02.500", substring = true)
+        composeRule.onNodeWithTag("practice_speed_0.5").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("practice_count_5").performScrollTo().assertIsSelected()
+    }
+
+    @Test
+    fun leavingForegroundStopsIntensiveListeningPassesAndSpeakingGap() {
+        val owner = setBackgroundDetailContent()
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_loop").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
+        controller.resetCalls()
+
+        leaveForeground(owner)
+
+        assertTrue(controller.stopPreviewCalls >= 1)
+        assertEquals(PlaybackState.Idle, controller.state.value)
+        assertTrue(controller.previewCalls.isEmpty())
+
+        // A pass waiting in the speaking gap is stopped the same way, and the
+        // stopped plan never queues another pass.
+        returnToForeground(owner)
+        controller.resetCalls()
+        controller.state.value = PlaybackState.Previewing(
+            lineId = 1L,
+            loop = true,
+            startMs = 1_000L,
+            endMs = 3_000L,
+            purpose = PlaybackPurpose.PRACTICE,
+            pass = 1,
+            totalPasses = 3,
+            waiting = true,
+            gapWaitMs = 2_000L,
+            gapToken = 9L,
+            gapMs = 2_000L,
+        )
+        composeRule.waitForIdle()
+        leaveForeground(owner)
+        assertTrue(controller.stopPreviewCalls >= 1)
+        assertEquals(PlaybackState.Idle, controller.state.value)
+        assertTrue("a stopped pass never starts another", controller.previewCalls.isEmpty())
+    }
+
+    @Test
+    fun leavingForegroundCancelsPendingBoundaryAuditionAndStopsAuditionPreview() {
+        practicePrefsStore.setAutoAudition(true)
+        val audition = BoundaryAuditionScheduler(debounceMs = 60_000L)
+        val owner = setBackgroundDetailContent(audition = audition)
+        scrollToLyricAction("practice_expand_1")
+        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_plus").performScrollTo().performClick()
+        assertTrue(audition.hasPending())
+        val staleToken = audition.pendingToken()!!
+        controller.resetCalls()
+
+        leaveForeground(owner)
+
+        assertFalse(audition.hasPending())
+        assertNull(audition.consume(staleToken, Long.MAX_VALUE))
+        assertTrue(controller.previewCalls.isEmpty())
+
+        // A live audition or ordinary lyric preview is still stopped on leaving.
+        listOf(PlaybackPurpose.AUDITION, PlaybackPurpose.LYRIC_PREVIEW).forEach { purpose ->
+            returnToForeground(owner)
+            controller.state.value = PlaybackState.Previewing(
+                lineId = 1L,
+                loop = false,
+                startMs = 1_000L,
+                endMs = 3_000L,
+                purpose = purpose,
+            )
+            composeRule.waitForIdle()
+            controller.resetCalls()
+            leaveForeground(owner)
+            assertTrue("$purpose must stop", controller.stopPreviewCalls >= 1)
+            assertEquals(PlaybackState.Idle, controller.state.value)
+        }
+    }
+
+    @Test
+    fun withoutBackgroundCurrentLineStopsWhenLeavingForeground() {
+        val owner = setBackgroundDetailContent(backgroundAvailable = { false })
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(PlaybackPurpose.CURRENT_LINE, controller.previewCalls.last().purpose)
+        controller.resetCalls()
+
+        leaveForeground(owner)
+
+        assertTrue(controller.stopPreviewCalls >= 1)
+        assertEquals(PlaybackState.Idle, controller.state.value)
+        assertEquals(0, controller.pauseMainCalls)
+    }
+
+    @Test
+    fun withoutBackgroundFullSongPausesWhenLeavingForeground() {
+        val owner = setBackgroundDetailContent(backgroundAvailable = { false })
+        composeRule.onNodeWithTag("main_play_pause").performClick()
+        composeRule.waitForIdle()
+        assertEquals(PlaybackState.PlayingMain(7L, 0L), controller.state.value)
+        controller.resetCalls()
+
+        leaveForeground(owner)
+
+        assertEquals(1, controller.pauseMainCalls)
+        assertTrue(controller.state.value is PlaybackState.MainPaused)
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(0, controller.releaseCalls)
+    }
+
+    /**
+     * Ticket 08: an already paused song also stays silent when the reader
+     * leaves with notifications denied; foreground return offers an explicit
+     * resume at the same position without starting audio on its own.
+     */
+    @Test
+    fun withoutBackgroundAlreadyPausedSongStaysSilentAndResumesOnlyOnExplicitForegroundAction() {
+        var available = false
+        val owner = setBackgroundDetailContent(backgroundAvailable = { available })
+        controller.playTrack(7L, "content://media/t08-track")
+        controller.seekMain(3_456L)
+        controller.pauseMain()
+        controller.resetCalls()
+        val paused = PlaybackState.MainPaused(7L, 3_456L)
+        assertEquals(paused, controller.state.value)
+
+        leaveForeground(owner)
+
+        assertTrue(controller.readerOffScreen)
+        assertEquals(0, controller.pauseMainCalls)
+        assertEquals(0, controller.playTrackCalls)
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(0, controller.restoreMainCalls)
+        assertEquals(paused, controller.state.value)
+
+        // Restoring availability while still off screen starts no audio.
+        available = true
+        composeRule.waitForIdle()
+        assertEquals(0, controller.playTrackCalls)
+        assertEquals(paused, controller.state.value)
+
+        returnToForeground(owner)
+        assertFalse(controller.readerOffScreen)
+        assertEquals(0, controller.playTrackCalls)
+        assertEquals(paused, controller.state.value)
+
+        scrollToLyricAction("main_play_pause")
+        composeRule.onNodeWithTag("main_play_pause").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, controller.playTrackCalls)
+        assertEquals(PlaybackState.PlayingMain(7L, 3_456L), controller.state.value)
+    }
+
+    @Test
+    fun parkedFullSongPositionSurvivesBackgroundCurrentLineAndExplicitResumeReturnsToIt() {
+        controller.playTrack(trackId = 7L, uri = "content://media/t05-track")
+        val owner = setBackgroundDetailContent()
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(PlaybackPurpose.CURRENT_LINE, controller.previewCalls.last().purpose)
+        // The coordinator parked the full song here before the line started.
+        controller.position = 9_876L
+        controller.resetCalls()
+
+        leaveForeground(owner)
+        assertEquals(0, controller.stopPreviewCalls)
+        assertTrue(controller.state.value is PlaybackState.Previewing)
+        returnToForeground(owner)
+
+        // The line ends in the background: the song stays parked at 9.876 s.
+        controller.showParkedSong(trackId = 7L, resumePositionMs = 9_876L, wasPlaying = false)
+        composeRule.waitForIdle()
+        assertEquals(0, controller.playTrackCalls)
+        assertEquals(0, controller.restoreMainCalls)
+
+        scrollToLyricAction("main_play_pause")
+        composeRule.onNodeWithTag("main_play_pause").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, controller.playTrackCalls)
+        assertEquals(PlaybackState.PlayingMain(7L, 9_876L), controller.state.value)
+    }
+
+    @Test
+    fun returningToLibraryFromBackgroundCurrentLineStopsReleasesAndRemovesNotification() {
+        var backCalls = 0
+        val owner = setBackgroundDetailContent(onBack = { backCalls += 1 })
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
+        composeRule.waitForIdle()
+        leaveForeground(owner)
+        assertEquals(0, controller.stopPreviewCalls)
+        returnToForeground(owner)
+        controller.resetCalls()
+
+        composeRule.onNodeWithTag("track_detail_back").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, backCalls)
+        assertTrue(controller.stopPreviewCalls >= 1)
+        assertEquals(1, controller.releaseCalls)
+        assertEquals(PlaybackState.Idle, controller.state.value)
+    }
+
+    // ---- Ticket 06: returning to the playing line ----
+
+    /**
+     * Ticket 06: a line reached from the notification or the headphones while
+     * the screen was away is the selected line when the reader returns, and
+     * returning only selects: playback, draft and preferences stay untouched.
+     */
+    @Test
+    fun returningToForegroundSelectsTheLineReachedWhileAway() {
+        val owner = setBackgroundDetailContent()
+        composeRule.waitForIdle()
+        scrollToLyricAction("lyric_line_1")
+        composeRule.onNodeWithTag("lyric_line_1").assertIsSelected()
+        controller.resetCalls()
+        leaveForeground(owner)
+
+        // The background queue already moved playback to the second line.
+        controller.state.value = PlaybackState.Previewing(
+            lineId = 2L,
+            loop = true,
+            startMs = 3_000L,
+            endMs = 5_500L,
+            purpose = PlaybackPurpose.CURRENT_LINE,
+            repeatCount = 3,
+            totalPasses = 3,
+        )
+        composeRule.waitForIdle()
+        returnToForeground(owner)
+
+        composeRule.onNodeWithTag("lyric_line_2").assertIsSelected()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
+        val playing = controller.state.value as PlaybackState.Previewing
+        assertEquals(2L, playing.lineId)
+        assertTrue(playing.loop)
+        assertEquals(3, playing.totalPasses)
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(0, controller.pauseMainCalls)
+        assertEquals(0, controller.releaseCalls)
+        assertTrue("returning selects only and starts no audio", controller.previewCalls.isEmpty())
+    }
+
+    /**
+     * Ticket 06: a line change reported while the reader is alive (from the
+     * notification or the headphones) selects the playing line; practice,
+     * audition and ordinary previews keep the existing reader selection.
+     */
+    @Test
+    fun lineChangeWhileTheScreenIsAliveSelectsThePlayingLineWithoutTouchingAudio() {
+        setBackgroundDetailContent()
+        composeRule.waitForIdle()
+        scrollToLyricAction("original_line_1")
+        composeRule.onNodeWithTag("original_line_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, controller.previewCalls.size)
+        controller.resetCalls()
+
+        controller.state.value = PlaybackState.Previewing(
+            lineId = 3L,
+            loop = false,
+            startMs = 5_500L,
+            endMs = 8_000L,
+            purpose = PlaybackPurpose.CURRENT_LINE,
+        )
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("lyric_line_3").assertIsSelected()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
+        assertTrue(controller.state.value is PlaybackState.Previewing)
+        assertEquals(0, controller.stopPreviewCalls)
+        assertEquals(0, controller.pauseMainCalls)
+        assertEquals(0, controller.releaseCalls)
+        assertTrue("a line change starts no audio", controller.previewCalls.isEmpty())
+
+        listOf(
+            PlaybackPurpose.PRACTICE,
+            PlaybackPurpose.AUDITION,
+            PlaybackPurpose.LYRIC_PREVIEW,
+        ).forEach { purpose ->
+            controller.state.value = PlaybackState.Previewing(
+                lineId = 2L,
+                loop = false,
+                startMs = 3_000L,
+                endMs = 5_500L,
+                purpose = purpose,
+            )
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("lyric_line_3").assertIsSelected()
+        }
+    }
+
+    /**
+     * Ticket 06: a notification tap carries the song and line through the app's
+     * reader entry point, so opening that identity selects the requested line.
+     */
+    @Test
+    fun openingTheNotificationLineIdentitySelectsThatLine() {
+        composeRule.setContent {
+            MaterialTheme {
+                TrackDetailScreen(
+                    track = identity().copy(initialLineId = 2L),
+                    lyricLineDataSource = FakeLyricLineDataSource(threeLines()),
+                    onBack = {},
+                    mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
+                    playback = controller,
+                    practicePreferencesStore = practicePrefsStore,
+                    practiceWaveformLoader = defaultWaveformLoader,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("lyric_line_2").assertIsSelected()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
+        assertTrue(controller.previewCalls.isEmpty())
     }
 
     @Test
@@ -1968,6 +2512,35 @@ class TrackDetailPlaybackUiTest {
      * Ticket 25: publishes the state the policy produces while the collapsed
      * full-line plan plays a pass or waits for the learner's speaking turn.
      */
+    /** Ticket 13: publishes a preview state varying only identity, purpose and pass plan. */
+    private fun publishManagedLinePreview(
+        lineId: Long,
+        startMs: Long,
+        endMs: Long,
+        purpose: PlaybackPurpose,
+        pass: Int,
+        totalPasses: Int,
+        waitingGapMs: Long,
+    ) {
+        composeRule.runOnIdle {
+            controller.state.value = PlaybackState.Previewing(
+                lineId = lineId,
+                loop = true,
+                startMs = startMs,
+                endMs = endMs,
+                purpose = purpose,
+                speed = 0.5f,
+                repeatCount = 3,
+                pass = pass,
+                totalPasses = totalPasses,
+                waiting = waitingGapMs > 0L,
+                gapWaitMs = waitingGapMs,
+                gapMs = -1L,
+            )
+        }
+        composeRule.waitForIdle()
+    }
+
     private fun publishFullLineWait(pass: Int, waitingGapMs: Long) {
         composeRule.runOnIdle {
             controller.state.value = PlaybackState.Previewing(
@@ -1975,7 +2548,7 @@ class TrackDetailPlaybackUiTest {
                 loop = true,
                 startMs = 1_000L,
                 endMs = 3_000L,
-                purpose = PlaybackPurpose.PRACTICE,
+                purpose = PlaybackPurpose.CURRENT_LINE,
                 speed = 0.5f,
                 repeatCount = 3,
                 pass = pass,
@@ -3208,6 +3781,134 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_settings_done").performClick()
     }
 
+    /**
+     * Ticket 03: the playback layer, never the composition, owns the background
+     * line queue. Opening song detail submits the song, the audio locator and
+     * every playable line in order; unusable timing and ranges beyond the known
+     * recording are skipped, and submitting the queue starts no playback.
+     */
+    @Test
+    fun songDetailSubmitsThePlayableBackgroundQueueOnOpen() {
+        setDetailContent(
+            lines = listOf(
+                line(order = 1, text = "First line", start = 1_000L, end = 3_000L),
+                line(order = 2, text = "Empty range", start = 3_000L, end = 3_000L),
+                line(order = 3, text = "40 ms reader line", start = 3_100L, end = 3_140L),
+                line(order = 4, text = "Invalid", start = 3_500L, end = 5_000L, invalid = true),
+                line(order = 5, text = "Beyond recording", start = 5_000L, end = 8_001L),
+                line(order = 6, text = "Last line", start = 5_500L, end = 8_000L),
+            ),
+            identity = identity().copy(trackDurationMs = 8_000L),
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            controller.queueSubmissions.lastOrNull() != null
+        }
+
+        val queue = controller.queueSubmissions.last()!!
+        assertEquals(7L, queue.trackId)
+        assertEquals("content://media/t05-track", queue.uri)
+        assertEquals(
+            listOf(
+                BackgroundLine(1L, 1_000L, 3_000L),
+                BackgroundLine(3L, 3_100L, 3_140L),
+                BackgroundLine(6L, 5_500L, 8_000L),
+            ),
+            queue.lines,
+        )
+        assertTrue("submitting the queue starts no preview", controller.previewCalls.isEmpty())
+        assertEquals(PlaybackState.Idle, controller.state.value)
+    }
+
+    /**
+     * Ticket 03: a displayed-version change and a recording change each replace
+     * the submitted queue wholesale, never merging stale lines; an unavailable
+     * recording drops the queue instead of leaving the old one reachable.
+     */
+    @Test
+    fun displayedVersionAndRecordingChangesReplaceTheBackgroundQueue() {
+        val versionA = listOf(
+            line(order = 1, text = "A first", start = 1_000L, end = 3_000L)
+                .copy(versionUuid = "v1"),
+            line(order = 2, text = "A second", start = 3_000L, end = 5_500L)
+                .copy(versionUuid = "v1"),
+        )
+        val source = FakeLyricLineDataSource(versionA)
+        setDetailContent(
+            lines = versionA,
+            identity = identity().copy(trackDurationMs = 8_000L),
+            dataSource = source,
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            controller.queueSubmissions.lastOrNull() != null
+        }
+        val opened = controller.queueSubmissions.last()!!
+        assertEquals("v1", opened.versionUuid)
+        assertEquals(listOf(1L, 2L), opened.lines.map { it.lineId })
+
+        // Switching the displayed lyric version replaces the whole queue.
+        val submittedBeforeVersion = controller.queueSubmissions.size
+        source.emit(
+            listOf(
+                line(order = 1, text = "B first", start = 500L, end = 2_500L)
+                    .copy(lyricLineId = 11L, versionUuid = "v2"),
+                line(order = 2, text = "B second", start = 2_500L, end = 4_500L)
+                    .copy(lyricLineId = 12L, versionUuid = "v2"),
+            ),
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            controller.queueSubmissions.lastOrNull()?.versionUuid == "v2"
+        }
+        val afterVersion = controller.queueSubmissions.last()!!
+        assertEquals("v2", afterVersion.versionUuid)
+        assertEquals(
+            listOf(
+                BackgroundLine(11L, 500L, 2_500L),
+                BackgroundLine(12L, 2_500L, 4_500L),
+            ),
+            afterVersion.lines,
+        )
+        val versionSubmissions = controller.queueSubmissions.drop(submittedBeforeVersion).filterNotNull()
+        assertTrue(versionSubmissions.isNotEmpty())
+        assertTrue(
+            "a stale version must never be merged into the new queue",
+            versionSubmissions.all { queue -> queue.lines.none { it.lineId == 1L || it.lineId == 2L } },
+        )
+
+        // Changing the recording locator replaces the queue with that locator.
+        val submittedBeforeRecording = controller.queueSubmissions.size
+        mediaSource.value = healthySource().copy(
+            locator = "content://media/t05-track-relinked",
+            recordingRevision = 2,
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            controller.queueSubmissions.lastOrNull()?.uri == "content://media/t05-track-relinked"
+        }
+        val afterRecording = controller.queueSubmissions.last()!!
+        assertEquals("v2", afterRecording.versionUuid)
+        assertEquals(2, afterRecording.recordingRevision)
+        assertEquals(listOf(11L, 12L), afterRecording.lines.map { it.lineId })
+        val recordingSubmissions = controller.queueSubmissions.drop(submittedBeforeRecording).filterNotNull()
+        assertTrue(recordingSubmissions.all { it.uri == "content://media/t05-track-relinked" })
+
+        // A revision bump without a locator change still replaces the queue.
+        mediaSource.value = healthySource().copy(
+            locator = "content://media/t05-track-relinked",
+            recordingRevision = 3,
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            controller.queueSubmissions.lastOrNull()?.recordingRevision == 3
+        }
+
+        // An unavailable recording drops the queue instead of leaving it stale.
+        val submittedBeforeUnavailable = controller.queueSubmissions.size
+        mediaSource.value = healthySource(health = MediaHealthState.ERROR)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            controller.queueSubmissions.size > submittedBeforeUnavailable &&
+                controller.queueSubmissions.last() == null
+        }
+        assertNull(controller.queueSubmissions.last())
+    }
+
     private class StubWaveformLoader(
         private val result: PracticeWaveformLoadResult =
             PracticeWaveformLoadResult.Failed(WaveformFailure.DECODE_FAILED),
@@ -3231,12 +3932,13 @@ class TrackDetailPlaybackUiTest {
         lexemes: List<LineLexeme> = emptyList(),
         wordTimings: List<PracticeWordTiming> = emptyList(),
         clipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
+        dataSource: FakeLyricLineDataSource? = null,
     ) {
         composeRule.setContent {
             MaterialTheme {
                 TrackDetailScreen(
                     track = identity,
-                    lyricLineDataSource = FakeLyricLineDataSource(lines),
+                    lyricLineDataSource = dataSource ?: FakeLyricLineDataSource(lines),
                     onBack = {},
                     mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
                     playback = controller,
@@ -3252,6 +3954,51 @@ class TrackDetailPlaybackUiTest {
                 )
             }
         }
+    }
+
+    private class DetailLifecycleOwner : LifecycleOwner {
+        val registry = LifecycleRegistry(this)
+        override val lifecycle: Lifecycle get() = registry
+    }
+
+    /** Ticket 05: song detail with an observable foreground lifecycle owner. */
+    private fun setBackgroundDetailContent(
+        backgroundAvailable: () -> Boolean = { true },
+        audition: BoundaryAuditionScheduler? = null,
+        clipDao: com.lyricautopsy.app.data.PracticeClipDao? = null,
+        onBack: () -> Unit = {},
+    ): DetailLifecycleOwner {
+        val owner = DetailLifecycleOwner()
+        composeRule.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                MaterialTheme {
+                    TrackDetailScreen(
+                        track = identity(),
+                        lyricLineDataSource = FakeLyricLineDataSource(threeLines()),
+                        onBack = onBack,
+                        mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
+                        playback = controller,
+                        practicePreferencesStore = practicePrefsStore,
+                        boundaryAuditionScheduler = audition,
+                        practiceClipDao = clipDao,
+                        practiceWaveformLoader = defaultWaveformLoader,
+                        backgroundPlaybackAvailable = backgroundAvailable,
+                    )
+                }
+            }
+        }
+        return owner
+    }
+
+    private fun leaveForeground(owner: DetailLifecycleOwner) {
+        composeRule.runOnUiThread { owner.registry.currentState = Lifecycle.State.CREATED }
+        composeRule.waitForIdle()
+    }
+
+    private fun returnToForeground(owner: DetailLifecycleOwner) {
+        composeRule.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
+        composeRule.waitForIdle()
     }
 
     private fun setLexemeDetailContent(audition: BoundaryAuditionScheduler? = null) {
@@ -3395,7 +4142,7 @@ class TrackDetailPlaybackUiTest {
         assertEquals(2L, preview.lineId)
         assertEquals(3_000L, preview.startMs)
         assertEquals(5_500L, preview.endMs)
-        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, preview.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, preview.purpose)
 
         // Reader stays free of version labels and switchers.
         composeRule.onAllNodesWithText("当前版本", substring = true).assertCountEquals(0)
@@ -3490,6 +4237,11 @@ class TrackDetailPlaybackUiTest {
     ) : LyricLineDataSource {
         private val lines = MutableStateFlow(initialLines)
 
+        /** Ticket 03: emits a new active snapshot, e.g. another lyric version. */
+        fun emit(nextLines: List<LyricLineEntity>) {
+            lines.value = nextLines
+        }
+
         override fun observeLyricLines(trackId: Long): Flow<List<LyricLineEntity>> = lines
 
         override fun observeLyricLineContexts(trackId: Long): Flow<List<LyricLineContext>> =
@@ -3531,9 +4283,13 @@ class TrackDetailPlaybackUiTest {
     private class FakePlaybackController : PlaybackController {
         override val state = MutableStateFlow<PlaybackState>(PlaybackState.Idle)
         val previewCalls = mutableListOf<PreviewCall>()
+        /** Ticket 03: every background queue submission, in order. */
+        val queueSubmissions = mutableListOf<BackgroundLineQueue?>()
         var stopPreviewCalls = 0
         var releaseCalls = 0
         var playTrackCalls = 0
+        var pauseMainCalls = 0
+            private set
         var lastPlayedUri: String? = null
         private var currentTrackId: Long? = null
         var retryMainCalls = 0
@@ -3551,10 +4307,16 @@ class TrackDetailPlaybackUiTest {
             stopPreviewCalls = 0
             releaseCalls = 0
             playTrackCalls = 0
+            pauseMainCalls = 0
             retryMainCalls = 0
             retryPreviewCalls = 0
             restoreMainCalls = 0
             previewCalls.clear()
+            queueSubmissions.clear()
+        }
+
+        override fun submitBackgroundQueue(queue: BackgroundLineQueue?) {
+            queueSubmissions += queue
         }
 
         /**
@@ -3589,6 +4351,7 @@ class TrackDetailPlaybackUiTest {
         }
 
         override fun pauseMain() {
+            pauseMainCalls += 1
             state.value = PlaybackState.MainPaused(currentTrackId ?: 7L, position)
         }
 
@@ -3687,5 +4450,15 @@ class TrackDetailPlaybackUiTest {
         override fun lastPreviewEndPositionMs(): Long? = null
 
         override fun setVolume(volume: Float) = Unit
+
+        /** Ticket 08: observes the reader's off-screen reporting seam. */
+        var readerOffScreen = false
+            private set
+
+        override fun setReaderOffScreen(offScreen: Boolean) {
+            readerOffScreen = offScreen
+        }
+
+        override fun isReaderOffScreen(): Boolean = readerOffScreen
     }
 }

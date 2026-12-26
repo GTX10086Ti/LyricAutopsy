@@ -29,6 +29,7 @@ import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PlaybackState
+import com.lyricautopsy.app.playback.PreviewRequest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -264,7 +265,7 @@ class TrackDetailTranslationUiTest {
         assertEquals(2L, preview.lineId)
         assertEquals(2_000L, preview.startMs)
         assertEquals(3_000L, preview.endMs)
-        assertEquals(PlaybackPurpose.LYRIC_PREVIEW, preview.purpose)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, preview.purpose)
     }
 
     @Test
@@ -508,6 +509,15 @@ class TrackDetailTranslationUiTest {
             loop: Boolean,
         ) {
             previewCalls += PreviewCall(lineId, startMs, endMs, PlaybackPurpose.LYRIC_PREVIEW)
+        }
+
+        override fun previewLine(request: PreviewRequest) {
+            previewCalls += PreviewCall(
+                request.lineId,
+                request.startMs,
+                request.endMs,
+                request.purpose,
+            )
         }
         override fun retryMain(uri: String) = Unit
         override fun retryPreview() = Unit

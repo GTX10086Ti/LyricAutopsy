@@ -130,7 +130,7 @@ class Ticket34TouchTargetDeviceTest {
             assertEquals(1, controller.previewCalls.size)
             assertEquals(3L, controller.previewCalls.last().lineId)
             assertEquals(false, controller.previewCalls.last().loop)
-            assertEquals(PlaybackPurpose.LYRIC_PREVIEW, controller.previewCalls.last().purpose)
+            assertEquals(PlaybackPurpose.CURRENT_LINE, controller.previewCalls.last().purpose)
             composeRule.onNodeWithTag("practice_editor_3").assertDoesNotExist()
 
             // Inside the right edge of 单句循环: one loop request only.

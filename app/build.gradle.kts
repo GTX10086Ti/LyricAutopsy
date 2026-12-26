@@ -68,6 +68,8 @@ dependencies {
 
     // Media3 is configured for later lyric-line playback; no player is created in T01.
     implementation("androidx.media3:media3-exoplayer:1.4.1")
+    // Ticket 04: media session, session service and media notification.
+    implementation("androidx.media3:media3-session:1.4.1")
 
     testImplementation("junit:junit:4.13.2")
 
