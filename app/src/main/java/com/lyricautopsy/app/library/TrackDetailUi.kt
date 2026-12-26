@@ -4529,6 +4529,12 @@ private fun LyricLineBrowser(
                     ) { index, context ->
                         val line = context.current
                         val preview = playbackState as? PlaybackState.Previewing
+                        // Ticket 13: one match for the row's line and managed
+                        // pass plan; pass, total and gap all read from it.
+                        val managedPassPreview = preview?.takeIf {
+                            it.lineId == line.lyricLineId &&
+                                it.purpose.usesManagedPasses()
+                        }
                         val previewing = preview?.lineId == line.lyricLineId &&
                             preview.purpose.isReaderPreview()
                         LyricLineRow(
@@ -4620,18 +4626,9 @@ private fun LyricLineBrowser(
                             onPracticeSave = onPracticeSave,
                             // Ticket 02: the reader's current-line loop counts
                             // passes and gaps exactly like the practice plan.
-                            practicePass = preview?.takeIf {
-                                it.lineId == line.lyricLineId &&
-                                    it.purpose.usesManagedPasses()
-                            }?.pass ?: 1,
-                            practiceTotalPasses = preview?.takeIf {
-                                it.lineId == line.lyricLineId &&
-                                    it.purpose.usesManagedPasses()
-                            }?.totalPasses ?: practiceRepeatCount,
-                            waitingGapMs = preview?.takeIf {
-                                it.lineId == line.lyricLineId &&
-                                    it.purpose.usesManagedPasses()
-                            }?.gapWaitMs ?: 0L,
+                            practicePass = managedPassPreview?.pass ?: 1,
+                            practiceTotalPasses = managedPassPreview?.totalPasses ?: practiceRepeatCount,
+                            waitingGapMs = managedPassPreview?.gapWaitMs ?: 0L,
                         )
                     }
                     }

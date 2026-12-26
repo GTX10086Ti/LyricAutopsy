@@ -893,6 +893,91 @@ class TrackDetailPlaybackUiTest {
     }
 
     /**
+     * Ticket 13: the row whose line and managed purpose match the preview
+     * reads its pass, total and gap from that one match; a line change or a
+     * speaking wait leaves other rows at the defaults and never rewrites the
+     * draft or repeat settings.
+     */
+    @Test
+    fun readerPlaybackShowsOneMatchedLinePassPlanAcrossLineChangesAndWaits() {
+        practicePrefsStore.setSpeed(0.5f)
+        practicePrefsStore.setRepeatCount(3)
+        practicePrefsStore.setGapMs(-1L)
+        setDetailContent()
+
+        // Both managed purposes show their own active pass, total and gap.
+        publishManagedLinePreview(
+            lineId = 1L,
+            startMs = 1_000L,
+            endMs = 3_000L,
+            purpose = PlaybackPurpose.PRACTICE,
+            pass = 2,
+            totalPasses = 3,
+            waitingGapMs = 2_400L,
+        )
+        scrollToLyricAction("single_line_loop_progress_1")
+        composeRule.onNodeWithTag("single_line_loop_progress_1")
+            .assertIsDisplayed()
+            .assertTextContains("0.5× · 2 / 3 次", substring = true)
+            .assertTextContains("跟读留白 2.400s", substring = true)
+        composeRule.onNodeWithTag("single_line_loop_progress_2").assertDoesNotExist()
+        composeRule.onNodeWithTag("single_line_loop_progress_3").assertDoesNotExist()
+
+        publishManagedLinePreview(
+            lineId = 1L,
+            startMs = 1_000L,
+            endMs = 3_000L,
+            purpose = PlaybackPurpose.CURRENT_LINE,
+            pass = 3,
+            totalPasses = 3,
+            waitingGapMs = 1_200L,
+        )
+        composeRule.onNodeWithTag("single_line_loop_progress_1")
+            .assertTextContains("0.5× · 3 / 3 次", substring = true)
+            .assertTextContains("跟读留白 1.200s", substring = true)
+
+        // A line change moves the pass plan to the new row; no draft or repeat
+        // setting is touched while the gap state changes.
+        publishManagedLinePreview(
+            lineId = 2L,
+            startMs = 3_000L,
+            endMs = 5_500L,
+            purpose = PlaybackPurpose.CURRENT_LINE,
+            pass = 2,
+            totalPasses = 3,
+            waitingGapMs = 2_400L,
+        )
+        scrollToLyricAction("single_line_loop_progress_2")
+        composeRule.onNodeWithTag("single_line_loop_progress_2")
+            .assertIsDisplayed()
+            .assertTextContains("0.5× · 2 / 3 次", substring = true)
+            .assertTextContains("跟读留白 2.400s", substring = true)
+        composeRule.onNodeWithTag("single_line_loop_progress_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("single_line_loop_progress_3").assertDoesNotExist()
+        assertEquals(3, practicePrefsStore.preferences.value.repeatCount)
+        assertEquals(-1L, practicePrefsStore.preferences.value.gapMs)
+        assertEquals(0.5f, practicePrefsStore.preferences.value.speed, 0.001f)
+
+        // An unrelated preview on a matching line still leaves the defaults:
+        // pass one, configured repeat count, zero wait.
+        publishManagedLinePreview(
+            lineId = 2L,
+            startMs = 3_000L,
+            endMs = 5_500L,
+            purpose = PlaybackPurpose.LYRIC_PREVIEW,
+            pass = 3,
+            totalPasses = 3,
+            waitingGapMs = 2_400L,
+        )
+        composeRule.onNodeWithTag("single_line_loop_progress_2")
+            .assertTextEquals("0.5× · 1 / 3 次")
+        scrollToLyricAction("practice_expand_2")
+        composeRule.onNodeWithTag("practice_expand_2").performClick()
+        composeRule.onNodeWithTag("practice_duration")
+            .assertTextEquals("0.5× · 2.500s · 1 / 3 次")
+    }
+
+    /**
      * Ticket 25: both full-line actions ignore the draft A/B, so a narrower
      * selection open in 精听 must not narrow the loop plan.
      */
@@ -2427,6 +2512,35 @@ class TrackDetailPlaybackUiTest {
      * Ticket 25: publishes the state the policy produces while the collapsed
      * full-line plan plays a pass or waits for the learner's speaking turn.
      */
+    /** Ticket 13: publishes a preview state varying only identity, purpose and pass plan. */
+    private fun publishManagedLinePreview(
+        lineId: Long,
+        startMs: Long,
+        endMs: Long,
+        purpose: PlaybackPurpose,
+        pass: Int,
+        totalPasses: Int,
+        waitingGapMs: Long,
+    ) {
+        composeRule.runOnIdle {
+            controller.state.value = PlaybackState.Previewing(
+                lineId = lineId,
+                loop = true,
+                startMs = startMs,
+                endMs = endMs,
+                purpose = purpose,
+                speed = 0.5f,
+                repeatCount = 3,
+                pass = pass,
+                totalPasses = totalPasses,
+                waiting = waitingGapMs > 0L,
+                gapWaitMs = waitingGapMs,
+                gapMs = -1L,
+            )
+        }
+        composeRule.waitForIdle()
+    }
+
     private fun publishFullLineWait(pass: Int, waitingGapMs: Long) {
         composeRule.runOnIdle {
             controller.state.value = PlaybackState.Previewing(

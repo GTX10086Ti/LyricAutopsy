@@ -233,6 +233,8 @@ Work any ticket whose blockers are done. Tickets 01–06 are complete. Start the
 - **What to build:** In `LyricLineBrowser`, match the preview to the row’s line and managed purpose once. Read the pass, total passes and waiting gap from that same match.
 
 ### Acceptance criteria
-- [ ] The matching row shows the active pass, total and gap for practice and current-line loops.
-- [ ] Other rows and unrelated previews retain the existing defaults of pass one, configured repeat count and zero wait.
-- [ ] Reader playback tests cover a line change and a waiting gap without changing draft or repeat settings.
+- [x] The matching row shows the active pass, total and gap for practice and current-line loops.
+- [x] Other rows and unrelated previews retain the existing defaults of pass one, configured repeat count and zero wait.
+- [x] Reader playback tests cover a line change and a waiting gap without changing draft or repeat settings.
+
+**Verification** — `LyricLineBrowser` now computes `managedPassPreview` once per row (`preview.lineId == line.lyricLineId && preview.purpose.usesManagedPasses()`) and derives `practicePass`, `practiceTotalPasses` and `waitingGapMs` from that single match. Added `readerPlaybackShowsOneMatchedLinePassPlanAcrossLineChangesAndWaits` in `TrackDetailPlaybackUiTest` covering pass/total/gap on the matching row across a line change and a waiting gap, defaults on other rows and unrelated previews, and unchanged draft/repeat/speed/gap preferences (red-to-green against a deliberately dropped `usesManagedPasses` guard). `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` passed; `:app:testDebugUnitTest` passed 1415 tests with 0 failures; on MuMu V2241A (API 35) `TrackDetailPlaybackUiTest` 108/108 after one known `INSTRUMENTATION_ABORTED: System has crashed` emulator abort on the first attempt.
