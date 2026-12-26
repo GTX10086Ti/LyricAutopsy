@@ -39,44 +39,6 @@ data class PlaybackSessionPresentation(
 }
 
 /**
- * Ticket 04: maps the coordinator state and the submitted song metadata to the
- * session's visible content.
- *
- * - Only an audible player is active: the full song while playing or paused,
- *   and a line preview while playing, held between passes or paused. A parked
- *   song after a preview, idle and error states expose no item, so the system
- *   notification disappears once playback stops for good.
- * - A paused line stays active and not playing, which is the resumable pause
- *   from Ticket 02: the notification keeps its play action so the same pass can
- *   continue from where it stopped.
- * - A waiting gap between loop passes still belongs to the playing request, so
- *   the notification keeps its pause action during the wait.
- * - The song title and artist come only from metadata for the same track; the
- *   current line text is looked up by the preview's line identity.
- */
-fun playbackSessionPresentation(
-    state: PlaybackState,
-    nowPlaying: NowPlayingMetadata?,
-): PlaybackSessionPresentation = when (state) {
-    is PlaybackState.PlayingMain ->
-        mainPresentation(state.trackId, playing = true, nowPlaying = nowPlaying)
-    is PlaybackState.MainPaused ->
-        mainPresentation(state.trackId, playing = false, nowPlaying = nowPlaying)
-    is PlaybackState.Previewing -> PlaybackSessionPresentation(
-        active = true,
-        playing = !state.paused,
-        title = nowPlaying?.title?.takeIf { it.isNotBlank() },
-        artist = nowPlaying?.artist?.takeIf { it.isNotBlank() },
-        lineText = nowPlaying?.lines?.get(state.lineId)?.takeIf { it.isNotBlank() },
-        mediaId = "line-${state.lineId}",
-    )
-    PlaybackState.Idle,
-    is PlaybackState.MainPausedForPreview,
-    is PlaybackState.Error,
-    -> PlaybackSessionPresentation.INACTIVE
-}
-
-/**
  * Ticket 06: song and line identity the notification's tap opens. [lineId] is
  * null for the full song, which has no current line to select.
  */
@@ -86,21 +48,102 @@ data class PlaybackSessionEntryPoint(
 )
 
 /**
- * Ticket 06: the song and line the media notification's tap-to-return entry
- * point carries. Mirrors [playbackSessionPresentation]'s notion of active
- * audio: the full song opens its song (no line), a line preview opens the song
- * with that line selected. Idle, parked and error states name nothing, so a
- * stale entry point is never offered once playback stops for good. A line
- * without submitted song metadata has no song identity to open.
+ * Ticket 12: the notification's visible content and its tap destination,
+ * derived together from one resolved song or line identity.
  */
+data class PlaybackSessionSnapshot(
+    val presentation: PlaybackSessionPresentation,
+    val entryPoint: PlaybackSessionEntryPoint?,
+)
+
+/**
+ * Ticket 12: resolves the active song or line once and uses that identity for
+ * both the visible metadata and the activity entry point.
+ *
+ * - Only an audible player is active: the full song while playing or paused,
+ *   and a line preview while playing, held between passes or paused. A parked
+ *   song after a preview, idle and error states expose neither item nor
+ *   destination, so the system notification disappears once playback stops
+ *   for good.
+ * - A paused line stays active and not playing, which is the resumable pause
+ *   from Ticket 02: the notification keeps its play action so the same pass can
+ *   continue from where it stopped.
+ * - A waiting gap between loop passes still belongs to the playing request, so
+ *   the notification keeps its pause action during the wait.
+ * - The song title and artist come only from metadata for the same track; the
+ *   current line text is looked up by the preview's line identity. A preview
+ *   has no song identity without submitted metadata, so it offers no tap
+ *   destination rather than sending the line to a stale song.
+ */
+fun playbackSessionSnapshot(
+    state: PlaybackState,
+    nowPlaying: NowPlayingMetadata?,
+): PlaybackSessionSnapshot = activePlayback(state, nowPlaying)?.let { active ->
+    PlaybackSessionSnapshot(active.presentation, active.entryPoint)
+} ?: PlaybackSessionSnapshot(PlaybackSessionPresentation.INACTIVE, null)
+
+/** Ticket 04: visible notification content for the coordinator's state. */
+fun playbackSessionPresentation(
+    state: PlaybackState,
+    nowPlaying: NowPlayingMetadata?,
+): PlaybackSessionPresentation = playbackSessionSnapshot(state, nowPlaying).presentation
+
+/** Ticket 06: activity entry point for the same state and metadata. */
 fun playbackSessionEntryPoint(
     state: PlaybackState,
     nowPlaying: NowPlayingMetadata?,
-): PlaybackSessionEntryPoint? = when (state) {
-    is PlaybackState.PlayingMain -> PlaybackSessionEntryPoint(trackId = state.trackId)
-    is PlaybackState.MainPaused -> PlaybackSessionEntryPoint(trackId = state.trackId)
-    is PlaybackState.Previewing -> nowPlaying?.trackId?.let { trackId ->
-        PlaybackSessionEntryPoint(trackId = trackId, lineId = state.lineId)
+): PlaybackSessionEntryPoint? = playbackSessionSnapshot(state, nowPlaying).entryPoint
+
+/**
+ * One active song or line identity shared by the visible content and the tap
+ * destination. [trackId] is null only when a line preview has no usable song
+ * metadata; [lineId] is null for the full song.
+ */
+private class ActivePlayback(
+    private val trackId: Long?,
+    val lineId: Long?,
+    val playing: Boolean,
+    val title: String?,
+    val artist: String?,
+    val lineText: String?,
+) {
+    val mediaId: String = when (lineId) {
+        null -> "track-$trackId"
+        else -> "line-$lineId"
+    }
+
+    val entryPoint: PlaybackSessionEntryPoint? =
+        trackId?.takeIf { it > 0L }?.let { PlaybackSessionEntryPoint(it, lineId) }
+
+    val presentation: PlaybackSessionPresentation = PlaybackSessionPresentation(
+        active = true,
+        playing = playing,
+        title = title,
+        artist = artist,
+        lineText = lineText,
+        mediaId = mediaId,
+    )
+}
+
+private fun activePlayback(
+    state: PlaybackState,
+    nowPlaying: NowPlayingMetadata?,
+): ActivePlayback? = when (state) {
+    is PlaybackState.PlayingMain -> activeSong(state.trackId, playing = true, nowPlaying)
+    is PlaybackState.MainPaused -> activeSong(state.trackId, playing = false, nowPlaying)
+    is PlaybackState.Previewing -> {
+        // A preview's line identity carries no song; submitted metadata is its
+        // only source of song identity. Without a valid track there is no safe
+        // tap destination and no song text to show.
+        val song = nowPlaying?.takeIf { it.trackId > 0L }
+        ActivePlayback(
+            trackId = song?.trackId,
+            lineId = state.lineId,
+            playing = !state.paused,
+            title = song?.title?.takeIf { it.isNotBlank() },
+            artist = song?.artist?.takeIf { it.isNotBlank() },
+            lineText = song?.lines?.get(state.lineId)?.takeIf { it.isNotBlank() },
+        )
     }
     PlaybackState.Idle,
     is PlaybackState.MainPausedForPreview,
@@ -108,18 +151,18 @@ fun playbackSessionEntryPoint(
     -> null
 }
 
-private fun mainPresentation(
+private fun activeSong(
     trackId: Long,
     playing: Boolean,
     nowPlaying: NowPlayingMetadata?,
-): PlaybackSessionPresentation {
+): ActivePlayback {
     val song = nowPlaying?.takeIf { it.trackId == trackId }
-    return PlaybackSessionPresentation(
-        active = true,
+    return ActivePlayback(
+        trackId = trackId,
+        lineId = null,
         playing = playing,
         title = song?.title?.takeIf { it.isNotBlank() },
         artist = song?.artist?.takeIf { it.isNotBlank() },
         lineText = null,
-        mediaId = "track-$trackId",
     )
 }

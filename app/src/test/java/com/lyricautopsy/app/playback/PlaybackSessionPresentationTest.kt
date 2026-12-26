@@ -1,156 +1,210 @@
 package com.lyricautopsy.app.playback
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Ticket 04: pure media-session content mapping, locked without Android. The
- * notification names the song and the current line only for audible playback.
+ * Tickets 04/06/12: pure media-session content and tap-destination mapping,
+ * locked together without Android. The notification names the song and the
+ * current line only for audible playback, and a tap carries that same song
+ * and line. Both outputs come from one resolved identity.
  */
 class PlaybackSessionPresentationTest {
     private val metadata = NowPlayingMetadata(
         trackId = TRACK,
         title = "夜曲",
         artist = "歌手",
-        lines = mapOf(LINE_1 to "第一行歌词", LINE_2 to "   "),
+        lines = mapOf(
+            LINE_1 to "第一行歌词",
+            LINE_2 to "   ",
+            LINE_3 to "第三行歌词",
+        ),
     )
 
     @Test
-    fun playingSongShowsTheSongTitleAndArtist() {
-        val presentation = playbackSessionPresentation(
+    fun playingSongShowsTheSongAndOpensThatSong() {
+        assertSession(
             PlaybackState.PlayingMain(TRACK, 1_000L),
             metadata,
+            PlaybackSessionPresentation(
+                active = true,
+                playing = true,
+                title = "夜曲",
+                artist = "歌手",
+                lineText = null,
+                mediaId = "track-$TRACK",
+            ),
+            PlaybackSessionEntryPoint(trackId = TRACK),
         )
-
-        assertTrue(presentation.active)
-        assertTrue(presentation.playing)
-        assertEquals("夜曲", presentation.title)
-        assertEquals("歌手", presentation.artist)
-        assertNull(presentation.lineText)
     }
 
     @Test
-    fun pausedSongStaysActiveWithoutPlaying() {
-        val presentation = playbackSessionPresentation(
+    fun pausedSongStaysActiveWithoutPlayingAndStillOpensThatSong() {
+        assertSession(
             PlaybackState.MainPaused(TRACK, 1_000L),
             metadata,
+            PlaybackSessionPresentation(
+                active = true,
+                playing = false,
+                title = "夜曲",
+                artist = "歌手",
+                lineText = null,
+                mediaId = "track-$TRACK",
+            ),
+            PlaybackSessionEntryPoint(trackId = TRACK),
         )
-
-        assertTrue(presentation.active)
-        assertFalse(presentation.playing)
-        assertEquals("夜曲", presentation.title)
     }
 
     @Test
-    fun songTitleIsTakenOnlyForTheSameTrack() {
-        val presentation = playbackSessionPresentation(
+    fun songTitleIsTakenOnlyForTheSameTrackAndOpensThePlayingSong() {
+        assertSession(
             PlaybackState.PlayingMain(OTHER_TRACK, 0L),
             metadata,
+            PlaybackSessionPresentation(
+                active = true,
+                playing = true,
+                title = null,
+                artist = null,
+                lineText = null,
+                mediaId = "track-$OTHER_TRACK",
+            ),
+            PlaybackSessionEntryPoint(trackId = OTHER_TRACK),
         )
-
-        assertTrue(presentation.active)
-        assertNull(presentation.title)
-        assertNull(presentation.artist)
     }
 
     @Test
-    fun playingLineShowsTheSongAndTheCurrentLine() {
-        val presentation = playbackSessionPresentation(
-            PlaybackState.Previewing(
-                lineId = LINE_1,
-                loop = false,
-                startMs = 1_000L,
-                endMs = 3_000L,
-                purpose = PlaybackPurpose.CURRENT_LINE,
-            ),
-            metadata,
-        )
-
-        assertTrue(presentation.active)
-        assertTrue(presentation.playing)
-        assertEquals("夜曲", presentation.title)
-        assertEquals("歌手", presentation.artist)
-        assertEquals("第一行歌词", presentation.lineText)
-        assertEquals("line-$LINE_1", presentation.mediaId)
-    }
-
-    @Test
-    fun pausedLineStaysActiveAndKeepsItsLineText() {
-        val presentation = playbackSessionPresentation(
-            PlaybackState.Previewing(
-                lineId = LINE_1,
-                loop = true,
-                startMs = 1_000L,
-                endMs = 3_000L,
-                purpose = PlaybackPurpose.CURRENT_LINE,
-                paused = true,
-            ),
-            metadata,
-        )
-
-        assertTrue(presentation.active)
-        assertFalse(presentation.playing)
-        assertEquals("第一行歌词", presentation.lineText)
-    }
-
-    @Test
-    fun waitingGapBelongsToThePlayingRequest() {
-        val presentation = playbackSessionPresentation(
-            PlaybackState.Previewing(
-                lineId = LINE_1,
-                loop = true,
-                startMs = 1_000L,
-                endMs = 3_000L,
-                purpose = PlaybackPurpose.CURRENT_LINE,
-                waiting = true,
-            ),
-            metadata,
-        )
-
-        assertTrue(presentation.active)
-        assertTrue(presentation.playing)
-    }
-
-    @Test
-    fun blankLineTextIsNotShown() {
-        val presentation = playbackSessionPresentation(
-            PlaybackState.Previewing(
-                lineId = LINE_2,
-                loop = false,
-                startMs = 3_000L,
-                endMs = 5_000L,
-            ),
-            metadata,
-        )
-
-        assertNull(presentation.lineText)
-        assertEquals("line-$LINE_2", presentation.mediaId)
-    }
-
-    @Test
-    fun previewWithoutSubmittedMetadataStillFollowsTheLine() {
-        val presentation = playbackSessionPresentation(
-            PlaybackState.Previewing(
-                lineId = LINE_1,
-                loop = false,
-                startMs = 1_000L,
-                endMs = 3_000L,
-            ),
+    fun playingSongWithoutMetadataStillOpensThePlayingSong() {
+        assertSession(
+            PlaybackState.MainPaused(OTHER_TRACK, 2_000L),
             nowPlaying = null,
+            PlaybackSessionPresentation(
+                active = true,
+                playing = false,
+                title = null,
+                artist = null,
+                lineText = null,
+                mediaId = "track-$OTHER_TRACK",
+            ),
+            PlaybackSessionEntryPoint(trackId = OTHER_TRACK),
         )
-
-        assertTrue(presentation.active)
-        assertTrue(presentation.playing)
-        assertNull(presentation.title)
-        assertNull(presentation.lineText)
-        assertEquals("line-$LINE_1", presentation.mediaId)
     }
 
     @Test
-    fun parkedIdleAndErrorStatesExposeNoItem() {
+    fun playingLineShowsTheSongAndLineAndOpensThatLine() {
+        assertSession(
+            linePreview(LINE_1),
+            metadata,
+            PlaybackSessionPresentation(
+                active = true,
+                playing = true,
+                title = "夜曲",
+                artist = "歌手",
+                lineText = "第一行歌词",
+                mediaId = "line-$LINE_1",
+            ),
+            PlaybackSessionEntryPoint(trackId = TRACK, lineId = LINE_1),
+        )
+    }
+
+    @Test
+    fun pausedLineStaysActiveAndKeepsItsTextAndDestination() {
+        assertSession(
+            linePreview(LINE_1, loop = true, paused = true),
+            metadata,
+            PlaybackSessionPresentation(
+                active = true,
+                playing = false,
+                title = "夜曲",
+                artist = "歌手",
+                lineText = "第一行歌词",
+                mediaId = "line-$LINE_1",
+            ),
+            PlaybackSessionEntryPoint(trackId = TRACK, lineId = LINE_1),
+        )
+    }
+
+    @Test
+    fun waitingGapBelongsToThePlayingRequestAndItsDestination() {
+        assertSession(
+            linePreview(LINE_1, loop = true, waiting = true),
+            metadata,
+            PlaybackSessionPresentation(
+                active = true,
+                playing = true,
+                title = "夜曲",
+                artist = "歌手",
+                lineText = "第一行歌词",
+                mediaId = "line-$LINE_1",
+            ),
+            PlaybackSessionEntryPoint(trackId = TRACK, lineId = LINE_1),
+        )
+    }
+
+    @Test
+    fun blankLineTextIsNotShownButTheLineStaysTheDestination() {
+        assertSession(
+            linePreview(LINE_2),
+            metadata,
+            PlaybackSessionPresentation(
+                active = true,
+                playing = true,
+                title = "夜曲",
+                artist = "歌手",
+                lineText = null,
+                mediaId = "line-$LINE_2",
+            ),
+            PlaybackSessionEntryPoint(trackId = TRACK, lineId = LINE_2),
+        )
+    }
+
+    @Test
+    fun lineChangeUpdatesDisplayedTextAndTargetLineTogether() {
+        val first = playbackSessionSnapshot(linePreview(LINE_1), metadata)
+        val next = playbackSessionSnapshot(linePreview(LINE_3, loop = true), metadata)
+
+        assertEquals("第一行歌词", first.presentation.lineText)
+        assertEquals(PlaybackSessionEntryPoint(TRACK, LINE_1), first.entryPoint)
+        assertEquals("第三行歌词", next.presentation.lineText)
+        assertEquals(PlaybackSessionEntryPoint(TRACK, LINE_3), next.entryPoint)
+        assertEquals("line-$LINE_3", next.presentation.mediaId)
+    }
+
+    @Test
+    fun previewWithoutSubmittedMetadataStillFollowsTheLineButNamesNoSong() {
+        assertSession(
+            linePreview(LINE_1),
+            nowPlaying = null,
+            PlaybackSessionPresentation(
+                active = true,
+                playing = true,
+                title = null,
+                artist = null,
+                lineText = null,
+                mediaId = "line-$LINE_1",
+            ),
+            entryPoint = null,
+        )
+    }
+
+    @Test
+    fun previewWithoutAValidSongIdentityNamesNoDestination() {
+        assertSession(
+            linePreview(LINE_1),
+            NowPlayingMetadata(trackId = 0L, title = "夜曲", lines = mapOf(LINE_1 to "第一行歌词")),
+            PlaybackSessionPresentation(
+                active = true,
+                playing = true,
+                title = null,
+                artist = null,
+                lineText = null,
+                mediaId = "line-$LINE_1",
+            ),
+            entryPoint = null,
+        )
+    }
+
+    @Test
+    fun parkedIdleAndErrorStatesExposeNoItemOrDestination() {
         val states = listOf(
             PlaybackState.Idle,
             PlaybackState.MainPausedForPreview(TRACK, 1_000L, wasPlaying = true),
@@ -159,99 +213,49 @@ class PlaybackSessionPresentationTest {
         )
 
         states.forEach { state ->
-            val presentation = playbackSessionPresentation(state, metadata)
-            assertEquals("$state must stay inactive", PlaybackSessionPresentation.INACTIVE, presentation)
-            assertFalse(presentation.active)
-            assertFalse(presentation.playing)
+            assertSession(
+                state,
+                metadata,
+                PlaybackSessionPresentation.INACTIVE,
+                entryPoint = null,
+            )
         }
     }
 
-    @Test
-    fun playingSongEntryPointNamesTheSongWithoutALine() {
-        val entryPoint = playbackSessionEntryPoint(
-            PlaybackState.PlayingMain(TRACK, 1_000L),
-            metadata,
-        )
-
-        assertEquals(PlaybackSessionEntryPoint(trackId = TRACK, lineId = null), entryPoint)
+    private fun assertSession(
+        state: PlaybackState,
+        nowPlaying: NowPlayingMetadata?,
+        presentation: PlaybackSessionPresentation,
+        entryPoint: PlaybackSessionEntryPoint?,
+    ) {
+        val snapshot = playbackSessionSnapshot(state, nowPlaying)
+        assertEquals(presentation, snapshot.presentation)
+        assertEquals(entryPoint, snapshot.entryPoint)
+        assertEquals(presentation, playbackSessionPresentation(state, nowPlaying))
+        assertEquals(entryPoint, playbackSessionEntryPoint(state, nowPlaying))
     }
 
-    @Test
-    fun pausedSongEntryPointStillNamesTheSong() {
-        val entryPoint = playbackSessionEntryPoint(
-            PlaybackState.MainPaused(TRACK, 1_000L),
-            metadata,
-        )
-
-        assertEquals(PlaybackSessionEntryPoint(trackId = TRACK), entryPoint)
-    }
-
-    @Test
-    fun playingLineEntryPointNamesTheSongAndTheCurrentLine() {
-        val entryPoint = playbackSessionEntryPoint(
-            PlaybackState.Previewing(
-                lineId = LINE_1,
-                loop = true,
-                startMs = 1_000L,
-                endMs = 3_000L,
-                purpose = PlaybackPurpose.CURRENT_LINE,
-            ),
-            metadata,
-        )
-
-        assertEquals(PlaybackSessionEntryPoint(trackId = TRACK, lineId = LINE_1), entryPoint)
-    }
-
-    @Test
-    fun pausedLineEntryPointStillNamesTheSongAndLine() {
-        val entryPoint = playbackSessionEntryPoint(
-            PlaybackState.Previewing(
-                lineId = LINE_1,
-                loop = false,
-                startMs = 1_000L,
-                endMs = 3_000L,
-                purpose = PlaybackPurpose.CURRENT_LINE,
-                paused = true,
-            ),
-            metadata,
-        )
-
-        assertEquals(PlaybackSessionEntryPoint(trackId = TRACK, lineId = LINE_1), entryPoint)
-    }
-
-    @Test
-    fun lineEntryPointWithoutSongMetadataNamesNothing() {
-        val entryPoint = playbackSessionEntryPoint(
-            PlaybackState.Previewing(
-                lineId = LINE_1,
-                loop = false,
-                startMs = 1_000L,
-                endMs = 3_000L,
-            ),
-            nowPlaying = null,
-        )
-
-        assertNull(entryPoint)
-    }
-
-    @Test
-    fun parkedIdleAndErrorStatesNameNoEntryPoint() {
-        val states = listOf(
-            PlaybackState.Idle,
-            PlaybackState.MainPausedForPreview(TRACK, 1_000L, wasPlaying = true),
-            PlaybackState.Error(PlaybackStage.MAIN, "failed"),
-            PlaybackState.Error(PlaybackStage.PREVIEW, "failed"),
-        )
-
-        states.forEach { state ->
-            assertNull("$state must name no entry point", playbackSessionEntryPoint(state, metadata))
-        }
-    }
+    private fun linePreview(
+        lineId: Long,
+        loop: Boolean = false,
+        purpose: PlaybackPurpose = PlaybackPurpose.CURRENT_LINE,
+        waiting: Boolean = false,
+        paused: Boolean = false,
+    ) = PlaybackState.Previewing(
+        lineId = lineId,
+        loop = loop,
+        startMs = 1_000L,
+        endMs = 3_000L,
+        purpose = purpose,
+        waiting = waiting,
+        paused = paused,
+    )
 
     private companion object {
         const val TRACK = 7L
         const val OTHER_TRACK = 8L
         const val LINE_1 = 101L
         const val LINE_2 = 102L
+        const val LINE_3 = 103L
     }
 }

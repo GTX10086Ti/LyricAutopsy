@@ -211,15 +211,17 @@ Work any ticket whose blockers are done. Tickets 01–06 are complete. Start the
 
 ## Ticket 12 — Derive notification content and tap destination together
 
-- **Status:** todo
+- **Status:** done
 - **Category:** Maintainability · Tickets 04 and 06
 - **Blocked by:** Tickets 04 and 06
 - **What to build:** Resolve the active song or line once in `PlaybackSessionPresentation.kt` and use that identity for both visible metadata and the activity entry point.
 
 ### Acceptance criteria
-- [ ] Playing, paused and waiting states keep their current actions and destination. A line change updates both the displayed text and the target line.
-- [ ] Missing metadata never sends a tap to a stale song. Idle, parked and error states expose no active item or destination.
-- [ ] Presentation tests check both outputs together. The notification return device tests still pass.
+- [x] Playing, paused and waiting states keep their current actions and destination. A line change updates both the displayed text and the target line.
+- [x] Missing metadata never sends a tap to a stale song. Idle, parked and error states expose no active item or destination.
+- [x] Presentation tests check both outputs together. The notification return device tests still pass.
+
+**Verification** — Added `ActivePlayback` and `playbackSessionSnapshot` in `PlaybackSessionPresentation.kt`, resolving the active song or line once and deriving both `PlaybackSessionPresentation` and `PlaybackSessionEntryPoint` from that identity; the existing `playbackSessionPresentation` and `playbackSessionEntryPoint` functions now delegate to the snapshot, so `PlaybackSessionPlayer` and `PlaybackSessionService` are unchanged. Missing/unusable metadata yields no tap destination, and idle/parked/error expose neither item nor destination. Updated all 12 `PlaybackSessionPresentationTest` cases to assert both outputs together, including a line change updating text and target line. `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` passed; `:app:testDebugUnitTest` passed 1415 tests with 0 failures; on MuMu V2241A (API 35) `PlaybackNotificationReturnDeviceTest,PlaybackSessionServiceDeviceTest` 13/13 and `PlaybackNotificationReturnDeviceTest` 2/2.
 
 ---
 
