@@ -2,7 +2,7 @@ package com.lyricautopsy.app.playback
 
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.library.isLyricRangeAvailable
-import com.lyricautopsy.app.library.isPracticeRange
+import com.lyricautopsy.app.library.isPreviewable
 
 /** One playable line of the song the learner is listening to. */
 data class BackgroundLine(
@@ -30,19 +30,20 @@ data class BackgroundLineQueue(
 )
 
 /**
- * Ticket 03: a line enters the background queue only when its normalized
- * timing is usable and its range lies within the known recording. The same
- * rules as foreground practice ([isPracticeRange]) and reader availability
- * ([isLyricRangeAvailable]) are reused, never guessed.
+ * Tickets 03/10: a line enters the background queue only when the reader's
+ * 原句 check ([isPreviewable]) accepts its normalized timing and its range
+ * lies within the known recording ([isLyricRangeAvailable]). The 50 ms minimum
+ * stays confined to practice editing, so every line the reader can preview
+ * (including a valid 40 ms line) is reachable by previous/next.
  */
 fun isBackgroundPlayableLine(line: LyricLineEntity, recordingDurationMs: Long?): Boolean =
-    isPracticeRange(line) && isLyricRangeAvailable(line, recordingDurationMs)
+    isPreviewable(line) && isLyricRangeAvailable(line, recordingDurationMs)
 
 /**
- * Ticket 03: pure builder for the queue song detail submits. Unplayable lines
- * are skipped here, so previous/next never lands on invalid timing, an empty
- * or reversed range, a range shorter than 50 ms or a range beyond the known
- * recording. Line order is the displayed snapshot order.
+ * Tickets 03/10: pure builder for the queue song detail submits. Unplayable
+ * lines are skipped here, so previous/next never lands on invalid timing, an
+ * empty or reversed range or a range beyond the known recording. Line order
+ * is the displayed snapshot order.
  */
 fun buildBackgroundLineQueue(
     trackId: Long,

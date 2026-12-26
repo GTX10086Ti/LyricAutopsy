@@ -3679,7 +3679,7 @@ class TrackDetailPlaybackUiTest {
             lines = listOf(
                 line(order = 1, text = "First line", start = 1_000L, end = 3_000L),
                 line(order = 2, text = "Empty range", start = 3_000L, end = 3_000L),
-                line(order = 3, text = "Too short", start = 3_100L, end = 3_140L),
+                line(order = 3, text = "40 ms reader line", start = 3_100L, end = 3_140L),
                 line(order = 4, text = "Invalid", start = 3_500L, end = 5_000L, invalid = true),
                 line(order = 5, text = "Beyond recording", start = 5_000L, end = 8_001L),
                 line(order = 6, text = "Last line", start = 5_500L, end = 8_000L),
@@ -3696,6 +3696,7 @@ class TrackDetailPlaybackUiTest {
         assertEquals(
             listOf(
                 BackgroundLine(1L, 1_000L, 3_000L),
+                BackgroundLine(3L, 3_100L, 3_140L),
                 BackgroundLine(6L, 5_500L, 8_000L),
             ),
             queue.lines,

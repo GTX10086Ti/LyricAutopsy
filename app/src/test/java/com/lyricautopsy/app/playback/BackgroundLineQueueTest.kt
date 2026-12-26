@@ -2,6 +2,7 @@ package com.lyricautopsy.app.playback
 
 import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
+import com.lyricautopsy.app.library.isPracticeRange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -54,8 +55,8 @@ class BackgroundLineQueueTest {
             line(3L, 2_000L, 2_000L),
             // Reversed range.
             line(4L, 2_000L, 1_500L),
-            // Shorter than 50 ms.
-            line(5L, 2_000L, 2_049L),
+            // 40 ms is previewable by the reader, even though practice needs 50 ms.
+            line(5L, 2_000L, 2_040L),
             // Exactly 50 ms is usable.
             line(6L, 4_000L, 4_050L),
             // Beyond the known 6 000 ms recording.
@@ -74,6 +75,7 @@ class BackgroundLineQueueTest {
         assertEquals(
             listOf(
                 BackgroundLine(1L, 0L, 1_000L),
+                BackgroundLine(5L, 2_000L, 2_040L),
                 BackgroundLine(6L, 4_000L, 4_050L),
                 BackgroundLine(8L, 4_500L, 6_000L),
             ),
@@ -84,23 +86,64 @@ class BackgroundLineQueueTest {
     @Test
     fun `unknown or non-positive duration does not invent a boundary`() {
         val line = line(7L, 4_500L, 12_000L)
+        val shortLine = line(8L, 2_000L, 2_040L)
 
         assertTrue(isBackgroundPlayableLine(line, null))
         assertTrue(isBackgroundPlayableLine(line, 0L))
         assertTrue(isBackgroundPlayableLine(line, -1L))
+        assertTrue(isBackgroundPlayableLine(shortLine, null))
         assertEquals(
-            listOf(BackgroundLine(7L, 4_500L, 12_000L)),
-            buildBackgroundLineQueue(TRACK, URI, listOf(line), null).lines,
+            listOf(BackgroundLine(7L, 4_500L, 12_000L), BackgroundLine(8L, 2_000L, 2_040L)),
+            buildBackgroundLineQueue(TRACK, URI, listOf(line, shortLine), null).lines,
         )
     }
 
     @Test
-    fun `invalid timing or a short range is never playable`() {
+    fun `invalid timing, empty, reversed or out-of-recording range is never playable`() {
         assertFalse(isBackgroundPlayableLine(line(1L, 0L, 1_000L, valid = false), 10_000L))
         assertFalse(isBackgroundPlayableLine(line(2L, 1_000L, 1_000L), 10_000L))
-        assertFalse(isBackgroundPlayableLine(line(3L, 1_000L, 1_049L), 10_000L))
+        assertFalse(isBackgroundPlayableLine(line(3L, 1_000L, 999L), 10_000L))
         assertFalse(isBackgroundPlayableLine(line(4L, 1_000L, 10_001L), 10_000L))
-        assertTrue(isBackgroundPlayableLine(line(5L, 1_000L, 1_050L), 10_000L))
+        assertTrue(isBackgroundPlayableLine(line(5L, 1_000L, 1_001L), 10_000L))
+        assertTrue(isBackgroundPlayableLine(line(6L, 1_000L, 1_040L), 10_000L))
+        assertTrue(isBackgroundPlayableLine(line(7L, 1_000L, 1_050L), 10_000L))
+    }
+
+    @Test
+    fun `a valid 40 ms line between playable neighbours is reachable from either side`() {
+        val queue = buildBackgroundLineQueue(
+            trackId = TRACK,
+            uri = URI,
+            lines = listOf(
+                line(1L, 0L, 1_000L),
+                line(2L, 1_000L, 1_040L),
+                line(3L, 2_000L, 3_000L),
+            ),
+            recordingDurationMs = 3_000L,
+        )
+        assertEquals(
+            listOf(
+                BackgroundLine(1L, 0L, 1_000L),
+                BackgroundLine(2L, 1_000L, 1_040L),
+                BackgroundLine(3L, 2_000L, 3_000L),
+            ),
+            queue.lines,
+        )
+        val policy = BackgroundLineQueuePolicy().also { it.submit(queue) }
+
+        assertRequest(policy.navigate(plan(1L), BackgroundLineDirection.NEXT), 2L, 1_000L, 1_040L)
+        assertRequest(policy.navigate(plan(3L), BackgroundLineDirection.PREVIOUS), 2L, 1_000L, 1_040L)
+        assertRequest(policy.navigate(plan(2L), BackgroundLineDirection.PREVIOUS), 1L, 0L, 1_000L)
+        assertRequest(policy.navigate(plan(2L), BackgroundLineDirection.NEXT), 3L, 2_000L, 3_000L)
+    }
+
+    @Test
+    fun `the practice 50 ms minimum stays confined to practice editing`() {
+        val short = line(9L, 1_000L, 1_040L)
+
+        assertTrue(isBackgroundPlayableLine(short, 6_000L))
+        assertFalse("practice editing still requires 50 ms", isPracticeRange(short))
+        assertTrue(isPracticeRange(line(10L, 1_000L, 1_050L)))
     }
 
     @Test
@@ -122,7 +165,7 @@ class BackgroundLineQueueTest {
             lines = listOf(
                 line(1L, 0L, 1_000L),
                 line(2L, 1_000L, 2_000L, valid = false),
-                line(3L, 2_000L, 2_020L),
+                line(3L, 2_000L, 7_001L),
                 line(4L, 3_000L, 5_000L),
                 line(5L, 5_000L, 7_000L),
             ),

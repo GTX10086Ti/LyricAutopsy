@@ -1,5 +1,7 @@
 package com.lyricautopsy.app.playback
 
+import com.lyricautopsy.app.data.LyricLineEntity
+import com.lyricautopsy.app.data.LyricLineValidityState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -1112,6 +1114,47 @@ class DefaultPlaybackCoordinatorTest {
         assertFalse(coordinator.isMainPlaying())
     }
 
+    @Test
+    fun a40MsCurrentLineIsReachableFromEitherSideAndStepsBothWays() {
+        val shortLineId = 104L
+        coordinator.submitBackgroundQueue(
+            buildBackgroundLineQueue(
+                trackId = TRACK,
+                uri = URI,
+                lines = listOf(
+                    readerLine(LINE_1, 1_000L, 2_000L),
+                    readerLine(shortLineId, 2_000L, 2_040L),
+                    readerLine(LINE_2, 3_000L, 5_000L),
+                ),
+                recordingDurationMs = 5_000L,
+            ),
+        )
+        // 原句 on the 40 ms line: both Previous and Next are available.
+        coordinator.previewLine(
+            currentLineOneShot(lineId = shortLineId, startMs = 2_000L, endMs = 2_040L),
+        )
+        assertEquals(ClipRange(2_000L, 2_040L), factory.preview!!.clip)
+        assertEquals(shortLineId, (coordinator.state.value as PlaybackState.Previewing).lineId)
+
+        coordinator.playPreviousLine()
+        assertEquals(LINE_1, (coordinator.state.value as PlaybackState.Previewing).lineId)
+        assertEquals(ClipRange(1_000L, 2_000L), factory.preview!!.clip)
+
+        coordinator.playNextLine()
+        assertEquals(shortLineId, (coordinator.state.value as PlaybackState.Previewing).lineId)
+        assertEquals(ClipRange(2_000L, 2_040L), factory.preview!!.clip)
+
+        coordinator.playNextLine()
+        assertEquals(LINE_2, (coordinator.state.value as PlaybackState.Previewing).lineId)
+        assertEquals(ClipRange(3_000L, 5_000L), factory.preview!!.clip)
+
+        // Reaching the 40 ms line from the next playable neighbour.
+        coordinator.playPreviousLine()
+        assertEquals(shortLineId, (coordinator.state.value as PlaybackState.Previewing).lineId)
+        assertEquals(ClipRange(2_000L, 2_040L), factory.preview!!.clip)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, (coordinator.state.value as PlaybackState.Previewing).purpose)
+    }
+
     // ---- Ticket 04: media session ownership seam -------------------------
 
     @Test
@@ -1478,6 +1521,24 @@ class DefaultPlaybackCoordinatorTest {
         subject.release()
         assertFalse("release clears the stale off-screen flag", subject.isReaderOffScreen())
     }
+
+    private fun readerLine(id: Long, start: Long, end: Long) = LyricLineEntity(
+        lyricLineId = id,
+        trackId = TRACK,
+        versionUuid = "v1",
+        lineOrder = id.toInt(),
+        rawStartTimeMs = start,
+        rawEndTimeMs = end,
+        rawLineNumber = id.toInt(),
+        rawText = "line $id",
+        startTimeMs = start,
+        endTimeMs = end,
+        timingSource = "DERIVED",
+        normalizedText = "line $id",
+        language = "en",
+        inlineTimingMs = null,
+        validityState = LyricLineValidityState.VALID.storageKey,
+    )
 
     private fun queueOf(vararg lines: BackgroundLine) = BackgroundLineQueue(
         trackId = TRACK,

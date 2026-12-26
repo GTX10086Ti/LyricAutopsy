@@ -180,15 +180,17 @@ Work any ticket whose blockers are done. Tickets 01–06 are complete. Start the
 
 ## Ticket 10 — Navigate every line the reader can preview
 
-- **Status:** todo
+- **Status:** done
 - **Priority:** P2 · Ticket 03
 - **Blocked by:** Ticket 03
 - **What to build:** Use the reader’s 原句 timing and recording checks for queue membership. Keep the 50 ms minimum confined to practice editing.
 
 ### Acceptance criteria
-- [ ] A valid 40 ms line between two playable neighbours can be reached from either side. Starting 原句 on that line allows both Previous and Next.
-- [ ] Invalid, empty, reversed and out-of-recording ranges remain excluded. Unknown duration follows the reader’s rule. Boundary behaviour and loop carry-over stay unchanged.
-- [ ] Update the short-range expectations in `BackgroundLineQueueTest`, cover navigation in both directions through the coordinator and retain the practice minimum tests.
+- [x] A valid 40 ms line between two playable neighbours can be reached from either side. Starting 原句 on that line allows both Previous and Next.
+- [x] Invalid, empty, reversed and out-of-recording ranges remain excluded. Unknown duration follows the reader’s rule. Boundary behaviour and loop carry-over stay unchanged.
+- [x] Update the short-range expectations in `BackgroundLineQueueTest`, cover navigation in both directions through the coordinator and retain the practice minimum tests.
+
+**Verification** — `isBackgroundPlayableLine` now uses the reader's `isPreviewable` together with `isLyricRangeAvailable` instead of `isPracticeRange`, so the 50 ms minimum stays confined to practice editing while every line the reader can preview (including a valid 40 ms line) enters the queue. Updated the short-range expectations in `BackgroundLineQueueTest`, added 40 ms reachability from either side at policy and coordinator seams (`DefaultPlaybackCoordinatorTest`), retained the `isPracticeRange` 50 ms guard and invalid/empty/reversed/out-of-recording/unknown-duration/boundary/loop-carry-over tests, and updated the song-detail queue expectation in `TrackDetailPlaybackUiTest`. `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` passed; `:app:testDebugUnitTest` passed 1413 tests with 0 failures; on MuMu V2241A (API 35) `TrackDetailPlaybackUiTest` 107/107.
 
 ---
 
