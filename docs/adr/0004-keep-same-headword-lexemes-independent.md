@@ -1,0 +1,3 @@
+# Keep same-headword lexemes independent
+
+A learner may want to study two meanings of `生` separately, each with its own pronunciation and review schedule. Explicit creation gives each lexeme a distinct, stable identity even when language, spelling and reading match, so personal content and learning history stay separate through search, playback and backup restore. Language and normalized headword still connect reference data as described in [ADR 0001](0001-separate-reference-data-from-study-records.md), but a match can now yield several candidates and cannot by itself identify which learning record to update.
