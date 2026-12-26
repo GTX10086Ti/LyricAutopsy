@@ -72,6 +72,26 @@ class DefaultPlaybackCoordinator(
             // The snapshot and all learning data survive an error untouched.
             applyCommands(policy.onError(stage, message))
         }
+
+        override fun onPermanentAudioFocusLoss(engine: PlaybackEngine) {
+            // Ticket 07: Media3 paused this engine itself; reflect that pause
+            // in the policy so the reader, notification and media session offer
+            // Play and the first headphone click resumes at the held position.
+            // A replaced engine is no longer the owned one, so its callback is
+            // inert; a parked main engine must not overwrite a live preview.
+            when (engine) {
+                previewEngine -> applyCommands(policy.pausePreview())
+                mainEngine -> {
+                    // Only a live full song can be paused by focus loss; a
+                    // parked main player during a preview has no focus to lose.
+                    if (policy.state !is PlaybackState.PlayingMain) return
+                    val position = engine.positionMs()
+                    lastMainPositionMs = position
+                    applyCommands(policy.onMainPaused(mainTrackId ?: 0L, position))
+                }
+                else -> Unit
+            }
+        }
     }
 
     override fun playTrack(trackId: Long, uri: String) {

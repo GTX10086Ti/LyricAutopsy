@@ -59,6 +59,19 @@ class Media3PlaybackEngine(
                     }
                 }
 
+                /**
+                 * Ticket 07: a permanent AUDIOFOCUS_LOSS makes Media3 set
+                 * playWhenReady=false with this reason. Transient loss keeps
+                 * playWhenReady=true and only changes the playback suppression
+                 * reason (or ducks the volume), so it does not reach here and
+                 * Media3's own pause/duck/resume policy stays intact.
+                 */
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
+                        listener?.onPermanentAudioFocusLoss(this@Media3PlaybackEngine)
+                    }
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     listener?.onError(
                         this@Media3PlaybackEngine,

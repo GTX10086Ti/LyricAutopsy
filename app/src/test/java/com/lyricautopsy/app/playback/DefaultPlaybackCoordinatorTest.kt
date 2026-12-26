@@ -1270,6 +1270,182 @@ class DefaultPlaybackCoordinatorTest {
         assertEquals(PlaybackState.PlayingMain(TRACK, 20_000L), coordinator.state.value)
     }
 
+    // ---- Ticket 07: permanent audio-focus loss ---------------------------
+
+    @Test
+    fun permanentFocusLossOnMainEngineReflectsPauseAndResumesAtTheHeldPosition() {
+        coordinator.playTrack(TRACK, URI)
+        factory.main.position = 12_500L
+
+        factory.main.losePermanentAudioFocus()
+
+        assertFalse(factory.main.playing)
+        assertEquals(PlaybackState.MainPaused(TRACK, 12_500L), coordinator.state.value)
+        assertFalse(coordinator.isMainPlaying())
+
+        coordinator.resumeMain()
+
+        assertTrue(factory.main.playing)
+        assertEquals(12_500L, factory.main.position)
+        assertEquals(PlaybackState.PlayingMain(TRACK, 12_500L), coordinator.state.value)
+    }
+
+    @Test
+    fun permanentFocusLossOnCurrentLineKeepsPassPlanAndParkedSongForFirstResume() {
+        val scheduler = ManualGapScheduler()
+        val recording = RecordingEngineFactory()
+        val subject = DefaultPlaybackCoordinator(recording, gapScheduler = scheduler)
+        subject.playTrack(TRACK, URI)
+        recording.main.position = 20_000L
+        subject.previewLine(currentLineLoop(gapMs = 1_000L))
+        val preview = recording.preview!!
+        preview.end()
+        scheduler.elapse() // pass 2
+        preview.position = 1_150L
+
+        preview.losePermanentAudioFocus()
+
+        assertFalse(preview.playing)
+        val paused = subject.state.value as PlaybackState.Previewing
+        assertTrue(paused.paused)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, paused.purpose)
+        assertEquals(2, paused.pass)
+        assertEquals(3, paused.totalPasses)
+        assertEquals(0.5f, paused.speed)
+        assertEquals(1_000L, paused.gapMs)
+        assertFalse(subject.isMainPlaying())
+        assertEquals(20_000L, recording.main.position)
+
+        subject.resumePreview()
+
+        assertTrue(preview.playing)
+        assertEquals(1_150L, preview.position)
+        val resumed = subject.state.value as PlaybackState.Previewing
+        assertFalse(resumed.paused)
+        assertEquals(2, resumed.pass)
+        assertEquals(3, resumed.totalPasses)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, resumed.purpose)
+        assertFalse(subject.isMainPlaying())
+        assertEquals(20_000L, recording.main.position)
+        assertEquals(1, scheduler.scheduleCount)
+    }
+
+    @Test
+    fun permanentFocusLossDuringAGapCancelsTheWaitAndResumeRequeuesTheSamePass() {
+        val scheduler = ManualGapScheduler()
+        val recording = RecordingEngineFactory()
+        val subject = DefaultPlaybackCoordinator(recording, gapScheduler = scheduler)
+        subject.previewLine(currentLineLoop(gapMs = 1_000L))
+        val preview = recording.preview!!
+        preview.end()
+        val staleTimer = scheduler.callback!!
+        assertEquals(1_000L, scheduler.waitMs)
+
+        preview.losePermanentAudioFocus()
+
+        val paused = subject.state.value as PlaybackState.Previewing
+        assertTrue(paused.paused)
+        assertTrue(paused.waiting)
+        assertEquals(1, paused.pass)
+        assertNull(scheduler.waitMs)
+        staleTimer()
+        assertEquals(paused, subject.state.value)
+
+        subject.resumePreview()
+
+        assertEquals(1_000L, scheduler.waitMs)
+        val resumed = subject.state.value as PlaybackState.Previewing
+        assertFalse(resumed.paused)
+        assertTrue(resumed.waiting)
+        assertEquals(1, resumed.pass)
+        scheduler.elapse()
+        assertEquals(2, (subject.state.value as PlaybackState.Previewing).pass)
+        assertTrue(preview.playing)
+    }
+
+    @Test
+    fun focusLossFromAReplacedEngineCannotPauseItsSuccessorOrBreakItsGap() {
+        val scheduler = ManualGapScheduler()
+        val recording = RecordingEngineFactory()
+        val subject = DefaultPlaybackCoordinator(recording, gapScheduler = scheduler)
+        subject.submitBackgroundQueue(
+            queueOf(
+                BackgroundLine(LINE_1, 1_000L, 2_200L),
+                BackgroundLine(LINE_2, 3_000L, 5_000L),
+            ),
+        )
+        subject.previewLine(currentLineLoop(gapMs = 1_000L))
+        val oldPreview = recording.preview!!
+        val oldListener = oldPreview.listener
+        oldPreview.end()
+        scheduler.elapse() // pass 2 on the outgoing engine
+
+        subject.playNextLine()
+        val currentPreview = recording.preview!!
+        val currentState = subject.state.value
+        assertEquals(1, (currentState as PlaybackState.Previewing).pass)
+        assertEquals(3, currentState.totalPasses)
+
+        // Both a detached callback and one already in flight from the old
+        // engine must leave the successor playing.
+        oldPreview.losePermanentAudioFocus()
+        oldListener?.onPermanentAudioFocusLoss(oldPreview)
+
+        assertSame(currentPreview, recording.preview)
+        assertEquals(currentState, subject.state.value)
+        assertTrue(currentPreview.playing)
+
+        // The successor's scheduled gap still follows the existing pass rules.
+        currentPreview.end()
+        assertEquals(1_000L, scheduler.waitMs)
+        scheduler.elapse()
+        assertEquals(2, (subject.state.value as PlaybackState.Previewing).pass)
+        assertTrue(currentPreview.playing)
+
+        // A focus loss on the successor still pauses and resumes in place.
+        currentPreview.losePermanentAudioFocus()
+        assertTrue((subject.state.value as PlaybackState.Previewing).paused)
+        subject.resumePreview()
+        assertFalse((subject.state.value as PlaybackState.Previewing).paused)
+        assertTrue(currentPreview.playing)
+    }
+
+    @Test
+    fun staleMainEngineFocusLossCannotPauseALivePreview() {
+        coordinator.playTrack(TRACK, URI)
+        val mainListener = factory.main.listener
+        factory.main.position = 20_000L
+        coordinator.previewLine(currentLineOneShot())
+        val preview = factory.preview!!
+        val previewState = coordinator.state.value
+
+        mainListener?.onPermanentAudioFocusLoss(factory.main)
+
+        assertEquals(previewState, coordinator.state.value)
+        assertTrue(preview.playing)
+        assertFalse(coordinator.isMainPlaying())
+        assertEquals(20_000L, factory.main.position)
+    }
+
+    @Test
+    fun focusLossWhileAlreadyUserPausedLeavesThePausedPassUntouched() {
+        val scheduler = ManualGapScheduler()
+        val recording = RecordingEngineFactory()
+        val subject = DefaultPlaybackCoordinator(recording, gapScheduler = scheduler)
+        subject.previewLine(currentLineLoop(gapMs = 1_000L))
+        val preview = recording.preview!!
+        preview.end()
+        scheduler.elapse()
+        subject.pausePreview()
+        val paused = subject.state.value as PlaybackState.Previewing
+
+        preview.losePermanentAudioFocus()
+
+        assertEquals(paused, subject.state.value)
+        assertFalse(preview.playing)
+        assertEquals(1, scheduler.scheduleCount)
+    }
+
     private fun queueOf(vararg lines: BackgroundLine) = BackgroundLineQueue(
         trackId = TRACK,
         uri = URI,
@@ -1408,6 +1584,12 @@ class DefaultPlaybackCoordinatorTest {
 
         fun fail(message: String) {
             listener?.onError(this, message)
+        }
+
+        /** Emulates ExoPlayer pausing itself on AUDIOFOCUS_LOSS before notifying. */
+        fun losePermanentAudioFocus() {
+            playing = false
+            listener?.onPermanentAudioFocusLoss(this)
         }
     }
 

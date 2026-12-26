@@ -7,8 +7,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.view.KeyEvent
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaController
@@ -59,13 +63,16 @@ class PlaybackSessionServiceDeviceTest {
     private lateinit var context: Context
     private lateinit var wavFile: File
     private lateinit var notificationManager: NotificationManager
+    private lateinit var audioManager: AudioManager
     private var controller: MediaController? = null
+    private val focusRequests = mutableListOf<AudioFocusRequest>()
 
     @Before
     fun setUp() {
         hiltRule.inject()
         context = InstrumentationRegistry.getInstrumentation().targetContext
         notificationManager = context.getSystemService(NotificationManager::class.java)
+        audioManager = context.getSystemService(AudioManager::class.java)
         grantNotificationPermission()
         wavFile = File(context.cacheDir, "t04-session-tone.wav")
         writeToneWav(wavFile, durationMs = 8_000)
@@ -97,6 +104,8 @@ class PlaybackSessionServiceDeviceTest {
 
     @After
     fun tearDown() {
+        focusRequests.forEach { audioManager.abandonAudioFocusRequest(it) }
+        focusRequests.clear()
         onMain { controller?.release() }
         controller = null
         onMain { playback.release() }
@@ -689,6 +698,206 @@ class PlaybackSessionServiceDeviceTest {
             it.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
                 ?.contains(SECOND_LINE) == true && it.actions?.size == 3
         }
+    }
+
+    /**
+     * Ticket 07: another app taking permanent audio focus pauses the active
+     * engine. The coordinator, reader and session must reflect that pause so
+     * the notification offers Play and one headphone click resumes the same
+     * pass at the held position, with the parked full song untouched.
+     */
+    @Test
+    fun permanentAudioFocusLossShowsPlayActionAndFirstHeadphoneClickResumesCurrentLine() {
+        onMain { playback.playTrack(TRACK, uri()) }
+        awaitUntil("full song starts") {
+            onMain { playback.mainPositionMs() } >= 500L
+        }
+        val parkedPosition = onMain { playback.mainPositionMs() }
+        onMain {
+            playback.previewLine(
+                PreviewRequest(
+                    trackId = TRACK,
+                    lineId = LINE_1,
+                    uri = uri(),
+                    startMs = 0L,
+                    endMs = 5_000L,
+                    loop = true,
+                    purpose = PlaybackPurpose.CURRENT_LINE,
+                    repeatCount = 3,
+                ),
+            )
+        }
+        val playingNotification = awaitNotification("playing line notification") {
+            it.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+                ?.contains(CURRENT_LINE) == true && it.actions?.size == 3
+        }
+        paceNotifications()
+        val pauseActionTitle = playingNotification.actions!![1].title?.toString()
+        awaitUntil("looping line advances") {
+            onMain { playback.previewPositionMs() ?: 0L } >= 700L
+        }
+
+        val focus = takeAudioFocus(AudioManager.AUDIOFOCUS_GAIN)
+        awaitUntil("permanent focus loss pauses the current line") {
+            (playback.state.value as? PlaybackState.Previewing)?.paused == true
+        }
+        assertFalse(onMain { playback.isPreviewPlaying() })
+        assertFalse("the parked full song never resumes by itself", onMain { playback.isMainPlaying() })
+        val paused = playback.state.value as PlaybackState.Previewing
+        assertEquals(1, paused.pass)
+        assertEquals(3, paused.totalPasses)
+        assertTrue(paused.loop)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, paused.purpose)
+        val pausedAt = onMain { playback.previewPositionMs() ?: 0L }
+        assertTrue("paused at ${pausedAt}ms", pausedAt >= 500L)
+        awaitUntil("session offers Play after focus loss") { !onMain { controller!!.playWhenReady } }
+        val pausedNotification = awaitNotification("play action after focus loss") {
+            it.actions?.size == 3 && it.actions[1].title?.toString() != pauseActionTitle
+        }
+        paceNotifications()
+        assertNotNull("the notification keeps its line controls", pausedNotification.actions)
+
+        // A single headphone click must resume, not pause a second time.
+        sendMediaButton(KeyEvent.KEYCODE_HEADSETHOOK)
+        awaitUntil("first headphone click resumes the line") {
+            (playback.state.value as? PlaybackState.Previewing)?.paused == false
+        }
+        assertTrue(onMain { playback.isPreviewPlaying() })
+        assertTrue(onMain { controller!!.playWhenReady })
+        val resumed = playback.state.value as PlaybackState.Previewing
+        assertEquals(1, resumed.pass)
+        assertEquals(3, resumed.totalPasses)
+        assertTrue(resumed.loop)
+        assertEquals(PlaybackPurpose.CURRENT_LINE, resumed.purpose)
+        val resumedAt = onMain { playback.previewPositionMs() ?: 0L }
+        assertTrue(
+            "resumed at ${resumedAt}ms after pausing at ${pausedAt}ms; the pass restarted",
+            resumedAt + 300L >= pausedAt,
+        )
+
+        releaseAudioFocus(focus)
+        onMain { playback.stopPreview() }
+        val parked = playback.state.value as PlaybackState.MainPausedForPreview
+        assertEquals(TRACK, parked.trackId)
+        assertTrue(
+            "parked at ${parked.resumePositionMs}ms, interrupted at ${parkedPosition}ms",
+            abs(parked.resumePositionMs - parkedPosition) <= 400L,
+        )
+    }
+
+    /**
+     * Ticket 07: permanent focus loss during full-song playback also leaves the
+     * session offering Play, and the first headphone click resumes at the held
+     * position.
+     */
+    @Test
+    fun permanentAudioFocusLossShowsPlayActionAndFirstHeadphoneClickResumesFullSong() {
+        onMain { playback.playTrack(TRACK, uri()) }
+        awaitUntil("full song starts") {
+            onMain { playback.mainPositionMs() } >= 700L
+        }
+        val playingNotification = awaitNotification("playing song notification") {
+            it.actions?.size == 1
+        }
+        paceNotifications()
+        val pauseActionTitle = playingNotification.actions!![0].title?.toString()
+
+        val focus = takeAudioFocus(AudioManager.AUDIOFOCUS_GAIN)
+        awaitUntil("permanent focus loss pauses the full song") {
+            playback.state.value is PlaybackState.MainPaused
+        }
+        assertFalse(onMain { playback.isMainPlaying() })
+        val pausedAt = onMain { playback.mainPositionMs() }
+        assertTrue("paused at ${pausedAt}ms", pausedAt >= 500L)
+        awaitUntil("session offers Play after full-song focus loss") {
+            !onMain { controller!!.playWhenReady }
+        }
+        val pausedNotification = awaitNotification("play action after full-song focus loss") {
+            it.actions?.size == 1 && it.actions[0].title?.toString() != pauseActionTitle
+        }
+        paceNotifications()
+        assertNotNull("the full song keeps its play control", pausedNotification.actions)
+
+        sendMediaButton(KeyEvent.KEYCODE_HEADSETHOOK)
+        awaitUntil("first headphone click resumes the full song") {
+            playback.state.value is PlaybackState.PlayingMain
+        }
+        assertTrue(onMain { playback.isMainPlaying() })
+        assertTrue(onMain { controller!!.playWhenReady })
+        val resumedAt = onMain { playback.mainPositionMs() }
+        assertTrue(
+            "resumed at ${resumedAt}ms after pausing at ${pausedAt}ms; the song restarted",
+            resumedAt + 400L >= pausedAt,
+        )
+        releaseAudioFocus(focus)
+    }
+
+    /**
+     * Ticket 07: transient suppression and ducking stay with Media3, and a
+     * user pause during an interruption is not undone when focus returns.
+     */
+    @Test
+    fun transientFocusLossKeepsMedia3BehaviourAndUserPauseStaysPaused() {
+        onMain { playback.playTrack(TRACK, uri()) }
+        awaitUntil("full song starts") {
+            onMain { playback.mainPositionMs() } >= 600L
+        }
+
+        // Ducking keeps the song playing with Media3's own volume reduction.
+        val duck = takeAudioFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        Thread.sleep(400L)
+        assertTrue("ducking keeps the song playing", onMain { playback.isMainPlaying() })
+        assertTrue(playback.state.value is PlaybackState.PlayingMain)
+        releaseAudioFocus(duck)
+
+        // Transient suppression pauses the engine but keeps the play intent,
+        // so focus return resumes it automatically.
+        val transient = takeAudioFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        awaitUntil("transient focus loss suppresses playback") {
+            !onMain { playback.isMainPlaying() }
+        }
+        assertTrue("transient loss keeps the coordinator's play intent", playback.state.value is PlaybackState.PlayingMain)
+        assertTrue(onMain { controller!!.playWhenReady })
+        releaseAudioFocus(transient)
+        awaitUntil("playback resumes when transient focus returns") {
+            onMain { playback.isMainPlaying() }
+        }
+
+        paceNotifications()
+        val interrupted = takeAudioFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        awaitUntil("transient focus loss suppresses playback again") {
+            !onMain { playback.isMainPlaying() }
+        }
+        sendMediaButton(KeyEvent.KEYCODE_HEADSETHOOK)
+        awaitUntil("user pause during the interruption is recorded") {
+            playback.state.value is PlaybackState.MainPaused
+        }
+        releaseAudioFocus(interrupted)
+        Thread.sleep(1_000L)
+        assertFalse("a user pause during an interruption stays paused", onMain { playback.isMainPlaying() })
+        assertFalse("the session does not resume on focus return", onMain { controller!!.playWhenReady })
+    }
+
+    /** Takes permanent or transient focus as another app would. */
+    private fun takeAudioFocus(gain: Int): AudioFocusRequest {
+        val request = AudioFocusRequest.Builder(gain)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+            )
+            .setOnAudioFocusChangeListener { }
+            .build()
+        val result = audioManager.requestAudioFocus(request)
+        assertEquals("audio focus gain $gain must be granted, got $result", AudioManager.AUDIOFOCUS_REQUEST_GRANTED, result)
+        focusRequests += request
+        return request
+    }
+
+    private fun releaseAudioFocus(request: AudioFocusRequest) {
+        audioManager.abandonAudioFocusRequest(request)
+        focusRequests -= request
     }
 
     /**

@@ -13,6 +13,13 @@ interface PlaybackEngineListener {
     fun onEnded(engine: PlaybackEngine)
 
     fun onError(engine: PlaybackEngine, message: String)
+
+    /**
+     * Ticket 07: another app took audio focus permanently and the engine paused
+     * itself. Transient suppression and ducking stay with Media3 and never
+     * arrive here, so they keep its own resume/duck behaviour.
+     */
+    fun onPermanentAudioFocusLoss(engine: PlaybackEngine) = Unit
 }
 
 /**

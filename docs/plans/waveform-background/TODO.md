@@ -130,16 +130,18 @@ Work any ticket whose blockers are done. Tickets 01–06 are complete. Start the
 
 ## Ticket 07 — Keep playback controls in sync after audio-focus loss
 
-- **Status:** todo
+- **Status:** done
 - **Priority:** P1 · Ticket 04
 - **Blocked by:** Ticket 04
 - **What to build:** When another app takes audio focus permanently, reflect the active engine’s pause in the coordinator, reader and media session. A single headphone click should resume when focus can be acquired again.
 
 ### Acceptance criteria
-- [ ] Permanent focus loss during a full song or current line changes the notification action to Play. The first toggle resumes at the held position, preserving the line’s pass, loop plan and parked song.
-- [ ] Transient suppression and ducking retain Media3’s focus behaviour. A user pause during an interruption stays paused after focus returns.
-- [ ] Events from a replaced engine cannot pause its successor. A scheduled gap still follows the existing pass rules.
-- [ ] Coordinator tests cover both engines and stale events. A device test exercises focus loss and one-click resume through the session.
+- [x] Permanent focus loss during a full song or current line changes the notification action to Play. The first toggle resumes at the held position, preserving the line’s pass, loop plan and parked song.
+- [x] Transient suppression and ducking retain Media3’s focus behaviour. A user pause during an interruption stays paused after focus returns.
+- [x] Events from a replaced engine cannot pause its successor. A scheduled gap still follows the existing pass rules.
+- [x] Coordinator tests cover both engines and stale events. A device test exercises focus loss and one-click resume through the session.
+
+**Verification** — Added `PlaybackEngineListener.onPermanentAudioFocusLoss` (interface default) and `Media3PlaybackEngine.onPlayWhenReadyChanged` firing only for `playWhenReady=false` with `PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS`, leaving transient suppression and ducking to Media3. `DefaultPlaybackCoordinator` reflects that pause via `policy.pausePreview()` or `policy.onMainPaused(...)` for the owned engine only (ignoring replaced engines and a parked main engine during a preview), so the reader, notification and session offer Play and the first headset toggle resumes at the held position. Added 6 coordinator tests (stale engine callbacks, both engines, gap pass rules) and 3 device tests in `PlaybackSessionServiceDeviceTest` using `AudioManager` focus owners (permanent loss → Play action + first headphone click resumes current line / full song; transient loss and user pause during interruption). `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` passed; `:app:testDebugUnitTest` passed 1400 tests with 0 failures; on MuMu V2241A (API 35, 900×1600) `PlaybackSessionServiceDeviceTest` passed 10/10, `TrackDetailPlaybackUiTest` 106/106, `PlaybackNotificationReturnDeviceTest,PlaybackCoordinatorInstrumentedTest` 11/11. Physical headphones and third-party focus owners were not tested; the known baseline device failures were not re-run.
 
 ---
 
