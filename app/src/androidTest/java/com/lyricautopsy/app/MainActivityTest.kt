@@ -153,6 +153,41 @@ class MainActivityTest {
     }
 
     @Test
+    fun vocabularyManagementOpensFromBothDestinationsAndCreatesLanguageScopedGroup() {
+        composeRule.onNodeWithTag("open_data_and_backup").performClick()
+        composeRule.onNodeWithTag("open_vocabulary_management").performClick()
+        composeRule.onNodeWithTag("vocabulary_english").assertIsDisplayed()
+        composeRule.onNodeWithTag("vocabulary_japanese").performClick()
+        composeRule.onNodeWithText("N5 · 0 词").assertIsDisplayed()
+        composeRule.onNodeWithTag("create_vocabulary_group").performClick()
+        composeRule.onNodeWithTag("vocabulary_group_name").performTextInput("  My   Set  ")
+        composeRule.onNodeWithText("创建").performClick()
+        composeRule.onNodeWithText("My Set · 0 词").assertIsDisplayed()
+        composeRule.onNodeWithTag("vocabulary_back").performClick()
+        composeRule.onNodeWithTag("destination_GlobalReview").performClick()
+        composeRule.onNodeWithTag("open_data_and_backup").performClick()
+        composeRule.onNodeWithTag("open_vocabulary_management").performClick()
+        composeRule.onNodeWithText("词库管理").assertIsDisplayed()
+        composeRule.onNodeWithTag("vocabulary_back").performClick()
+    }
+
+    @Test
+    fun vocabularyImportPreviewOpensFromManagementAndReturnsUnchanged() {
+        composeRule.onNodeWithTag("open_data_and_backup").performClick()
+        composeRule.onNodeWithTag("open_vocabulary_management").performClick()
+        composeRule.onNodeWithTag("vocabulary_english").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_vocabulary_import").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("vocabulary_import_title").assertTextEquals("导入预览")
+        composeRule.onNodeWithTag("select_vocabulary_file").assertIsDisplayed()
+        composeRule.onNodeWithTag("vocabulary_import_confirm").assertDoesNotExist()
+        composeRule.onNodeWithTag("vocabulary_import_back").performClick()
+        composeRule.onNodeWithText("词库管理").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_vocabulary_import").assertIsDisplayed()
+        composeRule.onNodeWithTag("vocabulary_back").performClick()
+        composeRule.onNodeWithTag("destination_SongLearning").assertIsDisplayed()
+    }
+
+    @Test
     fun focusedSearchHidesPrimaryNavigationAndDataToolsAndBackRestoresShell() {
         composeRule.onNodeWithTag("open_data_and_backup").assertIsDisplayed()
         composeRule.onNodeWithTag("open_search").performClick()

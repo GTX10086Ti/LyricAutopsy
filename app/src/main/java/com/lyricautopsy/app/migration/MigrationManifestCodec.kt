@@ -35,7 +35,8 @@ object MigrationManifestCodec {
         if (MigrationSections.forSchemaVersion(schemaVersion) == null) {
             return MigrationPackageEncode.Rejected(
                 "不支持的迁移包 schemaVersion：$schemaVersion，" +
-                    "仅支持 $MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION 或 " +
+                    "仅支持 $MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION、" +
+                    "$MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION 或 " +
                     MIGRATION_PACKAGE_SCHEMA_VERSION,
             )
         }
@@ -160,12 +161,14 @@ object MigrationManifestCodec {
 
         val schemaVersion = manifestNode.longOrNull("schemaVersion")
         if (schemaVersion != MIGRATION_PACKAGE_SCHEMA_VERSION.toLong() &&
+            schemaVersion != MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION.toLong() &&
             schemaVersion != MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION.toLong()
         ) {
             return MigrationPackageDecode.Rejected(
                 "不支持的迁移包 schemaVersion：" +
                     "${manifestNode.entries["schemaVersion"].describeForError()}，" +
-                    "仅支持 $MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION 或 " +
+                    "仅支持 $MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION、" +
+                    "$MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION 或 " +
                     MIGRATION_PACKAGE_SCHEMA_VERSION,
             )
         }
@@ -341,6 +344,10 @@ object MigrationManifestCodec {
             return value.toInt()
         }
         val schema = schemaVersion
+        // v2 keeps its versioned lyrics/markers/clips when the current
+        // constant moves to 3; v3 adds the vocabulary counts on top.
+        val hasV2Sections = schema >= MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION
+        val hasV3Sections = schema >= MIGRATION_PACKAGE_SCHEMA_VERSION
         return MigrationDataSummary(
             tracks = count(MigrationSections.TRACKS),
             lyricLines = count(MigrationSections.LYRIC_LINES),
@@ -352,18 +359,43 @@ object MigrationManifestCodec {
             audioFiles = count(MigrationSections.AUDIO_FILES),
             userContent = count(MigrationSections.USER_CONTENT),
             languagePacks = count(MigrationSections.LANGUAGE_PACKS),
-            lyricVersions = if (schema == MIGRATION_PACKAGE_SCHEMA_VERSION) {
+            lyricVersions = if (hasV2Sections) {
                 count(MigrationSections.LYRIC_VERSIONS)
             } else {
                 0
             },
-            unboundGrammarMarkers = if (schema == MIGRATION_PACKAGE_SCHEMA_VERSION) {
+            unboundGrammarMarkers = if (hasV2Sections) {
                 count(MigrationSections.UNBOUND_GRAMMAR_MARKERS)
             } else {
                 0
             },
-            practiceClips = if (schema == MIGRATION_PACKAGE_SCHEMA_VERSION) {
+            practiceClips = if (hasV2Sections) {
                 count(MigrationSections.PRACTICE_CLIPS)
+            } else {
+                0
+            },
+            vocabularySettings = if (hasV3Sections) {
+                count(MigrationSections.VOCABULARY_SETTINGS)
+            } else {
+                0
+            },
+            vocabularyGroups = if (hasV3Sections) {
+                count(MigrationSections.VOCABULARY_GROUPS)
+            } else {
+                0
+            },
+            vocabularyMemberships = if (hasV3Sections) {
+                count(MigrationSections.VOCABULARY_MEMBERSHIPS)
+            } else {
+                0
+            },
+            vocabularyEntries = if (hasV3Sections) {
+                count(MigrationSections.VOCABULARY_ENTRIES)
+            } else {
+                0
+            },
+            studyPreferences = if (hasV3Sections) {
+                count(MigrationSections.STUDY_PREFERENCES)
             } else {
                 0
             },

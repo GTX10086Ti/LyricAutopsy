@@ -228,4 +228,24 @@ class UserContentExportTest {
         val decoded = decodeUserContent(json) as UserContentDecode.Valid
         assertEquals(version, decoded.document.hiddenGrammarPoints.single().versionUuid)
     }
+
+    @Test
+    fun `meaning-only format carries no pronunciation field and keeps its version`() {
+        val json = encodeUserContent(
+            UserContentExportDocument(
+                exportedAt = 1L,
+                lexemes = listOf(
+                    ExportedLexemeContent(
+                        externalUuid = "uuid-meaning-only",
+                        meaningOverride = "久久不散",
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals(2, USER_CONTENT_EXPORT_VERSION)
+        assertTrue(json.contains("\"meaningOverride\":\"久久不散\""))
+        listOf("\"ipaOverride\"", "\"readingOverride\"", "\"IPA\"", "\"READING\"")
+            .forEach { token -> assertFalse("meaning-only transfer leaked $token", json.contains(token)) }
+    }
 }

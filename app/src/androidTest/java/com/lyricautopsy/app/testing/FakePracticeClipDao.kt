@@ -27,6 +27,9 @@ class FakePracticeClipDao : PracticeClipDao {
     override suspend fun countForLine(trackId: Long, lyricLineId: Long): Int =
         rows.value.count { it.trackId == trackId && it.lyricLineId == lyricLineId }
 
+    override suspend fun clipsForTrack(trackId: Long): List<PracticeClipEntity> =
+        all.filter { it.trackId == trackId }
+
     override suspend fun insert(clip: PracticeClipEntity): Long {
         val id = nextId++
         rows.value = rows.value + clip.copy(id = id)
@@ -53,5 +56,18 @@ class FakePracticeClipDao : PracticeClipDao {
 
     override suspend fun deleteById(clipId: Long) {
         rows.value = rows.value.filterNot { it.id == clipId }
+    }
+
+    override suspend fun detachOccurrence(occurrenceId: Long): Int {
+        var detached = 0
+        rows.value = rows.value.map { clip ->
+            if (clip.occurrenceId == occurrenceId) {
+                detached += 1
+                clip.copy(occurrenceId = null)
+            } else {
+                clip
+            }
+        }
+        return detached
     }
 }

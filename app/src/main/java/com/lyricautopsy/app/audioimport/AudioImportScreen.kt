@@ -573,6 +573,7 @@ fun SongLearningScreen(
         when (kind) {
             ImportFileKind.AUDIO -> launchAudioPicker(route)
             ImportFileKind.LYRICS -> launchLrcPicker(route)
+            ImportFileKind.VOCABULARY -> Unit
         }
     }
 

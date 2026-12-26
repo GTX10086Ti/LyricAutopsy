@@ -4,6 +4,7 @@ import com.lyricautopsy.app.data.LanguagePackEntity
 import com.lyricautopsy.app.data.LanguagePackInstallationState
 import com.lyricautopsy.app.data.LanguagePackRepository
 import com.lyricautopsy.app.data.LexemeDao
+import com.lyricautopsy.app.data.OccurrenceSpanRow
 import com.lyricautopsy.app.data.LexemeEntity
 import com.lyricautopsy.app.data.LexemeWrite
 import com.lyricautopsy.app.data.LexemeWriteOutcome
@@ -13,6 +14,7 @@ import com.lyricautopsy.app.data.LyricLineEntity
 import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.OccurrenceEntity
+import com.lyricautopsy.app.data.PendingLexemeExtractionEntity
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.review.LexemeCountByLanguage
 import com.lyricautopsy.app.review.ReviewLexemeContext
@@ -374,6 +376,29 @@ class LexemeExtractionVersionTest {
             return state.activeVersion == versionUuid && versionUuid in state.versions
         }
 
+        private val pendingRows = mutableSetOf<Pair<String, String>>()
+
+        override suspend fun pendingExtractionLanguages(versionUuid: String): List<String> =
+            pendingRows.filter { it.first == versionUuid }.map { it.second }.sorted()
+
+        override suspend fun hasPendingExtraction(versionUuid: String, language: String): Boolean =
+            (versionUuid to language) in pendingRows
+
+        override suspend fun insertPendingExtractions(pending: List<PendingLexemeExtractionEntity>) {
+            pending.forEach { pendingRows += it.versionUuid to it.language }
+        }
+
+        override suspend fun deletePendingExtraction(versionUuid: String, language: String): Int =
+            if (pendingRows.remove(versionUuid to language)) 1 else 0
+
+        override suspend fun dictionaryRevisionFor(language: String): Long? = 0L
+
+        override suspend fun importedHeadwordsFor(language: String): List<String> = emptyList()
+
+        override fun observeImportedSenseRows(language: String, normalizedForm: String): kotlinx.coroutines.flow.Flow<List<com.lyricautopsy.app.data.VocabularyImportedSenseRow>> = kotlinx.coroutines.flow.flowOf(emptyList())
+
+        override fun observeHeadwordGroups(language: String, normalizedForm: String): kotlinx.coroutines.flow.Flow<List<String>> = kotlinx.coroutines.flow.flowOf(emptyList())
+
         override suspend fun countLyricLinesInVersion(
             trackId: Long,
             versionUuid: String,
@@ -424,6 +449,12 @@ class LexemeExtractionVersionTest {
             )
         }
 
+        override suspend fun deleteOccurrence(occurrenceId: Long): Int {
+            val before = occurrenceRows.size
+            occurrenceRows.removeAll { it.occurrenceId == occurrenceId }
+            return before - occurrenceRows.size
+        }
+
         override suspend fun insertOccurrences(occurrences: List<OccurrenceEntity>): List<Long> =
             occurrences.map { occurrence ->
                 val duplicate = occurrenceRows.any {
@@ -439,6 +470,9 @@ class LexemeExtractionVersionTest {
                     id
                 }
             }
+
+        override fun observeHeadword(id: Long): Flow<LexemeEntity?> =
+            flowOf(lexemeRows.firstOrNull { it.lexemeId == id })
 
         override fun observeLineLexemes(lyricLineId: Long): Flow<List<LineLexeme>> = flowOf(emptyList())
 
@@ -460,7 +494,36 @@ class LexemeExtractionVersionTest {
         override fun observeNewCounts(languages: List<String>): Flow<List<LexemeCountByLanguage>> =
             flowOf(emptyList())
 
-        override fun observeLexemeEntries(languages: List<String>): Flow<List<ReviewLexemeEntry>> =
+        override fun observeLexemeEntries(languages: List<String>, now: Long): Flow<List<ReviewLexemeEntry>> =
             flowOf(emptyList())
+
+        override suspend fun occurrenceSpanRowsForVersionQuery(
+            trackId: Long,
+            versionUuid: String,
+        ): List<OccurrenceSpanRow> {
+            val lexemesById = lexemeRows.associateBy { it.lexemeId }
+            return lines.filter { it.trackId == trackId && it.versionUuid == versionUuid }
+                .sortedBy { it.lineOrder }
+                .flatMap { line ->
+                    occurrenceRows.filter { it.lyricLineId == line.lyricLineId }
+                        .sortedWith(compareBy({ it.utf16Start }, { it.occurrenceId }))
+                        .mapNotNull { occurrence ->
+                            val lexeme = lexemesById[occurrence.lexemeId] ?: return@mapNotNull null
+                            OccurrenceSpanRow(
+                                occurrenceId = occurrence.occurrenceId,
+                                lexemeId = occurrence.lexemeId,
+                                lyricLineId = occurrence.lyricLineId,
+                                language = occurrence.language,
+                                surface = occurrence.surface,
+                                utf16Start = occurrence.utf16Start,
+                                utf16End = occurrence.utf16End,
+                                normalizedForm = lexeme.normalizedForm,
+                                reading = lexeme.reading,
+                                ipa = lexeme.ipa,
+                                baseMeaning = lexeme.baseMeaning,
+                            )
+                        }
+                }
+        }
     }
 }

@@ -1364,7 +1364,11 @@ internal fun RouteSourceSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val title = if (state.kind == ImportFileKind.AUDIO) "选择音频的方式" else "选择歌词的方式"
+    val title = when (state.kind) {
+        ImportFileKind.AUDIO -> "选择音频的方式"
+        ImportFileKind.LYRICS -> "选择歌词的方式"
+        ImportFileKind.VOCABULARY -> "选择词库文件的方式"
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,

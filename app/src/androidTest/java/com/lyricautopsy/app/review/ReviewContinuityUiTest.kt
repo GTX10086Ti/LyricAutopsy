@@ -262,7 +262,7 @@ class ReviewContinuityUiTest {
         composeRule.onNodeWithTag("review_detail_base_meaning")
             .assertTextEquals("释义：我记住的释义")
         composeRule.onNodeWithTag("review_detail_meaning_source")
-            .assertTextEquals("释义来源：用户纠正")
+            .assertTextEquals("释义来源：我的纠正")
         composeRule.onNodeWithTag("lexeme_user_content").assertExists()
         // Song B's inactive-only example is never revealed.
         composeRule.onAllNodes(

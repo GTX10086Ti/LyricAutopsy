@@ -18,9 +18,9 @@ class MigrationImportReaderTest {
             ?: throw AssertionError("preview was rejected")
 
         assertEquals(MIGRATION_PACKAGE_FORMAT, ready.snapshot.packageValue.manifest.format)
-        assertEquals(MIGRATION_PACKAGE_SCHEMA_VERSION, ready.preview.schemaVersion)
+        assertEquals(MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION, ready.preview.schemaVersion)
         assertEquals(MigrationImportFixtures.EXPORTED_AT, ready.preview.exportedAt)
-        assertEquals(MigrationSections.ALL, ready.preview.verifiedSections.map { it.name })
+        assertEquals(MigrationSections.ALL_V2, ready.preview.verifiedSections.map { it.name })
         assertEquals(4, ready.preview.summary.tracks)
         assertEquals(5, ready.preview.summary.lyricLines)
         assertEquals(2, ready.preview.summary.lexemes)
@@ -157,7 +157,7 @@ class MigrationImportReaderTest {
         )
         val wrongSchema = verified.copy(
             packageValue = verified.packageValue.copy(
-                manifest = verified.packageValue.manifest.copy(schemaVersion = 3),
+                manifest = verified.packageValue.manifest.copy(schemaVersion = 99),
             ),
         )
 

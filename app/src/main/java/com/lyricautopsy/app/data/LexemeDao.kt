@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.review.LexemeCountByLanguage
 import com.lyricautopsy.app.review.ReviewLexemeContext
 import com.lyricautopsy.app.review.ReviewLexemeDataSource
@@ -73,6 +74,25 @@ data class LineLexeme(
     @ColumnInfo(name = "lineKey") val lineKey: String = "",
 )
 
+/**
+ * Ticket 19 read-only snapshot row: one existing occurrence of an exact Lyric
+ * version joined with its Lexeme. Used by the re-extraction preview; it never
+ * participates in a write.
+ */
+data class OccurrenceSpanRow(
+    @ColumnInfo(name = "occurrenceId") val occurrenceId: Long,
+    @ColumnInfo(name = "lexemeId") val lexemeId: Long,
+    @ColumnInfo(name = "lyricLineId") val lyricLineId: Long,
+    @ColumnInfo(name = "language") val language: String,
+    @ColumnInfo(name = "surface") val surface: String,
+    @ColumnInfo(name = "utf16Start") val utf16Start: Int,
+    @ColumnInfo(name = "utf16End") val utf16End: Int,
+    @ColumnInfo(name = "normalizedForm") val normalizedForm: String,
+    @ColumnInfo(name = "reading") val reading: String?,
+    @ColumnInfo(name = "ipa") val ipa: String?,
+    @ColumnInfo(name = "baseMeaning") val baseMeaning: String?,
+)
+
 /** A lexeme to persist together with every occurrence found for it in one run. */
 data class LexemeWrite(
     val lexeme: LexemeEntity,
@@ -95,6 +115,35 @@ sealed interface LexemeWriteOutcome {
     data class Rejected(val reason: LexemeWriteRejectionReason) : LexemeWriteOutcome
 }
 
+/**
+ * Ticket 02: one ready language's tokenized first-pass result plus the
+ * dictionary revision it was computed against. The pending row is consumed in
+ * the same transaction as [writes].
+ */
+data class PendingInitialExtractionWrite(
+    val language: String,
+    val dictionaryRevision: Long,
+    val writes: List<LexemeWrite>,
+)
+
+/** Why a pending first-pass transaction refused to commit; nothing was written. */
+enum class PendingExtractionRejectionReason {
+    VERSION_NOT_ACTIVE,
+    INPUT_CHANGED,
+    DICTIONARY_CHANGED,
+    LINE_NOT_IN_VERSION,
+}
+
+/** Outcome of consuming pending first-pass rows together with their Occurrences. */
+sealed interface PendingExtractionWriteOutcome {
+    data class Applied(
+        val newOccurrences: Int,
+        val appliedLanguages: Set<String>,
+    ) : PendingExtractionWriteOutcome
+
+    data class Rejected(val reason: PendingExtractionRejectionReason) : PendingExtractionWriteOutcome
+}
+
 /** Read seam for the detail screen; projections are flat and offset ordered. */
 interface LexemeDataSource {
     fun observeLineLexemes(lyricLineId: Long): Flow<List<LineLexeme>>
@@ -103,6 +152,9 @@ interface LexemeDataSource {
 
 @Dao
 interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
+    @Query("SELECT * FROM lexemes WHERE id = :id")
+    fun observeHeadword(id: Long): Flow<LexemeEntity?>
+
     @Query(
         "SELECT o.id AS occurrenceId, o.lexemeId AS lexemeId, o.lyricLineId AS lyricLineId, " +
             "ll.lineOrder AS lineOrder, o.language AS language, o.surface AS surface, " +
@@ -221,60 +273,84 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
      * `ReviewLexemeDataSource.observeLexemeCounts`, so it carries no
      * `@VisibleForTesting`: callers of the interface are entitled to it.
      */
-    @Query(
-        "SELECT language, COUNT(*) AS count FROM lexemes " +
-            "WHERE language IN (:languages) GROUP BY language",
-    )
+    /**
+     * Ticket 13: "范围内" per language from the shared study projection —
+     * distinct encountered Lexemes after saved scope and exceptions, including
+     * mastered and future cards. An absent scope row means ALL, so every
+     * stored lexeme is counted exactly as before.
+     */
+    @Query(com.lyricautopsy.app.study.StudyProjection.IN_SCOPE_COUNTS)
     override fun observeLexemeCounts(languages: List<String>): Flow<List<LexemeCountByLanguage>>
 
     /**
-     * Words of these languages whose Review State has come due at [now].
-     *
-     * Joins `review_states` rather than counting reviews: the append-only event
-     * history records what happened, not when the lexeme is next expected. A
-     * lexeme that was never reviewed has no state row and is therefore **not**
-     * due — it is [observeNewCounts].
+     * Words of these languages whose Review State has come due at [now] and
+     * which are in the saved study scope (Ticket 13). An out-of-scope or
+     * IGNORE card contributes nothing; a state due exactly at [now] counts.
      */
-    @Query(
-        "SELECT l.language AS language, COUNT(*) AS count FROM lexemes l " +
-            "JOIN review_states s ON s.lexemeId = l.id " +
-            "WHERE l.language IN (:languages) AND s.dueAt <= :now GROUP BY l.language",
-    )
+    @Query(com.lyricautopsy.app.study.StudyProjection.DUE_COUNTS)
     override fun observeDueCounts(
         languages: List<String>,
         now: Long,
     ): Flow<List<LexemeCountByLanguage>>
 
     /**
-     * Words of these languages that have never been reviewed (no state row).
-     *
-     * A LEFT JOIN with `IS NULL` rather than `NOT EXISTS`: Room's Flow
-     * invalidation watches every table in the statement's FROM clause, so a new
-     * state row (i.e. a word that just stopped being new) re-emits this count.
+     * Words of these languages that are in the saved study scope, unmastered
+     * and have never been reviewed (no Review State row). Hidden affects list
+     * visibility only, never eligibility.
      */
-    @Query(
-        "SELECT l.language AS language, COUNT(*) AS count FROM lexemes l " +
-            "LEFT JOIN review_states s ON s.lexemeId = l.id " +
-            "WHERE l.language IN (:languages) AND s.lexemeId IS NULL " +
-            "GROUP BY l.language",
-    )
+    @Query(com.lyricautopsy.app.study.StudyProjection.NEW_COUNTS)
     override fun observeNewCounts(languages: List<String>): Flow<List<LexemeCountByLanguage>>
 
     /**
-     * Stable review candidates: ordered by the `(language, normalizedForm)`
-     * identity, never by the local auto-increment id alone.
+     * Stable review candidates from the same study projection: in-scope cards
+     * that are new or due at [now], ordered by the `(language, normalizedForm)`
+     * identity rather than by the local auto-increment id alone.
      */
-    @Query(
-        "SELECT id AS lexemeId, language, normalizedForm FROM lexemes " +
-            "WHERE language IN (:languages) " +
-            "ORDER BY language ASC, normalizedForm ASC, id ASC",
-    )
+    @Query(com.lyricautopsy.app.study.StudyProjection.QUEUE_ENTRIES)
     override fun observeLexemeEntries(
         languages: List<String>,
+        now: Long,
     ): Flow<List<ReviewLexemeEntry>>
 
-    @Query("SELECT * FROM occurrences WHERE lyricLineId = :lyricLineId ORDER BY utf16Start ASC")
+    @Query("SELECT * FROM occurrences WHERE lyricLineId = :lyricLineId ORDER BY utf16Start ASC, id ASC")
     suspend fun occurrencesForLine(lyricLineId: Long): List<OccurrenceEntity>
+
+    /**
+     * Ticket 19 preview snapshot: every stored occurrence of exactly one
+     * version, joined with its Lexeme, ordered by line and span. Read-only;
+     * the preview never writes through this projection. Kept as a default
+     * method over existing reads so test doubles stay source-compatible.
+     */
+    @Query(
+        """
+        SELECT
+            o.id AS occurrenceId,
+            o.lexemeId AS lexemeId,
+            o.lyricLineId AS lyricLineId,
+            o.language AS language,
+            o.surface AS surface,
+            o.utf16Start AS utf16Start,
+            o.utf16End AS utf16End,
+            l.normalizedForm AS normalizedForm,
+            l.reading AS reading,
+            l.ipa AS ipa,
+            l.baseMeaning AS baseMeaning
+        FROM occurrences o
+        INNER JOIN lyric_lines ll ON ll.id = o.lyricLineId
+        INNER JOIN lexemes l ON l.id = o.lexemeId
+        WHERE ll.trackId = :trackId AND ll.versionUuid = :versionUuid
+        ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC
+        """,
+    )
+    suspend fun occurrenceSpanRowsForVersionQuery(
+        trackId: Long,
+        versionUuid: String,
+    ): List<OccurrenceSpanRow>
+
+    suspend fun occurrenceSpanRowsForVersion(
+        trackId: Long,
+        versionUuid: String,
+    ): List<OccurrenceSpanRow> = occurrenceSpanRowsForVersionQuery(trackId, versionUuid)
 
     /** Test seam: whole-table read, used by DAO/extraction tests only. */
     @Query("SELECT * FROM occurrences ORDER BY id ASC")
@@ -296,6 +372,72 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             "WHERE trackId = :trackId AND activeVersionUuid = :versionUuid)",
     )
     suspend fun isVersionActive(trackId: Long, versionUuid: String): Boolean
+
+    /** Ticket 02: pending first-pass languages for exactly one new Lyric version. */
+    @Query(
+        "SELECT language FROM pending_lexeme_extractions " +
+            "WHERE versionUuid = :versionUuid ORDER BY language ASC",
+    )
+    suspend fun pendingExtractionLanguages(versionUuid: String): List<String>
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM pending_lexeme_extractions " +
+            "WHERE versionUuid = :versionUuid AND language = :language)",
+    )
+    suspend fun hasPendingExtraction(versionUuid: String, language: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPendingExtractions(pending: List<PendingLexemeExtractionEntity>)
+
+    @Query(
+        "DELETE FROM pending_lexeme_extractions " +
+            "WHERE versionUuid = :versionUuid AND language = :language",
+    )
+    suspend fun deletePendingExtraction(versionUuid: String, language: String): Int
+
+    /** Missing state means revision 0, the same default as an unset language. */
+    @Query("SELECT dictionaryRevision FROM vocabulary_language_state WHERE language = :language LIMIT 1")
+    suspend fun dictionaryRevisionFor(language: String): Long?
+
+    /** Only imported dictionary heads are recognition candidates; memberships are not. */
+    @Query("SELECT normalizedForm FROM vocabulary_entries WHERE language = :language ORDER BY normalizedForm ASC")
+    suspend fun importedHeadwordsFor(language: String): List<String>
+
+    /**
+     * Ticket 06: ordered imported senses for one K, observed for the effective
+     * field overlay. Joining the parent entry keeps a head-only entry observed
+     * too; removing the dictionary row removes its fallback immediately.
+     */
+    @Query(
+        "SELECT s.partOfSpeech AS partOfSpeech, s.meaning AS meaning, " +
+            "s.ipa AS ipa, s.reading AS reading " +
+            "FROM vocabulary_senses AS s " +
+            "INNER JOIN vocabulary_entries AS e " +
+            "ON e.language = s.language AND e.normalizedForm = s.normalizedForm " +
+            "WHERE s.language = :language AND s.normalizedForm = :normalizedForm " +
+            "ORDER BY s.senseOrder ASC",
+    )
+    fun observeImportedSenseRows(
+        language: String,
+        normalizedForm: String,
+    ): Flow<List<VocabularyImportedSenseRow>>
+
+    /**
+     * Ticket 12: imported group badges for one vocabulary head K. A read-only
+     * join of memberships and group definitions; headers that were never placed
+     * in a group show 暂无分组 in the UI.
+     */
+    @Query(
+        "SELECT g.displayName FROM vocabulary_memberships AS m " +
+            "INNER JOIN vocabulary_groups AS g " +
+            "ON g.language = m.language AND g.groupKey = m.groupKey " +
+            "WHERE m.language = :language AND m.normalizedForm = :normalizedForm " +
+            "ORDER BY g.displayName ASC, g.groupKey ASC",
+    )
+    fun observeHeadwordGroups(
+        language: String,
+        normalizedForm: String,
+    ): Flow<List<String>>
 
     /** Counts how many of [lyricLineIds] really belong to the target Song version. */
     @Query(
@@ -341,6 +483,13 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
     suspend fun insertOccurrences(occurrences: List<OccurrenceEntity>): List<Long>
 
     /**
+     * Ticket 20: removes only one confirmed obsolete occurrence. Its Lexeme and
+     * learner records stay; clips are detached first by [PracticeClipDao].
+     */
+    @Query("DELETE FROM occurrences WHERE id = :occurrenceId")
+    suspend fun deleteOccurrence(occurrenceId: Long): Int
+
+    /**
      * Persists one extraction run for exactly one Song version in a single Room
      * transaction: an existing `(language, normalizedForm)` lexeme is reused
      * (with its dictionary fields refreshed), a new one is inserted, and
@@ -371,42 +520,149 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
                 LexemeWriteRejectionReason.LINE_NOT_IN_VERSION,
             )
         }
-
-        // A local helper keeps the conflict handling next to its only caller.
-        // A reused row gets its dictionary fields refreshed, so a pack upgrade is
-        // visible without re-importing songs; when the insert hits the unique
-        // index (a concurrent run won the race) the stored row is re-read by key.
-        suspend fun resolveLexemeId(lexeme: LexemeEntity): Long {
-            val existing = findLexeme(lexeme.language, lexeme.normalizedForm)
-            if (existing != null) {
-                refreshLexemeDictionaryFields(
-                    lexemeId = existing.lexemeId,
-                    displayForm = lexeme.displayForm,
-                    partOfSpeech = lexeme.partOfSpeech,
-                    ipa = lexeme.ipa,
-                    reading = lexeme.reading,
-                    baseMeaning = lexeme.baseMeaning,
-                    meaningSource = lexeme.meaningSource,
-                )
-                return existing.lexemeId
-            }
-            val insertedId = insertLexeme(lexeme)
-            if (insertedId > 0L) return insertedId
-            return findLexeme(lexeme.language, lexeme.normalizedForm)?.lexemeId ?: 0L
-        }
-
-        var inserted = 0
-        for (write in writes) {
-            val lexemeId = resolveLexemeId(write.lexeme)
-            if (write.occurrences.isEmpty()) continue
-            // An unresolvable row is skipped instead of being written with a
-            // dangling foreign key.
-            if (lexemeId <= 0L) continue
-            val rowIds = insertOccurrences(
-                write.occurrences.map { it.copy(lexemeId = lexemeId) },
-            )
-            inserted += rowIds.count { it != -1L }
-        }
-        return LexemeWriteOutcome.Written(inserted)
+        return LexemeWriteOutcome.Written(applyLexemeWrites(writes))
     }
+
+    /**
+     * Ticket 02: consumes outstanding first-pass work and persists its
+     * Occurrences in one transaction. Inside the transaction it rechecks:
+     * - the target version is still the Song's active owned version;
+     * - the confirmed original lines are unchanged;
+     * - each ready language still has its pending row and unchanged dictionary
+     *   revision (a competing caller that consumed it is skipped without
+     *   duplicating writes);
+     * - occurrence spans and languages remain valid for those lines.
+     *
+     * A rejected transaction writes nothing and deletes no pending row, so a
+     * retry sees the same outstanding work. On success every consumed language
+     * deletes its pending row in this same transaction, even with zero hits.
+     */
+    @Transaction
+    suspend fun applyPendingLexemeExtractions(
+        trackId: Long,
+        versionUuid: String,
+        expectedLines: List<LyricLineEntity>,
+        batches: List<PendingInitialExtractionWrite>,
+    ): PendingExtractionWriteOutcome {
+        if (versionUuid.isBlank() || !isVersionActive(trackId, versionUuid)) {
+            return PendingExtractionWriteOutcome.Rejected(
+                PendingExtractionRejectionReason.VERSION_NOT_ACTIVE,
+            )
+        }
+        if (lyricLinesForVersion(trackId, versionUuid) != expectedLines) {
+            return PendingExtractionWriteOutcome.Rejected(
+                PendingExtractionRejectionReason.INPUT_CHANGED,
+            )
+        }
+        val linesById = expectedLines.associateBy { it.lyricLineId }
+        val applicable = mutableListOf<PendingInitialExtractionWrite>()
+        for (batch in batches) {
+            // A competing caller may already have consumed this language.
+            if (!hasPendingExtraction(versionUuid, batch.language)) continue
+            if ((dictionaryRevisionFor(batch.language) ?: 0L) != batch.dictionaryRevision) {
+                return PendingExtractionWriteOutcome.Rejected(
+                    PendingExtractionRejectionReason.DICTIONARY_CHANGED,
+                )
+            }
+            if (!batch.writesMatchLines(linesById)) {
+                return PendingExtractionWriteOutcome.Rejected(
+                    PendingExtractionRejectionReason.INPUT_CHANGED,
+                )
+            }
+            applicable += batch
+        }
+        if (applicable.isEmpty()) {
+            return PendingExtractionWriteOutcome.Applied(0, emptySet())
+        }
+        val lineIds = applicable
+            .flatMap { batch -> batch.writes.flatMap { it.occurrences } }
+            .map { it.lyricLineId }
+            .distinct()
+        if (lineIds.isNotEmpty() &&
+            countLyricLinesInVersion(trackId, versionUuid, lineIds) != lineIds.size
+        ) {
+            return PendingExtractionWriteOutcome.Rejected(
+                PendingExtractionRejectionReason.LINE_NOT_IN_VERSION,
+            )
+        }
+        var inserted = 0
+        val appliedLanguages = mutableSetOf<String>()
+        for (batch in applicable) {
+            inserted += applyLexemeWrites(batch.writes)
+            deletePendingExtraction(versionUuid, batch.language)
+            appliedLanguages += batch.language
+        }
+        return PendingExtractionWriteOutcome.Applied(inserted, appliedLanguages)
+    }
+}
+
+/**
+ * Shared write body for both explicit extraction and the transactional pending
+ * pass: reuse the unique `(language, normalizedForm)` lexeme, insert a new one
+ * when absent, and insert occurrences with IGNORE identity semantics.
+ *
+ * A null incoming dictionary field never clears a stored value: imported and
+ * built-in data stay separated and a weaker refresh cannot erase what an
+ * earlier run stored.
+ */
+private suspend fun LexemeDao.applyLexemeWrites(writes: List<LexemeWrite>): Int {
+    suspend fun resolveLexemeId(lexeme: LexemeEntity): Long {
+        val existing = findLexeme(lexeme.language, lexeme.normalizedForm)
+        if (existing != null) {
+            refreshLexemeDictionaryFields(
+                lexemeId = existing.lexemeId,
+                displayForm = lexeme.displayForm,
+                partOfSpeech = lexeme.partOfSpeech ?: existing.partOfSpeech,
+                ipa = lexeme.ipa ?: existing.ipa,
+                reading = lexeme.reading ?: existing.reading,
+                baseMeaning = lexeme.baseMeaning ?: existing.baseMeaning,
+                meaningSource = if (lexeme.baseMeaning != null) {
+                    lexeme.meaningSource ?: existing.meaningSource
+                } else {
+                    existing.meaningSource
+                },
+            )
+            return existing.lexemeId
+        }
+        val insertedId = insertLexeme(lexeme)
+        if (insertedId > 0L) return insertedId
+        return findLexeme(lexeme.language, lexeme.normalizedForm)?.lexemeId ?: 0L
+    }
+
+    var inserted = 0
+    for (write in writes) {
+        val lexemeId = resolveLexemeId(write.lexeme)
+        if (write.occurrences.isEmpty()) continue
+        // An unresolvable row is skipped instead of being written with a
+        // dangling foreign key.
+        if (lexemeId <= 0L) continue
+        val rowIds = insertOccurrences(
+            write.occurrences.map { it.copy(lexemeId = lexemeId) },
+        )
+        inserted += rowIds.count { it != -1L }
+    }
+    return inserted
+}
+
+private fun PendingInitialExtractionWrite.writesMatchLines(
+    linesById: Map<Long, LyricLineEntity>,
+): Boolean {
+    for (write in writes) {
+        if (write.lexeme.language != language) return false
+        for (occurrence in write.occurrences) {
+            val line = linesById[occurrence.lyricLineId] ?: return false
+            if (SupportedLanguage.fromTag(line.language)?.tag != language) return false
+            if (occurrence.language != language) return false
+            if (occurrence.utf16Start < 0 ||
+                occurrence.utf16End <= occurrence.utf16Start ||
+                occurrence.utf16End > line.normalizedText.length
+            ) {
+                return false
+            }
+            if (line.normalizedText.substring(occurrence.utf16Start, occurrence.utf16End) != occurrence.surface) {
+                return false
+            }
+        }
+    }
+    return true
 }

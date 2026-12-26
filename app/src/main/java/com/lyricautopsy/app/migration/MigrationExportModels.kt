@@ -63,6 +63,7 @@ data class MigrationExportPreview(
     val policy: MigrationMediaPolicy,
     val summary: MigrationDataSummary,
     val audioEstimate: MigrationAudioEstimate,
+    val includeDictionaries: Boolean = true,
 ) {
     fun countsLabel(): String =
         "歌曲 ${summary.tracks} 首 · 词条 ${summary.lexemes} 个 · " +
@@ -82,8 +83,12 @@ data class MigrationExportUiState(
 /** The public seam the Compose controls drive; no database access lives here. */
 interface MigrationExportUiController {
     val state: StateFlow<MigrationExportUiState>
-    fun prepare(policy: MigrationMediaPolicy)
-    fun start(policy: MigrationMediaPolicy, destination: MigrationExportDestination)
+    fun prepare(policy: MigrationMediaPolicy, includeDictionaries: Boolean = true)
+    fun start(
+        policy: MigrationMediaPolicy,
+        destination: MigrationExportDestination,
+        includeDictionaries: Boolean = true,
+    )
     fun cancel()
     fun retry()
 }

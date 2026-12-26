@@ -25,6 +25,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -367,8 +368,8 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_range_slider").assertContentDescriptionEquals(
             "时间轴，全曲 00:00.000–00:08.000，A 起点 00:01.000，B 终点 00:03.000",
         )
-        composeRule.onNodeWithTag("practice_reset").performClick()
-        composeRule.onNodeWithTag("practice_full_range").assertTextEquals("全曲范围")
+        composeRule.onNodeWithTag("practice_reset").performScrollTo().performClick()
+        composeRule.onNodeWithTag("practice_full_range").performScrollTo().assertTextEquals("全曲范围")
         composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
         composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.000")
         composeRule.onNodeWithTag("practice_range_slider").assertContentDescriptionEquals(
@@ -438,7 +439,7 @@ class TrackDetailPlaybackUiTest {
         assertEquals(62_345L, controller.previewCalls.last().startMs)
         assertEquals(63_000L, controller.previewCalls.last().endMs)
 
-        composeRule.onNodeWithTag("practice_reset").performClick()
+        composeRule.onNodeWithTag("practice_reset").performScrollTo().performClick()
         composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.000")
         composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:03.000")
         composeRule.onNodeWithTag("practice_start_time").assertContentDescriptionEquals("A  起点 00:01.000")
@@ -646,7 +647,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_expand_1").performClick()
         composeRule.onNodeWithTag("practice_manual_timing_notice").assertIsDisplayed()
         composeRule.onNodeWithTag("practice_audition").assertIsEnabled()
-        composeRule.onNodeWithTag("practice_reset").performClick()
+        composeRule.onNodeWithTag("practice_reset").performScrollTo().performClick()
         composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:00.000")
         composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:08.000")
 
@@ -1219,12 +1220,9 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("lyric_line_1").performClick()
         // The row tap selects in place (P15), so the transport above the list is
         // asked for explicitly instead of relying on a scroll to the card.
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("follow_playback"))
         composeRule.onNodeWithTag("follow_playback").assertIsOff()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("playback_seek"))
+        composeRule.onNodeWithTag("playback_seek").assertIsDisplayed()
         composeRule.onNodeWithTag("main_play_pause").performClick()
         composeRule.onNodeWithTag("main_play_state").assertTextContains("已暂停", substring = true)
         composeRule.onNodeWithTag("playback_seek")
@@ -1256,6 +1254,7 @@ class TrackDetailPlaybackUiTest {
         }
         scrollToLyricAction("lyric_line_2")
         composeRule.onNodeWithTag("lyric_line_2").performClick()
+        scrollToLyricAction("original_line_2")
         composeRule.onNodeWithTag("original_line_2").performClick()
         scrollToLyricAction("playback_seek")
 
@@ -1310,8 +1309,6 @@ class TrackDetailPlaybackUiTest {
         mediaSource.value = null
         setDetailContent()
 
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("main_play_pause"))
         composeRule.onNodeWithTag("main_play_pause").assertIsNotEnabled()
         composeRule.onNodeWithTag("main_play_unavailable", useUnmergedTree = true)
             .assertTextContains("音频不可用", substring = true)
@@ -1327,8 +1324,6 @@ class TrackDetailPlaybackUiTest {
         var relinkTaps = 0
         setDetailContent(onRelinkAudio = { relinkTaps += 1 })
 
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("track_relink_audio"))
         composeRule.onNodeWithTag("track_relink_audio")
             .assertTextContains("重新关联音频", substring = true)
             .performClick()
@@ -1937,7 +1932,8 @@ class TrackDetailPlaybackUiTest {
     fun waitingGapShowsStatusAndKeepsStopAvailable() {
         setDetailContentAtNarrowLargeText()
         scrollToLyricAction("practice_expand_1")
-        composeRule.onNodeWithTag("practice_expand_1").performClick()
+        composeRule.onNodeWithTag("practice_expand_1").assertIsDisplayed().performClick()
+        scrollToLyricAction("practice_editor_1")
         composeRule.onNodeWithTag("practice_editor_1").assertIsDisplayed()
         controller.state.value = PlaybackState.Previewing(
             lineId = 1L,
@@ -1963,7 +1959,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_duration")
             .assertTextContains("跟读留白 2.400s", substring = true)
         scrollToLyricAction("stop_practice_1")
-        composeRule.onNodeWithTag("stop_practice_1").assertIsEnabled()
+        composeRule.onNodeWithTag("stop_practice_1").performScrollTo().assertIsEnabled()
         composeRule.onNodeWithTag("stop_practice_1").performClick()
         assertEquals(1, controller.stopPreviewCalls)
     }
@@ -3410,6 +3406,13 @@ class TrackDetailPlaybackUiTest {
     private fun scrollToLyricAction(tag: String) {
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag(tag))
+        // The floating 回到顶部 control sits on the bottom-right corner. After a
+        // node is brought just into view it can still rest under that button,
+        // so nudge the list until the action row is clear.
+        if (composeRule.onAllNodesWithTag("back_to_top").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithTag("lyric_study_body")
+                .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 180f) }
+        }
     }
 
     private fun identity() = TrackDetailIdentity(

@@ -207,7 +207,12 @@ internal object MigrationImportFixtures {
             if (withPackedFiles) MigrationMediaPolicy.WITH_AUDIO else MigrationMediaPolicy.METADATA_ONLY,
         )
         require(result is MigrationPackageAssemblyResult.Ready) { "fixture rejected: $result" }
-        val sections = LinkedHashMap(result.assembly.packageValue.sections)
+        // Ticket 21 keeps this fixture on the v2 shape so the existing reader
+        // and restore tests continue exercising older-package compatibility.
+        val sections = LinkedHashMap<String, String>()
+        MigrationSections.ALL_V2.forEach { section ->
+            sections[section] = result.assembly.packageValue.sections.getValue(section)
+        }
         if (duplicateTrackUuid) {
             // Duplicate-identity fixtures are injected after assembly so the
             // strict v2 assembler cannot hide the reader's blocking conflict.
@@ -221,7 +226,11 @@ internal object MigrationImportFixtures {
         sections[MigrationSections.AUDIO_FILES] = MigrationAudioExport.encodeAudioFiles(files)
         // Re-hash the overridden section through the codec's own checksum so
         // verification sees exactly the records the preview will see.
-        val rebuilt = rebuildWithSections(result.assembly.packageValue, sections)
+        val rebuilt = rebuildWithSections(
+            result.assembly.packageValue,
+            sections,
+            MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION,
+        )
         val text = requireNotNull(
             (MigrationManifestCodec.encode(rebuilt) as? MigrationPackageEncode.Valid)?.text,
         ) { "rebuilt fixture was rejected" }
@@ -248,11 +257,13 @@ internal object MigrationImportFixtures {
     private fun rebuildWithSections(
         original: MigrationPackage,
         sections: Map<String, String>,
+        schemaVersion: Int = MIGRATION_PACKAGE_SCHEMA_VERSION,
     ): MigrationPackage {
-        val summary = MigrationDataSummary.fromSections(sections)
+        val summary = MigrationDataSummary.fromSections(sections, schemaVersion)
             ?: throw AssertionError("fixture sections are not arrays")
         return MigrationPackage(
             manifest = original.manifest.copy(
+                schemaVersion = schemaVersion,
                 checksums = MigrationChecksums.compute(sections),
                 dataSummary = summary,
             ),

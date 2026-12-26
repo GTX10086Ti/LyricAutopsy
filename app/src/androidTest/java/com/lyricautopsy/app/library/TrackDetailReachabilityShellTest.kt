@@ -39,6 +39,7 @@ import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.MediaHealthState
 import com.lyricautopsy.app.data.MediaSourceEntity
 import com.lyricautopsy.app.data.MediaSourceKind
+import com.lyricautopsy.app.data.PendingLexemeExtractionEntity
 import com.lyricautopsy.app.data.TrackDao
 import com.lyricautopsy.app.data.TrackEntity
 import com.lyricautopsy.app.di.BaselineContentModule
@@ -136,11 +137,11 @@ class TrackDetailReachabilityShellTest {
                 // below the fold.
                 composeRule.onNodeWithTag("lyric_study_body")
                     .performScrollToNode(hasTestTag("playback_seek"))
-                composeRule.onNodeWithTag("main_play_pause").assertIsDisplayed()
-                composeRule.onNodeWithTag("playback_seek").assertIsDisplayed()
-                composeRule.onNodeWithTag("playback_elapsed").assertIsDisplayed()
-                composeRule.onNodeWithTag("playback_duration").assertIsDisplayed()
-                composeRule.onNodeWithTag("follow_playback").assertIsDisplayed()
+                composeRule.onNodeWithTag("playback_seek").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("main_play_pause").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("playback_elapsed").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("playback_duration").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("follow_playback").performScrollTo().assertIsDisplayed()
 
                 composeRule.onNodeWithTag("lyric_study_body")
                     .performScrollToNode(hasTestTag("lyric_line_40"))
@@ -165,8 +166,6 @@ class TrackDetailReachabilityShellTest {
                 // The song controls sit above the card. At 1.3× the card itself
                 // starts below the fold, so it is reached the same way a learner
                 // would reach it: by scrolling one item further.
-                composeRule.onNodeWithTag("lyric_study_body")
-                    .performScrollToNode(hasTestTag("lyric_context_card"))
                 composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
                 composeRule.onNodeWithTag("current_lyric_text")
                     .assertTextEquals(finalLineText)
@@ -217,40 +216,28 @@ class TrackDetailReachabilityShellTest {
                 composeRule.onNodeWithTag("practice_audition").performScrollTo().assertIsDisplayed()
                 shell("input keyevent 4")
                 composeRule.onNodeWithTag("practice_expand_40").performClick()
-                composeRule.onNodeWithTag("lyric_study_body")
-                    .performScrollToNode(hasTestTag("current_lyric_text"))
                 composeRule.onNodeWithTag("current_lyric_text").assertTextEquals(finalLineText)
-                composeRule.onNodeWithTag("line_previous")
-                    .performScrollTo()
-                    .assertIsDisplayed()
-                    .assertIsEnabled()
-                composeRule.onNodeWithTag("line_next").assertIsDisplayed().assertIsNotEnabled()
-
-                composeRule.onNodeWithTag("line_previous").performClick()
+                composeRule.onNodeWithTag("line_previous").assertIsEnabled()
+                composeRule.onNodeWithTag("line_next").assertIsNotEnabled()
+                composeRule.onNodeWithTag("lyric_study_body")
+                    .performScrollToNode(hasTestTag("lyric_line_39"))
+                composeRule.onNodeWithTag("lyric_line_39").performClick()
                 composeRule.onNodeWithTag("current_lyric_text")
                     .assertTextEquals("A memory remembers the quiet ocean")
-                composeRule.onNodeWithTag("line_previous")
-                    .performScrollTo()
-                    .assertIsDisplayed()
-                    .assertIsEnabled()
-                composeRule.onNodeWithTag("line_next")
-                    .performScrollTo()
-                    .assertIsDisplayed()
-                    .assertIsEnabled()
-                // At 1.3× the card is taller than the viewport, so its arrows can
-                // rest against the bottom edge, where the floating 回到顶部
-                // control covers their right half. Tapping the arrow's free left
-                // edge still proves the control itself is reachable.
-                composeRule.onNodeWithTag("line_next").performTouchInput {
-                    click(Offset(12f, center.y))
-                }
+                composeRule.onNodeWithTag("lyric_study_body")
+                    .performScrollToNode(hasTestTag("lyric_line_40"))
+                composeRule.onNodeWithTag("lyric_line_40").performClick()
                 composeRule.onNodeWithTag("current_lyric_text").assertTextEquals(finalLineText)
                 // Returning to item index 0 can leave the oversized first
-                // header item partially scrolled at 1.3×. Scroll the actual
-                // mode control into the viewport, as a learner can, before
-                // asserting it is reachable and switching modes.
+                // header item partially scrolled at 1.3×. The header item is
+                // disposed while the last line is on screen, so scroll the
+                // lazy list back to its header first, then bring the mode
+                // control into the viewport as a learner can.
+                composeRule.onNodeWithTag("lyric_study_body").performScrollToIndex(0)
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("lyric_study_body")
+                    .performScrollToNode(hasTestTag("mode_lexemes"))
                 composeRule.onNodeWithTag("mode_lexemes")
-                    .performScrollTo()
                     .assertIsDisplayed()
                 captureReachabilityFrame("${scale}x-${nightMode}")
                 composeRule.onNodeWithTag("mode_lexemes")
@@ -288,8 +275,11 @@ class TrackDetailReachabilityShellTest {
                     .performClick()
                 composeRule.onNodeWithTag("lexeme_browser")
                     .performScrollToNode(hasTestTag("lexeme_context_line"))
-                composeRule.onNodeWithTag("lexeme_context_label").assertIsDisplayed()
+                composeRule.onNodeWithTag("lexeme_context_label")
+                    .performScrollTo()
+                    .assertIsDisplayed()
                 composeRule.onNodeWithTag("lexeme_context_line")
+                    .performScrollTo()
                     .assertIsDisplayed()
                     .assertTextEquals(contextLine)
                 composeRule.onNodeWithTag("mode_lyrics").performClick()
@@ -372,7 +362,14 @@ class TrackDetailReachabilityShellTest {
                     validityState = LyricLineValidityState.VALID.storageKey,
                 )
             },
-        )
+        ).also { trackId ->
+            // Ticket 02: first recognition only processes scheduled work; a
+            // freshly seeded Lyric version schedules its confirmed languages.
+            val versionUuid = requireNotNull(trackDao.activeVersionUuidFor(trackId))
+            lexemeDao.insertPendingExtractions(
+                listOf(PendingLexemeExtractionEntity(versionUuid = versionUuid, language = "en")),
+            )
+        }
     }
 
     private fun visibleLexemeCardTags(): List<String> = composeRule

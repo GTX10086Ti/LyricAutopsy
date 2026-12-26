@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -86,24 +87,36 @@ class TrackDetailTranslationUiTest {
     fun startsVisibleAndTappingOneTranslationLeavesOnlyItsOwnViewAffordance() {
         render()
 
+        scrollTo("translation_global_toggle")
         composeRule.onNodeWithTag("translation_global_toggle").assertIsDisplayed()
+        scrollTo("lyric_line_translation_1")
         composeRule.onNodeWithTag("lyric_line_translation_1").assertTextEquals("抱紧我")
+        scrollTo("lyric_line_translation_2")
+        scrollTo("lyric_line_translation_2")
         composeRule.onNodeWithTag("lyric_line_translation_2").assertTextEquals("第二句译文")
+        scrollTo("translation_tap_line_2")
+        scrollTo("translation_tap_line_2")
         composeRule.onNodeWithTag("translation_tap_line_2")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("lyric_line_translation_2").assertDoesNotExist()
+        scrollTo("translation_view_line_2")
         composeRule.onNodeWithTag("translation_view_line_2").assertTextEquals("查看译文")
+        scrollTo("lyric_line_translation_1")
+        scrollTo("lyric_line_translation_1")
         composeRule.onNodeWithTag("lyric_line_translation_1").assertExists()
         // The current-line card mirrors the same per-line exception: line 1 is
         // still visible there while line 2 is collapsed in the list.
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(androidx.compose.ui.test.hasTestTag("current_lyric_line"))
+        composeRule.onNodeWithTag("current_lyric_line").assertIsDisplayed()
         composeRule.onNodeWithTag("translation_version_switcher").assertDoesNotExist()
 
+        scrollTo("translation_view_line_2")
+        scrollTo("translation_view_line_2")
         composeRule.onNodeWithTag("translation_view_line_2")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        scrollTo("lyric_line_translation_2")
+        scrollTo("lyric_line_translation_2")
         composeRule.onNodeWithTag("lyric_line_translation_2").assertTextEquals("第二句译文")
         // No global write happened for a single-line hide/reveal.
         assertTrue(writes.isEmpty())
@@ -114,6 +127,7 @@ class TrackDetailTranslationUiTest {
     fun globalToggleCollapsesSpaceAndEachTranslatedRowKeepsACompactReveal() {
         render()
 
+        scrollTo("translation_global_toggle")
         composeRule.onNodeWithTag("translation_global_toggle")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
@@ -123,6 +137,7 @@ class TrackDetailTranslationUiTest {
         composeRule.onAllNodesWithTag("lyric_line_translation_1").assertCountEquals(0)
         composeRule.onAllNodesWithTag("lyric_line_translation_2").assertCountEquals(0)
         composeRule.onAllNodesWithTag("translation_view_line_2").assertCountEquals(0)
+        scrollTo("translation_reveal_line_1")
         composeRule.onNodeWithTag("translation_reveal_line_1").assertIsDisplayed()
         assertEquals("查看第 2 句译文", contentDescription("translation_reveal_line_2"))
         assertEquals(
@@ -135,28 +150,36 @@ class TrackDetailTranslationUiTest {
         composeRule.onNodeWithTag("translation_reveal_line_4").assertDoesNotExist()
         composeRule.onNodeWithTag("translation_view_line_4").assertDoesNotExist()
 
+        scrollTo("translation_reveal_line_2")
         composeRule.onNodeWithTag("translation_reveal_line_2")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        scrollTo("lyric_line_translation_2")
         composeRule.onNodeWithTag("lyric_line_translation_2").assertTextEquals("第二句译文")
         composeRule.onNodeWithTag("lyric_line_translation_1").assertDoesNotExist()
         // Tapping another row moves the single temporary reveal.
+        scrollTo("translation_reveal_line_1")
         composeRule.onNodeWithTag("translation_reveal_line_1")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        scrollTo("lyric_line_translation_1")
         composeRule.onNodeWithTag("lyric_line_translation_1").assertExists()
         composeRule.onNodeWithTag("lyric_line_translation_2").assertDoesNotExist()
         // Tapping the revealed line again returns it to hidden.
+        scrollTo("translation_tap_line_1")
         composeRule.onNodeWithTag("translation_tap_line_1")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("lyric_line_translation_1").assertDoesNotExist()
 
         // Restore globally and confirm a later toggle starts from no exceptions.
+        scrollTo("translation_global_toggle")
         composeRule.onNodeWithTag("translation_global_toggle")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        scrollTo("lyric_line_translation_1")
         composeRule.onNodeWithTag("lyric_line_translation_1").assertExists()
+        scrollTo("lyric_line_translation_2")
         composeRule.onNodeWithTag("lyric_line_translation_2").assertExists()
         assertEquals(listOf(false, true), writes)
     }
@@ -164,28 +187,36 @@ class TrackDetailTranslationUiTest {
     @Test
     fun globalToggleAndVersionIdentityClearSingleLineExceptions() {
         render()
+        scrollTo("translation_tap_line_2")
         composeRule.onNodeWithTag("translation_tap_line_2")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        scrollTo("translation_view_line_2")
         composeRule.onNodeWithTag("translation_view_line_2").assertExists()
 
         // Global toggle writes once and clears the exception.
+        scrollTo("translation_global_toggle")
         composeRule.onNodeWithTag("translation_global_toggle")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
         assertEquals(listOf(false), writes)
+        scrollTo("translation_global_toggle")
         composeRule.onNodeWithTag("translation_global_toggle")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        scrollTo("lyric_line_translation_2")
         composeRule.onNodeWithTag("lyric_line_translation_2").assertExists()
 
         // A fresh exception is cleared by a version-identity change only.
+        scrollTo("translation_tap_line_2")
         composeRule.onNodeWithTag("translation_tap_line_2")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        scrollTo("translation_view_line_2")
         composeRule.onNodeWithTag("translation_view_line_2").assertExists()
         activeVersion.value = "version-B"
         composeRule.waitForIdle()
+        scrollTo("lyric_line_translation_2")
         composeRule.onNodeWithTag("lyric_line_translation_2").assertExists()
         composeRule.onNodeWithTag("translation_view_line_2").assertDoesNotExist()
     }
@@ -197,15 +228,19 @@ class TrackDetailTranslationUiTest {
         val positionBefore = controller.mainPositionMs()
         val selectedBefore = selectedLine()
 
+        scrollTo("translation_tap_line_2")
         composeRule.onNodeWithTag("translation_tap_line_2")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        scrollTo("translation_view_line_2")
         composeRule.onNodeWithTag("translation_view_line_2")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        scrollTo("translation_global_toggle")
         composeRule.onNodeWithTag("translation_global_toggle")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        scrollTo("translation_reveal_line_2")
         composeRule.onNodeWithTag("translation_reveal_line_2")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
@@ -239,47 +274,60 @@ class TrackDetailTranslationUiTest {
         composeRule.waitForIdle()
 
         composeRule.onAllNodesWithTag("lyric_line_translation_1").assertCountEquals(0)
+        scrollTo("translation_reveal_line_1")
         composeRule.onNodeWithTag("translation_reveal_line_1").assertIsDisplayed()
         assertEquals(
             "查看第 1 句译文",
             contentDescription("translation_reveal_line_1"),
         )
         // Line 4 has no translation: neither a placeholder nor an affordance.
+        scrollTo("lyric_line_text_4")
         composeRule.onNodeWithTag("translation_reveal_line_4").assertDoesNotExist()
         composeRule.onNodeWithTag("translation_view_line_4").assertDoesNotExist()
 
+        scrollTo("translation_reveal_line_2")
         composeRule.onNodeWithTag("translation_reveal_line_2")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        scrollTo("lyric_line_translation_2")
         composeRule.onNodeWithTag("lyric_line_translation_2").assertTextEquals("第二句译文")
+        scrollTo("translation_reveal_line_1")
         composeRule.onNodeWithTag("translation_reveal_line_1").assertIsDisplayed()
         // Tapping the revealed translation hides it again.
+        scrollTo("translation_tap_line_2")
         composeRule.onNodeWithTag("translation_tap_line_2")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("lyric_line_translation_2").assertDoesNotExist()
+        scrollTo("translation_reveal_line_2")
         composeRule.onNodeWithTag("translation_reveal_line_2").assertIsDisplayed()
     }
 
     @Test
     fun globalToggleRestoresSongWidePreferenceAndClearsSingleLineExceptions() {
         render()
+        scrollTo("translation_tap_line_2")
         composeRule.onNodeWithTag("translation_tap_line_2")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        scrollTo("translation_view_line_2")
         composeRule.onNodeWithTag("translation_view_line_2").assertExists()
 
+        scrollTo("translation_global_toggle")
         composeRule.onNodeWithTag("translation_global_toggle")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
         assertEquals(listOf(false), writes)
+        scrollTo("translation_reveal_line_2")
         composeRule.onNodeWithTag("translation_reveal_line_2").assertIsDisplayed()
 
+        scrollTo("translation_global_toggle")
         composeRule.onNodeWithTag("translation_global_toggle")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
         assertEquals(listOf(false, true), writes)
         // The earlier single-line exception must not survive the global toggle.
+        scrollTo("lyric_line_translation_2")
         composeRule.onNodeWithTag("lyric_line_translation_2").assertTextEquals("第二句译文")
         composeRule.onNodeWithTag("translation_view_line_2").assertDoesNotExist()
     }
@@ -287,13 +335,16 @@ class TrackDetailTranslationUiTest {
     @Test
     fun versionIdentityChangeClearsExceptionsWithoutAnyReaderVersionControl() {
         render()
+        scrollTo("translation_tap_line_2")
         composeRule.onNodeWithTag("translation_tap_line_2")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        scrollTo("translation_view_line_2")
         composeRule.onNodeWithTag("translation_view_line_2").assertExists()
 
         activeVersion.value = "version-B"
         composeRule.waitForIdle()
+        scrollTo("lyric_line_translation_2")
         composeRule.onNodeWithTag("lyric_line_translation_2").assertTextEquals("第二句译文")
         // No reader version label, count or switcher was introduced.
         composeRule.onNodeWithTag("translation_version_switcher").assertDoesNotExist()
@@ -326,9 +377,11 @@ class TrackDetailTranslationUiTest {
             }
         }
         composeRule.waitForIdle()
+        scrollTo("translation_tap_line_2")
         composeRule.onNodeWithTag("translation_tap_line_2")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         composeRule.waitForIdle()
+        scrollTo("translation_view_line_2")
         composeRule.onNodeWithTag("translation_view_line_2").assertExists()
 
         // Leave the Song, then reopen: only the song-wide flag survives.
@@ -336,18 +389,26 @@ class TrackDetailTranslationUiTest {
         composeRule.waitForIdle()
         openedTrack.value = 7L
         composeRule.waitForIdle()
+        scrollTo("lyric_line_translation_2")
         composeRule.onNodeWithTag("lyric_line_translation_2").assertTextEquals("第二句译文")
         composeRule.onNodeWithTag("translation_view_line_2").assertDoesNotExist()
 
         showTranslations.value = false
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("lyric_line_translation_2").assertDoesNotExist()
+        scrollTo("translation_reveal_line_2")
         composeRule.onNodeWithTag("translation_reveal_line_2").assertIsDisplayed()
     }
 
-    private fun contentDescription(tag: String): String? =
-        composeRule.onNodeWithTag(tag).fetchSemanticsNode().config
+    private fun scrollTo(tag: String) {
+        composeRule.onNodeWithTag("lyric_study_body").performScrollToNode(hasTestTag(tag))
+    }
+
+    private fun contentDescription(tag: String): String? {
+        scrollTo(tag)
+        return composeRule.onNodeWithTag(tag).fetchSemanticsNode().config
             .getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+    }
 
     private fun stateDescription(tag: String): String? =
         composeRule.onNodeWithTag(tag).fetchSemanticsNode().config

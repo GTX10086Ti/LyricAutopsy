@@ -19,6 +19,7 @@ import com.lyricautopsy.app.migration.ExportedReviewEvent
 import com.lyricautopsy.app.migration.ExportedReviewState
 import com.lyricautopsy.app.migration.ExportedTrack
 import com.lyricautopsy.app.migration.ExportedUserContent
+import com.lyricautopsy.app.migration.ExportedUserOverride
 import com.lyricautopsy.app.migration.MigrationAudioExport
 import com.lyricautopsy.app.migration.MigrationChecksums
 import com.lyricautopsy.app.migration.MigrationDataSummary
@@ -193,6 +194,27 @@ class MigrationImportDaoTest {
         assertEquals("RELINK_REQUIRED", source.permissionState)
         assertTrue(source.permissionDetail.orEmpty().contains("重新关联"))
         assertEquals("content://fixture/audio/a", source.locator)
+    }
+
+    @Test
+    fun pronunciationOverridesSurviveFullPackageImportAlongsideMeaning() = runBlocking {
+        val base = snapshot()
+        val entry = base.userContent.single().copy(
+            overrides = listOf(
+                ExportedUserOverride(UserOverrideField.IPA.storageKey, "/ˈlɪŋɡə/", 2L),
+                ExportedUserOverride(UserOverrideField.MEANING.storageKey, "久久不散", 2L),
+            ),
+        )
+        dao.applyImport(
+            base.copy(userContent = listOf(entry)),
+            MigrationImportMode.MERGE,
+            emptyMap(),
+            relinkReasons(),
+        )
+
+        val overrides = database.userContentDao().overrides().associate { it.field to it.value }
+        assertEquals("/ˈlɪŋɡə/", overrides[UserOverrideField.IPA.storageKey])
+        assertEquals("久久不散", overrides[UserOverrideField.MEANING.storageKey])
     }
 
     @Test
@@ -521,8 +543,11 @@ class MigrationImportDaoTest {
         val summary = MigrationDataSummary(tracks = 2)
         return MigrationImportSnapshot(
             packageValue = MigrationPackage(
+                // This fixture covers the legacy v2 portable package; v3
+                // packages require vocabulary sections and are covered by
+                // MigrationV3RestoreDeviceTest.
                 MigrationManifest(1L, "test", 1L, MigrationChecksums.compute(sections), summary,
-                    MigrationMediaPolicy.METADATA_ONLY),
+                    MigrationMediaPolicy.METADATA_ONLY, schemaVersion = 2),
                 sections,
             ),
             tracks = listOf(trackA, trackB),

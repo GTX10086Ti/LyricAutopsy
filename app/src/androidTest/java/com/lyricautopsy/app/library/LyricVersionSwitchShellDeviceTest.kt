@@ -609,8 +609,7 @@ class LyricVersionSwitchShellDeviceTest {
         composeRule.onAllNodes(hasTestTag("practice_editor_1")).assertCountEquals(0)
         composeRule.onAllNodes(hasTestTag("practice_editor_2")).assertCountEquals(0)
         // Lexemes and grammar hints follow B.
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("mode_lexemes"))
+        composeRule.onNodeWithTag("mode_lexemes").assertIsDisplayed()
         composeRule.onNodeWithTag("mode_lexemes").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             composeRule.onAllNodes(hasTestTag("lexeme_card_${fixture.lexemeBId}"))

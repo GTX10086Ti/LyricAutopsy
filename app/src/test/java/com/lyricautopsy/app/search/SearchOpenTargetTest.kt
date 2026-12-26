@@ -60,6 +60,39 @@ class SearchOpenTargetTest {
     }
 
     @Test
+    fun `dictionary-only vocabulary hit opens read-only detail keyed by K`() {
+        val dictionaryOnly = SearchResult(
+            kind = LEXEME,
+            title = "habit",
+            detail = "习惯",
+            trackId = 0L,
+            lexemeId = null,
+            language = "en",
+            normalizedForm = "habit",
+            displayForm = "habit",
+            songCount = 0,
+        )
+        assertEquals(
+            SearchOpenTarget.DictionaryEntry("en", "habit", "habit"),
+            searchOpenTarget(dictionaryOnly),
+        )
+        // A lexeme-backed head with no active context keeps its learning-record
+        // route (still opens LexemeLookup, never the read-only dictionary view).
+        val recordWithoutContext = SearchResult(
+            kind = LEXEME,
+            title = "habit",
+            detail = "习惯",
+            trackId = 0L,
+            lexemeId = 42L,
+            language = "en",
+            normalizedForm = "habit",
+            displayForm = "habit",
+            songCount = 0,
+        )
+        assertSame(SearchOpenTarget.NoCurrentContext, searchOpenTarget(recordWithoutContext))
+    }
+
+    @Test
     fun `a zero line sentinel next to a real track is not passed as a real line`() {
         val target = searchOpenTarget(
             SearchResult(LEXEME, "linger", "逗留", 7L, lyricLineId = 0L, lexemeId = 30L),

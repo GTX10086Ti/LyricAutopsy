@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -56,6 +57,8 @@ fun ReviewStageHeader(
     centerTag: String?,
     onExit: () -> Unit,
     exitTag: String,
+    onOpenScope: (() -> Unit)? = null,
+    scopeTag: String? = null,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -72,11 +75,23 @@ fun ReviewStageHeader(
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.testTag(badgeTag),
             )
-            TextButton(
-                onClick = onExit,
-                modifier = Modifier.testTag(exitTag),
-            ) {
-                Text("退出")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onOpenScope != null && scopeTag != null) {
+                    TextButton(
+                        onClick = onOpenScope,
+                        modifier = Modifier
+                            .testTag(scopeTag)
+                            .semantics { contentDescription = "调整学习范围" },
+                    ) {
+                        Text("范围")
+                    }
+                }
+                TextButton(
+                    onClick = onExit,
+                    modifier = Modifier.testTag(exitTag),
+                ) {
+                    Text("退出")
+                }
             }
         }
         if (centerLabel != null && centerTag != null) {

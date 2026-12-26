@@ -14,6 +14,27 @@ class ImportRoutePreferencesDeviceTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
+    fun vocabularyRouteUsesItsOwnPreferenceKeyAndDefaultsToSystem() {
+        val name = "ticket05_route_store_${UUID.randomUUID()}"
+        val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+        try {
+            val first = SharedPreferencesImportRoutePreferencesStore(prefs)
+            assertEquals(PickerRoute.SYSTEM, first.preferences.value.vocabulary)
+            first.setRoute(ImportFileKind.VOCABULARY, PickerRoute.OTHER_APP)
+            val second = SharedPreferencesImportRoutePreferencesStore(prefs)
+            assertEquals(PickerRoute.OTHER_APP, second.preferences.value.vocabulary)
+            assertEquals(PickerRoute.SYSTEM, second.preferences.value.audio)
+            assertEquals(PickerRoute.SYSTEM, second.preferences.value.lyrics)
+            assertEquals("other_app", prefs.getString(KEY_VOCABULARY_ROUTE, null))
+            second.setRoute(ImportFileKind.VOCABULARY, PickerRoute.SYSTEM)
+            assertEquals(PickerRoute.SYSTEM, SharedPreferencesImportRoutePreferencesStore(prefs).preferences.value.vocabulary)
+            assertEquals("system", prefs.getString(KEY_VOCABULARY_ROUTE, null))
+        } finally {
+            context.deleteSharedPreferences(name)
+        }
+    }
+
+    @Test
     fun separateRoutesSurviveNewStoreInstanceAndInvalidValuesDefaultToSystem() {
         val name = "ticket03_route_store_${UUID.randomUUID()}"
         val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)

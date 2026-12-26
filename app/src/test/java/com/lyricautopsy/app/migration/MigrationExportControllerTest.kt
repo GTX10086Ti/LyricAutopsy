@@ -57,6 +57,51 @@ class MigrationExportControllerTest {
     }
 
     @Test
+    fun `include dictionaries choice is previewed and written into v3 settings`() = runBlocking {
+        val handle = newHandle(audioCount = 0)
+        val omittedDestination = MemoryDestination()
+
+        handle.controller.prepare(MigrationMediaPolicy.METADATA_ONLY, includeDictionaries = false)
+        awaitPhase(handle.controller, MigrationExportPhase.READY)
+        val omittedPreview = handle.controller.state.value.preview
+            ?: throw AssertionError("no preview")
+        assertEquals(false, omittedPreview.includeDictionaries)
+        assertEquals(2, omittedPreview.summary.vocabularySettings)
+        assertEquals(0, omittedPreview.summary.vocabularyEntries)
+        assertEquals(0, omittedDestination.openCount)
+
+        handle.controller.start(MigrationMediaPolicy.METADATA_ONLY, omittedDestination, false)
+        awaitPhase(handle.controller, MigrationExportPhase.SUCCEEDED)
+        val omittedVerified = MigrationPackageVerifier.verify {
+            ByteArrayInputStream(omittedDestination.bytes())
+        } as? MigrationPackageVerification.Verified
+            ?: throw AssertionError("omitted-dictionary package did not verify")
+        val omittedSettings = MigrationVocabularyExport.decodeSettings(
+            omittedVerified.packageValue.sections.getValue(MigrationSections.VOCABULARY_SETTINGS),
+        )
+        assertTrue(omittedSettings.all { !it.dictionaryIncluded })
+        assertEquals(
+            "[]",
+            omittedVerified.packageValue.sections.getValue(MigrationSections.VOCABULARY_ENTRIES),
+        )
+
+        val includedDestination = MemoryDestination()
+        handle.controller.prepare(MigrationMediaPolicy.METADATA_ONLY, includeDictionaries = true)
+        awaitPhase(handle.controller, MigrationExportPhase.READY)
+        assertEquals(true, handle.controller.state.value.preview?.includeDictionaries)
+        handle.controller.start(MigrationMediaPolicy.METADATA_ONLY, includedDestination)
+        awaitPhase(handle.controller, MigrationExportPhase.SUCCEEDED)
+        val includedVerified = MigrationPackageVerifier.verify {
+            ByteArrayInputStream(includedDestination.bytes())
+        } as? MigrationPackageVerification.Verified
+            ?: throw AssertionError("included-dictionary package did not verify")
+        val includedSettings = MigrationVocabularyExport.decodeSettings(
+            includedVerified.packageValue.sections.getValue(MigrationSections.VOCABULARY_SETTINGS),
+        )
+        assertTrue(includedSettings.all { it.dictionaryIncluded })
+    }
+
+    @Test
     fun `a long export can be cancelled before the destination is opened`() = runBlocking {
         lateinit var controller: MigrationExportController
         val reader = FakeAudioReader(audioFiles(count = 8)) { locator ->

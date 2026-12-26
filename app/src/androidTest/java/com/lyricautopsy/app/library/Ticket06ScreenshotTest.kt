@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -310,8 +311,7 @@ class Ticket06ScreenshotTest {
         settle()
         capture("S3-01-reader-translations-visible")
 
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("mode_lexemes"))
+        composeRule.onNodeWithTag("mode_lexemes").assertIsDisplayed()
         composeRule.onNodeWithTag("mode_lexemes").performClick()
         settle()
         capture("S3-05-lexeme-original-only")
@@ -335,8 +335,7 @@ class Ticket06ScreenshotTest {
             .performScrollToNode(hasTestTag("original_line_1"))
         composeRule.onNodeWithTag("original_line_1").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("preview_status"))
+        composeRule.onNodeWithTag("preview_status").assertExists()
         settle()
         capture("S3-06-preview-original-interval-only")
     }

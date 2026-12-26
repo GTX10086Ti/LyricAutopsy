@@ -112,11 +112,11 @@ class ExternalAnnotationDeviceTest {
             clipboard.setPrimaryClip(ClipData.newPlainText("clear", ""))
             composeRule.onNodeWithTag("external_copy_prompt").assertIsEnabled().performClick()
             val basic = clipboardText()
-            assertTrue(basic.contains("请结合我提供的英语歌词与可用的录音"))
+            assertTrue(basic.contains("Using the English lyrics and the available recording"))
             assertTrue(basic.contains("\"version\":1"))
             assertTrue(basic.contains("\"startMs\":820"))
-            assertTrue(basic.contains("estimated 为 true"))
-            assertTrue(basic.contains("精确节选"))
+            assertTrue(basic.contains("set estimated to true"))
+            assertTrue(basic.contains("exact excerpt"))
             assertFalse(basic.contains("External annotation fixture"))
             assertFalse(basic.contains("1. [00:00.820"))
             assertNoForbiddenData(basic)
@@ -134,7 +134,9 @@ class ExternalAnnotationDeviceTest {
             assertFalse(full.contains("中文翻译"))
             assertNoForbiddenData(full)
 
-            composeRule.onNodeWithTag("external_scope_targeted").performClick()
+            // The scope chips scroll horizontally; bring the manual chip into
+            // view before tapping it on a narrow phone window.
+            composeRule.onNodeWithTag("external_scope_targeted").performScrollTo().performClick()
             composeRule.onNodeWithTag("external_copy_prompt").assertIsNotEnabled()
             composeRule.onNodeWithTag("external_copy_with_lyrics").assertIsNotEnabled()
             composeRule.onNodeWithTag("external_target_2:0:2").performScrollTo()
@@ -152,8 +154,8 @@ class ExternalAnnotationDeviceTest {
             composeRule.waitForIdle()
             val targetedBasic = clipboardText()
             assertTrue("targeted clipboard: $targetedBasic",
-                targetedBasic.contains("第 2 句（本句第 1 处/共 2 处）「go」"))
-            assertTrue(targetedBasic.contains("第 2 句（本句第 2 处/共 2 处）「go」"))
+                targetedBasic.contains("line 2 (occurrence 1 of 2 in this line) \"go\""))
+            assertTrue(targetedBasic.contains("line 2 (occurrence 2 of 2 in this line) \"go\""))
             assertFalse(targetedBasic.contains("External annotation fixture"))
             assertFalse(targetedBasic.contains("1. [00:00.820"))
             assertNoForbiddenData(targetedBasic)

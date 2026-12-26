@@ -1049,6 +1049,10 @@ class ExternalAnnotationApplyTest {
         override suspend fun countForLine(trackId: Long, lyricLineId: Long): Int =
             rows.count { it.trackId == trackId && it.lyricLineId == lyricLineId }
 
+        override suspend fun clipsForTrack(trackId: Long): List<PracticeClipEntity> =
+            rows.filter { it.trackId == trackId }
+                .sortedWith(compareByDescending<PracticeClipEntity> { it.createdAt }.thenByDescending { it.id })
+
         override suspend fun insert(clip: PracticeClipEntity): Long {
             rows = rows + clip
             return clip.id
@@ -1068,6 +1072,19 @@ class ExternalAnnotationApplyTest {
 
         override suspend fun deleteById(clipId: Long) {
             rows = rows.filterNot { it.id == clipId }
+        }
+
+        override suspend fun detachOccurrence(occurrenceId: Long): Int {
+            var detached = 0
+            rows = rows.map { clip ->
+                if (clip.occurrenceId == occurrenceId) {
+                    detached += 1
+                    clip.copy(occurrenceId = null)
+                } else {
+                    clip
+                }
+            }
+            return detached
         }
     }
 

@@ -47,9 +47,11 @@ import com.lyricautopsy.app.playback.PracticeAuditionCoordinator
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
-import com.lyricautopsy.app.usercontent.MeaningOrigin
+import com.lyricautopsy.app.usercontent.FieldOrigin
+import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
+import com.lyricautopsy.app.usercontent.ImportedLexemeFields
 import com.lyricautopsy.app.usercontent.UserContentRepository
-import com.lyricautopsy.app.usercontent.effectiveMeaning
+import com.lyricautopsy.app.usercontent.resolveLexemeFields
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -92,12 +94,24 @@ internal fun ReviewDetailAnswer(
     practiceWaveformRepository: com.lyricautopsy.app.library.PracticeWaveformRepository? = null,
     /** Ticket 37 seam: one audition debouncer shared by every context card. */
     boundaryAuditionScheduler: BoundaryAuditionScheduler? = null,
+    /** Ticket 06: head form of the bound lexeme, for the imported fallback overlay. */
+    normalizedForm: String? = null,
+    /** Ticket 06: reactive imported-dictionary fallback; null keeps built-in values. */
+    importedFieldsLookup: ImportedFieldsLookup? = null,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
 ) {
     val contexts by remember(contextsFlow, languageTag) {
         contextsFlow.map { rows -> orderReviewContexts(rows, languageTag) }
     }.collectAsState(initial = emptyList())
+    val headNormalizedForm = normalizedForm ?: contexts.firstOrNull()?.normalizedForm
+    val importedFields by remember(importedFieldsLookup, languageTag, headNormalizedForm) {
+        if (importedFieldsLookup == null || headNormalizedForm.isNullOrBlank()) {
+            flowOf<ImportedLexemeFields?>(null)
+        } else {
+            importedFieldsLookup.fields(languageTag, headNormalizedForm)
+        }
+    }.collectAsState(initial = null)
     val audio by remember(contextsFlow, mediaSourceDataSource, trackDurations) {
         observeReviewTrackAudio(contextsFlow, mediaSourceDataSource, trackDurations)
     }.collectAsState(initial = emptyMap())
@@ -140,14 +154,26 @@ internal fun ReviewDetailAnswer(
     val head = contexts.firstOrNull()
     val contextualMeaningEntry = contexts.firstOrNull { it.contextualSense() != null }
     val contextualMeaning = contextualMeaningEntry?.contextualSense()
-    val (baseMeaning, baseMeaningOrigin) = effectiveMeaning(
-        baseMeaning = head?.dictionaryGloss(),
-        override = userContent?.meaningOverride,
+    val resolvedFields = resolveLexemeFields(
+        language = languageTag,
+        builtInMeaning = head?.dictionaryGloss(),
+        builtInIpa = head?.ipa,
+        builtInReading = head?.reading,
+        builtInPartOfSpeech = head?.partOfSpeech,
+        meaningOverride = userContent?.meaningOverride,
+        ipaOverride = userContent?.ipaOverride,
+        readingOverride = userContent?.readingOverride,
+        imported = importedFields,
     )
+    val baseMeaning = resolvedFields.meaning.value
     val displayMeaning = baseMeaning ?: contextualMeaning
     val meaningSourceLabel = when {
-        baseMeaningOrigin == MeaningOrigin.USER_OVERRIDE -> MeaningOrigin.USER_OVERRIDE.label
-        baseMeaningOrigin == MeaningOrigin.DICTIONARY -> LexemeMeaningSource.DICTIONARY.label
+        resolvedFields.meaning.origin == FieldOrigin.USER_CORRECTION ->
+            FieldOrigin.USER_CORRECTION.label
+        resolvedFields.meaning.origin == FieldOrigin.BUILT_IN ->
+            LexemeMeaningSource.DICTIONARY.label
+        resolvedFields.meaning.origin == FieldOrigin.IMPORTED ->
+            FieldOrigin.IMPORTED.label
         contextualMeaning != null -> LexemeMeaningSource.CONTEXTUAL.label
         else -> null
     }
@@ -165,6 +191,12 @@ internal fun ReviewDetailAnswer(
                     scope.launch {
                         repository.setOverride(id, UserOverrideField.MEANING, value)
                     }
+                },
+                setOverride = { id, field, value ->
+                    scope.launch { runCatching { repository.setOverride(id, field, value) } }
+                },
+                clearOverride = { id, field ->
+                    scope.launch { runCatching { repository.clearOverride(id, field) } }
                 },
             )
         }
@@ -236,16 +268,22 @@ internal fun ReviewDetailAnswer(
             )
         } else {
             Text(
-                text = "词性：${head.partOfSpeech ?: "词性未标注"}",
+                text = "词性：${resolvedFields.partOfSpeech.value ?: "词性未标注"}",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("review_detail_part_of_speech"),
             )
-            Text(
-                text = reviewPronunciationLabel(head),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("review_detail_pronunciation"),
-            )
         }
+        Text(
+            text = resolvedPronunciationLabel(
+                language = languageTag,
+                builtInIpa = head?.ipa,
+                builtInReading = head?.reading,
+                override = userContent?.pronunciationOverride(languageTag),
+                imported = importedFields,
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("review_detail_pronunciation"),
+        )
 
         contexts.forEach { context ->
             val chosenAudio = audio[context.trackId] as? ReviewTrackAudio.Available

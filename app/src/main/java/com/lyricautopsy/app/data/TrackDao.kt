@@ -221,6 +221,10 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
     @Query("SELECT * FROM tracks WHERE externalUuid = :externalUuid LIMIT 1")
     override suspend fun findByExternalUuid(externalUuid: String): TrackEntity?
 
+    /** Ticket 19: one Song's display identity for the read-only preview header. */
+    @Query("SELECT * FROM tracks WHERE id = :trackId LIMIT 1")
+    suspend fun trackFor(trackId: Long): TrackEntity?
+
     @Query("SELECT * FROM tracks WHERE sourceFingerprint = :sourceFingerprint LIMIT 1")
     override suspend fun findBySourceFingerprint(sourceFingerprint: String): TrackEntity?
 
@@ -361,6 +365,17 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
         if (lyricLines.isNotEmpty()) {
             insertLyricLinesForVersionInternal(trackId, resolvedVersion.versionUuid, lyricLines)
         }
+        val pendingLanguages = pendingRecognitionLanguages(lyricLines)
+        if (pendingLanguages.isNotEmpty()) {
+            insertPendingExtractions(
+                pendingLanguages.map { language ->
+                    PendingLexemeExtractionEntity(
+                        versionUuid = resolvedVersion.versionUuid,
+                        language = language,
+                    )
+                },
+            )
+        }
         insertTrackLyricState(
             TrackLyricStateEntity(
                 trackId = trackId,
@@ -440,6 +455,13 @@ interface TrackDao : TrackLibraryDataSource, LyricLineDataSource {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTrackLyricState(state: TrackLyricStateEntity)
+
+    /**
+     * Ticket 02: first recognition work for a brand-new Lyric version, written
+     * in the same transaction that inserts its confirmed original lines.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPendingExtractions(pending: List<PendingLexemeExtractionEntity>)
 
     @Query(
         "UPDATE tracks SET primaryLanguage = :primaryLanguage, isMixedLanguage = :isMixedLanguage " +

@@ -59,6 +59,8 @@ enum class MigrationImportConflictKind {
     LEXEME_IDENTITY_CONFLICT,
     /** Same practice clip UUID locally, but different snapshot/live content. */
     PRACTICE_CLIP_CONTENT_CONFLICT,
+    /** The package uses a schema version this build can read but cannot restore yet. */
+    RESTORE_VERSION_NOT_SUPPORTED,
 }
 
 /**
@@ -108,6 +110,12 @@ data class MigrationImportSnapshot(
     val lyricVersions: List<ExportedLyricVersion> = emptyList(),
     val unboundGrammarMarkers: List<ExportedUnboundGrammarMarker> = emptyList(),
     val practiceClips: List<ExportedPracticeClip> = emptyList(),
+    /** v3 portable vocabulary; v1/v2 packages normalize to empty defaults. */
+    val vocabularySettings: List<ExportedVocabularySettings> = emptyList(),
+    val vocabularyGroups: List<ExportedVocabularyGroup> = emptyList(),
+    val vocabularyMemberships: List<ExportedVocabularyMembership> = emptyList(),
+    val vocabularyEntries: List<ExportedVocabularyEntry> = emptyList(),
+    val studyPreferences: List<ExportedStudyPreference> = emptyList(),
 )
 
 /** A flat, read-only view of local identities, assembled by the data layer. */
@@ -130,6 +138,8 @@ data class MigrationImportLibrarySnapshot(
     val lexemeIdentities: Map<String, MigrationLexemeIdentity> = emptyMap(),
     /** Immutable content for each locally known lyric version UUID. */
     val lyricVersions: Map<String, LocalLyricVersionContent> = emptyMap(),
+    /** Local vocabulary, scope and study preferences used by v3 preview/restore. */
+    val vocabulary: LocalVocabularySnapshot = LocalVocabularySnapshot(),
 )
 
 /**
@@ -169,6 +179,8 @@ sealed interface MigrationImportRead {
         val snapshot: MigrationImportSnapshot,
         /** Active choices observed when this preview was built; null means no local state row. */
         val expectedActiveVersions: Map<String, String?> = emptyMap(),
+        /** Local vocabulary observed when this preview was built (stale v3 guard). */
+        val expectedVocabulary: LocalVocabularySnapshot = LocalVocabularySnapshot(),
     ) : MigrationImportRead
 
     data class Rejected(val reason: String) : MigrationImportRead

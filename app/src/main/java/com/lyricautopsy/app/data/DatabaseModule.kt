@@ -19,6 +19,7 @@ import com.lyricautopsy.app.migration.MigrationPracticeClipExportSource
 import com.lyricautopsy.app.migration.MigrationReviewExportSource
 import com.lyricautopsy.app.migration.MigrationTrackExportSource
 import com.lyricautopsy.app.migration.MigrationUserContentExportSource
+import com.lyricautopsy.app.migration.MigrationVocabularyExportSource
 import com.lyricautopsy.app.migration.RoomMigrationAudioExportSource
 import com.lyricautopsy.app.migration.RoomMigrationGrammarExportSource
 import com.lyricautopsy.app.migration.RoomMigrationLexemeExportSource
@@ -26,6 +27,7 @@ import com.lyricautopsy.app.migration.RoomMigrationPracticeClipExportSource
 import com.lyricautopsy.app.migration.RoomMigrationReviewExportSource
 import com.lyricautopsy.app.migration.RoomMigrationTrackExportSource
 import com.lyricautopsy.app.migration.RoomMigrationUserContentExportSource
+import com.lyricautopsy.app.migration.RoomMigrationVocabularyExportSource
 import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewEventWriterImpl
 import com.lyricautopsy.app.review.ReviewLexemeDataSource
@@ -172,6 +174,13 @@ abstract class DatabaseModule {
         implementation: RoomMigrationAudioExportSource,
     ): MigrationAudioExportSource
 
+    /** Ticket 21: read-only vocabulary snapshot for the v3 package sections. */
+    @Binds
+    @Singleton
+    abstract fun bindMigrationVocabularyExportSource(
+        implementation: RoomMigrationVocabularyExportSource,
+    ): MigrationVocabularyExportSource
+
     @Binds
     @Singleton
     abstract fun bindSearchRepository(
@@ -220,6 +229,7 @@ abstract class DatabaseModule {
             LyricAutopsyMigrations.MIGRATION_11_12,
             LyricAutopsyMigrations.MIGRATION_12_13,
             LyricAutopsyMigrations.MIGRATION_13_14,
+            LyricAutopsyMigrations.MIGRATION_14_15,
         ).build()
 
         @Provides
@@ -333,6 +343,12 @@ abstract class DatabaseModule {
         fun provideMigrationAudioExportDao(
             database: LyricAutopsyDatabase,
         ): MigrationAudioExportDao = database.migrationAudioExportDao()
+
+        @Provides
+        @Singleton
+        fun provideMigrationVocabularyExportDao(
+            database: LyricAutopsyDatabase,
+        ): MigrationVocabularyExportDao = database.migrationVocabularyExportDao()
 
         /** T17: import gateway; writes only after an explicit confirmation. */
         @Provides

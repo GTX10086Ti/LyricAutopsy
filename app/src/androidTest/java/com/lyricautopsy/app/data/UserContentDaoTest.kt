@@ -207,8 +207,8 @@ class UserContentDaoTest {
         userContentDao.upsertOverride(
             UserOverrideEntity(
                 lexemeId = lexemeId,
-                field = "PART_OF_SPEECH",
-                value = "名词",
+                field = UserOverrideField.IPA.storageKey,
+                value = "ˈlɪŋɡə",
                 updatedAt = 1_700_000_000_000L,
             ),
         )
@@ -220,8 +220,8 @@ class UserContentDaoTest {
                 .meaningOverride,
         )
         assertEquals(
-            "名词",
-            userContentDao.observeTrackContentRows(trackId, "PART_OF_SPEECH")
+            "ˈlɪŋɡə",
+            userContentDao.observeTrackContentRows(trackId, UserOverrideField.IPA.storageKey)
                 .first()
                 .single()
                 .meaningOverride,

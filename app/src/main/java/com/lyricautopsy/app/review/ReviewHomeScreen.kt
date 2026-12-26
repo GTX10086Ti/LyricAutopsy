@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -35,12 +36,17 @@ import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.library.SongDisplayName
 import com.lyricautopsy.app.library.PracticePreferencesStore
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.study.LearningScopeDialog
+import com.lyricautopsy.app.study.LearningScopeRepository
+import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
  * S4 review home: one language at a time by default, mixed review only as an
@@ -72,6 +78,8 @@ fun ReviewHomeScreen(
     // FakeReviewRepository. They are read-only sources plus two navigation
     // callbacks; none of them can write a Review Event or Review State.
     userContentRepository: UserContentRepository? = null,
+    /** Ticket 06: reactive imported-dictionary fallback for revealed answers. */
+    importedFieldsLookup: ImportedFieldsLookup? = null,
     mediaSourceDataSource: TrackMediaSourceDataSource? = null,
     playback: PlaybackController? = null,
     /** Ticket 08: the same preference store song detail uses. */
@@ -94,7 +102,10 @@ fun ReviewHomeScreen(
     showTitle: Boolean = true,
     notices: List<ReviewNotice> = emptyList(),
     library: Flow<List<LibraryTrack>>? = null,
+    /** Ticket 13: language cards open the shared learning-scope editor. */
+    scopeRepository: LearningScopeRepository? = null,
 ) {
+    var scopeLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     // The instant the "due" count is computed at. Held per home visit rather than
     // per process: a `dueAt` can pass while the home stays composed, and a Flow
     // created once would keep asking about the old instant for its whole life.
@@ -107,8 +118,8 @@ fun ReviewHomeScreen(
     ) {
         repository?.observeLanguageSummaries(dueReferenceTime) ?: flowOf(emptyList())
     }
-    val entriesFlow: Flow<List<ReviewLexemeEntry>> = remember(repository) {
-        repository?.observeLexemeEntries() ?: flowOf(emptyList())
+    val entriesFlow: Flow<List<ReviewLexemeEntry>> = remember(repository, dueReferenceTime) {
+        repository?.observeLexemeEntries(dueReferenceTime) ?: flowOf(emptyList())
     }
     val summaries: List<ReviewLanguageSummary>? by
         summariesFlow.collectAsState(initial = null as List<ReviewLanguageSummary>?)
@@ -118,6 +129,7 @@ fun ReviewHomeScreen(
     // The cast only pins the state type: a bare `null` would infer `Nothing?`.
     val entries: List<ReviewLexemeEntry>? by
         entriesFlow.collectAsState(initial = null as List<ReviewLexemeEntry>?)
+    val startScope = androidx.compose.runtime.rememberCoroutineScope()
 
     // Session: created by an explicit click, never rebuilt by a recomposition.
     // T11.3 holds the stage and the provisional rating here instead of a bare
@@ -129,6 +141,15 @@ fun ReviewHomeScreen(
         // would charge the time spent off the device to the learner's response
         // time.
         mutableStateOf(initialQueue?.let { ReviewSessionState(it) })
+    }
+    // Ticket 16: the lexeme snapshot a started session renders from. Scope
+    // edits re-emit the live entries Flow, so the session freezes its own
+    // identities/forms and keeps the current card readable even after it
+    // leaves the next queue. Empty means "no frozen snapshot yet" (a restored
+    // initialQueue test seam or a session that never captured entries), in
+    // which case the live entries are used as before.
+    var sessionEntries by rememberSaveable(stateSaver = ReviewSessionEntriesSaver) {
+        mutableStateOf(emptyList<ReviewLexemeEntry>())
     }
     // Set only when "下一词" left no renderable card (T11.5): the spec returns to
     // the review home on completion, so the finished state is a notice here
@@ -152,6 +173,11 @@ fun ReviewHomeScreen(
         }
     }
 
+    // Ticket 16: while a session is active it renders from its frozen snapshot
+    // (when one was captured) instead of the live scope-filtered entries Flow.
+    val currentEntries: List<ReviewLexemeEntry>? =
+        if (session != null && sessionEntries.isNotEmpty()) sessionEntries else entries
+
     // A recall page with no display instant — restored from a save, or reached
     // while the entries were still loading — starts its measurement here, when
     // the page is actually on screen (T11.8). Otherwise the learner would be
@@ -159,7 +185,7 @@ fun ReviewHomeScreen(
     // load. Keyed on the condition itself so it stamps exactly once: the write
     // makes the condition false, and holding the key (instead of running on
     // every recomposition) keeps the instant from moving per frame.
-    val recallAwaitingShownAt = entries != null && session.let {
+    val recallAwaitingShownAt = currentEntries != null && session.let {
         it != null && it.stage == ReviewStage.RECALL && it.recallShownAt == null
     }
     LaunchedEffect(recallAwaitingShownAt) {
@@ -188,10 +214,11 @@ fun ReviewHomeScreen(
         when (val advanced = session?.advance(advanceAt = now())) {
             is ReviewAdvance.Next -> {
                 onFinalResult(advanced.result)
-                when (val step = nextStepAfterAdvance(advanced, entries)) {
+                when (val step = nextStepAfterAdvance(advanced, currentEntries)) {
                     is ReviewNextStep.Show -> session = step.session
                     ReviewNextStep.Complete -> {
                         session = null
+                        sessionEntries = emptyList()
                         completionNotice = true
                     }
                 }
@@ -199,9 +226,41 @@ fun ReviewHomeScreen(
             is ReviewAdvance.Completed -> {
                 onFinalResult(advanced.result)
                 session = null
+                sessionEntries = emptyList()
                 completionNotice = true
             }
             null -> Unit
+        }
+    }
+
+    // A home count can go stale while the screen is open. At the actual tap,
+    // take a new clock instant and read both the candidates and summary using
+    // that same instant. Never turn a stale enabled button into an empty round.
+    fun startFresh(mode: ReviewQueueMode, languageTag: String? = null) {
+        val instant = now()
+        dueReferenceTime = instant
+        startScope.launch {
+            val freshEntries = repository?.observeLexemeEntries(instant)?.first()
+                ?: entries.orEmpty()
+            val freshSummaries = repository?.observeLanguageSummaries(instant)?.first()
+                ?: emptyList()
+            val eligible = if (mode == ReviewQueueMode.SINGLE) {
+                freshEntries.filter { it.languageTag == languageTag }
+            } else {
+                freshEntries
+            }
+            if (eligible.isEmpty()) return@launch
+            if (mode == ReviewQueueMode.SINGLE &&
+                freshSummaries.firstOrNull { it.tag == languageTag }
+                    .let { it == null || it.due + it.newCount == 0 }
+            ) return@launch
+            completionNotice = false
+            onRoundStart()
+            sessionEntries = eligible
+            session = ReviewSessionState(
+                ReviewQueueState.fromEntries(eligible, mode, languageTag),
+                recallShownAt = now(),
+            )
         }
     }
 
@@ -215,6 +274,7 @@ fun ReviewHomeScreen(
             confirmPendingExit = true
         } else {
             session = null
+            sessionEntries = emptyList()
         }
     }
     if (confirmPendingExit && current?.showsDetail == true) {
@@ -233,6 +293,7 @@ fun ReviewHomeScreen(
                     onClick = {
                         confirmPendingExit = false
                         session = null
+                        sessionEntries = emptyList()
                     },
                     modifier = Modifier.testTag("review_pending_exit_discard"),
                 ) { Text("放弃这次评定并退出") }
@@ -243,11 +304,26 @@ fun ReviewHomeScreen(
     LaunchedEffect(current != null) {
         onFocusedDestinationChanged(current != null)
     }
-    val loadedEntries = entries
+    val loadedEntries = currentEntries
     val detailLexemeId = current?.takeIf { it.showsDetail }?.currentLexemeId
     val detailLanguageTag = detailLexemeId?.let { id ->
         loadedEntries?.firstOrNull { it.lexemeId == id }?.languageTag
     } ?: current?.queue?.languageTag.orEmpty()
+    // Ticket 16: open the shared scope editor for the card on screen (mixed
+    // queues carry no single language tag), and return to the same stage.
+    val sessionScopeLanguage = current?.let { state ->
+        val card = if (state.showsDetail) {
+            state.currentLexemeId?.let { id ->
+                recallCardOf(state.queue, loadedEntries.orEmpty(), id)
+            }
+        } else {
+            recallCardOf(state.queue, loadedEntries.orEmpty())
+        }
+        card?.languageTag ?: state.queue.languageTag
+    }
+    val openSessionScope: (() -> Unit)? = scopeRepository?.let {
+        { scopeLanguage = sessionScopeLanguage ?: "en" }
+    }
     val rawContextsFlow: Flow<List<ReviewLexemeContext>> = remember(
         repository,
         detailLexemeId,
@@ -308,33 +384,12 @@ fun ReviewHomeScreen(
                 completionNotice = completionNotice,
                 showTitle = showTitle,
                 onStart = start@{ tag ->
-                    // The buttons are disabled until entries arrive; the guard
-                    // keeps a queue from being frozen over a half-loaded list.
-                    val available = entries ?: return@start
-                    completionNotice = false
-                    onRoundStart()
-                    session = ReviewSessionState(
-                        ReviewQueueState.fromEntries(
-                            entries = available,
-                            mode = ReviewQueueMode.SINGLE,
-                            languageTag = tag,
-                        ),
-                        // T11.8: this recall page is shown now.
-                        recallShownAt = now(),
-                    )
+                    startFresh(ReviewQueueMode.SINGLE, tag)
                 },
-                onStartMixed = mixed@{
-                    val available = entries ?: return@mixed
-                    completionNotice = false
-                    onRoundStart()
-                    session = ReviewSessionState(
-                        ReviewQueueState.fromEntries(
-                            entries = available,
-                            mode = ReviewQueueMode.MIXED,
-                        ),
-                        recallShownAt = now(),
-                    )
+                onStartMixed = {
+                    startFresh(ReviewQueueMode.MIXED)
                 },
+                onOpenScope = scopeRepository?.let { { tag -> scopeLanguage = tag } },
             )
         } else {
             if (loadedEntries == null) {
@@ -367,6 +422,7 @@ fun ReviewHomeScreen(
                     onNext = ::handleAdvance,
                     contextsFlow = contextsFlow,
                     userContentRepository = userContentRepository,
+                    importedFieldsLookup = importedFieldsLookup,
                     mediaSourceDataSource = mediaSourceDataSource,
                     trackDurations = trackDurations,
                     playback = playback,
@@ -379,6 +435,7 @@ fun ReviewHomeScreen(
                     onBackToLyrics = onOpenReviewLyricLine,
                     onOpenGrammarPack = onOpenReviewGrammarPack,
                     notices = notices,
+                    onOpenScope = openSessionScope,
                 )
             } else {
                 // A detail stage missing the rating or the bound lexeme is not
@@ -387,7 +444,10 @@ fun ReviewHomeScreen(
                 ReviewRecallScreen(
                     queue = current.queue,
                     entries = loadedEntries,
-                    onExit = { session = null },
+                    onExit = {
+                        session = null
+                        sessionEntries = emptyList()
+                    },
                     // Read the session again instead of reusing `current`: the
                     // composition-time value may already be stale. The clock is
                     // read here too, because this click is the instant the
@@ -402,9 +462,19 @@ fun ReviewHomeScreen(
                         )
                     },
                     notices = notices,
+                    onOpenScope = openSessionScope,
                 )
             }
         }
+    }
+
+    val openScopeLanguage = scopeLanguage
+    if (openScopeLanguage != null && scopeRepository != null) {
+        LearningScopeDialog(
+            repository = scopeRepository,
+            initialLanguage = openScopeLanguage,
+            onDismiss = { scopeLanguage = null },
+        )
     }
 }
 
@@ -455,6 +525,7 @@ private fun ReviewHomeCards(
     showTitle: Boolean,
     onStart: (String) -> Unit,
     onStartMixed: () -> Unit,
+    onOpenScope: ((String) -> Unit)?,
 ) {
     if (showTitle) {
         Text(
@@ -531,23 +602,34 @@ private fun ReviewHomeCards(
                         text = languageBadgeLabel(summary.tag),
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    Text(
-                        text = summary.tag.uppercase(Locale.ROOT),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = summary.tag.uppercase(Locale.ROOT),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (onOpenScope != null) {
+                            TextButton(
+                                onClick = { onOpenScope(summary.tag) },
+                                modifier = Modifier
+                                    .testTag("review_scope_${summary.tag}")
+                                    .semantics { contentDescription = "调整${languageBadgeLabel(summary.tag)}学习范围" },
+                            ) { Text("范围") }
+                        }
+                    }
                 }
                 Text(
-                    text = "到期 ${summary.due} · 新词 ${summary.newCount}",
+                    text = "到期 ${summary.due} · 新词 ${summary.newCount} · 范围内 ${summary.inScope}",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.testTag("review_count_${summary.tag}"),
                 )
+                val eligible = summary.due + summary.newCount
                 Button(
                     onClick = { onStart(summary.tag) },
-                    enabled = entriesReady,
+                    enabled = entriesReady && eligible > 0,
                     modifier = Modifier.testTag("review_start_${summary.tag}"),
                 ) {
-                    Text("开始")
+                    Text(if (eligible > 0) "开始复习 · $eligible 词" else "暂无待复习词条")
                 }
             }
         }
@@ -571,18 +653,24 @@ private fun ReviewHomeCards(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val mixedEligible = summaries.sumOf { it.due + it.newCount }
+            Text(
+                text = "可复习 $mixedEligible 词",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("review_mixed_count"),
+            )
             Button(
                 onClick = onStartMixed,
-                enabled = entriesReady,
+                enabled = entriesReady && mixedEligible > 0,
                 modifier = Modifier.testTag("review_start_mixed"),
             ) {
-                Text("开始混合复习")
+                Text(if (mixedEligible > 0) "开始混合复习 · $mixedEligible 词" else "暂无待复习词条")
             }
         }
     }
 
     Text(
-        text = "到期数量按本机复习记录计算。",
+        text = "到期数量按本机复习记录计算，并受当前学习范围与学习偏好影响。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.testTag("review_due_explanation"),
@@ -698,5 +786,31 @@ internal val ReviewSessionStateSaver = listSaver<ReviewSessionState?, Any>(
                 firstRatingAt = if (keepsDetail) firstRatingAt else null,
             )
         }.getOrNull()
+    },
+)
+
+/**
+ * Ticket 16: saves the started session's frozen lexeme snapshot as a flat list
+ * of `(id, languageTag, normalizedForm)` triples.
+ *
+ * The live entries Flow follows the current learning scope, so a scope edit can
+ * drop the card on screen or reorder the round. The snapshot is what keeps the
+ * ordered identities, current card and completed set stable across scope
+ * changes and recreation; a malformed triple is skipped instead of restoring a
+ * half-valid entry. An older save without this slot simply restores an empty
+ * snapshot and falls back to the live entries as before.
+ */
+internal val ReviewSessionEntriesSaver = listSaver<List<ReviewLexemeEntry>, Any>(
+    save = { entries ->
+        entries.flatMap { listOf(it.lexemeId, it.languageTag, it.normalizedForm) }
+    },
+    restore = { slots ->
+        slots.chunked(3).mapNotNull { chunk ->
+            if (chunk.size != 3) return@mapNotNull null
+            val id = (chunk[0] as? Number)?.toLong() ?: return@mapNotNull null
+            val language = chunk[1] as? String ?: return@mapNotNull null
+            val form = chunk[2] as? String ?: return@mapNotNull null
+            ReviewLexemeEntry(lexemeId = id, languageTag = language, normalizedForm = form)
+        }
     },
 )

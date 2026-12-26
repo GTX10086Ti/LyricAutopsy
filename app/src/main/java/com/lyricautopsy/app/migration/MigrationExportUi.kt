@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -43,7 +44,11 @@ fun MigrationExportControls(
     modifier: Modifier = Modifier,
     /** Test/preview seam: hands over a destination instead of launching SAF. */
     onRequestDestination: (
-        (policy: MigrationMediaPolicy, handOff: (MigrationExportDestination) -> Unit) -> Unit
+        (
+            policy: MigrationMediaPolicy,
+            includeDictionaries: Boolean,
+            handOff: (MigrationExportDestination) -> Unit,
+        ) -> Unit
     )? = null,
 ) {
     if (controller == null) {
@@ -60,11 +65,16 @@ fun MigrationExportControls(
     val context = LocalContext.current
     var expanded by rememberSaveable { mutableStateOf(false) }
     var policy by rememberSaveable { mutableStateOf(MigrationMediaPolicy.METADATA_ONLY) }
+    var includeDictionaries by rememberSaveable { mutableStateOf(true) }
     val createDocument = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(MIGRATION_EXPORT_MIME),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        controller.start(policy, SafMigrationExportDestination(context, uri))
+        controller.start(
+            policy,
+            SafMigrationExportDestination(context, uri),
+            includeDictionaries,
+        )
     }
 
     val running = when (state.phase) {
@@ -79,7 +89,9 @@ fun MigrationExportControls(
 
     fun beginExport() {
         if (onRequestDestination != null) {
-            onRequestDestination(policy) { destination -> controller.start(policy, destination) }
+            onRequestDestination(policy, includeDictionaries) { destination ->
+                controller.start(policy, destination, includeDictionaries)
+            }
         } else {
             createDocument.launch(
                 if (policy == MigrationMediaPolicy.WITH_AUDIO) {
@@ -116,9 +128,29 @@ fun MigrationExportControls(
             )
             Text("连同音频文件")
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = includeDictionaries,
+                onCheckedChange = { includeDictionaries = it },
+                modifier = Modifier.testTag("migration_export_include_dictionaries"),
+            )
+            Text("包含导入词典")
+        }
+        Text(
+            text = if (includeDictionaries) {
+                "默认包含已导入的参考词典（全部词条与有序释义），换机后可直接查询、更新或移除。"
+            } else {
+                "不包含已导入的参考词典，可减小备份体积；歌曲、歌词版本、练习片段、" +
+                    "学习进度、个人纠正（含读音）、笔记、标签、分组与未匹配成员、" +
+                    "学习范围与学习偏好都会保留，换机后需要重新导入词典。"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("migration_export_include_dictionaries_note"),
+        )
         Row {
             TextButton(
-                onClick = { controller.prepare(policy) },
+                onClick = { controller.prepare(policy, includeDictionaries) },
                 enabled = !running,
                 modifier = Modifier.testTag("migration_export_preview"),
             ) {

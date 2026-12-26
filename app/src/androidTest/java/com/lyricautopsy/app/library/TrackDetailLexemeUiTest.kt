@@ -4,10 +4,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LineLexeme
@@ -47,19 +51,12 @@ class TrackDetailLexemeUiTest {
             ),
         )
 
-        // The highlighted line still carries the full text. The highlight itself is
-        // a separate, non-color-only marker: the list below the line.
+        // The highlighted line still carries the full text. Reading and meaning
+        // are opened from the recognized words, not listed under the line.
         composeRule.onNodeWithTag("current_lyric_text").assertIsDisplayed()
-        composeRule.onNodeWithTag("line_lexeme_summary").assert(hasText("本行词条（3 个）"))
-        composeRule.onNodeWithTag("line_lexeme_memory")
-            .assert(hasText("memory", substring = true))
-            .assert(hasText("/ˈmeməri/", substring = true))
-        // A phrase is one lexeme, listed with its spanning surface.
-        composeRule.onNodeWithTag("line_lexeme_seems to linger")
-            .assert(hasText("seems to linger", substring = true))
-        // No pronunciation means an explicit dash, not an empty row.
-        composeRule.onNodeWithTag("line_lexeme_seems to linger")
-            .assert(hasText("—", substring = true))
+        composeRule.onNodeWithTag("line_lexeme_summary").assertDoesNotExist()
+        composeRule.onNodeWithTag("line_lexeme_memory").assertDoesNotExist()
+        composeRule.onNodeWithTag("line_lexeme_seems to linger").assertDoesNotExist()
     }
 
     @Test
@@ -86,10 +83,9 @@ class TrackDetailLexemeUiTest {
             ),
         )
 
-        // The count is distinct lexemes, not occurrences.
-        composeRule.onNodeWithTag("line_lexeme_summary").assert(hasText("本行词条（1 个）"))
-        // The lemma renders exactly once, so its test tag stays unique.
-        composeRule.onAllNodesWithTag("line_lexeme_linger").assertCountEquals(1)
+        composeRule.onNodeWithTag("current_lyric_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("line_lexeme_summary").assertDoesNotExist()
+        composeRule.onAllNodesWithTag("line_lexeme_linger").assertCountEquals(0)
     }
 
     @Test
@@ -105,6 +101,8 @@ class TrackDetailLexemeUiTest {
             ),
         )
 
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lexeme_pack_missing"))
         composeRule.onNodeWithTag("lexeme_pack_missing")
             .assertIsDisplayed()
             .assert(hasText("英语语言包未安装", substring = true))
@@ -130,10 +128,9 @@ class TrackDetailLexemeUiTest {
         )
 
         composeRule.onNodeWithTag("current_lyric_text").assertIsDisplayed()
-        composeRule.onNodeWithTag("line_lexeme_summary").assert(hasText("本行词条（2 个）"))
-        // The list shows the dictionary form plus its kana reading.
-        composeRule.onNodeWithTag("line_lexeme_残る").assert(hasText("残る（のこる）"))
-        composeRule.onNodeWithTag("line_lexeme_約束").assert(hasText("約束（やくそく）"))
+        composeRule.onNodeWithTag("line_lexeme_summary").assertDoesNotExist()
+        composeRule.onNodeWithTag("line_lexeme_残る").assertDoesNotExist()
+        composeRule.onNodeWithTag("line_lexeme_約束").assertDoesNotExist()
         // Japanese is a supported language now, so no "暂不支持" marker.
         composeRule.onAllNodesWithTag("lexeme_language_unsupported").assertCountEquals(0)
     }
@@ -164,10 +161,52 @@ class TrackDetailLexemeUiTest {
         composeRule.onAllNodesWithTag("lexeme_pack_missing").assertCountEquals(0)
     }
 
+    @Test
+    fun tappingRecognizedTextOpensTheMatchingLearningRecord() {
+        var opened: LexemeLookupTarget? = null
+        val line = lyricLine(1, "Happy rain")
+        setContent(
+            listOf(line),
+            listOf(lineLexeme(1, "happy", "Happy", 0, 5, null, lexemeId = 42)),
+            onLookup = { opened = it },
+        )
+        composeRule.onNodeWithTag("line_lexeme_happy").assertDoesNotExist()
+        composeRule.onNodeWithTag("current_line_lookup_hint").assertIsDisplayed()
+        composeRule.onNodeWithTag("current_lyric_text").performTouchInput {
+            click(androidx.compose.ui.geometry.Offset(10f, centerY))
+        }
+        composeRule.runOnIdle {
+            assertEquals(LexemeLookupTarget(lexemeId = 42, occurrenceId = 1), opened)
+        }
+    }
+
+    @Test
+    fun repeatedWordsKeepDistinctOccurrenceIdentity() {
+        var opened: LexemeLookupTarget? = null
+        val line = lyricLine(1, "Linger, linger")
+        setContent(
+            listOf(line),
+            listOf(
+                lineLexeme(1, "linger", "Linger", 0, 6, null, lexemeId = 200L, occurrenceId = 11),
+                lineLexeme(1, "linger", "linger", 8, 14, null, lexemeId = 200L, occurrenceId = 12),
+            ),
+            onLookup = { opened = it },
+        )
+        composeRule.onNodeWithTag("current_lyric_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("current_lyric_text").performTouchInput {
+            // "Linger, linger": the second occurrence starts after "Linger, ".
+            click(androidx.compose.ui.geometry.Offset(176f, centerY))
+        }
+        composeRule.runOnIdle {
+            assertEquals(LexemeLookupTarget(lexemeId = 200, occurrenceId = 12L), opened)
+        }
+    }
+
     private fun setContent(
         lines: List<LyricLineEntity>,
         lexemes: List<LineLexeme>,
         extraction: FakeExtraction = FakeExtraction(),
+        onLookup: (LexemeLookupTarget) -> Unit = {},
     ) {
         composeRule.setContent {
             MaterialTheme {
@@ -175,6 +214,7 @@ class TrackDetailLexemeUiTest {
                     track = TrackDetailIdentity(trackId = 7L, title = "Midnight Static"),
                     lyricLineDataSource = FakeLyricLineDataSource(lines),
                     onBack = {},
+                    onLookup = onLookup,
                     lexemeDataSource = FakeLexemeDataSource(lexemes),
                     lexemeExtraction = extraction,
                     activeVersionUuid = "version-A",
@@ -213,11 +253,12 @@ class TrackDetailLexemeUiTest {
         end: Int,
         ipa: String?,
         lexemeId: Long = start.toLong() + 100,
+        occurrenceId: Long = start.toLong() + 1,
         language: String = "en",
         reading: String? = null,
         partOfSpeech: String = if (lemma.contains(' ')) "PHRASE" else "noun",
     ) = LineLexeme(
-        occurrenceId = start.toLong() + 1,
+        occurrenceId = occurrenceId,
         lexemeId = lexemeId,
         lyricLineId = lineId,
         lineOrder = 1,
@@ -244,6 +285,15 @@ class TrackDetailLexemeUiTest {
         val versionCalls = mutableListOf<Pair<Long, String>>()
 
         override suspend fun extractTrack(
+            trackId: Long,
+            versionUuid: String,
+        ): LexemeExtractionResult {
+            calls += trackId
+            versionCalls += trackId to versionUuid
+            return result
+        }
+
+        override suspend fun finishInitialPass(
             trackId: Long,
             versionUuid: String,
         ): LexemeExtractionResult {

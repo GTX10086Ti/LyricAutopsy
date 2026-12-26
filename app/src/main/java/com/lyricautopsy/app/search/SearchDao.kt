@@ -47,6 +47,34 @@ data class LexemeHit(
     @ColumnInfo(name = "reading") val reading: String?,
     @ColumnInfo(name = "surface") val surface: String,
     @ColumnInfo(name = "meaning") val meaning: String?,
+    /** Ticket 12: language of the headword; the vocabulary identity is (language, lemma). */
+    @ColumnInfo(name = "language") val language: String = "en",
+    /**
+     * Ticket 12: distinct Songs (not Occurrences) whose active Lyric version
+     * contains at least one Occurrence of this Lexeme. Zero means no current
+     * lyric context; the active-first search partition reads this value.
+     */
+    @ColumnInfo(name = "songCount") val songCount: Int = 0,
+)
+
+/**
+ * Ticket 12: one imported dictionary head that matched local search. The
+ * identity is (language, normalizedForm); [lexemeId] is null for a
+ * dictionary-only head and non-null once the same K has a learning record.
+ * Effective display fields resolve correction -> built-in -> imported here
+ * without promoting imported values into the lexeme columns.
+ */
+data class DictionaryHit(
+    @ColumnInfo(name = "language") val language: String,
+    @ColumnInfo(name = "normalizedForm") val normalizedForm: String,
+    @ColumnInfo(name = "displayForm") val displayForm: String,
+    @ColumnInfo(name = "lexemeId") val lexemeId: Long?,
+    @ColumnInfo(name = "trackId") val trackId: Long,
+    @ColumnInfo(name = "lyricLineId") val lyricLineId: Long,
+    @ColumnInfo(name = "surface") val surface: String,
+    @ColumnInfo(name = "reading") val reading: String?,
+    @ColumnInfo(name = "meaning") val meaning: String?,
+    @ColumnInfo(name = "songCount") val songCount: Int = 0,
 )
 
 /**
@@ -146,18 +174,53 @@ interface SearchDao {
                ), '') AS surface,
                l.normalizedForm AS lemma,
                l.displayForm AS displayForm,
-               l.reading AS reading,
+               l.language AS language,
+               CASE WHEN l.language = 'ja' THEN COALESCE((
+                 SELECT v.value FROM user_overrides v
+                 WHERE v.lexemeId = l.id AND v.field = 'READING'
+                 ORDER BY v.overrideId DESC LIMIT 1
+               ), NULLIF(TRIM(l.reading), ''), (
+                 SELECT s.reading FROM vocabulary_senses s
+                 WHERE s.language = l.language AND s.normalizedForm = l.normalizedForm
+                   AND s.reading IS NOT NULL AND TRIM(s.reading) <> ''
+                 ORDER BY s.senseOrder ASC LIMIT 1
+               )) ELSE l.reading END AS reading,
                COALESCE((
                  SELECT v.value FROM user_overrides v
                  WHERE v.lexemeId = l.id AND v.field = 'MEANING'
                  ORDER BY v.overrideId DESC LIMIT 1
-               ), l.baseMeaning) AS meaning
+               ), NULLIF(TRIM(l.baseMeaning), ''), (
+                 SELECT s.meaning FROM vocabulary_senses s
+                 WHERE s.language = l.language AND s.normalizedForm = l.normalizedForm
+                   AND s.meaning IS NOT NULL AND TRIM(s.meaning) <> ''
+                 ORDER BY s.senseOrder ASC LIMIT 1
+               )) AS meaning,
+               COALESCE((
+                 SELECT COUNT(DISTINCT ll.trackId) FROM occurrences o
+                 JOIN lyric_lines ll ON ll.id = o.lyricLineId
+                 JOIN track_lyric_state s
+                   ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid
+                 WHERE o.lexemeId = l.id
+               ), 0) AS songCount
         FROM lexemes l
         WHERE (
                 l.normalizedForm LIKE :pattern ESCAPE '\'
              OR l.displayForm LIKE :pattern ESCAPE '\'
-             OR l.reading LIKE :pattern ESCAPE '\'
-             OR l.reading LIKE :foldedPattern ESCAPE '\'
+             OR COALESCE((
+                  SELECT v.value FROM user_overrides v
+                  WHERE v.lexemeId = l.id AND v.field = 'READING'
+                  ORDER BY v.overrideId DESC LIMIT 1
+                ), l.reading) LIKE :pattern ESCAPE '\'
+             OR COALESCE((
+                  SELECT v.value FROM user_overrides v
+                  WHERE v.lexemeId = l.id AND v.field = 'READING'
+                  ORDER BY v.overrideId DESC LIMIT 1
+                ), l.reading) LIKE :foldedPattern ESCAPE '\'
+             OR COALESCE((
+                  SELECT v.value FROM user_overrides v
+                  WHERE v.lexemeId = l.id AND v.field = 'IPA'
+                  ORDER BY v.overrideId DESC LIMIT 1
+                ), l.ipa) LIKE :pattern ESCAPE '\'
              OR l.baseMeaning LIKE :pattern ESCAPE '\'
              OR COALESCE((
                   SELECT v.value FROM user_overrides v
@@ -179,6 +242,113 @@ interface SearchDao {
         pattern: String,
         foldedPattern: String,
     ): Flow<List<LexemeHit>>
+
+    /**
+     * Ticket 12: imported dictionary matches across both languages. Headword
+     * prefix candidates use the indexed folded `searchKey` range; existing
+     * spelling, reading and meaning matches stay available through LIKE. One
+     * row per (language, normalizedForm); a LEFT JOIN finds an existing
+     * learning record and its active context without creating one. Senses are
+     * never loaded in bulk: only the first nonblank value per effective field
+     * is projected.
+     */
+    @Query(
+        """
+        SELECT e.language AS language,
+               e.normalizedForm AS normalizedForm,
+               CASE WHEN l.id IS NOT NULL AND TRIM(COALESCE(l.displayForm, '')) <> ''
+                    THEN l.displayForm ELSE e.displayForm END AS displayForm,
+               l.id AS lexemeId,
+               COALESCE((
+                 SELECT ll.trackId FROM occurrences o
+                 JOIN lyric_lines ll ON ll.id = o.lyricLineId
+                 JOIN track_lyric_state s
+                   ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid
+                 WHERE o.lexemeId = l.id
+                 ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC
+                 LIMIT 1
+               ), 0) AS trackId,
+               COALESCE((
+                 SELECT ll.id FROM occurrences o
+                 JOIN lyric_lines ll ON ll.id = o.lyricLineId
+                 JOIN track_lyric_state s
+                   ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid
+                 WHERE o.lexemeId = l.id
+                 ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC
+                 LIMIT 1
+               ), 0) AS lyricLineId,
+               COALESCE((
+                 SELECT o.surface FROM occurrences o
+                 JOIN lyric_lines ll ON ll.id = o.lyricLineId
+                 JOIN track_lyric_state s
+                   ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid
+                 WHERE o.lexemeId = l.id
+                 ORDER BY ll.lineOrder ASC, o.utf16Start ASC, o.id ASC
+                 LIMIT 1
+               ), '') AS surface,
+               CASE WHEN e.language = 'ja' THEN COALESCE((
+                 SELECT v.value FROM user_overrides v
+                 WHERE v.lexemeId = l.id AND v.field = 'READING'
+                 ORDER BY v.overrideId DESC LIMIT 1
+               ), NULLIF(TRIM(l.reading), ''), (
+                 SELECT s.reading FROM vocabulary_senses s
+                 WHERE s.language = e.language AND s.normalizedForm = e.normalizedForm
+                   AND s.reading IS NOT NULL AND TRIM(s.reading) <> ''
+                 ORDER BY s.senseOrder ASC LIMIT 1
+               )) ELSE l.reading END AS reading,
+               COALESCE((
+                 SELECT v.value FROM user_overrides v
+                 WHERE v.lexemeId = l.id AND v.field = 'MEANING'
+                 ORDER BY v.overrideId DESC LIMIT 1
+               ), NULLIF(TRIM(l.baseMeaning), ''), (
+                 SELECT s.meaning FROM vocabulary_senses s
+                 WHERE s.language = e.language AND s.normalizedForm = e.normalizedForm
+                   AND s.meaning IS NOT NULL AND TRIM(s.meaning) <> ''
+                 ORDER BY s.senseOrder ASC LIMIT 1
+               )) AS meaning,
+               COALESCE((
+                 SELECT COUNT(DISTINCT ll.trackId) FROM occurrences o
+                 JOIN lyric_lines ll ON ll.id = o.lyricLineId
+                 JOIN track_lyric_state s
+                   ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid
+                 WHERE o.lexemeId = l.id
+               ), 0) AS songCount
+        FROM (
+          SELECT e.language, e.normalizedForm, e.displayForm FROM vocabulary_entries e
+          WHERE e.language = 'en' AND e.searchKey >= :enPrefix
+            AND (:enUpper IS NULL OR e.searchKey < :enUpper)
+          UNION
+          SELECT e.language, e.normalizedForm, e.displayForm FROM vocabulary_entries e
+          WHERE e.language = 'ja' AND e.searchKey >= :jaPrefix
+            AND (:jaUpper IS NULL OR e.searchKey < :jaUpper)
+          UNION
+          SELECT e.language, e.normalizedForm, e.displayForm FROM vocabulary_entries e
+          WHERE e.displayForm LIKE :pattern ESCAPE '\'
+             OR e.normalizedForm LIKE :pattern ESCAPE '\'
+          UNION
+          SELECT e.language, e.normalizedForm, e.displayForm FROM vocabulary_entries e
+          WHERE EXISTS (
+            SELECT 1 FROM vocabulary_senses s
+            WHERE s.language = e.language AND s.normalizedForm = e.normalizedForm
+              AND (s.meaning LIKE :pattern ESCAPE '\'
+                OR s.reading LIKE :pattern ESCAPE '\'
+                OR s.reading LIKE :foldedPattern ESCAPE '\'
+                OR s.ipa LIKE :pattern ESCAPE '\')
+          )
+        ) AS e
+        LEFT JOIN lexemes l
+          ON l.language = e.language AND l.normalizedForm = e.normalizedForm
+        ORDER BY e.language ASC, e.normalizedForm ASC
+        """,
+    )
+    fun observeDictionaryHits(
+        enPrefix: String,
+        enUpper: String?,
+        jaPrefix: String,
+        jaUpper: String?,
+        pattern: String,
+        foldedPattern: String,
+    ): Flow<List<DictionaryHit>>
 
     /**
      * Ticket 12: notes and tags are global learner data, so they remain

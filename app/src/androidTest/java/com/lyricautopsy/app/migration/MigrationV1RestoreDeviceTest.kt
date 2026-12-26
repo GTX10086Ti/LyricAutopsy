@@ -32,7 +32,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
- * Ticket 15: restore a v1 backup into the upgraded v14 library and verify the
+ * Ticket 15: restore a v1 backup into the upgraded v15 library and verify the
  * same identities, failure rollback and staged-audio cleanup on device.
  */
 @RunWith(AndroidJUnit4::class)
@@ -141,7 +141,7 @@ class MigrationV1RestoreDeviceTest {
             deleteDatabase(targetName)
         }
         seedPopulatedV13(referenceName)
-        val upgraded = openMigratedV14(referenceName)
+        val upgraded = openMigratedV15(referenceName)
         cleanups += { runCatching { upgraded.close() } }
 
         val packageBytes = buildV1Package(upgraded)
@@ -202,7 +202,7 @@ class MigrationV1RestoreDeviceTest {
         cleanups += { runCatching { reopenedTarget.close() } }
         cleanups += { runCatching { reopenedReference.close() } }
 
-        assertEquals("Room schema counter stays v14", listOf(listOf("14")), queryRows(reopenedTarget, "PRAGMA user_version"))
+        assertEquals("Room schema counter stays v15", listOf(listOf("15")), queryRows(reopenedTarget, "PRAGMA user_version"))
         assertEquals(
             listOf(
                 listOf(
@@ -400,12 +400,13 @@ class MigrationV1RestoreDeviceTest {
         assertTrue(audioDir.walkTopDown().none { it.isFile })
     }
 
-    private fun openMigratedV14(name: String): LyricAutopsyDatabase {
+    private fun openMigratedV15(name: String): LyricAutopsyDatabase {
         val db = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, name)
             .addMigrations(
                 LyricAutopsyMigrations.MIGRATION_11_12,
                 LyricAutopsyMigrations.MIGRATION_12_13,
                 LyricAutopsyMigrations.MIGRATION_13_14,
+                LyricAutopsyMigrations.MIGRATION_14_15,
             )
             .allowMainThreadQueries()
             .build()

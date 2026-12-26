@@ -106,7 +106,7 @@ class MigrationV2RoundTripDeviceTest {
         val assembly = assemble(source, MigrationMediaPolicy.METADATA_ONLY)
         assertEquals(sourceCountsBefore, rowCounts(source))
         val packageValue = assembly.packageValue
-        assertEquals(MIGRATION_PACKAGE_SCHEMA_VERSION, packageValue.manifest.schemaVersion)
+        assertEquals(MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION, packageValue.manifest.schemaVersion)
         assertEquals(MigrationSections.ALL_V2, packageValue.sections.keys.toList())
         val summary = packageValue.manifest.dataSummary
         assertEquals(1, summary.tracks)
@@ -811,8 +811,32 @@ class MigrationV2RoundTripDeviceTest {
             ),
         )
         val result = assembler.assemble(policy)
-        return (result as? MigrationPackageAssemblyResult.Ready
+        val current = (result as? MigrationPackageAssemblyResult.Ready
             ?: throw AssertionError("export rejected: $result")).assembly
+        // Ticket 21 bumps the current package to v3; this device suite keeps
+        // exercising the v2 restore path with the same assembled content.
+        return asLegacyV2(current)
+    }
+
+    private fun asLegacyV2(assembly: MigrationPackageAssembly): MigrationPackageAssembly {
+        val sections = LinkedHashMap<String, String>()
+        MigrationSections.ALL_V2.forEach { section ->
+            sections[section] = assembly.packageValue.sections.getValue(section)
+        }
+        val summary = MigrationDataSummary.fromSections(
+            sections,
+            MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION,
+        ) ?: throw AssertionError("v2 sections are not arrays")
+        val packageValue = MigrationPackage(
+            manifest = assembly.packageValue.manifest.copy(
+                schemaVersion = MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION,
+                checksums = MigrationChecksums.compute(sections),
+                dataSummary = summary,
+            ),
+            sections = sections,
+        )
+        val text = (MigrationManifestCodec.encode(packageValue) as MigrationPackageEncode.Valid).text
+        return MigrationPackageAssembly(text, packageValue, assembly.audio)
     }
 
     private suspend fun logicalSongSnapshot(

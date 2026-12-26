@@ -136,6 +136,30 @@ class LibraryLexemeBackfillTest {
         assertEquals(0, result.failedTrackCount)
     }
 
+    @Test
+    fun `no pending first-pass work is neither extracted nor skipped`() = runBlocking {
+        val tracks = FakeTrackLibrary(ids = listOf(11L, 12L))
+        val extraction = object : LexemeExtraction {
+            override suspend fun extractTrack(
+                trackId: Long,
+                versionUuid: String,
+            ): LexemeExtractionResult = error("explicit extraction must not run")
+
+            override suspend fun finishInitialPass(
+                trackId: Long,
+                versionUuid: String,
+            ): LexemeExtractionResult = LexemeExtractionResult.NoPendingWork(trackId, versionUuid)
+        }
+
+        val result = DefaultLibraryLexemeBackfill(tracks, extraction).backfillAll()
+
+        assertEquals(2, result.totalTracks)
+        assertEquals(0, result.extractedTracks)
+        assertEquals(0, result.skippedTracks)
+        assertEquals(0, result.failedTrackCount)
+        assertTrue(result.skippedLanguages.isEmpty())
+    }
+
     private class FakeTrackLibrary(
         ids: List<Long>,
         versions: Map<Long, String> = ids.associateWith { "version-$it" },
@@ -208,5 +232,10 @@ class LibraryLexemeBackfillTest {
                 skippedLanguages = partialSkipped[trackId].orEmpty().toList(),
             )
         }
+
+        override suspend fun finishInitialPass(
+            trackId: Long,
+            versionUuid: String,
+        ): LexemeExtractionResult = extractTrack(trackId, versionUuid)
     }
 }

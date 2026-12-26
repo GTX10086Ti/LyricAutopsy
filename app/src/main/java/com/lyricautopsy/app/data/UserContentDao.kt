@@ -23,6 +23,10 @@ data class TrackUserContentRow(
     @ColumnInfo(name = "familiarity") val familiarity: String?,
     @ColumnInfo(name = "hidden") val hidden: Boolean?,
     @ColumnInfo(name = "meaningOverride") val meaningOverride: String?,
+    /** Ticket 10: the English IPA correction, or null when only the base IPA applies. */
+    @ColumnInfo(name = "ipaOverride") val ipaOverride: String? = null,
+    /** Ticket 10: the Japanese kana correction, or null when only the base reading applies. */
+    @ColumnInfo(name = "readingOverride") val readingOverride: String? = null,
 )
 
 /** One `(lexeme, tag name)` edge of a track's lexemes. */
@@ -106,7 +110,8 @@ interface UserContentDao {
         "SELECT t.lexemeId AS lexemeId, c.note AS note, c.familiarity AS familiarity, " +
             "c.hidden AS hidden, " +
             "(SELECT v.value FROM user_overrides v " +
-            "WHERE v.lexemeId = t.lexemeId AND v.field = :field LIMIT 1) AS meaningOverride " +
+            "WHERE v.lexemeId = t.lexemeId AND v.field = :field LIMIT 1) AS meaningOverride, " +
+            "NULL AS ipaOverride, NULL AS readingOverride " +
             "FROM (SELECT DISTINCT o.lexemeId AS lexemeId FROM occurrences o " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
             "JOIN track_lyric_state s " +
@@ -118,6 +123,36 @@ interface UserContentDao {
     fun observeTrackContentRows(
         trackId: Long,
         field: String,
+    ): Flow<List<TrackUserContentRow>>
+
+    /**
+     * Ticket 10: the same active-version projection with pronunciation
+     * corrections alongside the meaning one. Each field is resolved separately:
+     * a row stored under another field is never projected as the meaning, an
+     * IPA correction is not projected as a kana reading, and vice versa.
+     */
+    @Query(
+        "SELECT t.lexemeId AS lexemeId, c.note AS note, c.familiarity AS familiarity, " +
+            "c.hidden AS hidden, " +
+            "(SELECT v.value FROM user_overrides v " +
+            "WHERE v.lexemeId = t.lexemeId AND v.field = :meaningField LIMIT 1) AS meaningOverride, " +
+            "(SELECT v.value FROM user_overrides v " +
+            "WHERE v.lexemeId = t.lexemeId AND v.field = :ipaField LIMIT 1) AS ipaOverride, " +
+            "(SELECT v.value FROM user_overrides v " +
+            "WHERE v.lexemeId = t.lexemeId AND v.field = :readingField LIMIT 1) AS readingOverride " +
+            "FROM (SELECT DISTINCT o.lexemeId AS lexemeId FROM occurrences o " +
+            "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
+            "JOIN track_lyric_state s " +
+            "ON s.trackId = ll.trackId AND s.activeVersionUuid = ll.versionUuid " +
+            "WHERE ll.trackId = :trackId) t " +
+            "LEFT JOIN user_lexeme_content c ON c.lexemeId = t.lexemeId " +
+            "ORDER BY t.lexemeId ASC",
+    )
+    fun observeTrackContentRowsWithPronunciation(
+        trackId: Long,
+        meaningField: String,
+        ipaField: String,
+        readingField: String,
     ): Flow<List<TrackUserContentRow>>
 
     @Query(
@@ -188,9 +223,27 @@ interface UserContentDao {
         insertLexemeTag(LexemeTagEntity(lexemeId = lexemeId, tagId = tagId))
     }
 
-    /** REPLACE relies on the unique `(lexemeId, field)` index for one override per field. */
+    @Query("SELECT language FROM lexemes WHERE id = :lexemeId LIMIT 1")
+    suspend fun lexemeLanguage(lexemeId: Long): String?
+
+    /** Raw insert used only after field/language compatibility has been checked. */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertOverride(override: UserOverrideEntity): Long
+    suspend fun insertOverrideRaw(override: UserOverrideEntity): Long
+
+    /**
+     * Ticket 10: rejects an override whose field is blank/unknown, whose lexeme
+     * is missing, or whose language/field pair is incompatible (IPA for Japanese,
+     * READING for English). Returns the row id, or -1 when nothing was written;
+     * an existing stored correction is left untouched on rejection.
+     */
+    @Transaction
+    suspend fun upsertOverride(override: UserOverrideEntity): Long {
+        val field = UserOverrideField.fromStorageKey(override.field) ?: return -1L
+        if (override.field != field.storageKey) return -1L
+        val language = lexemeLanguage(override.lexemeId) ?: return -1L
+        if (!field.compatibleWith(language)) return -1L
+        return insertOverrideRaw(override)
+    }
 
     @Query("DELETE FROM user_overrides WHERE lexemeId = :lexemeId AND field = :field")
     suspend fun deleteOverride(lexemeId: Long, field: String)

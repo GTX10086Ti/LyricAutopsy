@@ -1,6 +1,7 @@
 package com.lyricautopsy.app.migration
 
 import com.lyricautopsy.app.data.MediaSourceKind
+import com.lyricautopsy.app.data.UserOverrideField
 import com.lyricautopsy.app.usercontent.Json
 import com.lyricautopsy.app.usercontent.JsonValue
 import com.lyricautopsy.app.usercontent.MAX_JSON_CHARS
@@ -23,7 +24,7 @@ class MigrationV2ContractTest {
         val verified = MigrationImportFixtures.verified()
         val packageValue = verified.packageValue
 
-        assertEquals(MIGRATION_PACKAGE_SCHEMA_VERSION, packageValue.manifest.schemaVersion)
+        assertEquals(MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION, packageValue.manifest.schemaVersion)
         assertEquals(MigrationSections.ALL_V2, verified.sections.map { it.name })
         assertEquals(MigrationSections.ALL_V2.toSet(), packageValue.manifest.checksums.keys)
         assertEquals(4, packageValue.manifest.dataSummary.lyricVersions)
@@ -140,8 +141,11 @@ class MigrationV2ContractTest {
 
         // A v2 manifest cannot smuggle the v1 section list.
         val v2Manifest = packageValue.manifest.copy(
-            schemaVersion = MIGRATION_PACKAGE_SCHEMA_VERSION,
-            dataSummary = MigrationDataSummary.fromSections(sections)!!,
+            schemaVersion = MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION,
+            dataSummary = MigrationDataSummary.fromSections(
+                sections,
+                MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION,
+            )!!,
         )
         val v2Text = (MigrationManifestCodec.encode(
             packageValue.copy(manifest = v2Manifest),
@@ -333,6 +337,70 @@ class MigrationV2ContractTest {
             MigrationPackageValidation.rejection(audioMissingTrack)
                 .orEmpty().contains("missing-audio-track"),
         )
+    }
+
+    @Test
+    fun `full package accepts IPA and READING but rejects language-incompatible overrides`() {
+        val valid = validContent()
+        val withPronunciation = valid.copy(
+            userContent = valid.userContent.map { entry ->
+                if (entry.externalUuid == MigrationImportFixtures.EN_LEXEME) {
+                    entry.copy(
+                        overrides = entry.overrides + listOf(
+                            ExportedUserOverride(
+                                UserOverrideField.IPA.storageKey,
+                                "/ˈlɪŋɡə/",
+                                MigrationImportFixtures.REVIEWED_AT,
+                            ),
+                        ),
+                    )
+                } else {
+                    entry
+                }
+            },
+        )
+        assertNull(MigrationPackageValidation.rejection(withPronunciation))
+
+        val incompatible = valid.copy(
+            userContent = listOf(
+                ExportedUserContent(
+                    externalUuid = MigrationImportFixtures.EN_LEXEME,
+                    note = null,
+                    familiarity = "UNKNOWN",
+                    hidden = false,
+                    tags = emptyList(),
+                    overrides = listOf(
+                        ExportedUserOverride(
+                            UserOverrideField.READING.storageKey,
+                            "よみ",
+                            MigrationImportFixtures.REVIEWED_AT,
+                        ),
+                    ),
+                    updatedAt = null,
+                ),
+            ),
+        )
+        assertTrue(
+            MigrationPackageValidation.rejection(incompatible)
+                .orEmpty().contains("不适用于语言 en"),
+        )
+
+        val unknownField = valid.copy(
+            userContent = listOf(
+                ExportedUserContent(
+                    externalUuid = MigrationImportFixtures.EN_LEXEME,
+                    note = null,
+                    familiarity = "UNKNOWN",
+                    hidden = false,
+                    tags = emptyList(),
+                    overrides = listOf(
+                        ExportedUserOverride("", "x", MigrationImportFixtures.REVIEWED_AT),
+                    ),
+                    updatedAt = null,
+                ),
+            ),
+        )
+        assertNotNull(MigrationPackageValidation.rejection(unknownField))
     }
 
     @Test

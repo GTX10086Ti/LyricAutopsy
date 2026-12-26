@@ -3,6 +3,7 @@ package com.lyricautopsy.app.migration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasText
@@ -35,13 +36,15 @@ class MigrationExportUiDeviceTest {
         val controller = FakeController()
         val destination = FakeDestination()
         var pickedPolicy: MigrationMediaPolicy? = null
+        var pickedIncludeDictionaries: Boolean? = null
 
         composeRule.setContent {
             MaterialTheme {
                 MigrationExportControls(
                     controller = controller,
-                    onRequestDestination = { policy, handOff ->
+                    onRequestDestination = { policy, includeDictionaries, handOff ->
                         pickedPolicy = policy
+                        pickedIncludeDictionaries = includeDictionaries
                         handOff(destination)
                     },
                 )
@@ -52,6 +55,7 @@ class MigrationExportUiDeviceTest {
         composeRule.onNodeWithTag("migration_export_policy_audio").performClick()
         composeRule.onNodeWithTag("migration_export_preview").performClick()
         assertEquals(MigrationMediaPolicy.WITH_AUDIO, controller.preparedPolicy)
+        assertEquals(true, controller.preparedIncludeDictionaries)
 
         controller.emit(
             MigrationExportUiState(
@@ -90,7 +94,9 @@ class MigrationExportUiDeviceTest {
 
         composeRule.onNodeWithTag("migration_export_start").assertIsEnabled().performClick()
         assertEquals(MigrationMediaPolicy.WITH_AUDIO, pickedPolicy)
+        assertEquals(true, pickedIncludeDictionaries)
         assertEquals(destination, controller.startedDestination)
+        assertEquals(true, controller.startedIncludeDictionaries)
 
         controller.emit(
             MigrationExportUiState(
@@ -154,12 +160,76 @@ class MigrationExportUiDeviceTest {
         composeRule.onAllNodes(hasText("Manifest", substring = true)).assertCountEquals(0)
     }
 
+    @Test
+    fun includeImportedDictionariesIsOnByDefaultAndExplainsWhatRemainsWhenDisabled() {
+        val controller = FakeController()
+        val destination = FakeDestination()
+        var pickedIncludeDictionaries: Boolean? = null
+
+        composeRule.setContent {
+            MaterialTheme {
+                MigrationExportControls(
+                    controller = controller,
+                    onRequestDestination = { _, includeDictionaries, handOff ->
+                        pickedIncludeDictionaries = includeDictionaries
+                        handOff(destination)
+                    },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("migration_export_toggle").performClick()
+        composeRule.onNodeWithTag("migration_export_include_dictionaries")
+            .assertIsDisplayed()
+            .assertIsOn()
+        composeRule.onNodeWithTag("migration_export_include_dictionaries_note")
+            .assertTextContains("参考词典", substring = true)
+
+        // Media choices stay independent from the dictionary choice.
+        composeRule.onNodeWithTag("migration_export_policy_audio").performClick()
+        composeRule.onNodeWithTag("migration_export_include_dictionaries").performClick()
+        composeRule.onNodeWithTag("migration_export_include_dictionaries_note")
+            .assertTextContains("歌曲", substring = true)
+        composeRule.onNodeWithTag("migration_export_include_dictionaries_note")
+            .assertTextContains("个人纠正", substring = true)
+        composeRule.onNodeWithTag("migration_export_include_dictionaries_note")
+            .assertTextContains("学习范围", substring = true)
+        composeRule.onNodeWithTag("migration_export_include_dictionaries_note")
+            .assertTextContains("重新导入词典", substring = true)
+
+        composeRule.onNodeWithTag("migration_export_preview").performClick()
+        assertEquals(MigrationMediaPolicy.WITH_AUDIO, controller.preparedPolicy)
+        assertEquals(false, controller.preparedIncludeDictionaries)
+
+        controller.emit(
+            MigrationExportUiState(
+                phase = MigrationExportPhase.READY,
+                preview = MigrationExportPreview(
+                    policy = MigrationMediaPolicy.WITH_AUDIO,
+                    summary = MigrationDataSummary(tracks = 1, lexemes = 1),
+                    audioEstimate = MigrationAudioEstimate(
+                        copiesAudio = true,
+                        candidateCount = 1,
+                        fileCount = 1,
+                        totalBytes = 1_024L,
+                        unknownSizeCount = 0,
+                    ),
+                    includeDictionaries = false,
+                ),
+            ),
+        )
+        composeRule.onNodeWithTag("migration_export_start").performClick()
+        assertEquals(false, pickedIncludeDictionaries)
+        assertEquals(false, controller.startedIncludeDictionaries)
+    }
+
     private class FakeController : MigrationExportUiController {
         private val mutableState = MutableStateFlow(MigrationExportUiState())
         override val state: StateFlow<MigrationExportUiState> = mutableState
 
         var preparedPolicy: MigrationMediaPolicy? = null
+        var preparedIncludeDictionaries: Boolean? = null
         var startedDestination: MigrationExportDestination? = null
+        var startedIncludeDictionaries: Boolean? = null
         var cancelCount: Int = 0
         var retryCount: Int = 0
 
@@ -167,12 +237,18 @@ class MigrationExportUiDeviceTest {
             mutableState.value = next
         }
 
-        override fun prepare(policy: MigrationMediaPolicy) {
+        override fun prepare(policy: MigrationMediaPolicy, includeDictionaries: Boolean) {
             preparedPolicy = policy
+            preparedIncludeDictionaries = includeDictionaries
         }
 
-        override fun start(policy: MigrationMediaPolicy, destination: MigrationExportDestination) {
+        override fun start(
+            policy: MigrationMediaPolicy,
+            destination: MigrationExportDestination,
+            includeDictionaries: Boolean,
+        ) {
             startedDestination = destination
+            startedIncludeDictionaries = includeDictionaries
         }
 
         override fun cancel() {

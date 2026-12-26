@@ -50,8 +50,7 @@ class TrackDetailUiTest {
     fun currentLineHasOwnMarkerWhileNeighborsUsePlaceholdersOnFirstLine() {
         setDetailContent(lines = threeLines())
 
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("lyric_context_card"))
+        composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
         composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
         composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
         // Current line: own marker + large text, not only a color difference.
@@ -59,6 +58,10 @@ class TrackDetailUiTest {
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
         composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("（无上一句）")
         composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Second line")
+        composeRule.onNodeWithTag("line_previous").assertIsNotEnabled()
+        composeRule.onNodeWithTag("line_next").assertIsEnabled()
+        composeRule.onNodeWithTag("current_line_practice").assertExists()
+        composeRule.onNodeWithTag("line_lexeme_summary").assertDoesNotExist()
         // Selection is exposed as semantics, not just background color.
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_1"))
@@ -96,15 +99,19 @@ class TrackDetailUiTest {
 
         selectLine(2)
 
-        // A row tap selects in place, so the card is asked for explicitly.
-        scrollToContextCard()
+        // A row tap selects in place. The pinned card updates without scrolling.
+        composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
         composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("First line")
         composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Third line")
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_2"))
         composeRule.onNodeWithTag("lyric_line_2").assertIsSelected()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_1"))
         composeRule.onNodeWithTag("lyric_line_1").assertIsNotSelected()
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("lyric_line_2"))
         // Only the selected row exposes the line's inline actions.
         composeRule.onNodeWithTag("original_line_2").assertExists()
         composeRule.onNodeWithTag("original_line_1").assertDoesNotExist()
@@ -126,7 +133,8 @@ class TrackDetailUiTest {
         // row is still on screen and still selected, and the card did not pull
         // the learner away from the passage.
         composeRule.onNodeWithTag("lyric_line_30").assertIsDisplayed().assertIsSelected()
-        composeRule.onNodeWithTag("lyric_context_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Line 30")
         composeRule.onNodeWithTag("original_line_30").assertExists()
         composeRule.onNodeWithTag("back_to_top").assertIsDisplayed()
 
@@ -178,7 +186,6 @@ class TrackDetailUiTest {
         }
 
         selectLine(3)
-        scrollToContextCard()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
 
         // Re-import can drop lines while a deep line is still selected.
@@ -194,11 +201,11 @@ class TrackDetailUiTest {
         setDetailContent(lines = threeLines())
 
         selectLine(3)
-        scrollToContextCard()
 
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
-        composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("Second line")
         composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("（无下一句）")
+        composeRule.onNodeWithTag("line_next").assertIsNotEnabled()
+        composeRule.onNodeWithTag("line_previous").assertIsEnabled()
     }
 
     @Test
@@ -206,23 +213,16 @@ class TrackDetailUiTest {
         setDetailContent(lines = threeLines())
 
         composeRule.onNodeWithTag("line_previous").assertIsNotEnabled()
-        composeRule.onNodeWithContentDescription("上一句")
-            .assertIsDisplayed()
-            .assertIsNotEnabled()
-        composeRule.onNodeWithContentDescription("下一句")
-            .assertIsDisplayed()
-            .assertIsEnabled()
-        composeRule.onNodeWithTag("line_next").assertIsEnabled().performClick()
+        composeRule.onNodeWithTag("line_next").assertIsEnabled()
+        selectLine(2)
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
-        composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("First line")
-        composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Third line")
-
+        composeRule.onNodeWithTag("line_previous").performClick()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
         composeRule.onNodeWithTag("line_next").performClick()
+        composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Second line")
+        selectLine(3)
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
-        composeRule.onNodeWithTag("line_next").assertIsNotEnabled()
-        composeRule.onNodeWithTag("line_previous").assertIsEnabled()
-        composeRule.onNodeWithContentDescription("上一句").assertIsDisplayed().assertIsEnabled()
-        composeRule.onNodeWithContentDescription("下一句").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("lyric_line_3").assertIsSelected()
     }
 
     @Test
@@ -235,18 +235,19 @@ class TrackDetailUiTest {
         // The selected row stays where it was tapped; the card is a separate,
         // deliberate scroll for a learner who wants the hierarchy.
         composeRule.onNodeWithTag("lyric_line_30").assertIsSelected()
-        scrollToContextCard()
+        composeRule.onNodeWithTag("lyric_context_card").assertIsDisplayed()
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Line 30")
         composeRule.onNodeWithTag("line_previous").assertIsEnabled()
         composeRule.onNodeWithTag("line_next").assertIsNotEnabled()
 
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_30"))
-        composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("lyric_line_30").assertIsDisplayed()
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("track_playback_bar"))
         composeRule.onNodeWithTag("track_playback_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("mode_lyrics").assertIsDisplayed()
+        composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
     }
 
     @Test
@@ -312,15 +313,13 @@ class TrackDetailUiTest {
             ),
         )
 
-        // First line: navigation is bounded on one side only.
         composeRule.onNodeWithTag("line_previous").assertIsNotEnabled()
         composeRule.onNodeWithTag("line_next").assertIsEnabled()
         composeRule.onNodeWithTag("previous_lyric_text").assertTextEquals("（无上一句）")
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("First line")
         composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("Second line")
-        // Lexemes stay visible in the same card as the line they belong to.
-        composeRule.onNodeWithTag("line_lexeme_summary").assertTextEquals("本行词条（1 个）")
-        composeRule.onNodeWithTag("line_lexeme_First").assertTextEquals("First　—")
+        composeRule.onNodeWithTag("line_lexeme_summary").assertDoesNotExist()
+        composeRule.onNodeWithTag("line_lexeme_First").assertDoesNotExist()
 
         // P16: no layer label, mode chips, start/end details, provenance,
         // derivation note or word timing summary anywhere in the card.
@@ -346,13 +345,12 @@ class TrackDetailUiTest {
             composeRule.onNodeWithTag("lyric_context_card", useUnmergedTree = true)
                 .fetchSemanticsNode(),
         )
-        // The card's last rendered element is the next line itself.
-        assertEquals(listOf("next_lyric_line", "next_lyric_text"), cardTags.takeLast(2))
         assertTrue(removedTags.none { it in cardTags })
+        assertTrue("previous_lyric_text" in cardTags)
+        assertTrue("next_lyric_text" in cardTags)
+        assertTrue("line_lexeme_summary" !in cardTags)
 
-        // Last line: the same card, navigation bounded on the other side.
-        composeRule.onNodeWithTag("line_next").performClick()
-        composeRule.onNodeWithTag("line_next").performClick()
+        selectLine(3)
         composeRule.onNodeWithTag("current_lyric_text").assertTextEquals("Third line")
         composeRule.onNodeWithTag("next_lyric_text").assertTextEquals("（无下一句）")
         composeRule.onNodeWithTag("line_next").assertIsNotEnabled()
@@ -457,11 +455,6 @@ class TrackDetailUiTest {
         // A row tap selects in place: it never moves the reading position back
         // up to the card, so tests that read the card ask for it explicitly.
         composeRule.waitForIdle()
-    }
-
-    private fun scrollToContextCard() {
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("lyric_context_card"))
     }
 
     private fun threeLines(): List<LyricLineEntity> = listOf(

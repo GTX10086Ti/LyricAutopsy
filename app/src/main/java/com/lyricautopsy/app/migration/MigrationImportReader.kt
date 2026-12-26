@@ -39,7 +39,11 @@ object MigrationImportReader {
                 // The duplicate rows are already visible as a blocking conflict;
                 // cancel is the only legal action, so no typed rows are needed.
                 return MigrationImportRead.Ready(
-                    preview = previewOf(verified, duplicateConflicts, audio = emptyList()),
+                    preview = previewOf(
+                        verified,
+                        duplicateConflicts,
+                        audio = emptyList(),
+                    ),
                     snapshot = emptySnapshot(packageValue),
                 )
             }
@@ -53,13 +57,15 @@ object MigrationImportReader {
         if (structural != null) return MigrationImportRead.Rejected(structural)
 
         val audio = audioPreview(snapshot, verified, packageValue.manifest.mediaPolicy)
-        val conflicts = duplicateConflicts + MigrationImportMerge.conflicts(snapshot, local)
+        val conflicts = duplicateConflicts +
+            MigrationImportMerge.conflicts(snapshot, local)
         return MigrationImportRead.Ready(
             preview = previewOf(verified, conflicts, audio),
             snapshot = snapshot,
             expectedActiveVersions = snapshot.tracks.associate { track ->
                 track.externalUuid to local.activeVersionUuids[track.externalUuid]
             },
+            expectedVocabulary = local.vocabulary,
         )
     }
 
@@ -79,7 +85,8 @@ object MigrationImportReader {
         val schemaVersion = manifest.schemaVersion
         val expectedSections = MigrationSections.forSchemaVersion(schemaVersion)
             ?: return "不支持的迁移包 schemaVersion：$schemaVersion，" +
-                "仅支持 $MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION 或 " +
+                "仅支持 $MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION、" +
+                "$MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION 或 " +
                 MIGRATION_PACKAGE_SCHEMA_VERSION
         val label = "v$schemaVersion"
         val missing = expectedSections.filterNot { it in sections }
@@ -134,6 +141,11 @@ object MigrationImportReader {
             MigrationPracticeClipExport.decodeSnapshot(sections).clips
         }
         val audio = MigrationAudioExport.decodeSection(sections)
+        val vocabulary = MigrationVocabularyExport.decodeSnapshot(
+            sections = sections,
+            schemaVersion = schemaVersion,
+            lexemeUuids = lexemeSnapshot.lexemes.map { it.externalUuid }.toSet(),
+        )
         return MigrationImportSnapshot(
             packageValue = packageValue,
             tracks = tracks,
@@ -149,6 +161,11 @@ object MigrationImportReader {
             lyricVersions = lyricVersions,
             unboundGrammarMarkers = grammar.unboundMarkers,
             practiceClips = practiceClips,
+            vocabularySettings = vocabulary.settings,
+            vocabularyGroups = vocabulary.groups,
+            vocabularyMemberships = vocabulary.memberships,
+            vocabularyEntries = vocabulary.entries,
+            studyPreferences = vocabulary.studyPreferences,
         )
     }
 
@@ -215,6 +232,13 @@ object MigrationImportReader {
                 practiceClips = snapshot.practiceClips,
                 userContent = snapshot.userContent,
                 audioFiles = snapshot.audioFiles,
+                vocabularySettings = snapshot.vocabularySettings,
+                vocabularyGroups = snapshot.vocabularyGroups,
+                vocabularyMemberships = snapshot.vocabularyMemberships,
+                vocabularyEntries = snapshot.vocabularyEntries,
+                studyPreferences = snapshot.studyPreferences,
+                vocabularyRequired = snapshot.packageValue.manifest.schemaVersion >
+                    MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION,
             ),
         )
 

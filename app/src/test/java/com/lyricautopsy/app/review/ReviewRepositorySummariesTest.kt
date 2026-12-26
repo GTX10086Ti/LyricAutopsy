@@ -122,6 +122,7 @@ class ReviewRepositorySummariesTest {
 
         override fun observeLexemeEntries(
             languages: List<String>,
+            now: Long,
         ): Flow<List<ReviewLexemeEntry>> = entries
     }
 
@@ -155,6 +156,7 @@ class ReviewRepositorySummariesTest {
 
         override fun observeLexemeEntries(
             languages: List<String>,
+            now: Long,
         ): Flow<List<ReviewLexemeEntry>> = flowOf(emptyList())
     }
 

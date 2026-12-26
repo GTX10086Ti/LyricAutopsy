@@ -18,17 +18,17 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
-/** Ticket 04: populated and empty v12/v13 libraries upgrade to the v14 schema. */
+/** Ticket 04: populated and empty v12/v13 libraries upgrade to the v15 schema. */
 @RunWith(AndroidJUnit4::class)
 class Migration13To14Test {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
-    fun freshV14DatabaseMatchesGeneratedSchemaAndCreatesVersionAndState() {
+    fun freshV15DatabaseMatchesGeneratedSchemaAndCreatesVersionAndState() {
         val fresh = openFreshInMemory()
         try {
             val db = fresh.openHelper.writableDatabase
-            assertEquals(V14_IDENTITY_HASH, identityHash(db))
+            assertEquals(V15_IDENTITY_HASH, identityHash(db))
             assertEquals(emptyMap<String, List<String>>(), diffSchema(fresh, fresh))
             assertEquals(
                 setOf(
@@ -38,6 +38,9 @@ class Migration13To14Test {
                     "grammar_packs", "grammar_pack_lines", "grammar_pack_points",
                     "practice_clips", "lyric_versions", "lyric_version_sources",
                     "track_lyric_state", "schema_metadata", "language_packs",
+                    "vocabulary_entries", "vocabulary_senses", "vocabulary_groups",
+                    "vocabulary_memberships", "vocabulary_language_state",
+                    "lexeme_study_preferences", "pending_lexeme_extractions",
                 ),
                 tableNames(db) -"room_master_table",
             )
@@ -71,13 +74,13 @@ class Migration13To14Test {
     }
 
     @Test
-    fun emptyV13UpgradesToV14WithNoRowsAndMatchingSchema() {
+    fun emptyV13UpgradesToV15WithNoRowsAndMatchingSchema() {
         val fresh = openFreshInMemory()
         val freshSignature = schemaSignature(fresh.openHelper.writableDatabase)
         val migrated = openMigratedV13("empty-v13.db") { }
         try {
             val db = migrated.openHelper.writableDatabase
-            assertEquals(V14_IDENTITY_HASH, identityHash(db))
+            assertEquals(V15_IDENTITY_HASH, identityHash(db))
             assertEquals(freshSignature, schemaSignature(db))
             for (table in listOf("lyric_versions", "lyric_version_sources", "track_lyric_state")) {
                 assertEquals(0, count(db, table))
@@ -90,14 +93,14 @@ class Migration13To14Test {
     }
 
     @Test
-    fun populatedV13UpgradesToV14PreservingIdsAndConservativeClipLinks() = runBlocking {
+    fun populatedV13UpgradesToV15PreservingIdsAndConservativeClipLinks() = runBlocking {
         val fresh = openFreshInMemory()
         val freshSignature = schemaSignature(fresh.openHelper.writableDatabase)
-        val dbName = "populated-v13-to-v14.db"
+        val dbName = "populated-v13-to-v15.db"
         val migrated = openMigratedV13(dbName) { seedPopulatedV13(it) }
         try {
             val db = migrated.openHelper.writableDatabase
-            assertEquals(V14_IDENTITY_HASH, identityHash(db))
+            assertEquals(V15_IDENTITY_HASH, identityHash(db))
             assertEquals(freshSignature, schemaSignature(db))
 
             // Count guard / child preservation.
@@ -286,10 +289,10 @@ class Migration13To14Test {
     }
 
     @Test
-    fun populatedV12UpgradesThroughV13ToV14() = runBlocking {
+    fun populatedV12UpgradesThroughV13ToV15() = runBlocking {
         val fresh = openFreshInMemory()
         val freshSignature = schemaSignature(fresh.openHelper.writableDatabase)
-        val dbName = "populated-v12-to-v14.db"
+        val dbName = "populated-v12-to-v15.db"
         val legacy = openRaw(dbName)
         LegacySchemaFixtures.createV12(legacy)
         seedPopulatedV12(legacy)
@@ -300,11 +303,12 @@ class Migration13To14Test {
             .addMigrations(
                 LyricAutopsyMigrations.MIGRATION_12_13,
                 LyricAutopsyMigrations.MIGRATION_13_14,
+                LyricAutopsyMigrations.MIGRATION_14_15,
             )
             .build()
         try {
             val db = migrated.openHelper.writableDatabase
-            assertEquals(V14_IDENTITY_HASH, identityHash(db))
+            assertEquals(V15_IDENTITY_HASH, identityHash(db))
             assertEquals(freshSignature, schemaSignature(db))
             assertEquals(2, count(db, "tracks"))
             assertEquals(2, count(db, "track_lyric_state"))
@@ -395,7 +399,7 @@ class Migration13To14Test {
         val retry = openMigrated(dbName)
         try {
             val db = retry.openHelper.writableDatabase
-            assertEquals(V14_IDENTITY_HASH, identityHash(db))
+            assertEquals(V15_IDENTITY_HASH, identityHash(db))
             assertEquals(2, count(db, "lyric_versions"))
             assertEquals(2, count(db, "track_lyric_state"))
             assertEquals(6, count(db, "practice_clips"))
@@ -596,6 +600,7 @@ class Migration13To14Test {
                 LyricAutopsyMigrations.MIGRATION_11_12,
                 LyricAutopsyMigrations.MIGRATION_12_13,
                 LyricAutopsyMigrations.MIGRATION_13_14,
+                LyricAutopsyMigrations.MIGRATION_14_15,
             )
             .build()
 
@@ -770,6 +775,6 @@ class Migration13To14Test {
     )
 
     private companion object {
-        const val V14_IDENTITY_HASH = "957be0ce1a552f0566be0ccf0953a6e2"
+        const val V15_IDENTITY_HASH = "bb7f424949c661f24ae3885ec623af27"
     }
 }

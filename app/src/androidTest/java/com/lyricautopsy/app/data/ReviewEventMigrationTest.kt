@@ -48,6 +48,7 @@ class ReviewEventMigrationTest {
                 LyricAutopsyMigrations.MIGRATION_11_12,
                 LyricAutopsyMigrations.MIGRATION_12_13,
                 LyricAutopsyMigrations.MIGRATION_13_14,
+                LyricAutopsyMigrations.MIGRATION_14_15,
             )
             .build()
         try {
@@ -148,6 +149,7 @@ class ReviewEventMigrationTest {
                 LyricAutopsyMigrations.MIGRATION_11_12,
                 LyricAutopsyMigrations.MIGRATION_12_13,
                 LyricAutopsyMigrations.MIGRATION_13_14,
+                LyricAutopsyMigrations.MIGRATION_14_15,
             )
             .build()
         try {
@@ -257,6 +259,7 @@ class ReviewEventMigrationTest {
                 LyricAutopsyMigrations.MIGRATION_11_12,
                 LyricAutopsyMigrations.MIGRATION_12_13,
                 LyricAutopsyMigrations.MIGRATION_13_14,
+                LyricAutopsyMigrations.MIGRATION_14_15,
             )
             .build()
         try {

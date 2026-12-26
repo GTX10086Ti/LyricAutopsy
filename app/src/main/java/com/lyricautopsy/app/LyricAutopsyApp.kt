@@ -32,6 +32,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,6 +74,7 @@ import com.lyricautopsy.app.grammar.RoomGrammarHintControlActions
 import com.lyricautopsy.app.interop.AnkiCsvExportSource
 import com.lyricautopsy.app.data.GrammarPackEntity
 import com.lyricautopsy.app.data.LanguagePackRepository
+import com.lyricautopsy.app.data.LanguagePackRepositoryImpl
 import com.lyricautopsy.app.data.LexemeDataSource
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.data.LyricAutopsyDatabase
@@ -84,14 +86,18 @@ import com.lyricautopsy.app.data.TrackLyricStateDao
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserContentDao
 import com.lyricautopsy.app.lexicon.BackfillResult
+import com.lyricautopsy.app.lexicon.LanguagePackRegistry
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
+import com.lyricautopsy.app.lexicon.ReextractionPreviewSource
+import com.lyricautopsy.app.lexicon.RoomReextractionPreviewSource
 import com.lyricautopsy.app.library.AndroidPracticeWaveformLoader
 import com.lyricautopsy.app.library.AndroidRecordingAccessProbe
 import com.lyricautopsy.app.library.GrammarHintView
 import com.lyricautopsy.app.library.LyricVersionManagementScreen
 import com.lyricautopsy.app.library.LyricVersionManagementSource
 import com.lyricautopsy.app.library.PracticeWaveformRepository
+import com.lyricautopsy.app.library.ReextractionPreviewScreen
 import com.lyricautopsy.app.library.RoomExternalAnnotationApplyGuard
 import com.lyricautopsy.app.library.TrackDetailIdentity
 import com.lyricautopsy.app.library.TrackDetailScreen
@@ -114,6 +120,12 @@ import com.lyricautopsy.app.review.ReviewLexemeContext
 import com.lyricautopsy.app.review.ReviewNotice
 import com.lyricautopsy.app.review.ReviewRepository
 import com.lyricautopsy.app.review.recordReviewEventOrNull
+import com.lyricautopsy.app.study.LearningScopeRepository
+import com.lyricautopsy.app.study.RoomLearningScopeRepository
+import com.lyricautopsy.app.study.RoomStudyEligibilityRepository
+import com.lyricautopsy.app.study.RoomStudyPreferenceRepository
+import com.lyricautopsy.app.study.StudyEligibilityRepository
+import com.lyricautopsy.app.study.StudyPreferenceRepository
 import com.lyricautopsy.app.search.SearchRepository
 import com.lyricautopsy.app.search.SearchResult
 import com.lyricautopsy.app.search.SearchOpenTarget
@@ -121,7 +133,12 @@ import com.lyricautopsy.app.search.SEARCH_NO_CURRENT_CONTEXT_MESSAGE
 import com.lyricautopsy.app.search.searchOpenTarget
 import com.lyricautopsy.app.search.SearchScreen
 import com.lyricautopsy.app.trackbundle.TrackImporter
+import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
+import com.lyricautopsy.app.usercontent.RoomImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.UserContentRepository
+import com.lyricautopsy.app.vocabulary.RoomVocabularyCombinedImportRepository
+import com.lyricautopsy.app.vocabulary.RoomVocabularyDictionaryImportRepository
+import com.lyricautopsy.app.vocabulary.RoomVocabularyMembershipRepository
 import com.lyricautopsy.app.ui.StudyStateBanner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -198,6 +215,17 @@ fun LyricAutopsyApp(
      * without a navigation destination; production injects the Room source.
      */
     lyricVersionManagementSource: LyricVersionManagementSource? = null,
+    /**
+     * Ticket 05: reads a chosen CSV/TSV vocabulary file for read-only preview.
+     * Null leaves 预览导入 unavailable in previews/tests.
+     */
+    vocabularyImportInteractor: com.lyricautopsy.app.vocabulary.VocabularyImportInteractor? = null,
+    /**
+     * Ticket 19: read-only re-extraction preview source. When null, production
+     * and shell tests with a Room database build the default Room source; pure
+     * previews without either keep the preview explicitly unavailable.
+     */
+    reextractionPreviewSource: ReextractionPreviewSource? = null,
 ) {
     // Ticket 22 / P17, P19: one preparation seam for the whole app. Song detail,
     // a lexeme context and a revealed review answer all prepare the same
@@ -229,13 +257,24 @@ fun LyricAutopsyApp(
     var managedTrack by rememberSaveable(stateSaver = TrackDetailIdentitySaver) {
         mutableStateOf(TrackDetailIdentity(trackId = 0L))
     }
+    // Ticket 19: read-only re-extraction preview overlay for the open Song's
+    // active version. trackId 0 = closed; cancel/back returns to the reader
+    // without writing any table.
+    var reextractionPreviewTrackId by rememberSaveable { mutableLongStateOf(0L) }
+    var reextractionPreviewVersionUuid by rememberSaveable { mutableStateOf<String?>(null) }
     var unavailableMessage by rememberSaveable { mutableStateOf<String?>(null) }
     // Search is a local overlay over both destinations; it hides any open detail
     // while it is on screen and closes first on system back.
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     // Explains a global search hit that has no active Song context to open.
     var searchNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    // Ticket 12: dictionary-only 词条详情 keyed by K, over the still-composed
+    // search screen so Back restores its query and list position.
+    var dictionaryLookupLanguage by rememberSaveable { mutableStateOf<String?>(null) }
+    var dictionaryLookupForm by rememberSaveable { mutableStateOf<String?>(null) }
+    var dictionaryLookupDisplay by rememberSaveable { mutableStateOf<String?>(null) }
     var dataSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var vocabularyManagementOpen by rememberSaveable { mutableStateOf(false) }
     var topBarMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
     var diagnosticsTracks by remember { mutableStateOf<List<LibraryTrack>>(emptyList()) }
@@ -254,6 +293,18 @@ fun LyricAutopsyApp(
     // current playback time. Opened from the library there is no reader below.
     val managementSource = lyricVersionManagementSource
     val managementVisible = managementOpen && managementSource != null
+    val previewLanguagePacks = languagePackRepository ?: remember(database) {
+        database?.let { db -> LanguagePackRepositoryImpl(db.languagePackDao()) }
+    }
+    val defaultReextractionPreviewSource = remember(database, previewLanguagePacks) {
+        if (database != null && previewLanguagePacks != null) {
+            RoomReextractionPreviewSource(database, previewLanguagePacks, LanguagePackRegistry())
+        } else {
+            null
+        }
+    }
+    val previewSource = reextractionPreviewSource ?: defaultReextractionPreviewSource
+    val reextractionPreviewOpen = reextractionPreviewTrackId != 0L && previewSource != null
     val focusedDestination = searchOpen || reviewSessionFocused || importFlowFocused
     val detailDataSource = lyricLineDataSource
     val appScope = applicationScope ?: rememberCoroutineScope()
@@ -553,7 +604,14 @@ fun LyricAutopsyApp(
     }
 
     fun closeDetail() {
+        reextractionPreviewTrackId = 0L
+        reextractionPreviewVersionUuid = null
         openTrack = TrackDetailIdentity(trackId = 0L)
+    }
+
+    fun closeReextractionPreview() {
+        reextractionPreviewTrackId = 0L
+        reextractionPreviewVersionUuid = null
     }
 
     // T12 "回到歌词": open the exact song/line the review context came from.
@@ -611,8 +669,57 @@ fun LyricAutopsyApp(
         }
     }
 
+    val lookupDao = database?.lexemeDao()
+    // Ticket 06: reactive imported-dictionary fallback for Song cards and
+    // revealed review answers; built-in columns and Occurrences stay untouched.
+    val importedFieldsLookup: ImportedFieldsLookup? = remember(lookupDao) {
+        lookupDao?.let { RoomImportedFieldsLookup(it) }
+    }
+    val vocabularyDictionaryRepository = remember(database) {
+        database?.let { RoomVocabularyDictionaryImportRepository(it) }
+    }
+    // Ticket 08: group-only membership import and explicit group clearing.
+    val vocabularyMembershipRepository = remember(database) {
+        database?.let { RoomVocabularyMembershipRepository(it) }
+    }
+    // Ticket 09: combined dictionary + membership confirmation in one transaction.
+    val vocabularyCombinedImportRepository = remember(database) {
+        database?.let { RoomVocabularyCombinedImportRepository(it) }
+    }
+    // Ticket 13: one shared scope editor repository over the same Room database.
+    val learningScopeRepository: LearningScopeRepository? = remember(database) {
+        database?.let { RoomLearningScopeRepository(it) }
+    }
+    // Ticket 14: per-Lexeme study preference exception + effective reason.
+    val studyPreferenceRepository: StudyPreferenceRepository? = remember(database) {
+        database?.let { RoomStudyPreferenceRepository(it) }
+    }
+    // Ticket 15: one shared study projection for reader markers, scope summary
+    // and Lexeme-tab status.
+    val studyEligibilityRepository: StudyEligibilityRepository? = remember(database) {
+        database?.let { RoomStudyEligibilityRepository(it) }
+    }
+    var lookupId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var lookupOccurrenceId by rememberSaveable { mutableStateOf<Long?>(null) }
     fun openSearchResult(result: SearchResult) {
+        if (lookupDao != null && result.lexemeId != null) {
+            lookupId = result.lexemeId
+            lookupOccurrenceId = null
+            return
+        }
         when (val target = searchOpenTarget(result)) {
+            is SearchOpenTarget.DictionaryEntry -> {
+                // A dictionary-only head has no learning record and no Song to
+                // open; show the read-only 词条详情 keyed by K and write nothing.
+                searchNotice = null
+                if (lookupDao == null) {
+                    searchNotice = SEARCH_NO_CURRENT_CONTEXT_MESSAGE
+                } else {
+                    dictionaryLookupLanguage = target.language
+                    dictionaryLookupForm = target.normalizedForm
+                    dictionaryLookupDisplay = target.displayForm
+                }
+            }
             SearchOpenTarget.NoCurrentContext -> {
                 // A global headword/note/tag can outlive its last active lyric
                 // example. There is no Song to land on, so stay in search and
@@ -640,8 +747,12 @@ fun LyricAutopsyApp(
     }
 
     BackHandler(enabled = dataSheetOpen) { dataSheetOpen = false }
+    BackHandler(enabled = vocabularyManagementOpen) { vocabularyManagementOpen = false }
     BackHandler(enabled = searchOpen) {
         searchNotice = null
+        dictionaryLookupLanguage = null
+        dictionaryLookupForm = null
+        dictionaryLookupDisplay = null
         searchOpen = false
     }
     // System back leaves the detail screen instead of finishing the activity.
@@ -650,6 +761,10 @@ fun LyricAutopsyApp(
     // Back first) and returns to Song details or the library.
     BackHandler(enabled = managementOpen && !searchOpen) {
         managedTrack = TrackDetailIdentity(trackId = 0L)
+    }
+    // Ticket 19: system back cancels the read-only preview first.
+    BackHandler(enabled = reextractionPreviewOpen && !searchOpen) {
+        closeReextractionPreview()
     }
 
     Scaffold(
@@ -705,6 +820,10 @@ fun LyricAutopsyApp(
                                     diagnosticsExpanded = false
                                     dataSheetOpen = true
                                 },
+                                onOpenVocabulary = {
+                                    topBarMenuExpanded = false
+                                    vocabularyManagementOpen = true
+                                },
                             )
                         }
                     },
@@ -713,7 +832,7 @@ fun LyricAutopsyApp(
             }
         },
         bottomBar = {
-            if (!focusedDestination && !managementOpen) {
+            if (!focusedDestination && !managementOpen && !reextractionPreviewOpen) {
                 NavigationBar(modifier = Modifier.testTag("primary_navigation")) {
                     PrimaryDestination.entries.forEach { destination ->
                         NavigationBarItem(
@@ -790,7 +909,7 @@ fun LyricAutopsyApp(
                         modifier = Modifier
                             .fillMaxSize()
                             .then(
-                                if (managementVisible) {
+                                if (managementVisible || reextractionPreviewOpen) {
                                     Modifier.clearAndSetSemantics {}
                                 } else {
                                     Modifier
@@ -799,6 +918,12 @@ fun LyricAutopsyApp(
                     ) {
                         TrackDetailScreen(
                             track = openTrack,
+                            onLookup = if (lookupDao != null) {
+                                { target ->
+                                    lookupId = target.lexemeId
+                                    lookupOccurrenceId = target.occurrenceId
+                                }
+                            } else null,
                             lyricLineDataSource = detailDataSource,
                             onBack = { closeDetail() },
                             mediaSourceDataSource = trackMediaSourceDataSource,
@@ -815,12 +940,24 @@ fun LyricAutopsyApp(
                             onSetShowTranslations = onSetShowTranslations,
                             activeVersionUuid = lyricState?.activeVersionUuid,
                             // Ticket 18: reach 歌词管理 from Song details → ⋮.
+                            importedFieldsLookup = importedFieldsLookup,
+                            scopeRepository = learningScopeRepository,
+                            studyEligibilityRepository = studyEligibilityRepository,
                             onOpenLyricManagement = {
                                 if (lyricVersionManagementSource == null) {
                                     unavailableMessage = "无法打开歌词管理：歌词数据层不可用。"
                                 } else {
                                     unavailableMessage = null
                                     managedTrack = openTrack
+                                }
+                            },
+                            onOpenReextractionPreview = { activeVersion ->
+                                if (previewSource == null) {
+                                    unavailableMessage = "无法打开重新提取预览：本机数据层不可用。"
+                                } else {
+                                    unavailableMessage = null
+                                    reextractionPreviewTrackId = openTrack.trackId
+                                    reextractionPreviewVersionUuid = activeVersion
                                 }
                             },
                             // Ticket 10/24: the unavailable state's direct recovery opens
@@ -872,12 +1009,14 @@ fun LyricAutopsyApp(
                             importRoutePreferencesStore = importRoutePreferencesStore,
                             lyricImportPreferencesStore = lyricImportPreferencesStore,
                             onVersionActivated = { activatedTrackId, versionUuid ->
-                                // Ticket 20: version-specific extraction starts
-                                // only after the add/switch transaction commits.
+                                // Ticket 20/02: only outstanding first-pass work
+                                // for the activated version is consumed after the
+                                // add/switch transaction commits. Switching to an
+                                // existing version with no pending row does nothing.
                                 lexemeExtractionService?.let { extraction ->
                                     appScope.launch {
                                         runCatching {
-                                            extraction.extractTrack(activatedTrackId, versionUuid)
+                                            extraction.finishInitialPass(activatedTrackId, versionUuid)
                                         }
                                     }
                                 }
@@ -898,6 +1037,28 @@ fun LyricAutopsyApp(
                                 .testTag("lyric_management_overlay"),
                         )
                     }
+                    if (reextractionPreviewTrackId != 0L && previewSource != null) {
+                        ReextractionPreviewScreen(
+                            source = previewSource,
+                            trackId = reextractionPreviewTrackId,
+                            expectedVersionUuid = reextractionPreviewVersionUuid,
+                            currentActiveVersionUuid = lyricState?.activeVersionUuid,
+                            onBack = ::closeReextractionPreview,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                                .pointerInput(Unit) {
+                                    // Claim every touch over the covered reader
+                                    // while the read-only preview is open.
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent()
+                                        }
+                                    }
+                                }
+                                .testTag("reextraction_preview_overlay"),
+                        )
+                    }
                 }
             } else if (managementVisible) {
                 // Ticket 18/19/20 · S4.02–04, S4.07, S4.09–10: version list,
@@ -916,7 +1077,7 @@ fun LyricAutopsyApp(
                         lexemeExtractionService?.let { extraction ->
                             appScope.launch {
                                 runCatching {
-                                    extraction.extractTrack(activatedTrackId, versionUuid)
+                                    extraction.finishInitialPass(activatedTrackId, versionUuid)
                                 }
                             }
                         }
@@ -944,6 +1105,7 @@ fun LyricAutopsyApp(
                         // T12: the review detail reuses the same read-only seams as
                         // the song screen, and "回到歌词" deep-links to that line.
                         reviewUserContentRepository = userContentRepository,
+                        importedFieldsLookup = importedFieldsLookup,
                         reviewMediaSourceDataSource = trackMediaSourceDataSource,
                         reviewPlayback = playbackController,
                         practiceClipDao = practiceClipDao,
@@ -1001,6 +1163,7 @@ fun LyricAutopsyApp(
                         grammarPackStateSource = grammarPackStateSource,
                         importRoutePreferencesStore = importRoutePreferencesStore,
                         lyricImportPreferencesStore = lyricImportPreferencesStore,
+                        scopeRepository = learningScopeRepository,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxSize(),
@@ -1014,6 +1177,9 @@ fun LyricAutopsyApp(
                     onOpenResult = { result -> openSearchResult(result) },
                     onBack = {
                         searchNotice = null
+                        dictionaryLookupLanguage = null
+                        dictionaryLookupForm = null
+                        dictionaryLookupDisplay = null
                         searchOpen = false
                     },
                     showHeader = false,
@@ -1025,6 +1191,41 @@ fun LyricAutopsyApp(
                 )
             }
         }
+    }
+
+    lookupId?.let { id ->
+        if (lookupDao != null) {
+            com.lyricautopsy.app.library.LexemeLookup(
+                id = id,
+                initialOccurrenceId = lookupOccurrenceId,
+                dao = lookupDao,
+                lyrics = detailDataSource,
+                media = trackMediaSourceDataSource,
+                playback = playbackController,
+                userContentRepository = userContentRepository,
+                studyRepository = studyPreferenceRepository,
+                close = {
+                    lookupId = null
+                    lookupOccurrenceId = null
+                },
+            )
+        }
+    }
+
+    val dictionaryLanguage = dictionaryLookupLanguage
+    val dictionaryForm = dictionaryLookupForm
+    if (dictionaryLanguage != null && dictionaryForm != null && lookupDao != null) {
+        com.lyricautopsy.app.library.LexemeLookup(
+            language = dictionaryLanguage,
+            normalizedForm = dictionaryForm,
+            displayForm = dictionaryLookupDisplay ?: dictionaryForm,
+            dao = lookupDao,
+            onBack = {
+                dictionaryLookupLanguage = null
+                dictionaryLookupForm = null
+                dictionaryLookupDisplay = null
+            },
+        )
     }
 
     if (dataSheetOpen) {
@@ -1079,6 +1280,20 @@ fun LyricAutopsyApp(
         }
     }
 
+    if (vocabularyManagementOpen) {
+        VocabularyManagementScreen(
+            dao = database?.vocabularyDao(),
+            onBack = { vocabularyManagementOpen = false },
+            vocabularyImportInteractor = vocabularyImportInteractor,
+            dictionaryImportRepository = vocabularyDictionaryRepository,
+            membershipRepository = vocabularyMembershipRepository,
+            combinedImportRepository = vocabularyCombinedImportRepository,
+            importRoutePreferencesStore = importRoutePreferencesStore,
+            scopeRepository = learningScopeRepository,
+            reextractionPreviewSource = previewSource,
+        )
+    }
+
     LaunchedEffect(dataSheetOpen, diagnosticsExpanded, trackLibraryDataSource) {
         val source = trackLibraryDataSource
         if (!dataSheetOpen || !diagnosticsExpanded || source == null) {
@@ -1100,6 +1315,7 @@ private fun BoxTopBarOverflow(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onOpenData: () -> Unit,
+    onOpenVocabulary: () -> Unit,
 ) {
     androidx.compose.foundation.layout.Box {
         IconButton(
@@ -1111,6 +1327,7 @@ private fun BoxTopBarOverflow(
             Text("⋯", style = MaterialTheme.typography.titleLarge)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
+            DropdownMenuItem(text = { Text("词库管理") }, onClick = onOpenVocabulary, modifier = Modifier.testTag("open_vocabulary_management"))
             DropdownMenuItem(
                 text = { Text("数据与备份") },
                 onClick = onOpenData,
@@ -1167,6 +1384,8 @@ private fun DestinationScreen(
     onFinalResult: (ReviewFinalResult) -> Unit = {},
     onReviewRoundStart: () -> Unit = {},
     reviewUserContentRepository: UserContentRepository? = null,
+    /** Ticket 06: imported dictionary fallback for revealed review answers. */
+    importedFieldsLookup: ImportedFieldsLookup? = null,
     reviewMediaSourceDataSource: TrackMediaSourceDataSource? = null,
     reviewPlayback: PlaybackController? = null,
     practiceClipDao: PracticeClipDao? = null,
@@ -1185,6 +1404,8 @@ private fun DestinationScreen(
     grammarPackStateSource: GrammarPackStateSource? = null,
     importRoutePreferencesStore: ImportRoutePreferencesStore? = null,
     lyricImportPreferencesStore: LyricImportPreferencesStore? = null,
+    /** Ticket 13: review language cards open the shared scope editor. */
+    scopeRepository: LearningScopeRepository? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -1218,6 +1439,7 @@ private fun DestinationScreen(
                 onFinalResult = onFinalResult,
                 onRoundStart = onReviewRoundStart,
                 userContentRepository = reviewUserContentRepository,
+                importedFieldsLookup = importedFieldsLookup,
                 mediaSourceDataSource = reviewMediaSourceDataSource,
                 playback = reviewPlayback,
                 practiceClipDao = practiceClipDao,
@@ -1228,6 +1450,7 @@ private fun DestinationScreen(
                 showTitle = false,
                 notices = reviewNotices,
                 library = trackImportRepository.library,
+                scopeRepository = scopeRepository,
             )
         }
     }

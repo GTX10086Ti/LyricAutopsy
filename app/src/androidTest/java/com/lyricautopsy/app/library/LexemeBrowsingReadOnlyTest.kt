@@ -191,6 +191,11 @@ class LexemeBrowsingReadOnlyTest {
                     occurrenceCount = 0,
                 )
             }
+
+            override suspend fun finishInitialPass(
+                trackId: Long,
+                versionUuid: String,
+            ): LexemeExtractionResult = extractTrack(trackId, versionUuid)
         }
         composeRule.setContent {
             MaterialTheme {
@@ -251,7 +256,7 @@ class LexemeBrowsingReadOnlyTest {
 
     private fun openLexemeMode() {
         composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("mode_lexemes"))
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("mode_lexemes").performClick()
     }
 

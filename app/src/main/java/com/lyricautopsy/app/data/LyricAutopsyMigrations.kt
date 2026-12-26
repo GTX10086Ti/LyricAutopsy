@@ -561,6 +561,21 @@ object LyricAutopsyMigrations {
         }
     }
 
+    val MIGRATION_14_15 = object : Migration(14, 15) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("CREATE TABLE vocabulary_entries (language TEXT NOT NULL, normalizedForm TEXT NOT NULL, displayForm TEXT NOT NULL, searchKey TEXT NOT NULL, PRIMARY KEY (language, normalizedForm))")
+            db.execSQL("CREATE INDEX index_vocabulary_entries_language_searchKey ON vocabulary_entries (language, searchKey)")
+            db.execSQL("CREATE TABLE vocabulary_senses (language TEXT NOT NULL, normalizedForm TEXT NOT NULL, senseOrder INTEGER NOT NULL, partOfSpeech TEXT, meaning TEXT, ipa TEXT, reading TEXT, PRIMARY KEY (language, normalizedForm, senseOrder), FOREIGN KEY (language, normalizedForm) REFERENCES vocabulary_entries (language, normalizedForm) ON DELETE CASCADE)")
+            db.execSQL("CREATE TABLE vocabulary_groups (language TEXT NOT NULL, groupKey TEXT NOT NULL, displayName TEXT NOT NULL, selected INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (language, groupKey))")
+            db.execSQL("CREATE TABLE vocabulary_memberships (language TEXT NOT NULL, groupKey TEXT NOT NULL, normalizedForm TEXT NOT NULL, PRIMARY KEY (language, groupKey, normalizedForm), FOREIGN KEY (language, groupKey) REFERENCES vocabulary_groups (language, groupKey) ON DELETE CASCADE)")
+            db.execSQL("CREATE INDEX index_vocabulary_memberships_language_normalizedForm_groupKey ON vocabulary_memberships (language, normalizedForm, groupKey)")
+            db.execSQL("CREATE TABLE vocabulary_language_state (language TEXT NOT NULL PRIMARY KEY, scopeMode TEXT NOT NULL DEFAULT 'ALL', dictionaryRevision INTEGER NOT NULL DEFAULT 0)")
+            db.execSQL("CREATE TABLE lexeme_study_preferences (lexemeId INTEGER NOT NULL PRIMARY KEY, preference TEXT NOT NULL, FOREIGN KEY (lexemeId) REFERENCES lexemes (id) ON DELETE CASCADE)")
+            db.execSQL("CREATE TABLE pending_lexeme_extractions (versionUuid TEXT NOT NULL, language TEXT NOT NULL, PRIMARY KEY (versionUuid, language), FOREIGN KEY (versionUuid) REFERENCES lyric_versions (versionUuid) ON DELETE CASCADE)")
+            check(db.query("PRAGMA foreign_key_check").use { !it.moveToFirst() }) { "Foreign key violations after migration 14 to 15" }
+        }
+    }
+
 }
 
 

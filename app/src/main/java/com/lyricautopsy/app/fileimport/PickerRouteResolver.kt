@@ -105,11 +105,14 @@ class AndroidPickerRouteResolver(
         kind: ImportFileKind,
     ): List<PickerRouteHandler> {
         val types = linkedSetOf<String>()
-        types += if (kind == ImportFileKind.AUDIO) "audio/*" else "text/*"
-        types += if (kind == ImportFileKind.AUDIO) {
-            AudioImportMimeTypes.ACCEPTED
-        } else {
-            LrcMimeTypes.ACCEPTED
+        types += when (kind) {
+            ImportFileKind.AUDIO -> "audio/*"
+            ImportFileKind.LYRICS, ImportFileKind.VOCABULARY -> "text/*"
+        }
+        types += when (kind) {
+            ImportFileKind.AUDIO -> AudioImportMimeTypes.ACCEPTED
+            ImportFileKind.LYRICS -> LrcMimeTypes.ACCEPTED
+            ImportFileKind.VOCABULARY -> com.lyricautopsy.app.vocabulary.VocabularyMimeTypes.ACCEPTED
         }
         val handlers = mutableListOf<PickerRouteHandler>()
         types.forEach { mimeType ->

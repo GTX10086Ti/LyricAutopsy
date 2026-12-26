@@ -29,6 +29,13 @@ interface PracticeClipDao {
     )
     suspend fun countForLine(trackId: Long, lyricLineId: Long): Int
 
+    /** Ticket 19: read-only clip snapshot for affected-link previews. */
+    @Query(
+        "SELECT * FROM `practice_clips` WHERE `trackId` = :trackId " +
+            "ORDER BY `createdAt` DESC, `id` DESC",
+    )
+    suspend fun clipsForTrack(trackId: Long): List<PracticeClipEntity>
+
     @Insert
     suspend fun insert(clip: PracticeClipEntity): Long
 
@@ -52,4 +59,12 @@ interface PracticeClipDao {
 
     @Query("DELETE FROM `practice_clips` WHERE `id` = :clipId")
     suspend fun deleteById(clipId: Long)
+
+    /**
+     * Ticket 20: detaches only the obsolete live Occurrence pointer from clips
+     * that referenced it. Saved text, offsets, line link, absolute times,
+     * recording and name stay untouched.
+     */
+    @Query("UPDATE `practice_clips` SET `occurrenceId` = NULL WHERE `occurrenceId` = :occurrenceId")
+    suspend fun detachOccurrence(occurrenceId: Long): Int
 }

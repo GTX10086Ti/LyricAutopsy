@@ -54,8 +54,15 @@ import com.lyricautopsy.app.search.SearchDao
         LyricVersionEntity::class,
         LyricVersionSourceEntity::class,
         TrackLyricStateEntity::class,
+        VocabularyEntryEntity::class,
+        VocabularySenseEntity::class,
+        VocabularyGroupEntity::class,
+        VocabularyMembershipEntity::class,
+        VocabularyLanguageStateEntity::class,
+        LexemeStudyPreferenceEntity::class,
+        PendingLexemeExtractionEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {
@@ -114,6 +121,20 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
     /** T16.7 read-only list of media sources and their locators for audio packing. */
     abstract fun migrationAudioExportDao(): MigrationAudioExportDao
 
+    /** Ticket 21 read-only snapshot of vocabulary, groups, scope and study preferences. */
+    abstract fun migrationVocabularyExportDao(): MigrationVocabularyExportDao
+
     /** T17 read/write gateway: identity reads for preview, one transaction for confirm. */
     abstract fun migrationImportDao(): MigrationImportDao
+
+    abstract fun vocabularyDao(): VocabularyDao
+
+    /** Ticket 06: imported reference dictionary reads and transactional writes. */
+    abstract fun vocabularyDictionaryDao(): VocabularyDictionaryDao
+
+    /** Ticket 08: group membership reads and transactional writes. */
+    abstract fun vocabularyMembershipDao(): VocabularyMembershipDao
+
+    /** Ticket 13: shared study eligibility projection and per-language scope state. */
+    abstract fun studyScopeDao(): StudyScopeDao
 }

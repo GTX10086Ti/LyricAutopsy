@@ -10,7 +10,9 @@ import com.lyricautopsy.app.data.LyricVersionEntity
 import com.lyricautopsy.app.data.LyricVersionSourceDao
 import com.lyricautopsy.app.data.LyricVersionSummaryRow
 import com.lyricautopsy.app.data.LexemeDao
+import com.lyricautopsy.app.data.PendingLexemeExtractionEntity
 import com.lyricautopsy.app.data.TrackLyricStateDao
+import com.lyricautopsy.app.data.pendingRecognitionLanguages
 import com.lyricautopsy.app.lyricimport.LyricsDigestRow
 import com.lyricautopsy.app.lyricimport.ReviewedLyrics
 import com.lyricautopsy.app.model.SupportedLanguage
@@ -559,6 +561,19 @@ class RoomLyricVersionManagementSource @Inject constructor(
                 versionUuid = versionUuid,
             )
             trackDao.insertLyricLinesForVersion(trackId, versionUuid, lines)
+            // Ticket 02: a new or reparsed Lyric version owns its own initial
+            // recognition work, scheduled atomically with its confirmed lines.
+            val pendingLanguages = pendingRecognitionLanguages(lines)
+            if (pendingLanguages.isNotEmpty()) {
+                trackDao.insertPendingExtractions(
+                    pendingLanguages.map { language ->
+                        PendingLexemeExtractionEntity(
+                            versionUuid = versionUuid,
+                            language = language,
+                        )
+                    },
+                )
+            }
             // Ticket 19's guarded activation: checks the expected selection,
             // owned target and updates state + both language projection fields.
             val activation = stateDao.activateFromSelection(

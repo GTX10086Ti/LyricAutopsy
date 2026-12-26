@@ -29,7 +29,25 @@ enum class Familiarity(val storageKey: String) {
 enum class UserOverrideField(val storageKey: String) {
     /** Displayed meaning of a lexeme; the source `lexemes.baseMeaning` stays. */
     MEANING("MEANING"),
+
+    /** English IPA pronunciation correction; never valid for a Japanese lexeme. */
+    IPA("IPA"),
+
+    /** Japanese kana reading correction; never valid for an English lexeme. */
+    READING("READING"),
     ;
+
+    /**
+     * Ticket 10: a correction may only target a field its language actually has.
+     * Meaning exists for both languages; IPA is English-only and kana reading is
+     * Japanese-only. Writes with an incompatible language/field pair are refused
+     * before anything is stored.
+     */
+    fun compatibleWith(language: String?): Boolean = when (this) {
+        MEANING -> language == "en" || language == "ja"
+        IPA -> language == "en"
+        READING -> language == "ja"
+    }
 
     companion object {
         fun fromStorageKey(value: String?): UserOverrideField? =

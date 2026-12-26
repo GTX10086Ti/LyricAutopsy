@@ -72,6 +72,8 @@ class MigrationPackageAssembler @Inject constructor(
     @MigrationExportClock private val now: () -> Long,
     private val practiceClips: MigrationPracticeClipExportSource =
         EmptyPracticeClipExportSource,
+    private val vocabulary: MigrationVocabularyExportSource =
+        EmptyMigrationVocabularyExportSource,
 ) {
     /**
      * Reads every source once and returns the complete package.
@@ -83,6 +85,7 @@ class MigrationPackageAssembler @Inject constructor(
      */
     suspend fun assemble(
         policy: MigrationMediaPolicy,
+        includeDictionaries: Boolean = true,
         onProgress: (label: String, completed: Int, total: Int) -> Unit = { _, _, _ -> },
         isCancelled: () -> Boolean = { false },
     ): MigrationPackageAssemblyResult {
@@ -92,7 +95,7 @@ class MigrationPackageAssembler @Inject constructor(
             if (isCancelled()) throw MigrationExportCancelled()
         }
 
-        checkpoint("正在检查音频来源", 0, 7)
+        checkpoint("正在检查音频来源", 0, 8)
         val audioCollection = audio.collect(
             policy = policy,
             onProgress = { label, completed, total ->
@@ -100,24 +103,27 @@ class MigrationPackageAssembler @Inject constructor(
             },
             isCancelled = isCancelled,
         )
-        checkpoint("正在读取歌曲与歌词", 1, 7)
+        checkpoint("正在读取歌曲与歌词", 1, 8)
         val trackSnapshot = tracks.snapshot()
         val trackSections = MigrationTrackExport.sectionsOf(trackSnapshot)
-        checkpoint("正在读取词条与出现位置", 2, 7)
+        checkpoint("正在读取词条与出现位置", 2, 8)
         val lexemeSnapshot = lexemes.snapshot()
         val lexemeSections = MigrationLexemeExport.sectionsOf(lexemeSnapshot)
-        checkpoint("正在读取复习状态与事件", 3, 7)
+        checkpoint("正在读取复习状态与事件", 3, 8)
         val reviewSnapshot = review.snapshot()
         val reviewSections = MigrationReviewExport.sectionsOf(reviewSnapshot)
-        checkpoint("正在读取 Grammar Pack", 4, 7)
+        checkpoint("正在读取 Grammar Pack", 4, 8)
         val grammarSnapshot = grammar.snapshot()
         val grammarSections = MigrationGrammarExport.sectionsOf(grammarSnapshot)
-        checkpoint("正在读取笔记与覆盖层", 5, 7)
+        checkpoint("正在读取笔记与覆盖层", 5, 8)
         val userSnapshot = userContent.snapshot()
         val userSections = MigrationUserContentExport.sectionsOf(userSnapshot)
         val practiceSnapshot = practiceClips.snapshot()
         val practiceSections = MigrationPracticeClipExport.sectionsOf(practiceSnapshot)
-        checkpoint("正在整理数据段", 6, 7)
+        checkpoint("正在读取词汇与学习设置", 6, 8)
+        val vocabularySnapshot = vocabulary.snapshot(includeDictionaries)
+        val vocabularySections = MigrationVocabularyExport.sectionsOf(vocabularySnapshot)
+        checkpoint("正在整理数据段", 7, 8)
 
         // Cross-section parent chains are proven before a package is even
         // encoded, so export and import enforce the same identity contract.
@@ -136,6 +142,12 @@ class MigrationPackageAssembler @Inject constructor(
                 practiceClips = practiceSnapshot.clips,
                 userContent = userSnapshot.entries,
                 audioFiles = audioCollection.entries,
+                vocabularySettings = vocabularySnapshot.settings,
+                vocabularyGroups = vocabularySnapshot.groups,
+                vocabularyMemberships = vocabularySnapshot.memberships,
+                vocabularyEntries = vocabularySnapshot.entries,
+                studyPreferences = vocabularySnapshot.studyPreferences,
+                vocabularyRequired = true,
             ),
         )?.let { return MigrationPackageAssemblyResult.Rejected(it) }
 
@@ -146,6 +158,7 @@ class MigrationPackageAssembler @Inject constructor(
             grammarSections,
             practiceSections,
             userSections,
+            vocabularySections,
             MigrationAudioExport.sectionsOf(audioCollection.entries),
         )
 
@@ -182,7 +195,7 @@ class MigrationPackageAssembler @Inject constructor(
                 )
             }
         }
-        checkpoint("正在生成摘要与校验和", 7, 7)
+        checkpoint("正在生成摘要与校验和", 8, 8)
         val summary = MigrationDataSummary.fromSections(sections)
             ?: return MigrationPackageAssemblyResult.Rejected(
                 "无法从数据段推导摘要计数：每个数据段都必须是合法 JSON 数组",

@@ -10,8 +10,10 @@ class ImportRoutePreferencesTest {
 
         assertEquals(PickerRoute.SYSTEM, preferences.audio)
         assertEquals(PickerRoute.SYSTEM, preferences.lyrics)
+        assertEquals(PickerRoute.SYSTEM, preferences.vocabulary)
         assertEquals(PickerRoute.SYSTEM, preferences.routeFor(ImportFileKind.AUDIO))
         assertEquals(PickerRoute.SYSTEM, preferences.routeFor(ImportFileKind.LYRICS))
+        assertEquals(PickerRoute.SYSTEM, preferences.routeFor(ImportFileKind.VOCABULARY))
     }
 
     @Test
@@ -28,6 +30,7 @@ class ImportRoutePreferencesTest {
     fun `audio and lyrics use separate keys and values`() {
         assertEquals("audio_route", routeStorageKey(ImportFileKind.AUDIO))
         assertEquals("lyrics_route", routeStorageKey(ImportFileKind.LYRICS))
+        assertEquals("vocabulary_route", routeStorageKey(ImportFileKind.VOCABULARY))
         assertEquals("system", encodeImportRoute(PickerRoute.SYSTEM))
         assertEquals("other_app", encodeImportRoute(PickerRoute.OTHER_APP))
     }
@@ -43,15 +46,26 @@ class ImportRoutePreferencesTest {
         store.setRoute(ImportFileKind.LYRICS, PickerRoute.OTHER_APP)
         assertEquals(PickerRoute.OTHER_APP, store.preferences.value.audio)
         assertEquals(PickerRoute.OTHER_APP, store.preferences.value.lyrics)
+        assertEquals(PickerRoute.SYSTEM, store.preferences.value.vocabulary)
+
+        // Vocabulary route memory stays independent from audio and lyrics.
+        store.setRoute(ImportFileKind.VOCABULARY, PickerRoute.OTHER_APP)
+        assertEquals(PickerRoute.OTHER_APP, store.preferences.value.vocabulary)
+        store.setRoute(ImportFileKind.LYRICS, PickerRoute.SYSTEM)
+        assertEquals(PickerRoute.OTHER_APP, store.preferences.value.audio)
+        assertEquals(PickerRoute.SYSTEM, store.preferences.value.lyrics)
+        assertEquals(PickerRoute.OTHER_APP, store.preferences.value.vocabulary)
 
         // Both mixed directions stay independent when one kind changes back.
         store.setRoute(ImportFileKind.AUDIO, PickerRoute.SYSTEM)
         assertEquals(PickerRoute.SYSTEM, store.preferences.value.audio)
-        assertEquals(PickerRoute.OTHER_APP, store.preferences.value.lyrics)
+        assertEquals(PickerRoute.OTHER_APP, store.preferences.value.vocabulary)
 
         store.setRoute(ImportFileKind.LYRICS, PickerRoute.SYSTEM)
+        store.setRoute(ImportFileKind.VOCABULARY, PickerRoute.SYSTEM)
         assertEquals(PickerRoute.SYSTEM, store.preferences.value.audio)
         assertEquals(PickerRoute.SYSTEM, store.preferences.value.lyrics)
+        assertEquals(PickerRoute.SYSTEM, store.preferences.value.vocabulary)
     }
 
     @Test

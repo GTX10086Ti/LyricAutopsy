@@ -1,5 +1,7 @@
 package com.lyricautopsy.app.migration
 
+import com.lyricautopsy.app.data.UserOverrideField
+
 /**
  * Cross-section validation of a complete backup content set.
  *
@@ -25,6 +27,13 @@ object MigrationPackageValidation {
         val practiceClips: List<ExportedPracticeClip>,
         val userContent: List<ExportedUserContent>,
         val audioFiles: List<ExportedAudioFile>,
+        val vocabularySettings: List<ExportedVocabularySettings> = emptyList(),
+        val vocabularyGroups: List<ExportedVocabularyGroup> = emptyList(),
+        val vocabularyMemberships: List<ExportedVocabularyMembership> = emptyList(),
+        val vocabularyEntries: List<ExportedVocabularyEntry> = emptyList(),
+        val studyPreferences: List<ExportedStudyPreference> = emptyList(),
+        /** True for v3 packages: every supported language's settings must exist. */
+        val vocabularyRequired: Boolean = false,
     )
 
     fun rejection(content: Content): String? {
@@ -62,6 +71,19 @@ object MigrationPackageValidation {
             Triple(it.trackUuid, it.versionUuid, it.lineKey)
         }.toSet()
         val lexemeUuids = content.lexemes.map { it.externalUuid }.toSet()
+        val lexemeLanguages = content.lexemes.associate { it.externalUuid to it.language }
+        val vocabulary = MigrationVocabularyExportSnapshot(
+            settings = content.vocabularySettings,
+            groups = content.vocabularyGroups,
+            memberships = content.vocabularyMemberships,
+            entries = content.vocabularyEntries,
+            studyPreferences = content.studyPreferences,
+        )
+        MigrationVocabularyExport.rejectionReason(
+            snapshot = vocabulary,
+            lexemeUuids = lexemeUuids,
+            vocabularyRequired = content.vocabularyRequired || !vocabulary.isEmpty(),
+        )?.let { return it }
         val occurrenceIdentities = content.occurrences.map {
             listOf(it.trackUuid, it.versionUuid, it.lineKey, it.lexemeUuid, it.utf16Start)
         }.toSet()
@@ -98,6 +120,16 @@ object MigrationPackageValidation {
         for (entry in content.userContent) {
             if (entry.externalUuid !in lexemeUuids) {
                 return "用户内容引用了包内不存在的词条 ${entry.externalUuid}"
+            }
+            val language = lexemeLanguages[entry.externalUuid]
+            for (override in entry.overrides) {
+                val field = UserOverrideField.fromStorageKey(override.field)
+                    ?: return "用户内容 ${entry.externalUuid} 的覆盖层字段 " +
+                        "\"${override.field}\" 无法识别"
+                if (override.field != field.storageKey || !field.compatibleWith(language)) {
+                    return "用户内容 ${entry.externalUuid} 的覆盖层字段 " +
+                        "${override.field} 不适用于语言 $language"
+                }
             }
         }
         for (pack in content.grammarPacks) {

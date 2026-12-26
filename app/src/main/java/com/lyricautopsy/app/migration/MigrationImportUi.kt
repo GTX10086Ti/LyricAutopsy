@@ -118,6 +118,24 @@ fun MigrationImportControls(
                 "练习片段 ${preview.summary.practiceClips} 条",
                 modifier = Modifier.testTag("migration_import_clip_count"),
             )
+            if (preview.schemaVersion >= MIGRATION_PACKAGE_SCHEMA_VERSION) {
+                Text(
+                    "词汇分组 ${preview.summary.vocabularyGroups} 个",
+                    modifier = Modifier.testTag("migration_import_vocabulary_group_count"),
+                )
+                Text(
+                    "分组词条 ${preview.summary.vocabularyMemberships} 条",
+                    modifier = Modifier.testTag("migration_import_vocabulary_membership_count"),
+                )
+                Text(
+                    "导入词典词条 ${preview.summary.vocabularyEntries} 个",
+                    modifier = Modifier.testTag("migration_import_vocabulary_entry_count"),
+                )
+                Text(
+                    "学习偏好 ${preview.summary.studyPreferences} 条",
+                    modifier = Modifier.testTag("migration_import_study_preference_count"),
+                )
+            }
             Text(
                 text = "已核对备份内容；音频文件也已检查。",
                 style = MaterialTheme.typography.bodySmall,
@@ -260,6 +278,8 @@ private fun MigrationImportConflictKind.learnerSummary(blocking: Boolean): Strin
         "词条标识在本机对应不同的语言或词形，无法合并。"
     MigrationImportConflictKind.PRACTICE_CLIP_CONTENT_CONFLICT ->
         "练习片段标识与本机已有内容冲突，无法合并。"
+    MigrationImportConflictKind.RESTORE_VERSION_NOT_SUPPORTED ->
+        "此备份版本包含词汇与学习设置，当前版本尚不能还原；请取消导入并更新应用后重试。"
 }.let { summary ->
     if (blocking) "$summary 请先处理冲突。" else summary
 }

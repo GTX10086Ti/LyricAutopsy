@@ -30,6 +30,12 @@ data class SearchResult(
     val lyricLineId: Long? = null,
     val lexemeId: Long? = null,
     val tagId: Long? = null,
+    /** Ticket 12: vocabulary identity (language, normalized Headword) when kind is LEXEME. */
+    val language: String? = null,
+    val normalizedForm: String? = null,
+    val displayForm: String? = null,
+    /** Ticket 12: distinct Songs with an active occurrence; 0 means 无歌曲. */
+    val songCount: Int = 0,
 ) {
     /** Stable tag suffix for a result card; lexemes win over their context line. */
     val resultId: Long get() = lexemeId ?: lyricLineId ?: trackId
@@ -40,6 +46,31 @@ data class SearchResult(
      * duplicate keys.
      */
     val uniqueId: Long get() = if (kind == SearchResultKind.TAG) tagId ?: resultId else resultId
+
+    /** Ticket 12: a dictionary-only head has no Lexeme, Tag or Song id, so use K. */
+    val isDictionaryOnly: Boolean
+        get() = kind == SearchResultKind.LEXEME &&
+            lexemeId == null &&
+            !language.isNullOrBlank() &&
+            !normalizedForm.isNullOrBlank()
+
+    /** Stable per-list key/test-tag suffix; existing ids stay unchanged. */
+    val cardId: String
+        get() = if (isDictionaryOnly) "dict_${language}_${normalizedForm}" else uniqueId.toString()
+
+    /**
+     * Ticket 12: Songs counted for the visible context label. Older callers
+     * that only supplied a real trackId keep showing one contextual Song.
+     */
+    val activeSongCount: Int
+        get() = if (kind == SearchResultKind.LEXEME) {
+            songCount.coerceAtLeast(if (trackId > 0L) 1 else 0)
+        } else {
+            0
+        }
+
+    val hasActiveLyricContext: Boolean
+        get() = kind == SearchResultKind.LEXEME && activeSongCount > 0
 }
 
 /**
@@ -60,6 +91,16 @@ sealed interface SearchOpenTarget {
     ) : SearchOpenTarget
 
     data object NoCurrentContext : SearchOpenTarget
+
+    /**
+     * Ticket 12: a dictionary-only vocabulary head opens read-only 词条详情
+     * keyed by K (language + normalized Headword), never a Song or a lexeme id.
+     */
+    data class DictionaryEntry(
+        val language: String,
+        val normalizedForm: String,
+        val displayForm: String,
+    ) : SearchOpenTarget
 }
 
 /** Message shown when a matched global lexeme has no current Song context. */
@@ -68,6 +109,15 @@ const val SEARCH_NO_CURRENT_CONTEXT_MESSAGE =
 
 /** Pure routing rule for one search result, independent of Compose or Room. */
 fun searchOpenTarget(result: SearchResult): SearchOpenTarget {
+    if (result.isDictionaryOnly) {
+        return SearchOpenTarget.DictionaryEntry(
+            language = requireNotNull(result.language),
+            normalizedForm = requireNotNull(result.normalizedForm),
+            displayForm = result.displayForm?.takeIf(String::isNotBlank)
+                ?: result.title.takeIf(String::isNotBlank)
+                ?: requireNotNull(result.normalizedForm),
+        )
+    }
     if (result.trackId <= 0L) {
         return SearchOpenTarget.NoCurrentContext
     }
