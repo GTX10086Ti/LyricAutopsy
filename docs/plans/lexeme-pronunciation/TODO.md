@@ -1,0 +1,579 @@
+# V1.4 · Offline lexeme pronunciation — TODO
+
+**Spec:** `docs/plans/lexeme-pronunciation/spec.md`
+
+## How to use this backlog
+
+Start a ticket only when its direct blockers are complete. The initial choices are **01, 02, 11, 32 and 33**. Only one ticket may drive the same MuMu instance at a time. Ticket 31 closes application acceptance. Tickets 34 and 35 verify the actual Japanese and English releases independently. Neither release blocks the app.
+
+Use the spec for behavior, the database design and migration examples for storage invariants, and the resource contract for archives. Story numbers and shared check numbers refer to separate lists in the spec. Where a check spans tickets, verify the part delivered here with small seeded fixtures, then repeat the whole workflow in Ticket 31. Add focused regression tests with each slice. For every persistent change, verify reopening and backup round trips, including merge with existing data. Use real Room databases for migration and restore, deterministic coordinator tests for races and Android for user interactions and decoding.
+
+## Mandatory visual acceptance
+
+- **Baseline.** Follow **Storyboard A · 词条列表** exactly. Use the local `STORYBOARD.html` or its archived copy on `codex/prototype-lexeme-pronunciation` at `958e479`. Open `?variant=A&scene=1` through `?variant=A&scene=12` and interact to reach the named states. Compare only the phone content. Keep the prototype, variant switcher, inspector, guided steps and simulated system controls out of the app and feature commits. Use real Android events for scene 12.
+- **Capture.** Install the ticket build on MuMu. Match the reference data, visible state, viewport, scale, theme and font settings. Capture the reference and the actual MuMu screen at each state listed below. Align the content area and compare side by side or by overlay. Account for Android system insets and system-owned pickers. For a state absent from the prototype, use the nearest A surface for styling, apply the spec for behavior and identify the uncovered state in the text report.
+- **Compare.** Check hierarchy, order, alignment, spacing, sizes, typography, colors, icons, labels, controls, sheets and visible feedback. Exercise the gestures and verify the resulting states. Cover applicable normal, empty, error and disabled states. Check narrow screens, light and dark themes, enlarged type and TalkBack. Correct differences and recapture before passing. For baseline and migration tickets, compare only the existing surfaces in scope. Missing MuMu evidence leaves a UI check open. Automated tests alone cannot pass it.
+- **Clean up immediately.** Capture into a temporary directory outside every Git worktree. Prefer streaming screenshots directly to the host. After each comparison, including a failed attempt, delete reference captures, MuMu screenshots, crops, overlays, diffs and any device copies. Never stage, commit, upload or retain these images as test artifacts. Preserve the original storyboard source. Keep only a text record of the build, device/API, resolution, density, theme, font scale, scene and state, differences, fixes, retest verdict and confirmed cleanup. This rule applies to every MuMu check below.
+
+## Ticket 01 — Confirm the waveform and background playback baseline
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Establish a reproducible working song, practice loop and background playback baseline before introducing pronunciation.
+- **Reference:** Stories 2, 53–57 · Checks 3, 5, 6, 8 (existing playback only)
+
+### Acceptance criteria
+
+- [ ] Verify that the implementation base contains the merged waveform and background playback work from main, including `fb0502e`. Record the tested revision and resolve any ancestry gap before integrating pronunciation.
+- [ ] Open a real timed song, seek on its waveform, play a line, loop it, edit a practice range and audition its boundaries. Verify the parked song position and draft after a manual return.
+- [ ] Run the existing playback regressions. Background and resume from the notification and headphones. Confirm a single active song and document existing behavior across a loop gap.
+- [ ] On MuMu compare A 01 and 12 for the existing waveform, transport, line, practice and return states. Record baseline differences separately from controls due in Tickets 17–18. Delete captures immediately after comparison.
+
+---
+
+## Ticket 02 — Upgrade a V1.3 library without losing study data
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Let a returning learner open the upgraded library and continue a song or due review without re-extraction or setup.
+- **Reference:** Story 70 · Check 32 (upgrade)
+
+### Acceptance criteria
+
+- [ ] Install the complete Room v16 contract in one transactional v15 upgrade. Compare fresh, empty upgraded and populated upgraded databases, including constraints, indices and foreign keys.
+- [ ] Verify stable local IDs and UUIDs, original recognition defaults, occurrence IDs, clip links, corrections, groups, preferences, tags, history and schedules. Open a linked clip and the next due card.
+- [ ] Preserve and report legacy same-range collisions without collapsing rows. Reject new collisions at that position even for different lexemes. Inject failure mid-upgrade, verify the intact v15 library and retry successfully.
+- [ ] On MuMu compare the existing result, detail and review content in A 05 and 06 before and after upgrade. Verify the same entries and due state. Delete captures immediately after comparison.
+
+---
+
+## Ticket 03 — Keep identical headwords independent across lookup and transfer
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 02
+- **What to build:** Restore two lexemes with identical language, headword and reading, open either one and recover both histories after another transfer.
+- **Reference:** Stories 24–26, 31, 70, 73 · Checks 19, 32 (identity and text)
+
+### Acceptance criteria
+
+- [ ] Import a version 4 backup containing two distinct UUIDs for the same visible fields. Search returns each once. Opening and editing either result affects only that identity. Recognition uses the designated default regardless of row order.
+- [ ] Read backup versions 1–3, including v3 with and without dictionary data. Merge by UUID, report competing defaults and keep the local choice. Missing optional sections preserve newer local data on merge.
+- [ ] Preview merge and replace, reject duplicate portable identities and broken references before writes, then export and restore twice. Verify both histories and exactly one recognition default per nonempty group.
+- [ ] On MuMu compare A 05 and 11 for duplicate result rows, selected details and restore preview with a default conflict. Delete captures immediately after comparison.
+
+---
+
+## Ticket 04 — Create an independent lexeme from vocabulary management
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 03
+- **What to build:** Save a word or phrase with only a language and headword, and choose its study scope before saving.
+- **Reference:** Stories 24, 28, 40–42 · Checks 14, 21, 36 (creation and reset)
+
+### Acceptance criteria
+
+- [ ] Open 新建词条 from management. Validate language and nonblank headword. Allow optional meaning, part of speech, written reading and 区分提示. Save a new UUID even for an exact duplicate.
+- [ ] Default 加入学习范围 to checked. Verify checked saves 强制学习 and unchecked saves 忽略 for that entry alone. Only the first entry becomes the initial recognition default.
+- [ ] Edit and reset to the confirmed creation values, including blanks, after reopening and restore. Verify cancellation leaves no entry or preference. Future recognition can find the saved word without rewriting existing lyrics.
+- [ ] On MuMu compare A 03 and 05 for the empty form, validation, both study choices and the saved detail. Delete captures immediately after comparison.
+
+---
+
+## Ticket 05 — Select, copy and save literal text
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 04
+- **What to build:** Select text while learning, copy the desired value or start a new entry with the literal selection intact.
+- **Reference:** Stories 37–39, 42 · Check 14 (text only)
+
+### Acceptance criteria
+
+- [ ] Long-press the pinned line, original lyrics, translation, definition, example and revealed review answer. Verify the unrevealed answer stays inaccessible.
+- [ ] Copy the exact selection, recognized headword or reading separately when available. Start an editable draft for 残って, keep 残る unchanged and verify no automatic external transfer.
+- [ ] Cancel selection and draft, then save a phrase. Check word lookup, line selection, timing, practice editing and boundary gestures, including after switching lyric versions and restarting.
+- [ ] On MuMu compare A 03 and 06 for selection handles, available actions, prefilled draft and revealed answer. Delete captures immediately after comparison.
+
+---
+
+## Ticket 06 — Save a chosen dictionary sense as a lexeme
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 04
+- **What to build:** Turn a selected dictionary sense into a stand-alone learning entry that retains the learner’s confirmed values.
+- **Reference:** Stories 27–28 · Check 36 (sense snapshot)
+
+### Acceptance criteria
+
+- [ ] Open 创建独立词条 on the second sense. Prefill its headword, meaning, part of speech and reading. Confirm edited values only on save. Browsing, importing and cancelling create no learning records.
+- [ ] Reorder senses, refresh and remove the reference dictionary, then edit, reset and restore. Verify that the saved second sense and deliberate blanks survive each operation.
+- [ ] Verify extracted entries still resolve corrections, built-in values and imported values in that order. Keep pack audio outside the creation snapshot. Verify audible matching in Ticket 31.
+- [ ] On MuMu compare A 03 and 05 for sense selection, populated editor and saved detail after reset. Delete captures immediately after comparison.
+
+---
+
+## Ticket 07 — Review same-headword lexemes independently
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 03
+- **What to build:** Study two meanings of 生 in the same group with separate preferences, recall cues and ratings.
+- **Reference:** Stories 26, 29–30, 51 · Checks 18, 21, 42 (study and reveal)
+
+### Acceptance criteria
+
+- [ ] Seed two 生 entries. Group import includes both by language and normalized headword without creating more entries. Exercise 跟随分组, 强制学习 and 忽略 separately.
+- [ ] Show only the ordinary prompt and an explicitly written 区分提示 before reveal. Test blank and populated cues. Inspect TalkBack actions and labels for leaks of reading, meaning, part of speech or audio.
+- [ ] Reveal, provisionally rate and submit one entry. Verify only its history, familiarity and schedule change. Reopen and restore both entries with independent preferences and cues.
+- [ ] On MuMu compare A 06 before and after reveal, with and without a cue, and after advancing to the other 生. Delete captures immediately after comparison.
+
+---
+
+## Ticket 08 — Change one occurrence independently of future recognition
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 03
+- **What to build:** Reassign just the second 生 in a lyric and choose a separate default for newly recognized occurrences.
+- **Reference:** Stories 5, 31–33 · Check 22
+
+### Acceptance criteria
+
+- [ ] Preview 更换关联词条 for the exact song, version, line and half-open UTF-16 range. Check the normalized surface, including a line with supplementary characters. Offer only same-language, same-headword peers.
+- [ ] Apply the second reassignment in place. Preserve its ID, range, timing and clip, the other repetition, contextual content and both histories. Refresh only stale dictionary-derived glosses.
+- [ ] Change the default, recognize a new song and re-extract the original. Keep manual links until an explicit confirmed change. Cancel, restart and switch versions. Reject stale or ambiguous previews without writing.
+- [ ] On MuMu compare A 04 for both occurrence targets, peer choice, confirmation and the separate future-default control. Delete captures immediately after comparison.
+
+---
+
+## Ticket 09 — Delete a learner-created lexeme safely
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 04, Ticket 08
+- **What to build:** Inspect every affected lyric before deleting an entry, then explicitly reassign or unlink its occurrences.
+- **Reference:** Stories 32, 34–36 · Checks 23, 39
+
+### Acceptance criteria
+
+- [ ] Preview affected songs, active and inactive versions, personal data, history and audio. Cancel without changes. Invalidate the preview when its impact changes.
+- [ ] Choose an existing peer or create one from the reassignment flow. Require a successor for a deleted default with survivors. Verify selecting a successor alone moves no links.
+- [ ] Commit reassignment or 解除全部歌词关联并删除 together with deletion and default transfer. Test the sole match, rollback and restore. Preserve text, translation, timing, playable practice ranges, shared packs, other files and histories using seeded links.
+- [ ] On MuMu compare A 04 and 05 for impact counts, successor selection, destructive confirmation and the surviving detail. Delete captures immediately after comparison.
+
+---
+
+## Ticket 10 — Resolve conflicting lyric assignments during restore
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 08
+- **What to build:** Restore an older song without silently replacing a manual choice or detaching the practice clip on that repetition.
+- **Reference:** Stories 33, 73–74 · Checks 40, 46
+
+### Acceptance criteria
+
+- [ ] Resolve the portable lyric position before comparing assigned UUIDs. Preview both choices for the second repetition, default to the local manual link and leave all state untouched on cancel.
+- [ ] Restore once with the default and once explicitly selecting the backup. Remap the clip to the surviving occurrence before comparing its contents. Verify chosen manual status, one link, intact playback and unchanged first repetition.
+- [ ] Repeat both restores without duplicates. Report unresolved legacy collisions and prevent ordinary conflicts from acquiring the legacy exception.
+- [ ] On MuMu compare A 11 for the conflict preview, local default, explicit imported choice and result. Delete captures immediately after comparison.
+
+---
+
+## Ticket 11 — Offer optional resource links by language
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Let a learner find Japanese or English downloads and deliberately open an external browser while retaining a fully offline app.
+- **Reference:** Stories 60–61 · Check 17 (app link handling)
+
+### Acceptance criteria
+
+- [ ] On a clean install and upgrade, show optional dictionary, audio and combined resources by language, with a local import route. Installed content remains usable without a download.
+- [ ] Use a test destination to verify the selected link opens only on tap. Handle no browser and returning without a file. Inspect the installed manifest for absence of Internet permission and confirm no automatic fetch.
+- [ ] Keep unreleased destinations distinct from verified downloads. Record real-link acceptance separately in Tickets 34 and 35.
+- [ ] On MuMu compare A 10 for empty and installed libraries, language selection, resource actions and return from the browser. Delete captures immediately after comparison.
+
+---
+
+## Ticket 12 — Install a standard pronunciation ZIP offline
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 02
+- **What to build:** Pick, inspect and install a local format 1 audio pack whose recordings remain available after deleting the ZIP.
+- **Reference:** Stories 60, 63–64, 68 · Checks 9, 28 (installation and lookup)
+
+### Acceptance criteria
+
+- [ ] Pick Japanese and English pronunciation archives through Android. Read the manifest and UTF-8 recording table, validate stable package and recording identities and decode the actual media. Show valid counts, errors, installed size and peak space.
+- [ ] Reject unsupported, malformed, empty or wholly unplayable input, duplicate IDs, conflicting paths, traversal, excessive entries and excessive expanded bytes. Bound reads during extraction. Verify rejected input leaves the library intact.
+- [ ] Confirm a fresh install into private storage, delete both sources, restart offline and decode indexed files for each language. Reimport identical content without duplicates. Verify no enrollment, assignment or dictionary change.
+- [ ] On MuMu compare A 09 and 10 for file preview, errors, confirmation and installed counts in both languages. Delete captures immediately after comparison.
+
+---
+
+## Ticket 13 — Import a dictionary or just the missing part of a release
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 12
+- **What to build:** Install dictionary-only and combined editions while protecting locally enriched text and preserving valid definitions when audio fails.
+- **Reference:** Stories 61–65 · Checks 28, 29, 33
+
+### Acceptance criteria
+
+- [ ] Import standalone and combined editions sharing language, package ID and version. Interpret kana or IPA correctly. Keep existing CSV and TSV behavior and verify additions, updates and retained rows separately from audio counts.
+- [ ] Install text, enrich it through another file and open the combined edition. Track the applied edition and post-merge revision. Preselect only missing audio, offer 查看词典差异 and require explicit text reapplication. Repeat in the opposite component order.
+- [ ] Report missing, invalid and undecodable recordings individually. Require acknowledgement for skips. Allow valid definitions alone, reject an empty selection and verify audio-only changes leave text untouched.
+- [ ] On MuMu compare A 09 for component toggles, local differences, file errors, disabled confirmation, acknowledgement and result. Delete captures immediately after comparison.
+
+---
+
+## Ticket 14 — Import a simple ZIP of named recordings
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 12
+- **What to build:** Import a personal collection by filename and distinguish voices without authoring a manifest.
+- **Reference:** Stories 12, 23, 62–64 · Checks 28, 35 (parsing and inventory)
+
+### Acceptance criteria
+
+- [ ] Ask for language during preview. Parse 残る【のこる】@女声.mp3 and the corresponding 男声 as separate voices. Test headword only, optional reading, optional label and English names.
+- [ ] List ambiguous or malformed names and decoder failures individually. Apply the same archive limits and skip acknowledgement as a standard pack. Keep missing readings available for later evaluation without assigning a voice by filename alone.
+- [ ] Remove the source, reopen offline and verify both voices decode. Recognize an identical inventory without duplicate installation. Treat a simple ZIP as having no authoritative recording IDs.
+- [ ] On MuMu compare A 09 for language choice, parsed voices, rejected names and the repeat-import result. Delete captures immediately after comparison.
+
+---
+
+## Ticket 15 — Replace an entire pack and recover interrupted updates
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 13, Ticket 14
+- **What to build:** Show what a replacement would remove, then install the accepted release as a unit or retain the working library on failure.
+- **Reference:** Stories 63–67, 69 · Checks 29, 30, 34, 41, 43 (inventory and recovery)
+
+### Acceptance criteria
+
+- [ ] Select the target explicitly for simple ZIPs. Preview retained, changed, removed and skipped items. Count each previously playable recording lost after all omissions exactly once. Require both skip acknowledgement where applicable and explicit whole-pack confirmation.
+- [ ] Stage and verify files at new private paths with sufficient peak space. Revalidate the preview. Commit selected text, receipts, complete audio inventory and active generation together. Repeating the update produces no extra rows or stale recordings.
+- [ ] Cancel and inject stale input, low space, write failure and process death before commit. Reopen with the old set intact. Interrupt after switching and before cleanup. Reopen with the new set intact and reclaim only unreferenced staging and retired files.
+- [ ] On MuMu compare A 09 and 10 for loss counts, confirmation gates, progress, failure, cancellation and recovered inventory. Delete captures immediately after comparison.
+
+---
+
+## Ticket 16 — Manage installed packs and dictionary removal
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 13
+- **What to build:** Prioritize or disable voices in one language and reclaim space without losing unrelated text or study data.
+- **Reference:** Stories 20–21, 69 · Checks 13, 31 (management)
+
+### Acceptance criteria
+
+- [ ] Reorder overlapping packs within one language, disable and re-enable one, then reopen. Verify candidate availability, persisted priority and retained preferences with seeded recordings. Leave other languages unchanged.
+- [ ] Preview counts and estimated savings for pack-only, dictionary-only and joint removal. Name the entire imported language dictionary and each selected pack. Cancel safely and clear dictionary receipts only on actual dictionary removal.
+- [ ] Verify released storage and continued access to unrelated packs, built-in content, personal files, corrections, learning entries, assignments and history. Exercise removal with shared media references.
+- [ ] On MuMu compare A 10 for priority, enabled and disabled states, removal scope and resulting empty states. Delete captures immediately after comparison.
+
+---
+
+## Ticket 17 — Hear the headword from the layout A song reader
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 01, Ticket 12
+- **What to build:** Play のこる from a 残る card under the lyric 残って while keeping the waveform, transport and current line in view.
+- **Reference:** Stories 1–5, 9–10, 22 · Checks 2, 9, 12, 45 (first playback)
+
+### Acceptance criteria
+
+- [ ] Follow A in the existing reader. Keep waveform, playback and practice controls above the current lyric, optional translation and list. Order cards by first appearance, retain all repetition targets and split distinct identities even for equal spelling.
+- [ ] Show headword, effective reading, short gloss and separately labelled speaker on the compact card. Play the matching local recording once from collapsed and expanded states without toggling either. Opening and expanding are silent.
+- [ ] Recheck file availability on tap. With zero playable files show 暂无发音 and routes to personal import and library management. Verify missing audio never initiates a network request, pauses playback or changes study data. Use fixtures for later management actions.
+- [ ] On MuMu compare A 01 for pinned content, repeated entries, compact and expanded cards, active speaker, missing translation and missing audio. Delete captures immediately after comparison.
+
+---
+
+## Ticket 18 — Hand off playback and cancel obsolete speech
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 17
+- **What to build:** Keep the song or practice loop running until the latest visible pronunciation is ready and stop it safely on interruptions.
+- **Reference:** Stories 53–59 · Checks 3–8, 44
+
+### Acceptance criteria
+
+- [ ] Delay readiness through a repeat or automatic return and fail before handoff. Verify normal song behavior. Race successive taps on the same file, two owners with the same spelling, removal and a hidden card. Only the latest valid request may play once.
+- [ ] At actual readiness park the song, end active and paused lines, loops and previews, and cancel repeats, gap returns and boundary auditions. Keep the draft. After completion or failure remain paused until explicit resume.
+- [ ] Exercise app, notification and headset play during preparation and speech. Test background, lock, denied or transient focus and wired or Bluetooth loss in both phases. Verify no overlap, speaker leakage, stale callbacks or automatic restart on return. Keep the existing song notification as the sole media session surface.
+- [ ] Repeat timing races with the existing coordinator and controlled callbacks. Verify actual routing and focus on Android hardware with wired and Bluetooth output.
+- [ ] On MuMu compare A 01 and 12 for preparing, takeover, cancellation and manual resume using real app and system events. Delete captures immediately after comparison.
+
+---
+
+## Ticket 19 — Preview and star recordings from a song card
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 17
+- **What to build:** Choose one preferred recording for an entry while retaining a single written reading and independent one-off previews.
+- **Reference:** Stories 10–16, 22 · Checks 20, 24, 45 (chooser)
+
+### Acceptance criteria
+
+- [ ] Show the adjacent chooser only for at least two distinct playable recordings. With one, play directly. With zero, show the missing-audio action. Keep 管理发音 reachable through details at every count.
+- [ ] Open 选择发音 as a bottom sheet with label, source, duration, preview and explicit star. Keep the A positions for flagging, adding and managing files as those flows land. Preview an alternative once without changing the star.
+- [ ] Star, restart, play, unstar and verify normal ordering resumes. Use two seeded readings and two same-headword owners. Confirm no autoplay, written reading change, extra review card or preference leakage.
+- [ ] On MuMu compare A 01 and 02 for zero, one and multiple files, the open sheet, preview indicator, selected star and return to the card. Delete captures immediately after comparison.
+
+---
+
+## Ticket 20 — Listen from search, details and revealed answers
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 07, Ticket 19
+- **What to build:** Use the same speaker and chooser outside a song, including dictionary-only entries and review answers without examples.
+- **Reference:** Stories 6–10, 51–52, 54, 58 · Checks 1, 2, 4, 18, 42, 45
+
+### Acceptance criteria
+
+- [ ] In airplane mode compare the chosen recording across search, dictionary-only and learned details, song and revealed answer. Test no active song or examples. A speaker tap leaves navigation unchanged and never enrolls a dictionary result.
+- [ ] Keep speech, chooser and answer information inaccessible before reveal, including TalkBack. Reveal silently, preview another voice, advance between two 生 cards while preparing and verify the previous request cannot play.
+- [ ] Verify provisional and submitted ratings remain under review controls. Listening leaves scope, group, study marker, familiarity, history and schedule untouched. Distinguish speakers, expanders and same-headword rows by accessible context.
+- [ ] On MuMu compare A 05 and 06 for both result types, details, hidden and revealed answers, chooser and next card at enlarged type. Delete captures immediately after comparison.
+
+---
+
+## Ticket 21 — Manage personal recordings and shared files
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 19
+- **What to build:** Add several local recordings, choose their order and replace or unlink one without damaging another entry’s copy.
+- **Reference:** Stories 15, 17–19, 22 · Checks 10, 20, 24, 26 (personal attachments)
+
+### Acceptance criteria
+
+- [ ] Open 管理发音 from details, the chooser and missing-audio actions. Pick one or many files. Verify actual decoder support for MP3, M4A/AAC, OGG/Opus, WAV and FLAC where supported. Preserve encoding, report rejected files and keep cancellation safe.
+- [ ] Store accepted files privately. Rename, reorder, preview, star, replace and unlink. Verify persisted order and labels, a single review card and an unchanged written reading even for a deliberately different personal pronunciation.
+- [ ] Explicitly share one managed file between two owners. Replace one attachment and verify the other label and original playback survive. Reclaim bytes only after the final link disappears. Never delete the source file.
+- [ ] On MuMu compare A 07 for empty management, batch results, rename, movement, star, replacement and unlinking down to zero. Delete captures immediately after comparison.
+
+---
+
+## Ticket 22 — Create a literal selection with its own audio
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 05, Ticket 21
+- **What to build:** Return with an externally prepared file and save it on a new entry for the selected lyric form.
+- **Reference:** Stories 37–42 · Check 14
+
+### Acceptance criteria
+
+- [ ] Select 残って, return with のこって audio, preview the draft and cancel. Verify no new entry, attachment, orphaned copy or change to the original 残る.
+- [ ] Repeat and save the literal form with either study choice. Verify a new UUID and playable private file. Confirm 残る still plays のこる and existing ranges, assignments and practice draft stay intact.
+- [ ] Test an edited phrase such as 残っている and a failed file copy. Keep the draft recoverable without persisting a partial binding. Reopen and restore the successful case.
+- [ ] On MuMu compare A 03 and 07 for selection, draft with file, cancellation, saved scope and the new attachment. Delete captures immediately after comparison.
+
+---
+
+## Ticket 23 — Match ambiguous readings and recover preferred voices
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 14, Ticket 16, Ticket 19
+- **What to build:** Offer only eligible recordings, ask before using an ambiguous pack file and recover a suspended star when its pack returns.
+- **Reference:** Stories 10, 15, 20–23, 69 · Checks 10, 13, 25, 27, 35
+
+### Acceptance criteria
+
+- [ ] Match language, normalized headword and trimmed NFC reading while preserving display text. Exclude pack あした for 明日 read あす. Keep an explicitly attached alternative eligible. With no entry reading, allow multiple labelled voices only when their readings agree.
+- [ ] Check unlabelled files against all known readings including off-page peers. Test one reading, two peers sharing it, conflicting readings, no established reading and no entry yet. Retain unmatched files, show 待确认 for ambiguity and persist confirmation only for the chosen target.
+- [ ] Deduplicate candidate identities. Resolve eligible star, learner-ordered personal files, then packs by language priority, source order and stable identity. Recompute after edits, peer changes and pack changes. Recheck at tap time.
+- [ ] Disable the starred pack and exercise all fallbacks down to 暂无发音 with seeded personal links. Re-enable silently, first with no intervening change and then with a newly chosen star. Verify the correct preference in each case.
+- [ ] On MuMu compare A 02 and 10 for confirmation, unavailable preference, alternate voice, no files and restored star. Delete captures immediately after comparison.
+
+---
+
+## Ticket 24 — Flag doubtful pronunciations and filter search
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 20
+- **What to build:** Flag a learned or dictionary-only entry, keep a private reading note and find every flagged target from an empty search.
+- **Reference:** Stories 26, 43–45 · Checks 11, 18 (flags)
+
+### Acceptance criteria
+
+- [ ] From the chooser or detail, toggle 发音存疑 and save a 读音备注 such as romaji independently. Flag a reference head and just one of two 生 entries. Verify reopening and restoring preserve the exact owners.
+- [ ] With the filter enabled, show all flagged entries for an empty query and narrow them on input. Clear one flag and verify immediate removal from filtered results while the note remains available.
+- [ ] Verify no change to corrections, reading, playback preference, pending requests, enrollment or schedule. Confirm a dictionary-only target remains outside review.
+- [ ] On MuMu compare A 02, 05 and 08 for the flag action, note editor, filter with and without text and empty results. Delete captures immediately after comparison.
+
+---
+
+## Ticket 25 — Recover annotations after dictionary removal
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 24
+- **What to build:** Keep a flagged dictionary head discoverable after its source disappears and let the learner resolve its destination.
+- **Reference:** Story 46 · Check 37
+
+### Acceptance criteria
+
+- [ ] Remove a seeded imported dictionary. Preserve source, language, normalized headword, original display form, flag and note through restart and restore. Show 原词典已移除 in filtered search.
+- [ ] Offer 创建词条, 关联已有词条 and 取消存疑. Reconnect an unambiguous returning source. When two candidates or competing annotations exist, preview the conflict and require an explicit target before moving data.
+- [ ] Cancel and verify the detached annotation survives. Confirm that lookup, creating a peer elsewhere and repeated import neither duplicate annotations nor silently enroll a word.
+- [ ] On MuMu compare A 05 and 08 for detached detail, resolution actions, conflicting peers and the reconnected result. Delete captures immediately after comparison.
+
+---
+
+## Ticket 26 — Save and export pending pronunciation requests
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 05
+- **What to build:** Collect literal selections for later audio preparation without creating lexemes, then copy or export them together.
+- **Reference:** Stories 47–48, 50 · Checks 15, 38 (request lifecycle and export)
+
+### Acceptance criteria
+
+- [ ] Save 待补充发音 with its own UUID, language and exact text. Support optional target suggestion, song, version, line and snapshot. Keep repeated identical selections independently addressable.
+- [ ] Delete the source song and reopen or restore. Verify requests remain readable without a live source or learning record. Keep flags and pending status independent.
+- [ ] Select a subset for batch copy and CSV export. Parse the result and check selected rows, Unicode, commas, quotes and line breaks. Cancelling or completing export leaves all requests intact.
+- [ ] On MuMu compare A 03 and 08 for saving a selection, the pending tab, multi-selection, export actions and a missing source. Delete captures immediately after comparison.
+
+---
+
+## Ticket 27 — Complete a pending request by binding audio
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 21, Ticket 26
+- **What to build:** Return with a prepared recording, choose an existing entry or create one, and clear only the completed request.
+- **Reference:** Stories 49–50 · Checks 15, 38 (binding)
+
+### Acceptance criteria
+
+- [ ] Bind a file to the explicitly selected one of two same-headword peers. Repeat with a new entry after deleting the original song. Play each file from its intended owner after restart.
+- [ ] Stage the file and commit the attachment, any newly created entry and removal of exactly that request together. Leave other identical requests, notes and flags untouched.
+- [ ] Cancel the picker and target selection separately. Inject decoding, storage and commit failures. Verify no partial link, unwanted entry or orphaned file and that the request can be retried.
+- [ ] On MuMu compare A 07 and 08 for target choice, attachment preview, retry, successful removal and the final empty list. Delete captures immediately after comparison.
+
+---
+
+## Ticket 28 — Back up recordings and restore missing media safely
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 21, Ticket 23
+- **What to build:** Transfer personal recordings by default, optionally include packs and recover usable preferences when media was omitted.
+- **Reference:** Stories 19, 70–73 · Checks 16, 19, 20, 26, 32 (media transfer)
+
+### Acceptance criteria
+
+- [ ] Export each shared personal file once by default, permit omitting its bytes and make large packs opt-in. Exclude bundled media. Preserve owner UUIDs, labels, ordering, stars, manual confirmations and available annotation and request metadata.
+- [ ] Preview merge and replace, validate references, stage media and reconcile compatible identities before applying. Cancel or fail safely. Restore onto a different installation with different local IDs and verify actual offline playback.
+- [ ] Restore without packs and again without personal bytes. Display unavailable media and reimport guidance, retain preferences and keep existing local files on merge. Reimport compatible content and verify playback recovers without invented paths.
+- [ ] Restore twice with identical-looking entries, two voices on one owner and a file shared across owners. Check stable counts, independent histories and intact playback after replacing only one attachment.
+- [ ] On MuMu compare A 11 for inclusion options, preview, missing-media guidance, cancellation and successful merge or replace. Delete captures immediately after comparison.
+
+---
+
+## Ticket 29 — Preserve compatible preferences through pack changes
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 15, Ticket 21, Ticket 23
+- **What to build:** Keep a star through a harmless rename and prevent an updated pack from redirecting it to a different pronunciation.
+- **Reference:** Stories 19–21, 66–69 · Checks 25, 30, 34, 41, 43
+
+### Acceptance criteria
+
+- [ ] For standard packs keep the star across path and label changes only when package, recording ID, language, normalized headword and reading agree. Vary each independently, including a reused filename. Drop incompatible links and apply normal fallback.
+- [ ] For a selected simple ZIP replacement carry preferences only across a unique one-to-one match on audio content, language, headword and reading. Exercise changed bytes, duplicate candidates, ambiguous matches and an identical no-op.
+- [ ] Update with damaged files and check the distinct loss count against actual playback. Cancel, fail, restart and repeat a successful update. Verify no stale voices, lost shared personal files or cross-language preference changes.
+- [ ] On MuMu compare A 02, 09 and 10 for the original star, at-risk preview, compatible rename, incompatible fallback and recovered library. Delete captures immediately after comparison.
+
+---
+
+## Ticket 30 — Measure an 8,000-recording library on Android
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 15, Ticket 28
+- **What to build:** Demonstrate that a learner can import, search, update and restore a release-sized library and recover from interrupted work.
+- **Reference:** Stories 63, 66, 68, 71–72 · Checks 41, 43 and release-scale verification
+
+### Acceptance criteria
+
+- [ ] On a representative physical device import a synthetic pack of 8,000 distinguishable recording records. Exercise ordinary lookup, playback, update and backup restore with media. Verify the expected inventory without creating learning records.
+- [ ] Record device, build, elapsed time, peak memory, temporary and final storage, observed progress, responsiveness and cancellation for each operation. Verify bounded archive scans and batched visible-entry lookup without loading the pack into memory.
+- [ ] Cancel in progress, force low space, interrupt before and after commit and reopen. Verify a coherent playable library, correct loss counts, stable preferences and reclaimed temporary space. Report measured limitations explicitly.
+- [ ] On MuMu compare A 09, 10 and 11 for large counts, long progress, cancellation, insufficient space and recovery. Delete captures immediately after comparison.
+
+---
+
+## Ticket 31 — Accept the integrated V1.4 application
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 06, Ticket 09, Ticket 10, Ticket 11, Ticket 18, Ticket 22, Ticket 25, Ticket 27, Ticket 29, Ticket 30
+- **What to build:** Demonstrate the complete offline experience on one release candidate and report app readiness independently of downloadable resource publication.
+- **Reference:** Stories 1–74 · Checks 1–46 and additional verification for release
+
+### Acceptance criteria
+
+- [ ] Run every shared check 1–46 against the integrated build and record a text verdict per number. Use distinguishable recordings, repeated 生 with a clip on the second occurrence, an inactive version, identical-looking peers, 残って, 明日, an English homograph, a dictionary-only head, an entry without lyrics and overlapping packs. Use a test link for the app portion of check 17.
+- [ ] Reassign the second repetition and revisit the song. Verify order, both targets and their speakers. Check the chosen sense shows matching pack audio before save and loses it on pack removal without losing saved text. Verify no speakers in inline lyrics, import tables or group lists. Repeat selection, CSV, scope, flag, pending, deletion and restore journeys across screens.
+- [ ] Repeat airplane-mode checks, controlled out-of-order playback and failures. Verify decoder support, sound, notifications, headset routing, focus, lifecycle and TalkBack on physical Android hardware. Verify no app Internet permission or automatic speech.
+- [ ] Run real Room migration rollback and retry, legacy collisions, versions 1–4 including both v3 variants, merge and replace, omitted media and reassignment conflicts. Round-trip flags, detached notes and pending requests together. Recheck malformed archives, partial updates, low space, restart and the 8,000-recording measurements.
+- [ ] On MuMu replay **all A scenes 01–12** including the interactive paths and failure states specified above. Compare each phone state, check narrow screens, both themes and enlarged text, correct and recapture differences. Delete every capture and diff immediately after comparison. Record a text-only scene-by-scene verdict and confirm no images remain on device, host or in Git.
+- [ ] Report remaining failures separately from unavailable tests. Keep acceptance open for any missing required evidence. Report Japanese and English publication outcomes separately under Tickets 34 and 35.
+
+---
+
+## Ticket 32 — Prepare the Japanese everyday resource candidate
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Prepare optional Japanese dictionary, audio and combined editions targeting 8,000 distinct everyday headwords for independent release testing.
+- **Reference:** Stories 60–61 · Check 17 (Japanese resource preparation)
+
+### Acceptance criteria
+
+- [ ] Record source versions, selection criteria, attribution and redistribution evidence for the list, Chinese glosses, readings, voices and generated or sourced audio separately. Exclude unresolved material and report shortfalls against the target.
+- [ ] Count distinct Japanese normalized headwords. Check Chinese meaning, part of speech, default kana and matching mono MP3 for each included head. Listen to ambiguous readings against their intended meanings and document corrections and unresolved cases.
+- [ ] Build three format 1 candidates with a shared package ID, language and edition, stable recording IDs and license notices. Validate tables, media references and correspondence between editions.
+- [ ] Report matched occurrences and distinct heads with usable audio against held-out Japanese lyrics with denominators. Keep general corpus estimates separate. This content-only ticket does not certify the live download or Android UI.
+
+---
+
+## Ticket 33 — Prepare the English everyday resource candidate
+
+- **Status:** ready-for-agent
+- **Blocked by:** None — can start immediately
+- **What to build:** Prepare optional English dictionary, audio and combined editions targeting 5,000 distinct everyday headwords for independent release testing.
+- **Reference:** Stories 60–61 · Check 17 (English resource preparation)
+
+### Acceptance criteria
+
+- [ ] Document English source versions, selection criteria, attribution and redistribution evidence separately for words, definitions, IPA, voices and audio. Withhold unresolved material and report the actual count against the target.
+- [ ] Count distinct normalized English headwords and verify Chinese gloss, part of speech, one default IPA reading and a matching mono MP3 per included head. Listen to homographs in context and document unresolved stress or meaning mismatches.
+- [ ] Validate dictionary, audio and combined format 1 editions with consistent English package identity, version, stable recording IDs, media inventory and license notices. Verify they are independent of the Japanese release.
+- [ ] Report usable recorded coverage by occurrence and distinct headword on held-out English lyrics with denominators. Keep this content-only result separate from publication and Android UI acceptance.
+
+---
+
+## Ticket 34 — Verify the published Japanese downloads
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 11, Ticket 13, Ticket 17, Ticket 32
+- **What to build:** Verify a learner can follow the real Japanese links, install each edition and hear the intended headwords offline.
+- **Reference:** Stories 60–61, 65, 68 · Check 17 (live Japanese release)
+
+### Acceptance criteria
+
+- [ ] From a clean install open all three real Japanese links in an external browser. Check the downloaded editions, credits, rights evidence and actual counts against the approved candidate. Missing or simulated links leave publication unverified.
+- [ ] Import each download separately, then add the missing half from the combined ZIP. Delete the sources and restart in airplane mode. Verify text-only behavior, pack playback on matching entries and retained personal changes.
+- [ ] Listen to Japanese defaults and ambiguous examples against kana and meaning. Recheck held-out occurrence and distinct-head coverage on the downloaded inventory. Record the actual URLs, edition, results and any gaps separately for Japanese.
+- [ ] On MuMu compare A 09 and 10 for the Japanese release, component choices, counts and installed state. Delete captures immediately after comparison.
+
+---
+
+## Ticket 35 — Verify the published English downloads
+
+- **Status:** ready-for-agent
+- **Blocked by:** Ticket 11, Ticket 13, Ticket 17, Ticket 33
+- **What to build:** Verify the real English download journey independently and confirm matching English audio remains usable offline.
+- **Reference:** Stories 60–61, 65, 68 · Check 17 (live English release)
+
+### Acceptance criteria
+
+- [ ] Follow the three real English links through an external browser from a clean install. Compare versions, inventories, attribution and distribution evidence with the English candidate. Do not pass a missing or simulated destination.
+- [ ] Install dictionary, pronunciation and combined downloads separately and test the missing-component path. Delete sources and reopen offline. Verify the English text and playable inventory, including alongside an unrelated Japanese fixture.
+- [ ] Listen to defaults and homographs for agreement with IPA, stress and meaning. Report actual URLs, edition, usable occurrence and distinct-headword coverage on held-out lyrics, defects and the English verdict independently.
+- [ ] On MuMu compare A 09 and 10 for English labels, preview, component choices, counts and installed state. Delete captures immediately after comparison.
