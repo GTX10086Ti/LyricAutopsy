@@ -17,17 +17,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 01 — Confirm the waveform and background playback baseline
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Establish a reproducible working song, practice loop and background playback baseline before introducing pronunciation.
 - **Reference:** Stories 2, 53–57 · Checks 3, 5, 6, 8 (existing playback only)
 
 ### Acceptance criteria
 
-- [ ] Verify that the implementation base contains the merged waveform and background playback work from main, including `fb0502e`. Record the tested revision and resolve any ancestry gap before integrating pronunciation.
-- [ ] Open a real timed song, seek on its waveform, play a line, loop it, edit a practice range and audition its boundaries. Verify the parked song position and draft after a manual return.
-- [ ] Run the existing playback regressions. Background and resume from the notification and headphones. Confirm a single active song and document existing behavior across a loop gap.
-- [ ] On MuMu compare A 01 and 12 for the existing waveform, transport, line, practice and return states. Record baseline differences separately from controls due in Tickets 17–18. Delete captures immediately after comparison.
+- [x] Verify that the implementation base contains the merged waveform and background playback work from main, including `fb0502e`. Record the tested revision and resolve any ancestry gap before integrating pronunciation.
+- [x] Open a real timed song, seek on its waveform, play a line, loop it, edit a practice range and audition its boundaries. Verify the parked song position and draft after a manual return.
+- [x] Run the existing playback regressions. Background and resume from the notification and headphones. Confirm a single active song and document existing behavior across a loop gap.
+- [x] On MuMu compare A 01 and 12 for the existing waveform, transport, line, practice and return states. Record baseline differences separately from controls due in Tickets 17–18. Delete captures immediately after comparison.
+
+**Verification** — Verified at `a42ee3279ffaa896987a131ab7a248edaaef61ec`; `fb0502e` is an ancestor of HEAD and no playback changes exist on `main` outside HEAD. On MuMu (API 35, 720×1280, 320 dpi, dark, font scale 1.0) a 28 s timed MP3/LRC song imported through the app flow was seeked on the slider and practice waveform, line-played, looped, practice-edited with boundary auditions, parked and manually returned at its recorded position with its draft intact; full-song and reader-line playback continued in background and paused/resumed from the notification and headset hook (single active session), and a 2 s loop gap stayed `PLAYING` in the session while a practice loop stopped on background. Playback regressions passed: JVM 177/177; device 130/130 plus 3 optional and 12 waveform tests (3 Assume-skipped). A 01 and A 12 were compared against Storyboard A; existing surfaces differ in layout (storyboard cover art/full-width waveform/icon transport vs the app's slider, text transport and 精听 waveform editor; `跟随播放：关` wraps at 360 dp) and pronunciation controls remain due in Tickets 17–18; all captures and device fixtures were deleted.
 
 ---
 
