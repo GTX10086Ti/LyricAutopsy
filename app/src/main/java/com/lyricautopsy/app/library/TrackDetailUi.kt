@@ -138,6 +138,7 @@ import com.lyricautopsy.app.interop.AnkiCsvExportControls
 import com.lyricautopsy.app.interop.AnkiCsvExportSource
 import com.lyricautopsy.app.lexicon.LexemeExtractionResult
 import com.lyricautopsy.app.lexicon.LexemeExtraction
+import com.lyricautopsy.app.lexicon.OccurrenceReassignmentRepository
 import com.lyricautopsy.app.playback.BackgroundPlaybackDecision
 import com.lyricautopsy.app.playback.BackgroundPlaybackPolicy
 import com.lyricautopsy.app.playback.BackgroundPlaybackSubject
@@ -318,6 +319,8 @@ fun TrackDetailScreen(
     userContentRepository: UserContentRepository? = null,
     /** Ticket 04: writes the recall cue of a learner-created entry; null hides the action. */
     lexemeLibraryRepository: LexemeLibraryRepository? = null,
+    /** Ticket 08: previews/applies one occurrence's reassignment; null hides the action. */
+    occurrenceReassignmentRepository: OccurrenceReassignmentRepository? = null,
     /** Test seam for the SAF result; production leaves this null and opens the document picker. */
     userContentTransferImportSource: (() -> String?)? = null,
     sessionShuffleSeed: Long = Random.Default.nextLong(),
@@ -638,6 +641,9 @@ fun TrackDetailScreen(
         mutableStateOf(track.initialLexemeId ?: NO_EXPANDED_LEXEME)
     }
     var expandedLexemeId by expandedLexemeIdState
+    // Ticket 08: the occurrence whose 更换关联词条 preview is open; version
+    // switches and leaving the Song clear it without writing anything.
+    var reassignOccurrenceId by remember(track.trackId) { mutableStateOf<Long?>(null) }
     var exportMenuExpanded by remember(track.trackId) { mutableStateOf(false) }
     var showGrammarExport by remember(track.trackId) { mutableStateOf(false) }
     var showAnkiExport by remember(track.trackId) { mutableStateOf(false) }
@@ -1517,6 +1523,7 @@ fun TrackDetailScreen(
             songWordGesture = PracticeWordGesture()
             songWordHint = PRACTICE_WORD_HINT_START
             expandedLexemeId = NO_EXPANDED_LEXEME
+            reassignOccurrenceId = null
             hiddenTranslationLineIds = emptySet()
             temporaryRevealLineId = null
             // Ticket 19: the old line pointer belongs to the old timing. Keep
@@ -1932,6 +1939,11 @@ fun TrackDetailScreen(
                         },
                         practiceHost = lexemePracticeHost,
                         practiceTrackId = track.trackId,
+                        onReassignOccurrence = occurrenceReassignmentRepository?.let {
+                            { occurrence: LineLexeme ->
+                                reassignOccurrenceId = occurrence.occurrenceId
+                            }
+                        },
                         onBackToLyrics = { occurrence ->
                             val activeContexts = contexts.orEmpty()
                             // Ticket 11: resolve by exact line identity in the
@@ -2094,6 +2106,17 @@ fun TrackDetailScreen(
             repository = scopeRepository,
             initialLanguage = openScopeLanguage,
             onDismiss = { scopeLanguage = null },
+        )
+    }
+    val openReassignmentId = reassignOccurrenceId
+    if (openReassignmentId != null && occurrenceReassignmentRepository != null) {
+        OccurrenceReassignmentDialog(
+            trackId = track.trackId,
+            versionUuid = displayedVersion,
+            initialOccurrenceId = openReassignmentId,
+            source = occurrenceReassignmentRepository,
+            lexemeLibraryRepository = lexemeLibraryRepository,
+            onDismiss = { reassignOccurrenceId = null },
         )
     }
 }
@@ -2627,6 +2650,7 @@ private fun LexemeBrowserSection(
     listState: LazyListState = rememberLazyListState(),
     onOpenLexemeDetail: ((Long) -> Unit)? = null,
     onToggleExpanded: (Long) -> Unit,
+    onReassignOccurrence: ((LineLexeme) -> Unit)? = null,
     canPlayLine: Boolean,
     previewingLineId: Long?,
     onPlayLine: (LineLexeme) -> Unit,
@@ -2739,6 +2763,7 @@ private fun LexemeBrowserSection(
                                 grammarState = grammarState,
                                 onOpenLexemeDetail = onOpenLexemeDetail,
                                 onToggle = { onToggleExpanded(lexeme.lexemeId) },
+                                onReassignOccurrence = onReassignOccurrence,
                                 onPlayLine = onPlayLine,
                                 onBackToLyrics = onBackToLyrics,
                                 practiceHost = practiceHost?.takeIf {
@@ -2764,6 +2789,7 @@ private fun LexemeBrowserSection(
                         grammarState = grammarState,
                         onOpenLexemeDetail = onOpenLexemeDetail,
                         onToggle = { onToggleExpanded(lexeme.lexemeId) },
+                        onReassignOccurrence = onReassignOccurrence,
                         onPlayLine = onPlayLine,
                         onBackToLyrics = onBackToLyrics,
                         practiceHost = practiceHost?.takeIf {
@@ -3213,6 +3239,7 @@ private fun LexemeContextCard(
     onToggle: () -> Unit,
     onPlayLine: (LineLexeme) -> Unit,
     onBackToLyrics: (LineLexeme) -> Unit,
+    onReassignOccurrence: ((LineLexeme) -> Unit)? = null,
     practiceHost: PracticeHost? = null,
     practiceTrackId: Long = 0L,
 ) {
@@ -3357,6 +3384,7 @@ private fun LexemeContextCard(
                     grammarState = grammarState,
                     onPlayLine = onPlayLine,
                     onBackToLyrics = onBackToLyrics,
+                    onReassignOccurrence = onReassignOccurrence,
                     practiceHost = practiceHost,
                     practiceTrackId = practiceTrackId,
                 )
@@ -3377,6 +3405,7 @@ private fun LexemeContextExpansion(
     grammarState: GrammarPackState = GrammarPackState.NONE,
     onPlayLine: (LineLexeme) -> Unit,
     onBackToLyrics: (LineLexeme) -> Unit,
+    onReassignOccurrence: ((LineLexeme) -> Unit)? = null,
     practiceHost: PracticeHost? = null,
     practiceTrackId: Long = 0L,
 ) {
@@ -3560,6 +3589,39 @@ private fun LexemeContextExpansion(
                 modifier = Modifier.testTag("lexeme_back_to_lyrics"),
             ) {
                 Text("回到歌词")
+            }
+        }
+        if (onReassignOccurrence != null) {
+            // Ticket 08: every repetition is its own reassignment target; the
+            // second 生 in a line is never selected by spelling alone.
+            Text(
+                text = "出现位置（${lexeme.occurrences.size} 处）",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.testTag("lexeme_occurrences_header"),
+            )
+            lexeme.occurrences.forEachIndexed { index, item ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("lexeme_occurrence_${item.occurrenceId}"),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "第 ${index + 1} 处 · 第 ${item.lineOrder} 句 · " +
+                            "偏移 ${item.utf16Start}–${item.utf16End} · 「${item.surface}」",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lexeme_occurrence_context_${item.occurrenceId}"),
+                    )
+                    TextButton(
+                        onClick = { onReassignOccurrence(item) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("lexeme_occurrence_reassign_${item.occurrenceId}"),
+                    ) {
+                        Text("更换关联词条")
+                    }
+                }
             }
         }
         if (practiceHost != null) {

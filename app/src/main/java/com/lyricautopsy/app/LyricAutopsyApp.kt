@@ -89,7 +89,9 @@ import com.lyricautopsy.app.lexicon.BackfillResult
 import com.lyricautopsy.app.lexicon.LanguagePackRegistry
 import com.lyricautopsy.app.lexicon.LexemeExtraction
 import com.lyricautopsy.app.lexicon.LibraryLexemeBackfill
+import com.lyricautopsy.app.lexicon.OccurrenceReassignmentRepository
 import com.lyricautopsy.app.lexicon.ReextractionPreviewSource
+import com.lyricautopsy.app.lexicon.RoomOccurrenceReassignmentRepository
 import com.lyricautopsy.app.lexicon.RoomReextractionPreviewSource
 import com.lyricautopsy.app.library.AndroidPracticeWaveformLoader
 import com.lyricautopsy.app.library.AndroidRecordingAccessProbe
@@ -746,6 +748,11 @@ fun LyricAutopsyApp(
         remember(database) {
             database?.let { com.lyricautopsy.app.library.RoomLexemeLibraryRepository(it) }
         }
+    // Ticket 08: occurrence reassignment and separate future-recognition default.
+    val occurrenceReassignmentRepository: OccurrenceReassignmentRepository? =
+        remember(database) {
+            database?.let { RoomOccurrenceReassignmentRepository(it) }
+        }
     var lookupId by rememberSaveable { mutableStateOf<Long?>(null) }
     var lookupOccurrenceId by rememberSaveable { mutableStateOf<Long?>(null) }
     fun openSearchResult(result: SearchResult) {
@@ -1072,6 +1079,7 @@ fun LyricAutopsyApp(
                             lexemeExtraction = lexemeExtractionService,
                             userContentRepository = userContentRepository,
                             lexemeLibraryRepository = lexemeLibraryRepository,
+                            occurrenceReassignmentRepository = occurrenceReassignmentRepository,
                             grammarPackFlow = grammarPackFlow,
                             grammarStateFlow = grammarStateFlow,
                             grammarHintsFlow = grammarHintsFlow,

@@ -153,4 +153,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** Ticket 12: read/write gateway for installed pronunciation packs. */
     abstract fun pronunciationPackDao(): PronunciationPackDao
+
+    /** Ticket 08: occurrence reassignment and recognition-default transfer. */
+    abstract fun occurrenceReassignmentDao(): OccurrenceReassignmentDao
 }

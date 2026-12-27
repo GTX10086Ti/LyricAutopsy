@@ -139,17 +139,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 08 — Change one occurrence independently of future recognition
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 03
 - **What to build:** Reassign just the second 生 in a lyric and choose a separate default for newly recognized occurrences.
 - **Reference:** Stories 5, 31–33 · Check 22
 
 ### Acceptance criteria
 
-- [ ] Preview 更换关联词条 for the exact song, version, line and half-open UTF-16 range. Check the normalized surface, including a line with supplementary characters. Offer only same-language, same-headword peers.
-- [ ] Apply the second reassignment in place. Preserve its ID, range, timing and clip, the other repetition, contextual content and both histories. Refresh only stale dictionary-derived glosses.
-- [ ] Change the default, recognize a new song and re-extract the original. Keep manual links until an explicit confirmed change. Cancel, restart and switch versions. Reject stale or ambiguous previews without writing.
-- [ ] On MuMu compare A 04 for both occurrence targets, peer choice, confirmation and the separate future-default control. Delete captures immediately after comparison.
+- [x] Preview 更换关联词条 for the exact song, version, line and half-open UTF-16 range. Check the normalized surface, including a line with supplementary characters. Offer only same-language, same-headword peers.
+- [x] Apply the second reassignment in place. Preserve its ID, range, timing and clip, the other repetition, contextual content and both histories. Refresh only stale dictionary-derived glosses.
+- [x] Change the default, recognize a new song and re-extract the original. Keep manual links until an explicit confirmed change. Cancel, restart and switch versions. Reject stale or ambiguous previews without writing.
+- [x] On MuMu compare A 04 for both occurrence targets, peer choice, confirmation and the separate future-default control. Delete captures immediately after comparison.
+
+**Verification** — Added `OccurrenceReassignmentDao`/`OccurrenceReassignment` + Storyboard A 04 dialog: each repetition in an expanded card is its own occurrence target keyed by song, active version, line and half-open UTF-16 range, verified with Kotlin `String.substring` (supplementary characters keep two-code-unit offsets); the preview offers only same-language/same-normalized-headword peers (deterministic order, never row order) plus an immediate create-peer path reusing `LexemeCreationPolicy`. Apply runs one guarded transaction (id/lexeme/line/range/surface/manual state/legacy and competing rows revalidated) updating in place with `manuallyAssigned = 1`, clearing only `DICTIONARY` gloss/provenance, and preserving occurrence ID, range, timing, clip pointer, the other repetition, non-dictionary contextual content and both histories; stale/ambiguous/legacy-collision previews are rejected without writes and cancel writes nothing. The separate 默认匹配词条 control transfers the recognition default in one validated transaction (old marker NULL, new marker 1, invariant checked); new-song recognition and newly added re-extraction spans use the new default while existing occurrences, manual links, clips and histories stay unchanged across cancel/reopen/version switch. `:app:compileDebugKotlin`, `:app:lintDebug`, `:app:testDebugUnitTest` (137 classes, 1469 tests, 0 failures), `:app:compileDebugAndroidTestKotlin` and `OccurrenceReassignmentDeviceTest` + `OccurrenceReassignmentUiDeviceTest` (13/13 on MuMu API 35) passed plus the affected re-extraction/clip/migration device batch (85/85). On MuMu A 04 both occurrence targets, peer choice, confirmation and the future-default control were compared against Storyboard A; bottom-inset clipping and translation/highlight fidelity were fixed and recaptured; remaining differences are Material 3 palette, excluded current peer and absent speaker controls (later tickets); all captures and fixtures were deleted.
 
 ---
 
