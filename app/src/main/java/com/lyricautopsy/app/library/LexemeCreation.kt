@@ -31,6 +31,31 @@ data class NewLexemeDraft(
     val includeInStudyScope: Boolean = true,
 )
 
+/**
+ * Ticket 05: optional prefill source for the creation form. Management creation
+ * passes null (blank form); selection creation passes the literal selection as
+ * the headword with the surface language and every optional field blank. The
+ * learner can edit any field before saving.
+ */
+data class NewLexemePrefill(
+    val language: String = "",
+    val headword: String = "",
+    val meaning: String = "",
+    val partOfSpeech: String = "",
+    val writtenReading: String = "",
+    val recallCue: String = "",
+) {
+    fun toDraft(includeInStudyScope: Boolean = true): NewLexemeDraft = NewLexemeDraft(
+        language = language,
+        headword = headword,
+        meaning = meaning,
+        partOfSpeech = partOfSpeech,
+        writtenReading = writtenReading,
+        recallCue = recallCue,
+        includeInStudyScope = includeInStudyScope,
+    )
+}
+
 /** Inline validation state of the creation form; blank means no error. */
 data class NewLexemeValidation(
     val languageError: String? = null,

@@ -60,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -93,6 +94,7 @@ import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick as semanticsOnClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.selected
@@ -396,6 +398,8 @@ fun TrackDetailScreen(
     practiceWordTimingSource: PracticeWordTimingSource = EnhancedLrcWordTimingSource,
     /** Ticket 14 seam: tests can observe copied prompts; production uses the platform clipboard. */
     externalPromptClipboard: ExternalPromptClipboard? = null,
+    /** Ticket 05 seam: tests observe selection copies; production uses the platform clipboard. */
+    selectionClipboard: SelectionClipboard? = null,
     /** Ticket 15 seam: tests supply a local JSON fixture; null opens the SAF picker. */
     externalDocumentSource: ExternalAnnotationDocumentSource? = null,
     /**
@@ -482,6 +486,19 @@ fun TrackDetailScreen(
     val snapshotVersion = activeSnapshot?.versionUuid?.takeIf { it.isNotBlank() }
     /** Version actually rendered by this snapshot; provider state is the fallback for untagged fakes. */
     val displayedVersion = snapshotVersion ?: activeVersionUuid?.takeIf { it.isNotBlank() }
+    // Ticket 05: selection drafts and active selection belong to this Song/version
+    // only. Neither is saveable, so cancelling or restarting never leaks state.
+    val selectionPrefillState = remember(track.trackId, displayedVersion) {
+        mutableStateOf<NewLexemePrefill?>(null)
+    }
+    val selectionCoordinator = remember(track.trackId, displayedVersion) {
+        SelectionCoordinator()
+    }
+    val selectionCreateHost = remember(lexemeLibraryRepository, displayedVersion) {
+        lexemeLibraryRepository?.let { repository ->
+            SelectionCreateHost { prefill -> selectionPrefillState.value = prefill }
+        }
+    }
     /** Active version work (extraction) targets: provider state wins as soon as it commits. */
     val workVersion = activeVersionUuid?.takeIf { it.isNotBlank() } ?: snapshotVersion
 
@@ -1845,6 +1862,11 @@ fun TrackDetailScreen(
         }
         val packMissing = extractionResult as? LexemeExtractionResult.LanguagePackNotInstalled
         val lines = contexts
+        CompositionLocalProvider(
+            LocalSelectionClipboard provides selectionClipboard,
+            LocalSelectionCreateHost provides selectionCreateHost,
+            LocalSelectionCoordinator provides selectionCoordinator,
+        ) {
         if (lexemeMode) {
             Column(
                 modifier = Modifier
@@ -2069,6 +2091,16 @@ fun TrackDetailScreen(
             )
         }
         }
+        }
+    val pendingSelectionPrefill = selectionPrefillState.value
+    if (pendingSelectionPrefill != null && lexemeLibraryRepository != null) {
+        SelectionNewLexemeDialog(
+            prefill = pendingSelectionPrefill,
+            repository = lexemeLibraryRepository,
+            onCancel = { selectionPrefillState.value = null },
+            onCreated = { selectionPrefillState.value = null },
+        )
+    }
     if (showClipSave && practiceClipDao != null) {
         PracticeClipSaveDialog(
             rangeLabel = "片段范围 ${formatEditorTime(practiceStartMs)} – " +
@@ -3438,6 +3470,43 @@ private fun LexemeContextExpansion(
             style = highlightStyle,
         )
     }
+    // The base gloss and a genuine per-line sense are separate lines: the
+    // dictionary meaning is what T06 wrote, while "此处（语境义）" only appears
+    // when a GENERATED sense actually exists. A dictionary-sourced
+    // occurrence meaning never renders as a contextual one.
+    //
+    // A user correction is shown *instead of* the dictionary gloss and marked
+    // as such; the stored `lexemes.baseMeaning` is untouched, so clearing the
+    // correction restores the dictionary text byte for byte.
+    val resolvedFields = resolveLexemeFields(
+        language = occurrence.language,
+        builtInMeaning = lexeme.dictionaryMeaning,
+        builtInIpa = lexeme.ipa,
+        builtInReading = lexeme.reading,
+        builtInPartOfSpeech = lexeme.partOfSpeech,
+        meaningOverride = userContent?.meaningOverride,
+        ipaOverride = userContent?.ipaOverride,
+        readingOverride = userContent?.readingOverride,
+        imported = importedFields,
+        learnerCreated = lexeme.learnerCreated,
+    )
+    val recognizedSpans = remember(occurrence, lexeme, resolvedFields.pronunciation.value) {
+        listOf(
+            RecognizedSelectionSpan(
+                lexemeId = lexeme.lexemeId,
+                occurrenceId = occurrence.occurrenceId,
+                surface = occurrence.surface,
+                utf16Start = occurrence.utf16Start,
+                utf16End = occurrence.utf16End,
+                headword = lexeme.normalizedForm.takeIf { it.isNotBlank() }
+                    ?: lexeme.displayForm,
+                reading = resolvedFields.pronunciation.value
+                    ?.takeIf { !resolvedFields.pronunciation.isMissing }
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() },
+            ),
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -3450,44 +3519,36 @@ private fun LexemeContextExpansion(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("lexeme_context_label"),
         )
-        Text(
-            text = highlightedLine,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.testTag("lexeme_context_line"),
-        )
-        // The base gloss and a genuine per-line sense are separate lines: the
-        // dictionary meaning is what T06 wrote, while "此处（语境义）" only appears
-        // when a GENERATED sense actually exists. A dictionary-sourced
-        // occurrence meaning never renders as a contextual one.
-        //
-        // A user correction is shown *instead of* the dictionary gloss and marked
-        // as such; the stored `lexemes.baseMeaning` is untouched, so clearing the
-        // correction restores the dictionary text byte for byte.
-        val resolvedFields = resolveLexemeFields(
-            language = occurrence.language,
-            builtInMeaning = lexeme.dictionaryMeaning,
-            builtInIpa = lexeme.ipa,
-            builtInReading = lexeme.reading,
-            builtInPartOfSpeech = lexeme.partOfSpeech,
-            meaningOverride = userContent?.meaningOverride,
-            ipaOverride = userContent?.ipaOverride,
-            readingOverride = userContent?.readingOverride,
-            imported = importedFields,
-            learnerCreated = lexeme.learnerCreated,
-        )
+        if (occurrence.lineText.isBlank()) {
+            Text(
+                text = highlightedLine,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.testTag("lexeme_context_line"),
+            )
+        } else {
+            SelectableSurfaceText(
+                text = highlightedLine,
+                languageTag = occurrence.language,
+                recognized = recognizedSpans,
+                textModifier = Modifier.testTag("lexeme_context_line"),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold,
+            )
+        }
         val shownBaseMeaning = resolvedFields.meaning.value
         val meaningOrigin = resolvedFields.meaning.origin
         shownBaseMeaning?.let { base ->
-            Text(
+            SelectableSurfaceText(
                 text = when (meaningOrigin) {
                     FieldOrigin.USER_CORRECTION -> "基础释义：$base（我的纠正）"
                     FieldOrigin.IMPORTED -> "基础释义：$base（导入词典）"
                     FieldOrigin.LEARNER_CREATED -> "基础释义：$base（自建词条）"
                     else -> "基础释义：$base"
                 },
+                languageTag = occurrence.language,
+                textModifier = Modifier.testTag("lexeme_base_meaning"),
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("lexeme_base_meaning"),
             )
         }
         val pronunciationText = when (resolvedFields.pronunciation.origin) {
@@ -3502,10 +3563,11 @@ private fun LexemeContextExpansion(
             modifier = Modifier.testTag("lexeme_pronunciation"),
         )
         lexeme.contextualMeaning?.let { context ->
-            Text(
+            SelectableSurfaceText(
                 text = "此处（语境义）：$context",
+                languageTag = occurrence.language,
+                textModifier = Modifier.testTag("lexeme_context_meaning"),
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("lexeme_context_meaning"),
             )
         }
         Text(
@@ -4668,6 +4730,7 @@ private fun LyricLineBrowser(
                             lineIndex = index,
                             lineCount = contexts.size,
                             selected = index == selectedIndex,
+                            lexemeDataSource = lexemeDataSource,
                             // A row tap selects in place and updates the pinned
                             // current-line card without moving the list.
                             onClick = { onSelectIndex(index) },
@@ -4946,35 +5009,28 @@ private fun TranslationBelowOriginal(
     tag: String,
     viewTag: String,
     tapTag: String,
+    languageTag: String? = null,
 ) {
     if (translation == null) return
     if (translationUi.shows(lineId)) {
-        // The hit target is a sibling overlay rather than a modifier on the
-        // Text: the surrounding lyric row is itself selectable, and a merged
-        // semantics node would route a translation tap to the row instead.
-        Box(
+        // Ticket 05: the translation is selectable and still tappable to hide.
+        // A tap consumes only its up event so the surrounding lyric row does not
+        // also treat it as a line selection; a long press starts text selection.
+        SelectableSurfaceText(
+            text = translation,
+            languageTag = languageTag,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp),
-        ) {
-            Text(
-                text = translation,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(tag),
-            )
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .clickable(
-                        onClickLabel = "隐藏译文，$translation",
-                        onClick = onToggle,
-                    )
-                    .testTag(tapTag),
-            )
-        }
+            textModifier = Modifier
+                .fillMaxWidth()
+                .testTag(tag),
+            onConsumingTap = onToggle,
+            tapTag = tapTag,
+            tapLabel = "隐藏译文，$translation",
+        )
     } else if (translationUi.showGlobally) {
         TextButton(
             onClick = onToggle,
@@ -5024,6 +5080,7 @@ private fun CurrentLineBlock(
     val spans = remember(lexemes) {
         lexemes.map { LexemeHighlightSpan(utf16Start = it.utf16Start, utf16End = it.utf16End) }
     }
+    val recognizedSpans = remember(lexemes) { recognizedSpansOf(lexemes) }
     val markerSpans = if (studyMode && showStudyMarkers) {
         markedSpans(lexemes, markedLexemeIds, text)
     } else {
@@ -5096,21 +5153,33 @@ private fun CurrentLineBlock(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = highlighted,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("current_lyric_text")
-                    .then(
-                        if (studyMode) {
-                            Modifier.semantics { studyMarkedTexts = markedSurfaces }
-                        } else {
-                            Modifier
-                        },
-                    ),
-            )
+            val lineTextModifier = Modifier
+                .testTag("current_lyric_text")
+                .then(
+                    if (studyMode) {
+                        Modifier.semantics { studyMarkedTexts = markedSurfaces }
+                    } else {
+                        Modifier
+                    },
+                )
+            if (line.normalizedText.isBlank()) {
+                Text(
+                    text = highlighted,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f).then(lineTextModifier),
+                )
+            } else {
+                SelectableSurfaceText(
+                    text = highlighted,
+                    languageTag = line.language,
+                    recognized = recognizedSpans,
+                    modifier = Modifier.weight(1f),
+                    textModifier = lineTextModifier,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             TranslationRevealAffordance(
                 lineNumber = line.lineOrder,
                 visible = hasTranslation(line) &&
@@ -5128,6 +5197,7 @@ private fun CurrentLineBlock(
             tag = "current_lyric_translation",
             viewTag = "translation_view_current_${line.lineOrder}",
             tapTag = "translation_tap_current_${line.lineOrder}",
+            languageTag = line.language,
         )
         // Reading and meaning live on the lexeme detail page. The current line
         // only marks recognized words so a tap can open that page.
@@ -5166,6 +5236,8 @@ private fun LyricLineRow(
     showStudyMarkers: Boolean = false,
     markedLexemeIds: Set<Long> = emptySet(),
     lexemes: List<LineLexeme> = emptyList(),
+    /** Ticket 05: row-local occurrences for recognized selection headword/reading. */
+    lexemeDataSource: LexemeDataSource? = null,
     previewEnabled: Boolean,
     previewing: Boolean,
     practicePlaying: Boolean,
@@ -5249,12 +5321,32 @@ private fun LyricLineRow(
     val startTimeText = formatLyricTime(layers.normalized.startTimeMs)
     val invalidTiming = line.validityState == LyricLineValidityState.INVALID_TIMING.storageKey
     val actionsEnabled = previewEnabled || previewing
+    // In lyrics mode the full-song projection is not collected, so each composed
+    // row reads its own occurrences for selection; study mode already supplies them.
+    val rowLexemeFlow = remember(line.lyricLineId, lexemeDataSource, lexemes) {
+        if (lexemes.isNotEmpty() || lexemeDataSource == null) {
+            flowOf(emptyList())
+        } else {
+            lexemeDataSource.observeLineLexemes(line.lyricLineId)
+        }
+    }
+    val fetchedRowLexemes by rowLexemeFlow.collectAsState(initial = emptyList())
+    val versionRowLexemes = remember(fetchedRowLexemes, line.versionUuid) {
+        fetchedRowLexemes.filter { it.belongsToVersion(line.versionUuid) }
+    }
+    val recognizedSpans = remember(lexemes, versionRowLexemes) {
+        recognizedSpansOf(lexemes.ifEmpty { versionRowLexemes })
+    }
 
     if (!selected) {
         // Storyboard neighbor(): the original line and its muted start time,
         // nothing else. No card outline and no per-line playback buttons.
         Column(modifier = Modifier.fillMaxWidth()) {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .observeTap(onClick),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -5263,21 +5355,33 @@ private fun LyricLineRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
-                    Text(
-                        text = studyLine.first,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("lyric_line_text_${line.lineOrder}")
-                            .then(
-                                if (studyMode) {
-                                    Modifier.semantics { studyMarkedTexts = studyLine.second }
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    )
+                    val lineTextModifier = Modifier
+                        .testTag("lyric_line_text_${line.lineOrder}")
+                        .then(
+                            if (studyMode) {
+                                Modifier.semantics { studyMarkedTexts = studyLine.second }
+                            } else {
+                                Modifier
+                            },
+                        )
+                    if (line.normalizedText.isBlank()) {
+                        Text(
+                            text = studyLine.first,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f).then(lineTextModifier),
+                        )
+                    } else {
+                        SelectableSurfaceText(
+                            text = studyLine.first,
+                            languageTag = line.language,
+                            recognized = recognizedSpans,
+                            modifier = Modifier.weight(1f),
+                            textModifier = lineTextModifier,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Text(
                         text = startTimeText,
                         style = MaterialTheme.typography.bodySmall,
@@ -5294,14 +5398,21 @@ private fun LyricLineRow(
                         tag = "translation_reveal_line_${line.lineOrder}",
                     )
                 }
-                // The selectable hit area is a sibling, not an ancestor, so
-                // merging its semantics does not hide the lyric and time tags.
+                // The selectable hit area is a semantics-only sibling, so
+                // merging its semantics does not hide the lyric and time tags;
+                // touch taps are observed by the row above without blocking
+                // long-press text selection on the lyric itself.
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .selectable(selected = false, role = Role.Button, onClick = onClick)
                         .semantics {
+                            this.selected = false
+                            role = Role.Button
                             contentDescription = "第 ${line.lineOrder} 句，${line.normalizedText}"
+                            semanticsOnClick {
+                                onClick()
+                                true
+                            }
                         }
                         .testTag("lyric_line_${line.lineOrder}"),
                 )
@@ -5318,6 +5429,7 @@ private fun LyricLineRow(
                 tag = "lyric_line_translation_${line.lineOrder}",
                 viewTag = "translation_view_line_${line.lineOrder}",
                 tapTag = "translation_tap_line_${line.lineOrder}",
+                languageTag = line.language,
             )
             if (invalidTiming) {
                 Text(
@@ -5349,13 +5461,14 @@ private fun LyricLineRow(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .selectable(
-                            selected = true,
-                            role = Role.Button,
-                            onClick = onClick,
-                        )
                         .semantics {
+                            this.selected = true
+                            role = Role.Button
                             contentDescription = "第 ${line.lineOrder} 句，${line.normalizedText}"
+                            semanticsOnClick {
+                                onClick()
+                                true
+                            }
                         }
                         .testTag("lyric_line_${line.lineOrder}"),
                 )
@@ -5363,6 +5476,7 @@ private fun LyricLineRow(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (!practiceExpanded) Modifier.observeTap(onClick) else Modifier)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -5419,23 +5533,40 @@ private fun LyricLineRow(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = studyLine.first,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("lyric_line_text_${line.lineOrder}")
-                            .then(
-                                if (studyMode) {
-                                    Modifier.semantics { studyMarkedTexts = studyLine.second }
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    )
+                    val lineTextModifier = Modifier
+                        .testTag("lyric_line_text_${line.lineOrder}")
+                        .then(
+                            if (studyMode) {
+                                Modifier.semantics { studyMarkedTexts = studyLine.second }
+                            } else {
+                                Modifier
+                            },
+                        )
+                    if (line.normalizedText.isBlank()) {
+                        Text(
+                            text = studyLine.first,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .then(lineTextModifier),
+                        )
+                    } else {
+                        SelectableSurfaceText(
+                            text = studyLine.first,
+                            languageTag = line.language,
+                            recognized = recognizedSpans,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                            textModifier = lineTextModifier,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                     TranslationRevealAffordance(
                         lineNumber = line.lineOrder,
                         visible = hasTranslation(line) &&
@@ -5453,6 +5584,7 @@ private fun LyricLineRow(
                     tag = "lyric_line_translation_${line.lineOrder}",
                     viewTag = "translation_view_line_${line.lineOrder}",
                     tapTag = "translation_tap_line_${line.lineOrder}",
+                    languageTag = line.language,
                 )
                 if (invalidTiming) Text(
                     text = "时间轴无效",

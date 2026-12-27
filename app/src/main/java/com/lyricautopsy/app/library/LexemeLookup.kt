@@ -66,6 +66,8 @@ internal fun LexemeLookup(
     initialOccurrenceId: Long? = null,
     /** Ticket 04: writes the learner-written recall cue of a created entry. */
     lexemeLibraryRepository: LexemeLibraryRepository? = null,
+    /** Ticket 05 seam: tests observe selection copies; production uses the platform clipboard. */
+    selectionClipboard: SelectionClipboard? = null,
     close: () -> Unit,
 ) {
     val record by remember(id, dao) { dao.observeHeadword(id) }.collectAsState(null)
@@ -168,8 +170,21 @@ internal fun LexemeLookup(
         }
     }
     val list = rememberLazyListState()
+    val selectionPrefillState = remember(id) { mutableStateOf<NewLexemePrefill?>(null) }
+    val selectionCoordinator = remember(id) { SelectionCoordinator() }
+    val selectionCreateHost = remember(lexemeLibraryRepository, id) {
+        lexemeLibraryRepository?.let { repository ->
+            SelectionCreateHost { prefill -> selectionPrefillState.value = prefill }
+        }
+    }
     val back = { if (selected != null) selected = null else close() }
     Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        CompositionLocalProvider(
+            LocalSelectionClipboard provides selectionClipboard,
+            LocalSelectionCreateHost provides selectionCreateHost,
+            LocalSelectionCoordinator provides selectionCoordinator,
+        ) {
+        Box(Modifier.fillMaxSize()) {
         Surface(Modifier.fillMaxSize()) {
             val word = record
             if (word == null) {
@@ -202,6 +217,8 @@ internal fun LexemeLookup(
                         },
                         userContentRepository = userContentRepository,
                         importedFieldsLookup = remember(dao) { RoomImportedFieldsLookup(dao) },
+                        lexemeLibraryRepository = lexemeLibraryRepository,
+                        selectionClipboard = selectionClipboard,
                         onBack = back,
                     )
                 }
@@ -372,6 +389,17 @@ internal fun LexemeLookup(
                     }
                 }
             }
+        }
+        val pendingSelectionPrefill = selectionPrefillState.value
+        if (pendingSelectionPrefill != null && lexemeLibraryRepository != null) {
+            SelectionNewLexemeDialog(
+                prefill = pendingSelectionPrefill,
+                repository = lexemeLibraryRepository,
+                onCancel = { selectionPrefillState.value = null },
+                onCreated = { selectionPrefillState.value = null },
+            )
+        }
+        }
         }
     }
 }
@@ -598,24 +626,27 @@ private fun LexemeDetailSummaryCard(
 ) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
+            SelectableSurfaceText(
                 text = detailFieldText(resolved.pronunciation, "暂无读音"),
+                languageTag = language,
+                textModifier = Modifier.testTag("lexeme_detail_pronunciation"),
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("lexeme_detail_pronunciation"),
             )
             resolved.partOfSpeech.value?.let { partOfSpeech ->
-                Text(
+                SelectableSurfaceText(
                     text = "词性：$partOfSpeech" +
                         resolved.partOfSpeech.origin.label
                             ?.let { " · $it" }.orEmpty(),
+                    languageTag = language,
+                    textModifier = Modifier.testTag("lexeme_detail_part_of_speech"),
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("lexeme_detail_part_of_speech"),
                 )
             }
-            Text(
+            SelectableSurfaceText(
                 text = detailFieldText(resolved.meaning, "暂无释义"),
+                languageTag = language,
+                textModifier = Modifier.testTag("lexeme_detail_meaning"),
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("lexeme_detail_meaning"),
             )
         }
     }
@@ -660,17 +691,19 @@ private fun LexemeAlternativesCard(
                 style = MaterialTheme.typography.titleSmall,
             )
             builtInSummary?.let { summary ->
-                Text(
+                SelectableSurfaceText(
                     text = (if (learnerCreated) "自建词条：" else "内置词典：") + summary,
+                    languageTag = language,
+                    textModifier = Modifier.testTag("lexeme_alternative_builtin"),
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("lexeme_alternative_builtin"),
                 )
             }
             correctionSummary?.let { summary ->
-                Text(
+                SelectableSurfaceText(
                     text = "我的纠正：$summary",
+                    languageTag = language,
+                    textModifier = Modifier.testTag("lexeme_alternative_correction"),
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("lexeme_alternative_correction"),
                 )
             }
             importedSenses.forEachIndexed { index, sense ->
@@ -681,10 +714,11 @@ private fun LexemeAlternativesCard(
                     ipa = sense.ipa,
                     reading = sense.reading,
                 ) ?: "（无内容）"
-                Text(
+                SelectableSurfaceText(
                     text = "导入词典 · 释义 ${index + 1}：$summary",
+                    languageTag = language,
+                    textModifier = Modifier.testTag("lexeme_alternative_imported_$index"),
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("lexeme_alternative_imported_$index"),
                 )
             }
         }
@@ -772,13 +806,56 @@ private fun ExampleCard(
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${example.trackTitle ?: "未命名歌曲"} · ${formatLyricTime(example.lineStartMs)} · 第 ${example.utf16Start + 1} 字")
-            Text(buildHighlightedLine(
+            val exampleHighlight = MaterialTheme.colorScheme.primaryContainer
+            val exampleLine = remember(
                 example.lineText,
-                listOf(LexemeHighlightSpan(example.utf16Start, example.utf16End)),
-                SpanStyle(background = MaterialTheme.colorScheme.primaryContainer),
-            ))
+                example.utf16Start,
+                example.utf16End,
+                exampleHighlight,
+            ) {
+                buildHighlightedLine(
+                    example.lineText,
+                    listOf(LexemeHighlightSpan(example.utf16Start, example.utf16End)),
+                    SpanStyle(background = exampleHighlight),
+                )
+            }
+            val exampleRecognized = remember(example) {
+                listOf(
+                    RecognizedSelectionSpan(
+                        lexemeId = example.lexemeId,
+                        occurrenceId = example.occurrenceId,
+                        surface = example.surface,
+                        utf16Start = example.utf16Start,
+                        utf16End = example.utf16End,
+                        headword = example.normalizedForm.takeIf { it.isNotBlank() }
+                            ?: example.displayForm,
+                        reading = effectiveReading(
+                            example.languageTag,
+                            example.reading,
+                            example.ipa,
+                        ),
+                    ),
+                )
+            }
+            if (example.lineText.isBlank()) {
+                Text(exampleLine)
+            } else {
+                SelectableSurfaceText(
+                    text = exampleLine,
+                    languageTag = example.languageTag,
+                    recognized = exampleRecognized,
+                    textModifier = Modifier.testTag("lexeme_context_line_${example.occurrenceId}"),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
             if (example.provenance == LexemeProvenance.GENERATED.storageKey) {
-                example.contextualMeaning?.let { Text("本句释义 · $it") }
+                example.contextualMeaning?.let { meaning ->
+                    SelectableSurfaceText(
+                        text = "本句释义 · $meaning",
+                        languageTag = example.languageTag,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
             TextButton(
                 enabled = playable,

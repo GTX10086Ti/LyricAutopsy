@@ -10,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -35,6 +36,17 @@ import com.lyricautopsy.app.library.SongDisplayName
 import com.lyricautopsy.app.library.GrammarHintState
 import com.lyricautopsy.app.library.LexemeLibraryRepository
 import com.lyricautopsy.app.library.LexemeCardActions
+import com.lyricautopsy.app.library.LocalSelectionClipboard
+import com.lyricautopsy.app.library.LocalSelectionCoordinator
+import com.lyricautopsy.app.library.LocalSelectionCreateHost
+import com.lyricautopsy.app.library.NewLexemePrefill
+import com.lyricautopsy.app.library.RecognizedSelectionSpan
+import com.lyricautopsy.app.library.SelectionClipboard
+import com.lyricautopsy.app.library.SelectionCoordinator
+import com.lyricautopsy.app.library.SelectionCreateHost
+import com.lyricautopsy.app.library.SelectionNewLexemeDialog
+import com.lyricautopsy.app.library.SelectableSurfaceText
+import com.lyricautopsy.app.library.effectiveReading
 import com.lyricautopsy.app.library.LexemeHighlightSpan
 import com.lyricautopsy.app.library.LexemeMeaningSource
 import com.lyricautopsy.app.library.LexemeUserContentEditor
@@ -104,6 +116,8 @@ internal fun ReviewDetailAnswer(
     lexemeRecordFlow: Flow<LexemeEntity?> = flowOf(null),
     /** Ticket 04: writes the learner-written recall cue of a created entry. */
     lexemeLibraryRepository: LexemeLibraryRepository? = null,
+    /** Ticket 05 seam: tests observe selection copies; production uses the platform clipboard. */
+    selectionClipboard: SelectionClipboard? = null,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
 ) {
@@ -198,6 +212,19 @@ internal fun ReviewDetailAnswer(
         contextualMeaning != null -> LexemeMeaningSource.CONTEXTUAL.label
         else -> null
     }
+    val selectionPrefillState = remember(lexemeId) { mutableStateOf<NewLexemePrefill?>(null) }
+    val selectionCoordinator = remember(lexemeId) { SelectionCoordinator() }
+    val selectionCreateHost = remember(lexemeLibraryRepository, lexemeId) {
+        lexemeLibraryRepository?.let { repository ->
+            SelectionCreateHost { prefill -> selectionPrefillState.value = prefill }
+        }
+    }
+    val answerHeadword = (headNormalizedForm ?: head?.normalizedForm).orEmpty()
+        .takeIf { it.isNotBlank() }
+    val answerReading = resolvedFields.pronunciation.value
+        ?.takeIf { !resolvedFields.pronunciation.isMissing }
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
     val actions = remember(userContentRepository, lexemeLibraryRepository, scope) {
         userContentRepository?.let { repository ->
             LexemeCardActions(
@@ -228,6 +255,11 @@ internal fun ReviewDetailAnswer(
         }
     }
 
+    CompositionLocalProvider(
+        LocalSelectionClipboard provides selectionClipboard,
+        LocalSelectionCreateHost provides selectionCreateHost,
+        LocalSelectionCoordinator provides selectionCoordinator,
+    ) {
     Column(
         modifier = modifier.fillMaxWidth().testTag("review_detail_answer"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -279,19 +311,12 @@ internal fun ReviewDetailAnswer(
                 modifier = Modifier.testTag("review_detail_mixed_notice"),
             )
         }
-        if (displayMeaning == null) {
-            Text(
-                text = "暂无释义",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("review_detail_base_meaning"),
-            )
-        } else {
-            Text(
-                text = "释义：$displayMeaning",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("review_detail_base_meaning"),
-            )
-        }
+        SelectableSurfaceText(
+            text = if (displayMeaning == null) "暂无释义" else "释义：$displayMeaning",
+            languageTag = languageTag,
+            textModifier = Modifier.testTag("review_detail_base_meaning"),
+            style = MaterialTheme.typography.bodyMedium,
+        )
         if (meaningSourceLabel != null) {
             Text(
                 text = "释义来源：$meaningSourceLabel",
@@ -311,13 +336,14 @@ internal fun ReviewDetailAnswer(
         // Ticket 07: a stored lexeme row carries its own part of speech even
         // when the answer has no active lyric example.
         if (head != null || hasRecord) {
-            Text(
+            SelectableSurfaceText(
                 text = "词性：${resolvedFields.partOfSpeech.value ?: "词性未标注"}",
+                languageTag = languageTag,
+                textModifier = Modifier.testTag("review_detail_part_of_speech"),
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("review_detail_part_of_speech"),
             )
         }
-        Text(
+        SelectableSurfaceText(
             text = resolvedPronunciationLabel(
                 language = languageTag,
                 builtInIpa = if (hasRecord) lexemeRecord?.ipa else head?.ipa,
@@ -326,8 +352,9 @@ internal fun ReviewDetailAnswer(
                 imported = importedFields,
                 learnerCreated = learnerCreated,
             ),
+            languageTag = languageTag,
+            textModifier = Modifier.testTag("review_detail_pronunciation"),
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.testTag("review_detail_pronunciation"),
         )
 
         contexts.forEach { context ->
@@ -338,6 +365,8 @@ internal fun ReviewDetailAnswer(
                 playback = playback,
                 previewing = previewingLineId == context.lyricLineId,
                 resolvedMeaning = displayMeaning,
+                answerHeadword = answerHeadword,
+                answerReading = answerReading,
                 practiceHost = PracticeHost(
                     uri = chosenAudio?.uri,
                     audioAvailable = chosenAudio != null,
@@ -376,6 +405,16 @@ internal fun ReviewDetailAnswer(
             )
         }
     }
+    val pendingSelectionPrefill = selectionPrefillState.value
+    if (pendingSelectionPrefill != null && lexemeLibraryRepository != null) {
+        SelectionNewLexemeDialog(
+            prefill = pendingSelectionPrefill,
+            repository = lexemeLibraryRepository,
+            onCancel = { selectionPrefillState.value = null },
+            onCreated = { selectionPrefillState.value = null },
+        )
+    }
+    }
 }
 
 /** One cross-song occurrence: original line, meaning source and three actions. */
@@ -386,6 +425,8 @@ private fun ReviewDetailContextCard(
     playback: PlaybackController?,
     previewing: Boolean,
     resolvedMeaning: String?,
+    answerHeadword: String?,
+    answerReading: String?,
     practiceHost: PracticeHost,
     onBackToLyrics: (ReviewLexemeContext) -> Unit,
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit,
@@ -414,6 +455,24 @@ private fun ReviewDetailContextCard(
             style = highlightStyle,
         )
     }
+    val recognizedSpans = remember(context, answerHeadword, answerReading) {
+        listOf(
+            RecognizedSelectionSpan(
+                lexemeId = context.lexemeId,
+                occurrenceId = context.occurrenceId,
+                surface = context.surface,
+                utf16Start = context.utf16Start,
+                utf16End = context.utf16End,
+                headword = answerHeadword?.takeIf { it.isNotBlank() }
+                    ?: context.normalizedForm,
+                reading = answerReading ?: effectiveReading(
+                    context.languageTag,
+                    context.reading,
+                    context.ipa,
+                ),
+            ),
+        )
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -431,17 +490,29 @@ private fun ReviewDetailContextCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("review_context_track"),
             )
-            Text(
-                text = highlightedLine,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.testTag("review_context_line"),
-            )
-            sense?.takeIf { it != resolvedMeaning }?.let {
+            if (context.lineText.isBlank()) {
                 Text(
-                    text = "此处（语境义）：$it",
+                    text = highlightedLine,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.testTag("review_context_line"),
+                )
+            } else {
+                SelectableSurfaceText(
+                    text = highlightedLine,
+                    languageTag = context.languageTag,
+                    recognized = recognizedSpans,
+                    textModifier = Modifier.testTag("review_context_line"),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            sense?.takeIf { it != resolvedMeaning }?.let { meaning ->
+                SelectableSurfaceText(
+                    text = "此处（语境义）：$meaning",
+                    languageTag = context.languageTag,
+                    textModifier = Modifier.testTag("review_context_meaning"),
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.testTag("review_context_meaning"),
                 )
             }
             Text(

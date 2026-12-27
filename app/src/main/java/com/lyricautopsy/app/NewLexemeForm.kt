@@ -31,6 +31,7 @@ import com.lyricautopsy.app.library.LexemeCreationOutcome
 import com.lyricautopsy.app.library.LexemeCreationPolicy
 import com.lyricautopsy.app.library.LexemeLibraryRepository
 import com.lyricautopsy.app.library.NewLexemeDraft
+import com.lyricautopsy.app.library.NewLexemePrefill
 import com.lyricautopsy.app.library.NewLexemeValidation
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.ui.PrimaryStudyButton
@@ -52,15 +53,33 @@ internal fun NewLexemeForm(
     onCancel: () -> Unit,
     onCreated: (LexemeCreationOutcome.Created) -> Unit,
     modifier: Modifier = Modifier,
+    /** Ticket 05: literal-selection prefill; null keeps management creation blank. */
+    prefill: NewLexemePrefill? = null,
 ) {
-    val prefilledLanguage = SupportedLanguage.fromTag(initialLanguage)?.tag ?: ""
-    var language by rememberSaveable { mutableStateOf(prefilledLanguage) }
-    var headword by rememberSaveable { mutableStateOf("") }
-    var reading by rememberSaveable { mutableStateOf("") }
-    var meaning by rememberSaveable { mutableStateOf("") }
-    var partOfSpeech by rememberSaveable { mutableStateOf("") }
-    var recallCue by rememberSaveable { mutableStateOf("") }
-    var includeInStudyScope by rememberSaveable { mutableStateOf(true) }
+    val prefilledLanguage = prefill?.language?.let { SupportedLanguage.fromTag(it)?.tag }
+        ?: SupportedLanguage.fromTag(initialLanguage)?.tag
+        ?: ""
+    var language by rememberSaveable(prefill?.language, prefill?.headword) {
+        mutableStateOf(prefilledLanguage)
+    }
+    var headword by rememberSaveable(prefill?.language, prefill?.headword) {
+        mutableStateOf(prefill?.headword.orEmpty())
+    }
+    var reading by rememberSaveable(prefill?.language, prefill?.headword) {
+        mutableStateOf(prefill?.writtenReading.orEmpty())
+    }
+    var meaning by rememberSaveable(prefill?.language, prefill?.headword) {
+        mutableStateOf(prefill?.meaning.orEmpty())
+    }
+    var partOfSpeech by rememberSaveable(prefill?.language, prefill?.headword) {
+        mutableStateOf(prefill?.partOfSpeech.orEmpty())
+    }
+    var recallCue by rememberSaveable(prefill?.language, prefill?.headword) {
+        mutableStateOf(prefill?.recallCue.orEmpty())
+    }
+    var includeInStudyScope by rememberSaveable(prefill?.language, prefill?.headword) {
+        mutableStateOf(true)
+    }
     var validation by remember { mutableStateOf(NewLexemeValidation()) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }

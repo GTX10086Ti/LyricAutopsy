@@ -110,6 +110,8 @@ fun ReviewDetailScreen(
     lexemeRecordFlow: Flow<com.lyricautopsy.app.data.LexemeEntity?> = flowOf(null),
     /** Ticket 04: writes the learner-written recall cue of a created entry. */
     lexemeLibraryRepository: com.lyricautopsy.app.library.LexemeLibraryRepository? = null,
+    /** Ticket 05 seam: tests observe selection copies; production uses the platform clipboard. */
+    selectionClipboard: com.lyricautopsy.app.library.SelectionClipboard? = null,
     mediaSourceDataSource: TrackMediaSourceDataSource? = null,
     /** Ticket 32: recording durations for this answer's cross-song contexts. */
     trackDurations: Flow<Map<Long, Long>> = flowOf(emptyMap()),
@@ -242,6 +244,7 @@ fun ReviewDetailScreen(
             importedFieldsLookup = importedFieldsLookup,
             lexemeRecordFlow = lexemeRecordFlow,
             lexemeLibraryRepository = lexemeLibraryRepository,
+            selectionClipboard = selectionClipboard,
             mediaSourceDataSource = mediaSourceDataSource,
             trackDurations = trackDurations,
             playback = playback,

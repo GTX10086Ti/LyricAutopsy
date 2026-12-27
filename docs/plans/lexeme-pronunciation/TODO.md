@@ -89,17 +89,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 05 — Select, copy and save literal text
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 04
 - **What to build:** Select text while learning, copy the desired value or start a new entry with the literal selection intact.
 - **Reference:** Stories 37–39, 42 · Check 14 (text only)
 
 ### Acceptance criteria
 
-- [ ] Long-press the pinned line, original lyrics, translation, definition, example and revealed review answer. Verify the unrevealed answer stays inaccessible.
-- [ ] Copy the exact selection, recognized headword or reading separately when available. Start an editable draft for 残って, keep 残る unchanged and verify no automatic external transfer.
-- [ ] Cancel selection and draft, then save a phrase. Check word lookup, line selection, timing, practice editing and boundary gestures, including after switching lyric versions and restarting.
-- [ ] On MuMu compare A 03 and 06 for selection handles, available actions, prefilled draft and revealed answer. Delete captures immediately after comparison.
+- [x] Long-press the pinned line, original lyrics, translation, definition, example and revealed review answer. Verify the unrevealed answer stays inaccessible.
+- [x] Copy the exact selection, recognized headword or reading separately when available. Start an editable draft for 残って, keep 残る unchanged and verify no automatic external transfer.
+- [x] Cancel selection and draft, then save a phrase. Check word lookup, line selection, timing, practice editing and boundary gestures, including after switching lyric versions and restarting.
+- [x] On MuMu compare A 03 and 06 for selection handles, available actions, prefilled draft and revealed answer. Delete captures immediately after comparison.
+
+**Verification** — Added `SelectionText` rules and `SelectionUi` (custom UTF-16 long-press selection with draggable in-bounds handles, highlight and explicit `复制 / 复制词头 / 复制读音 / 新建词条 / 取消` actions) on the pinned line, original lyric rows, translations, expanded detail definition/example and revealed review answers; the unrevealed recall screen has no selection wrapper, handles, copy actions or selectable semantics. `复制词头`/`复制读音` appear only when the selection maps to a recognized occurrence/lexeme, clipboard writes happen only on explicit copy through an injectable `SelectionClipboard` seam (no share/intent/network path), and `新建词条` opens the Ticket 04 form prefilled with the literal selection (`残って` or a phrase, `加入学习范围` checked) that saves a fresh UUID without touching `残る`, its occurrences, readings or practice state; cancelling leaves no lexeme, preference or leaked draft across version switches/restart. `:app:compileDebugKotlin`, `:app:lintDebug`, `:app:testDebugUnitTest` (138 classes, 1479 tests, 0 failures), `:app:compileDebugAndroidTestKotlin` and `SelectionCreationUiDeviceTest` + `TrackDetailLexemeUiTest` + `LexemeCreationUiDeviceTest` (15/15 on MuMu API 35) passed; the known 16 baseline viewport failures are unchanged. On MuMu A 03/A 06, selection handles/actions, prefilled draft, saved reader state, unrevealed-answer inaccessibility and revealed-answer selection were compared against Storyboard A; a long-press/lookup gesture conflict was fixed on `PointerEventPass.Initial` and recaptured, remaining differences (floating Material action bar vs dedicated prototype page, in-bounds handle dots, no audio row before Ticket 22/26) were recorded as intentional and all captures/fixtures were deleted.
 
 ---
 
