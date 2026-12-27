@@ -396,6 +396,14 @@ class LexemeExtractionVersionTest {
 
         override suspend fun importedHeadwordsFor(language: String): List<String> = emptyList()
 
+        override suspend fun learnerCreatedHeadwordsFor(language: String): List<String> =
+            lexemeRows.filter { it.language == language && it.learnerCreated }
+                .map { it.normalizedForm }
+                .distinct()
+                .sorted()
+
+        override suspend fun updateRecallCue(lexemeId: Long, cue: String?): Int = 0
+
         override fun observeImportedSenseRows(language: String, normalizedForm: String): kotlinx.coroutines.flow.Flow<List<com.lyricautopsy.app.data.VocabularyImportedSenseRow>> = kotlinx.coroutines.flow.flowOf(emptyList())
 
         override fun observeHeadwordGroups(language: String, normalizedForm: String): kotlinx.coroutines.flow.Flow<List<String>> = kotlinx.coroutines.flow.flowOf(emptyList())

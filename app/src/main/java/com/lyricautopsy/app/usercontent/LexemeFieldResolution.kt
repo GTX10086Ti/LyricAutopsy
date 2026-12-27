@@ -21,6 +21,13 @@ enum class FieldOrigin(val label: String?) {
     /** The built-in dictionary value stored on the lexeme row. */
     BUILT_IN("内置词典"),
 
+    /**
+     * Ticket 04: the value confirmed when a learner created the lexeme. It is
+     * stored on the same lexeme row columns as built-in values but is the
+     * learner's own snapshot and never falls back to imported data.
+     */
+    LEARNER_CREATED("自建词条"),
+
     /** The imported dictionary's value, kept out of the built-in columns. */
     IMPORTED("导入词典"),
 
@@ -142,16 +149,19 @@ private fun present(value: String?): String? =
 /**
  * Per-field precedence: correction → built-in → imported → missing.
  *
- * Pure and side-effect free: a correction never mutates the built-in source and
+ * [savedOrigin] labels the stored value: a built-in dictionary value normally,
+ * or [FieldOrigin.LEARNER_CREATED] for a self-created lexeme's snapshot. Pure
+ * and side-effect free: a correction never mutates the built-in source and
  * removing it simply reveals the latest fallback on the next read.
  */
 fun resolveLexemeField(
     correction: String?,
     builtIn: String?,
     imported: String? = null,
+    savedOrigin: FieldOrigin = FieldOrigin.BUILT_IN,
 ): ResolvedLexemeField {
     present(correction)?.let { return ResolvedLexemeField(it, FieldOrigin.USER_CORRECTION) }
-    present(builtIn)?.let { return ResolvedLexemeField(it, FieldOrigin.BUILT_IN) }
+    present(builtIn)?.let { return ResolvedLexemeField(it, savedOrigin) }
     present(imported)?.let { return ResolvedLexemeField(it, FieldOrigin.IMPORTED) }
     return ResolvedLexemeField(null, FieldOrigin.MISSING)
 }
@@ -163,6 +173,10 @@ fun resolveLexemeField(
  * on a Japanese lexeme (or a reading correction on an English one) is ignored
  * even if a damaged row exists. Part of speech has no learner correction today;
  * it still follows built-in → imported → missing.
+ *
+ * Ticket 04: for a [learnerCreated] entry the saved row columns are the
+ * confirmed creation snapshot; corrections resolve over them (including
+ * original blanks) and imported dictionary data is never a fallback.
  */
 fun resolveLexemeFields(
     language: String,
@@ -174,30 +188,37 @@ fun resolveLexemeFields(
     ipaOverride: String?,
     readingOverride: String?,
     imported: ImportedLexemeFields? = null,
+    learnerCreated: Boolean = false,
 ): ResolvedLexemeFields {
     val japanese = language == "ja"
+    val savedOrigin = if (learnerCreated) FieldOrigin.LEARNER_CREATED else FieldOrigin.BUILT_IN
+    val fallback = if (learnerCreated) null else imported
     val meaning = resolveLexemeField(
         correction = meaningOverride,
         builtIn = builtInMeaning,
-        imported = imported?.meaning,
+        imported = fallback?.meaning,
+        savedOrigin = savedOrigin,
     )
     val pronunciation = if (japanese) {
         resolveLexemeField(
             correction = readingOverride,
             builtIn = builtInReading,
-            imported = imported?.reading,
+            imported = fallback?.reading,
+            savedOrigin = savedOrigin,
         )
     } else {
         resolveLexemeField(
             correction = ipaOverride,
             builtIn = builtInIpa,
-            imported = imported?.ipa,
+            imported = fallback?.ipa,
+            savedOrigin = savedOrigin,
         )
     }
     val partOfSpeech = resolveLexemeField(
         correction = null,
         builtIn = builtInPartOfSpeech,
-        imported = imported?.partOfSpeech,
+        imported = fallback?.partOfSpeech,
+        savedOrigin = savedOrigin,
     )
     return ResolvedLexemeFields(
         language = language,

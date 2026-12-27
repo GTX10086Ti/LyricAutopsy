@@ -28,10 +28,12 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lyricautopsy.app.data.Familiarity
+import com.lyricautopsy.app.data.LexemeEntity
 import com.lyricautopsy.app.data.TrackMediaSourceDataSource
 import com.lyricautopsy.app.data.UserOverrideField
 import com.lyricautopsy.app.library.SongDisplayName
 import com.lyricautopsy.app.library.GrammarHintState
+import com.lyricautopsy.app.library.LexemeLibraryRepository
 import com.lyricautopsy.app.library.LexemeCardActions
 import com.lyricautopsy.app.library.LexemeHighlightSpan
 import com.lyricautopsy.app.library.LexemeMeaningSource
@@ -98,12 +100,19 @@ internal fun ReviewDetailAnswer(
     normalizedForm: String? = null,
     /** Ticket 06: reactive imported-dictionary fallback; null keeps built-in values. */
     importedFieldsLookup: ImportedFieldsLookup? = null,
+    /** Ticket 04: the bound lexeme row, so a created entry shows its snapshot without contexts. */
+    lexemeRecordFlow: Flow<LexemeEntity?> = flowOf(null),
+    /** Ticket 04: writes the learner-written recall cue of a created entry. */
+    lexemeLibraryRepository: LexemeLibraryRepository? = null,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
 ) {
     val contexts by remember(contextsFlow, languageTag) {
         contextsFlow.map { rows -> orderReviewContexts(rows, languageTag) }
     }.collectAsState(initial = emptyList())
+    val lexemeRecord by remember(lexemeRecordFlow) { lexemeRecordFlow }
+        .collectAsState(initial = null)
+    val learnerCreated = lexemeRecord?.learnerCreated == true
     val headNormalizedForm = normalizedForm ?: contexts.firstOrNull()?.normalizedForm
     val importedFields by remember(importedFieldsLookup, languageTag, headNormalizedForm) {
         if (importedFieldsLookup == null || headNormalizedForm.isNullOrBlank()) {
@@ -154,22 +163,34 @@ internal fun ReviewDetailAnswer(
     val head = contexts.firstOrNull()
     val contextualMeaningEntry = contexts.firstOrNull { it.contextualSense() != null }
     val contextualMeaning = contextualMeaningEntry?.contextualSense()
+    // Ticket 04: with a stored row the saved columns are authoritative; a
+    // learner-created entry never falls back to an occurrence copy or imported data.
+    val hasRecord = lexemeRecord != null
     val resolvedFields = resolveLexemeFields(
         language = languageTag,
-        builtInMeaning = head?.dictionaryGloss(),
-        builtInIpa = head?.ipa,
-        builtInReading = head?.reading,
-        builtInPartOfSpeech = head?.partOfSpeech,
+        // A created entry uses only its saved snapshot; an extracted entry keeps
+        // the existing occurrence-gloss fallback when its base column is empty.
+        builtInMeaning = if (learnerCreated) {
+            lexemeRecord?.baseMeaning
+        } else {
+            lexemeRecord?.baseMeaning ?: head?.dictionaryGloss()
+        },
+        builtInIpa = if (hasRecord) lexemeRecord?.ipa else head?.ipa,
+        builtInReading = if (hasRecord) lexemeRecord?.reading else head?.reading,
+        builtInPartOfSpeech = if (hasRecord) lexemeRecord?.partOfSpeech else head?.partOfSpeech,
         meaningOverride = userContent?.meaningOverride,
         ipaOverride = userContent?.ipaOverride,
         readingOverride = userContent?.readingOverride,
         imported = importedFields,
+        learnerCreated = learnerCreated,
     )
     val baseMeaning = resolvedFields.meaning.value
     val displayMeaning = baseMeaning ?: contextualMeaning
     val meaningSourceLabel = when {
         resolvedFields.meaning.origin == FieldOrigin.USER_CORRECTION ->
             FieldOrigin.USER_CORRECTION.label
+        resolvedFields.meaning.origin == FieldOrigin.LEARNER_CREATED ->
+            FieldOrigin.LEARNER_CREATED.label
         resolvedFields.meaning.origin == FieldOrigin.BUILT_IN ->
             LexemeMeaningSource.DICTIONARY.label
         resolvedFields.meaning.origin == FieldOrigin.IMPORTED ->
@@ -177,7 +198,7 @@ internal fun ReviewDetailAnswer(
         contextualMeaning != null -> LexemeMeaningSource.CONTEXTUAL.label
         else -> null
     }
-    val actions = remember(userContentRepository, scope) {
+    val actions = remember(userContentRepository, lexemeLibraryRepository, scope) {
         userContentRepository?.let { repository ->
             LexemeCardActions(
                 setNote = { id, note -> scope.launch { repository.setNote(id, note) } },
@@ -198,6 +219,11 @@ internal fun ReviewDetailAnswer(
                 clearOverride = { id, field ->
                     scope.launch { runCatching { repository.clearOverride(id, field) } }
                 },
+                setRecallCue = { id, cue ->
+                    lexemeLibraryRepository?.let { library ->
+                        scope.launch { runCatching { library.setRecallCue(id, cue) } }
+                    }
+                },
             )
         }
     }
@@ -211,6 +237,21 @@ internal fun ReviewDetailAnswer(
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.testTag("review_answer_title"),
         )
+        if (learnerCreated) {
+            Text(
+                text = "自建词条",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("review_detail_learner_created"),
+            )
+        }
+        lexemeRecord?.recallCue?.takeIf { it.isNotBlank() }?.let { cue ->
+            Text(
+                text = "区分提示：$cue",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("review_detail_recall_cue"),
+            )
+        }
         if (previewError != null) {
             Text(
                 text = "试听失败：${previewError.message}。歌词与复习进度未被修改。",
@@ -266,7 +307,8 @@ internal fun ReviewDetailAnswer(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("review_detail_contexts_empty"),
             )
-        } else {
+        }
+        if (head != null || (hasRecord && learnerCreated)) {
             Text(
                 text = "词性：${resolvedFields.partOfSpeech.value ?: "词性未标注"}",
                 style = MaterialTheme.typography.bodyMedium,
@@ -276,10 +318,11 @@ internal fun ReviewDetailAnswer(
         Text(
             text = resolvedPronunciationLabel(
                 language = languageTag,
-                builtInIpa = head?.ipa,
-                builtInReading = head?.reading,
+                builtInIpa = if (hasRecord) lexemeRecord?.ipa else head?.ipa,
+                builtInReading = if (hasRecord) lexemeRecord?.reading else head?.reading,
                 override = userContent?.pronunciationOverride(languageTag),
                 imported = importedFields,
+                learnerCreated = learnerCreated,
             ),
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.testTag("review_detail_pronunciation"),
@@ -325,6 +368,9 @@ internal fun ReviewDetailAnswer(
                 lexemeId = lexemeId,
                 content = userContent,
                 actions = actions,
+                language = languageTag,
+                learnerCreated = learnerCreated,
+                recallCue = lexemeRecord?.recallCue,
             )
         }
     }

@@ -71,17 +71,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 04 — Create an independent lexeme from vocabulary management
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 03
 - **What to build:** Save a word or phrase with only a language and headword, and choose its study scope before saving.
 - **Reference:** Stories 24, 28, 40–42 · Checks 14, 21, 36 (creation and reset)
 
 ### Acceptance criteria
 
-- [ ] Open 新建词条 from management. Validate language and nonblank headword. Allow optional meaning, part of speech, written reading and 区分提示. Save a new UUID even for an exact duplicate.
-- [ ] Default 加入学习范围 to checked. Verify checked saves 强制学习 and unchecked saves 忽略 for that entry alone. Only the first entry becomes the initial recognition default.
-- [ ] Edit and reset to the confirmed creation values, including blanks, after reopening and restore. Verify cancellation leaves no entry or preference. Future recognition can find the saved word without rewriting existing lyrics.
-- [ ] On MuMu compare A 03 and 05 for the empty form, validation, both study choices and the saved detail. Delete captures immediately after comparison.
+- [x] Open 新建词条 from management. Validate language and nonblank headword. Allow optional meaning, part of speech, written reading and 区分提示. Save a new UUID even for an exact duplicate.
+- [x] Default 加入学习范围 to checked. Verify checked saves 强制学习 and unchecked saves 忽略 for that entry alone. Only the first entry becomes the initial recognition default.
+- [x] Edit and reset to the confirmed creation values, including blanks, after reopening and restore. Verify cancellation leaves no entry or preference. Future recognition can find the saved word without rewriting existing lyrics.
+- [x] On MuMu compare A 03 and 05 for the empty form, validation, both study choices and the saved detail. Delete captures immediately after comparison.
+
+**Verification** — `LexemeCreationPolicy` + `RoomLexemeLibraryRepository` validate language and nonblank headword, write a fresh UUID with the confirmed creation snapshot and `FORCE`/`IGNORE` preference in one transaction, make only the first peer of a headword group the recognition default (`recognitionDefaultViolations()` empty), and resolve corrections over saved values including original blanks (reset deletes only overrides). 新建词条 in vocabulary management supports optional meaning, part of speech, written reading and 区分提示, inline validation and side-effect-free cancel; saved entries appear once per identity in search/detail/review, survive reopen and v4 backup restore, and become recognition candidates for new songs and re-extraction while existing lyrics and manual links stay untouched. `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug`, `:app:testDebugUnitTest` (134 classes, 1448 tests, 0 failures), new `LexemeCreationRepositoryDeviceTest` + `LexemeCreationUiDeviceTest` (9/9 on MuMu API 35) and affected extraction/search/review/migration device batches passed. On MuMu A 03/A 05 the empty form, validation, both study choices and saved detail were compared against Storyboard A (form spacing fixed so the note is fully visible); remaining differences are Material 3 chips/extra 词性 field and the existing pre-V1.4 detail/search surfaces; all captures and fixtures were deleted.
 
 ---
 

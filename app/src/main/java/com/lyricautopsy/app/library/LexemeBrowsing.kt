@@ -34,6 +34,10 @@ data class BrowsedLexeme(
     val dictionaryMeaning: String?,
     val contextualMeaning: String?,
     val occurrences: List<LineLexeme>,
+    /** Ticket 04: the saved row columns are a learner-created creation snapshot. */
+    val learnerCreated: Boolean = false,
+    /** Ticket 04: optional learner-written recall cue of a created entry. */
+    val recallCue: String? = null,
 ) {
     /** The exact form as written in the first occurrence's line. */
     val surface: String get() = occurrences.first().surface
@@ -96,11 +100,17 @@ fun groupTrackLexemes(rows: List<LineLexeme>): List<BrowsedLexeme> =
             partOfSpeech = head.partOfSpeech,
             // Prefer the lexeme's own dictionary meaning; fall back to the T06
             // occurrence copy only when it is explicitly labelled DICTIONARY.
-            dictionaryMeaning = head.baseMeaning ?: ordered.firstNotNullOfOrNull { occurrence ->
-                if (occurrence.provenance == LexemeProvenance.DICTIONARY.storageKey) {
-                    occurrence.contextualMeaning
-                } else {
-                    null
+            // A learner-created entry resolves only its saved creation snapshot
+            // (including an original blank), never an occurrence's copied gloss.
+            dictionaryMeaning = if (head.learnerCreated) {
+                head.baseMeaning
+            } else {
+                head.baseMeaning ?: ordered.firstNotNullOfOrNull { occurrence ->
+                    if (occurrence.provenance == LexemeProvenance.DICTIONARY.storageKey) {
+                        occurrence.contextualMeaning
+                    } else {
+                        null
+                    }
                 }
             },
             // A per-line sense is only real when its provenance says a rule
@@ -114,6 +124,8 @@ fun groupTrackLexemes(rows: List<LineLexeme>): List<BrowsedLexeme> =
                 }
             },
             occurrences = ordered,
+            learnerCreated = head.learnerCreated,
+            recallCue = head.recallCue,
         )
     }
 

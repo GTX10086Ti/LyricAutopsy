@@ -140,12 +140,25 @@ fun resolvedPronunciationLabel(
     builtInReading: String?,
     override: String?,
     imported: ImportedLexemeFields? = null,
+    learnerCreated: Boolean = false,
 ): String {
     val japanese = language == "ja"
+    val savedOrigin = if (learnerCreated) FieldOrigin.LEARNER_CREATED else FieldOrigin.BUILT_IN
+    val fallback = if (learnerCreated) null else imported
     val resolved = if (japanese) {
-        resolveLexemeField(correction = override, builtIn = builtInReading, imported = imported?.reading)
+        resolveLexemeField(
+            correction = override,
+            builtIn = builtInReading,
+            imported = fallback?.reading,
+            savedOrigin = savedOrigin,
+        )
     } else {
-        resolveLexemeField(correction = override, builtIn = builtInIpa, imported = imported?.ipa)
+        resolveLexemeField(
+            correction = override,
+            builtIn = builtInIpa,
+            imported = fallback?.ipa,
+            savedOrigin = savedOrigin,
+        )
     }
     val prefix = if (japanese) "读音（假名）：" else "IPA："
     return when (resolved.origin) {

@@ -189,8 +189,15 @@ class LexemeExtractionService @Inject constructor(
             // write transaction rechecks the revision so a stale pass cannot
             // commit candidates computed from changed dictionary data.
             val revision = lexemeDao.dictionaryRevisionFor(tag) ?: 0L
-            val importedHeadwords = lexemeDao.importedHeadwordsFor(tag)
-            val writes = buildWrites(pack, tag, languageLines, importedHeadwords, now)
+            val (importedHeadwords, learnerHeadwords) = recognitionHeads(tag)
+            val writes = buildWrites(
+                pack,
+                tag,
+                languageLines,
+                importedHeadwords,
+                learnerHeadwords,
+                now,
+            )
             batchLineCounts[tag] = languageLines.size
             batchLexemeCounts[tag] = writes.map { it.lexeme.normalizedForm }.distinct().size
             batches += PendingInitialExtractionWrite(
@@ -271,8 +278,15 @@ class LexemeExtractionService @Inject constructor(
         for ((tag, pack) in readiness.ready) {
             val languageLines = byLanguage[tag].orEmpty()
             processedLines += languageLines.size
-            val importedHeadwords = lexemeDao.importedHeadwordsFor(tag)
-            writes += buildWrites(pack, tag, languageLines, importedHeadwords, now)
+            val (importedHeadwords, learnerHeadwords) = recognitionHeads(tag)
+            writes += buildWrites(
+                pack,
+                tag,
+                languageLines,
+                importedHeadwords,
+                learnerHeadwords,
+                now,
+            )
         }
         if (writes.isEmpty()) {
             return LexemeExtractionResult.Extracted(processedLines, 0, 0, skippedLanguages)
@@ -299,17 +313,34 @@ class LexemeExtractionService @Inject constructor(
         }
     }
 
-    /** Builds one line's writes from built-in pack rules plus imported heads. */
+    /**
+     * Ticket 04: built-in pack rules plus imported heads and learner-created
+     * heads. A created headword that is already the designated default resolves
+     * to that existing row inside the write transaction, so future songs link
+     * to it without creating a duplicate lexeme or rewriting existing lyrics.
+     */
+    private suspend fun recognitionHeads(
+        languageTag: String,
+    ): Pair<List<String>, List<String>> = lexemeDao.importedHeadwordsFor(languageTag) to
+        lexemeDao.learnerCreatedHeadwordsFor(languageTag)
+
+    /** Builds one line's writes from built-in pack rules plus recognition heads. */
     private fun buildWrites(
         pack: LanguagePack,
         languageTag: String,
         lines: List<LyricLineEntity>,
         importedHeadwords: List<String>,
+        learnerHeadwords: List<String>,
         now: Long,
     ): List<LexemeWrite> {
         val writes = mutableListOf<LexemeWrite>()
         for (line in lines) {
-            val extracted = LexemeExtractor.extract(pack, line.normalizedText, importedHeadwords)
+            val extracted = LexemeExtractor.extract(
+                pack,
+                line.normalizedText,
+                importedHeadwords,
+                learnerHeadwords,
+            )
             for (lexeme in extracted.lexemes) {
                 writes += LexemeWrite(
                     lexeme = LexemeEntity(

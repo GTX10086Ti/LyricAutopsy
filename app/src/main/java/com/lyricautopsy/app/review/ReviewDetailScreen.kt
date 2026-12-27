@@ -106,6 +106,10 @@ fun ReviewDetailScreen(
     userContentRepository: UserContentRepository? = null,
     /** Ticket 06: reactive imported-dictionary fallback for the revealed answer. */
     importedFieldsLookup: ImportedFieldsLookup? = null,
+    /** Ticket 04: the bound lexeme row, so a created entry shows its saved snapshot. */
+    lexemeRecordFlow: Flow<com.lyricautopsy.app.data.LexemeEntity?> = flowOf(null),
+    /** Ticket 04: writes the learner-written recall cue of a created entry. */
+    lexemeLibraryRepository: com.lyricautopsy.app.library.LexemeLibraryRepository? = null,
     mediaSourceDataSource: TrackMediaSourceDataSource? = null,
     /** Ticket 32: recording durations for this answer's cross-song contexts. */
     trackDurations: Flow<Map<Long, Long>> = flowOf(emptyMap()),
@@ -236,6 +240,8 @@ fun ReviewDetailScreen(
             userContentRepository = userContentRepository,
             normalizedForm = card.normalizedForm,
             importedFieldsLookup = importedFieldsLookup,
+            lexemeRecordFlow = lexemeRecordFlow,
+            lexemeLibraryRepository = lexemeLibraryRepository,
             mediaSourceDataSource = mediaSourceDataSource,
             trackDurations = trackDurations,
             playback = playback,

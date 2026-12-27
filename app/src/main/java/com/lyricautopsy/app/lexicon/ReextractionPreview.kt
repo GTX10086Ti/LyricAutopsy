@@ -15,6 +15,8 @@ enum class ReextractionChangeKind(val label: String) {
 enum class RecognitionSource(val label: String) {
     BUILT_IN("内置词典"),
     IMPORTED("导入词典"),
+    /** Ticket 04: a learner-created headword available to future recognition. */
+    LEARNER_CREATED("自建词条"),
 }
 
 /**
@@ -183,6 +185,8 @@ data class ReextractionOccurrenceSnapshot(
     val meaning: String? = null,
     /** Nonzero only for pre-existing same-range collision rows kept by the v15 upgrade. */
     val legacySpanSlot: Long = 0L,
+    /** Ticket 04: manually chosen links stay untouched until explicitly confirmed. */
+    val manuallyAssigned: Boolean = false,
 )
 
 /** One active-version line and the occurrences currently stored on it. */
@@ -224,6 +228,12 @@ data class ReextractionPreviewInput(
     val readyPacks: Map<String, LanguagePack>,
     /** Imported dictionary headwords per language tag; memberships never appear. */
     val importedHeadwords: Map<String, List<String>> = emptyMap(),
+    /**
+     * Ticket 04: learner-created headwords per language tag. They join the
+     * recognition candidates so a re-extraction preview can find them while
+     * keeping manual links and existing positions untouched.
+     */
+    val learnerCreatedHeadwords: Map<String, List<String>> = emptyMap(),
     /**
      * Languages whose imported dictionary was previously present (revision > 0)
      * and is now empty because the learner removed it. Their existing positions
@@ -303,8 +313,10 @@ object ReextractionPreviewPlanner {
                 )
                 continue
             }
-            val heads = input.importedHeadwords[languageTag].orEmpty()
-            val extracted = LexemeExtractor.extract(pack, line.text, heads)
+            val learnerHeads = input.learnerCreatedHeadwords[languageTag].orEmpty()
+            val importedHeads = input.importedHeadwords[languageTag].orEmpty()
+            val heads = (importedHeads + learnerHeads).distinct()
+            val extracted = LexemeExtractor.extract(pack, line.text, importedHeads, learnerHeads)
             val builtInForms = if (heads.isEmpty()) {
                 extracted.lexemes.map { it.normalizedForm }.toSet()
             } else {
@@ -320,10 +332,10 @@ object ReextractionPreviewPlanner {
                     importedFields.fields(languageTag, lexeme.normalizedForm)
                         .also { fieldCache[cacheKey] = it }
                 }
-                val source = if (lexeme.normalizedForm in builtInForms) {
-                    RecognitionSource.BUILT_IN
-                } else {
-                    RecognitionSource.IMPORTED
+                val source = when {
+                    lexeme.normalizedForm in builtInForms -> RecognitionSource.BUILT_IN
+                    lexeme.normalizedForm in learnerHeads -> RecognitionSource.LEARNER_CREATED
+                    else -> RecognitionSource.IMPORTED
                 }
                 for (occurrence in lexeme.occurrences) {
                     proposed += ReextractionSpan(
@@ -469,6 +481,26 @@ object ReextractionPreviewPlanner {
                 remainingCurrent.remove(match)
                 proposedIterator.remove()
             }
+        }
+
+        // Ticket 04: a manually assigned occurrence is never replaced or removed
+        // by automatic recognition; it is reported and stays untouched.
+        val manualIds = line.occurrences
+            .filter { it.manuallyAssigned }
+            .mapTo(mutableSetOf()) { it.occurrenceId }
+        val manualCurrent = remainingCurrent.filter { it.occurrenceId in manualIds }
+        for (manual in manualCurrent) {
+            remainingCurrent.remove(manual)
+            val overlap = remainingProposed.filter {
+                overlaps(it, requireNotNull(manual.utf16Start), requireNotNull(manual.utf16End))
+            }
+            remainingProposed.removeAll(overlap)
+            changes += unresolvedChange(
+                line = line,
+                before = manual,
+                proposed = overlap.firstOrNull(),
+                note = "该位置是手动关联，重新提取保持原样，需明确确认后才能更改。",
+            )
         }
 
         // Ambiguous/overlapping candidates reported by recognition keep the

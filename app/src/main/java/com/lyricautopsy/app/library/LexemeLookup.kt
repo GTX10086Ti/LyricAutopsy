@@ -64,6 +64,8 @@ internal fun LexemeLookup(
     studyRepository: StudyPreferenceRepository? = null,
     now: Long? = null,
     initialOccurrenceId: Long? = null,
+    /** Ticket 04: writes the learner-written recall cue of a created entry. */
+    lexemeLibraryRepository: LexemeLibraryRepository? = null,
     close: () -> Unit,
 ) {
     val record by remember(id, dao) { dao.observeHeadword(id) }.collectAsState(null)
@@ -88,8 +90,14 @@ internal fun LexemeLookup(
             dao.observeHeadwordGroups(headword.language, headword.normalizedForm)
         }
     }.collectAsState(initial = null)
-    val importedFields by remember(id, dao, wordRecord?.language, wordRecord?.normalizedForm) {
-        if (wordRecord == null) {
+    val importedFields by remember(
+        id,
+        dao,
+        wordRecord?.language,
+        wordRecord?.normalizedForm,
+        wordRecord?.learnerCreated,
+    ) {
+        if (wordRecord == null || wordRecord.learnerCreated) {
             flowOf<ImportedLexemeFields?>(null)
         } else {
             dao.observeImportedSenseRows(wordRecord.language, wordRecord.normalizedForm)
@@ -104,7 +112,7 @@ internal fun LexemeLookup(
         }
     }.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
-    val actions = remember(userContentRepository, scope) {
+    val actions = remember(userContentRepository, lexemeLibraryRepository, scope) {
         userContentRepository?.let { repository ->
             LexemeCardActions(
                 setNote = { id, note -> scope.launch { repository.setNote(id, note) } },
@@ -124,6 +132,11 @@ internal fun LexemeLookup(
                 },
                 clearOverride = { id, field ->
                     scope.launch { runCatching { repository.clearOverride(id, field) } }
+                },
+                setRecallCue = { id, cue ->
+                    lexemeLibraryRepository?.let { library ->
+                        scope.launch { runCatching { library.setRecallCue(id, cue) } }
+                    }
                 },
             )
         }
@@ -204,6 +217,7 @@ internal fun LexemeLookup(
                 ipaOverride = content?.ipaOverride,
                 readingOverride = content?.readingOverride,
                 imported = importedFields,
+                learnerCreated = word.learnerCreated,
             )
             LazyColumn(
                 state = list,
@@ -230,6 +244,21 @@ internal fun LexemeLookup(
                             groupLabel(effectiveGroups),
                         modifier = Modifier.testTag("lexeme_detail_groups"),
                     )
+                    if (word.learnerCreated) {
+                        Text(
+                            text = "自建词条",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("lexeme_detail_learner_created"),
+                        )
+                    }
+                    word.recallCue?.takeIf { it.isNotBlank() }?.let { cue ->
+                        Text(
+                            text = "区分提示：$cue",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.testTag("lexeme_detail_recall_cue"),
+                        )
+                    }
                 }
                 item(key = "lexeme_summary") {
                     LexemeDetailSummaryCard(
@@ -246,6 +275,7 @@ internal fun LexemeLookup(
                         builtInPartOfSpeech = word.partOfSpeech,
                         content = content,
                         imported = importedFields,
+                        learnerCreated = word.learnerCreated,
                     )
                 }
                 val detail = studyDetail
@@ -335,6 +365,8 @@ internal fun LexemeLookup(
                                 actions = actions,
                                 language = word.language,
                                 onDismiss = { showCorrectionEditor = false },
+                                learnerCreated = word.learnerCreated,
+                                recallCue = word.recallCue,
                             )
                         }
                     }
@@ -599,6 +631,7 @@ private fun LexemeAlternativesCard(
     builtInPartOfSpeech: String?,
     content: LexemeUserContent?,
     imported: ImportedLexemeFields?,
+    learnerCreated: Boolean = false,
 ) {
     val builtInSummary = alternativeSummary(
         language = language,
@@ -614,7 +647,7 @@ private fun LexemeAlternativesCard(
         ipa = content?.ipaOverride,
         reading = content?.readingOverride,
     )
-    val importedSenses = imported?.senses.orEmpty()
+    val importedSenses = if (learnerCreated) emptyList() else imported?.senses.orEmpty()
     if (builtInSummary == null && correctionSummary == null && importedSenses.isEmpty()) return
     Card(
         modifier = Modifier
@@ -628,7 +661,7 @@ private fun LexemeAlternativesCard(
             )
             builtInSummary?.let { summary ->
                 Text(
-                    text = "内置词典：$summary",
+                    text = (if (learnerCreated) "自建词条：" else "内置词典：") + summary,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.testTag("lexeme_alternative_builtin"),
                 )

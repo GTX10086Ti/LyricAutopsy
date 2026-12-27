@@ -72,6 +72,10 @@ data class LineLexeme(
     @ColumnInfo(name = "versionUuid") val versionUuid: String = "",
     /** Ticket 14: stable key of the live line, used by version-safe clip checks. */
     @ColumnInfo(name = "lineKey") val lineKey: String = "",
+    /** Ticket 04: true for a learner-created entry; its saved columns are the creation snapshot. */
+    @ColumnInfo(name = "learnerCreated") val learnerCreated: Boolean = false,
+    /** Ticket 04: optional learner-written recall cue of a created entry. */
+    @ColumnInfo(name = "recallCue") val recallCue: String? = null,
 )
 
 /**
@@ -92,6 +96,8 @@ data class OccurrenceSpanRow(
     @ColumnInfo(name = "ipa") val ipa: String?,
     @ColumnInfo(name = "baseMeaning") val baseMeaning: String?,
     @ColumnInfo(name = "legacySpanSlot") val legacySpanSlot: Long = 0L,
+    /** Ticket 04: a manually chosen link is protected through re-extraction. */
+    @ColumnInfo(name = "manuallyAssigned") val manuallyAssigned: Boolean = false,
 )
 
 /** One headword group that breaks the one-recognition-default invariant. */
@@ -174,7 +180,8 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             "ll.endTimeMs AS lineEndMs, ll.rawText AS lineRawText, " +
             "ll.rawStartTimeMs AS lineRawStartMs, ll.rawEndTimeMs AS lineRawEndMs, " +
             "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource, " +
-            "ll.versionUuid AS versionUuid, ll.lineKey AS lineKey " +
+            "ll.versionUuid AS versionUuid, ll.lineKey AS lineKey, " +
+            "l.learnerCreated AS learnerCreated, l.recallCue AS recallCue " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
@@ -199,7 +206,8 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             "ll.endTimeMs AS lineEndMs, ll.rawText AS lineRawText, " +
             "ll.rawStartTimeMs AS lineRawStartMs, ll.rawEndTimeMs AS lineRawEndMs, " +
             "ll.inlineTimingMs AS lineInlineTimingMs, ll.timingSource AS lineTimingSource, " +
-            "ll.versionUuid AS versionUuid, ll.lineKey AS lineKey " +
+            "ll.versionUuid AS versionUuid, ll.lineKey AS lineKey, " +
+            "l.learnerCreated AS learnerCreated, l.recallCue AS recallCue " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
@@ -384,7 +392,8 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             l.reading AS reading,
             l.ipa AS ipa,
             l.baseMeaning AS baseMeaning,
-            o.legacySpanSlot AS legacySpanSlot
+            o.legacySpanSlot AS legacySpanSlot,
+            o.manuallyAssigned AS manuallyAssigned
         FROM occurrences o
         INNER JOIN lyric_lines ll ON ll.id = o.lyricLineId
         INNER JOIN lexemes l ON l.id = o.lexemeId
@@ -452,6 +461,21 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
     /** Only imported dictionary heads are recognition candidates; memberships are not. */
     @Query("SELECT normalizedForm FROM vocabulary_entries WHERE language = :language ORDER BY normalizedForm ASC")
     suspend fun importedHeadwordsFor(language: String): List<String>
+
+    /**
+     * Ticket 04: learner-created headwords join built-in and imported heads as
+     * recognition candidates for future songs; extracted rows are already
+     * covered by the packs and are not repeated here.
+     */
+    @Query(
+        "SELECT DISTINCT normalizedForm FROM lexemes WHERE language = :language " +
+            "AND learnerCreated = 1 ORDER BY normalizedForm ASC",
+    )
+    suspend fun learnerCreatedHeadwordsFor(language: String): List<String>
+
+    /** Ticket 04: only a learner-created entry stores a user-written recall cue. */
+    @Query("UPDATE lexemes SET recallCue = :cue WHERE id = :lexemeId AND learnerCreated = 1")
+    suspend fun updateRecallCue(lexemeId: Long, cue: String?): Int
 
     /**
      * Ticket 06: ordered imported senses for one K, observed for the effective
@@ -722,7 +746,7 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
  * earlier run stored.
  */
 private suspend fun LexemeDao.applyLexemeWrites(writes: List<LexemeWrite>): Int {
-    suspend fun resolveLexemeId(lexeme: LexemeEntity): Long {
+    suspend fun resolveLexeme(lexeme: LexemeEntity): Pair<Long, Boolean> {
         val existing = findLexeme(lexeme.language, lexeme.normalizedForm)
         if (existing != null) {
             if (!existing.learnerCreated) {
@@ -740,25 +764,33 @@ private suspend fun LexemeDao.applyLexemeWrites(writes: List<LexemeWrite>): Int 
                     },
                 )
             }
-            return existing.lexemeId
+            return existing.lexemeId to existing.learnerCreated
         }
         val insertedId = insertLexeme(
             lexeme.copy(learnerCreated = false, recognitionDefault = 1),
         )
-        if (insertedId > 0L) return insertedId
-        return findLexeme(lexeme.language, lexeme.normalizedForm)?.lexemeId ?: 0L
+        if (insertedId > 0L) return insertedId to false
+        val fallback = findLexeme(lexeme.language, lexeme.normalizedForm)
+        return (fallback?.lexemeId ?: 0L) to (fallback?.learnerCreated == true)
     }
 
     var inserted = 0
     for (write in writes) {
-        val lexemeId = resolveLexemeId(write.lexeme)
+        val (lexemeId, learnerCreated) = resolveLexeme(write.lexeme)
         if (write.occurrences.isEmpty()) continue
         // An unresolvable row is skipped instead of being written with a
         // dangling foreign key.
         if (lexemeId <= 0L) continue
-        val rowIds = insertOccurrences(
-            write.occurrences.map { it.copy(lexemeId = lexemeId) },
-        )
+        // A learner-created entry has no dictionary gloss; its occurrences never
+        // carry a copied dictionary meaning that could outrank the saved value.
+        val occurrences = if (learnerCreated) {
+            write.occurrences.map {
+                it.copy(lexemeId = lexemeId, contextualMeaning = null, provenance = null)
+            }
+        } else {
+            write.occurrences.map { it.copy(lexemeId = lexemeId) }
+        }
+        val rowIds = insertOccurrences(occurrences)
         inserted += rowIds.count { it != -1L }
     }
     return inserted

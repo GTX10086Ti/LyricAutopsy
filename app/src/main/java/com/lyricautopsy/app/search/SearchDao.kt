@@ -179,22 +179,22 @@ interface SearchDao {
                  SELECT v.value FROM user_overrides v
                  WHERE v.lexemeId = l.id AND v.field = 'READING'
                  ORDER BY v.overrideId DESC LIMIT 1
-               ), NULLIF(TRIM(l.reading), ''), (
+               ), NULLIF(TRIM(l.reading), ''), CASE WHEN l.learnerCreated = 0 THEN (
                  SELECT s.reading FROM vocabulary_senses s
                  WHERE s.language = l.language AND s.normalizedForm = l.normalizedForm
                    AND s.reading IS NOT NULL AND TRIM(s.reading) <> ''
                  ORDER BY s.senseOrder ASC LIMIT 1
-               )) ELSE l.reading END AS reading,
+               ) END) ELSE l.reading END AS reading,
                COALESCE((
                  SELECT v.value FROM user_overrides v
                  WHERE v.lexemeId = l.id AND v.field = 'MEANING'
                  ORDER BY v.overrideId DESC LIMIT 1
-               ), NULLIF(TRIM(l.baseMeaning), ''), (
+               ), NULLIF(TRIM(l.baseMeaning), ''), CASE WHEN l.learnerCreated = 0 THEN (
                  SELECT s.meaning FROM vocabulary_senses s
                  WHERE s.language = l.language AND s.normalizedForm = l.normalizedForm
                    AND s.meaning IS NOT NULL AND TRIM(s.meaning) <> ''
                  ORDER BY s.senseOrder ASC LIMIT 1
-               )) AS meaning,
+               ) END) AS meaning,
                COALESCE((
                  SELECT COUNT(DISTINCT ll.trackId) FROM occurrences o
                  JOIN lyric_lines ll ON ll.id = o.lyricLineId
@@ -290,22 +290,22 @@ interface SearchDao {
                  SELECT v.value FROM user_overrides v
                  WHERE v.lexemeId = l.id AND v.field = 'READING'
                  ORDER BY v.overrideId DESC LIMIT 1
-               ), NULLIF(TRIM(l.reading), ''), (
+               ), NULLIF(TRIM(l.reading), ''), CASE WHEN l.id IS NULL OR l.learnerCreated = 0 THEN (
                  SELECT s.reading FROM vocabulary_senses s
                  WHERE s.language = e.language AND s.normalizedForm = e.normalizedForm
                    AND s.reading IS NOT NULL AND TRIM(s.reading) <> ''
                  ORDER BY s.senseOrder ASC LIMIT 1
-               )) ELSE l.reading END AS reading,
+               ) END) ELSE l.reading END AS reading,
                COALESCE((
                  SELECT v.value FROM user_overrides v
                  WHERE v.lexemeId = l.id AND v.field = 'MEANING'
                  ORDER BY v.overrideId DESC LIMIT 1
-               ), NULLIF(TRIM(l.baseMeaning), ''), (
+               ), NULLIF(TRIM(l.baseMeaning), ''), CASE WHEN l.id IS NULL OR l.learnerCreated = 0 THEN (
                  SELECT s.meaning FROM vocabulary_senses s
                  WHERE s.language = e.language AND s.normalizedForm = e.normalizedForm
                    AND s.meaning IS NOT NULL AND TRIM(s.meaning) <> ''
                  ORDER BY s.senseOrder ASC LIMIT 1
-               )) AS meaning,
+               ) END) AS meaning,
                COALESCE((
                  SELECT COUNT(DISTINCT ll.trackId) FROM occurrences o
                  JOIN lyric_lines ll ON ll.id = o.lyricLineId

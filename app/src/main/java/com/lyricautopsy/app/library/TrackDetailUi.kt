@@ -316,6 +316,8 @@ fun TrackDetailScreen(
     lexemeDataSource: LexemeDataSource? = null,
     lexemeExtraction: LexemeExtraction? = null,
     userContentRepository: UserContentRepository? = null,
+    /** Ticket 04: writes the recall cue of a learner-created entry; null hides the action. */
+    lexemeLibraryRepository: LexemeLibraryRepository? = null,
     /** Test seam for the SAF result; production leaves this null and opens the document picker. */
     userContentTransferImportSource: (() -> String?)? = null,
     sessionShuffleSeed: Long = Random.Default.nextLong(),
@@ -1606,7 +1608,7 @@ fun TrackDetailScreen(
         }
     }
     val scope = rememberCoroutineScope()
-    val cardActions = remember(userContentRepository, scope) {
+    val cardActions = remember(userContentRepository, lexemeLibraryRepository, scope) {
         userContentRepository?.let { repository ->
             LexemeCardActions(
                 setNote = { lexemeId, note ->
@@ -1640,6 +1642,11 @@ fun TrackDetailScreen(
                 },
                 clearOverride = { lexemeId, field ->
                     scope.launch { runCatching { repository.clearOverride(lexemeId, field) } }
+                },
+                setRecallCue = { lexemeId, cue ->
+                    lexemeLibraryRepository?.let { library ->
+                        scope.launch { runCatching { library.setRecallCue(lexemeId, cue) } }
+                    }
                 },
             )
         }
@@ -2601,6 +2608,8 @@ internal data class LexemeCardActions(
     val clearOverride: (Long, UserOverrideField) -> Unit = { id, field ->
         if (field == UserOverrideField.MEANING) setMeaningOverride(id, null)
     },
+    /** Ticket 04: write or clear the learner-written recall cue of a created entry. */
+    val setRecallCue: (Long, String?) -> Unit = { _, _ -> },
 )
 
 /**
@@ -3214,8 +3223,17 @@ private fun LexemeContextCard(
     val lexemeLanguage = lexeme.occurrences.firstOrNull()?.language ?: "en"
     // Ticket 06: imported dictionary fallback is observed per K and never
     // copied into the built-in lexeme columns.
-    val importedFields by remember(importedFieldsLookup, lexemeLanguage, lexeme.normalizedForm) {
-        importedFieldsLookup?.fields(lexemeLanguage, lexeme.normalizedForm) ?: flowOf(null)
+    val importedFields by remember(
+        importedFieldsLookup,
+        lexemeLanguage,
+        lexeme.normalizedForm,
+        lexeme.learnerCreated,
+    ) {
+        if (lexeme.learnerCreated) {
+            flowOf(null)
+        } else {
+            importedFieldsLookup?.fields(lexemeLanguage, lexeme.normalizedForm) ?: flowOf(null)
+        }
     }.collectAsState(initial = null)
     // Ticket 15: the collapsed card shows the effective meaning (correction,
     // built-in, then imported fallback) and the projection-derived study
@@ -3230,6 +3248,7 @@ private fun LexemeContextCard(
         ipaOverride = userContent?.ipaOverride,
         readingOverride = userContent?.readingOverride,
         imported = importedFields,
+        learnerCreated = lexeme.learnerCreated,
     )
     val effectiveMeaning = resolvedFields.meaning.value?.takeIf { it.isNotBlank() }
     val effectiveMeaningOrigin = when (resolvedFields.meaning.origin) {
@@ -3284,8 +3303,7 @@ private fun LexemeContextCard(
                 }
                 Text(
                     text = "${
-                        lexeme.partOfSpeech?.takeIf { it.isNotBlank() }
-                            ?: importedFields?.partOfSpeech
+                        resolvedFields.partOfSpeech.value?.takeIf { it.isNotBlank() }
                             ?: "词性未标注"
                     } · 在这首歌出现 ${lexeme.occurrenceCount} 次",
                     style = MaterialTheme.typography.bodySmall,
@@ -3427,6 +3445,7 @@ private fun LexemeContextExpansion(
             ipaOverride = userContent?.ipaOverride,
             readingOverride = userContent?.readingOverride,
             imported = importedFields,
+            learnerCreated = lexeme.learnerCreated,
         )
         val shownBaseMeaning = resolvedFields.meaning.value
         val meaningOrigin = resolvedFields.meaning.origin
@@ -3435,6 +3454,7 @@ private fun LexemeContextExpansion(
                 text = when (meaningOrigin) {
                     FieldOrigin.USER_CORRECTION -> "基础释义：$base（我的纠正）"
                     FieldOrigin.IMPORTED -> "基础释义：$base（导入词典）"
+                    FieldOrigin.LEARNER_CREATED -> "基础释义：$base（自建词条）"
                     else -> "基础释义：$base"
                 },
                 style = MaterialTheme.typography.bodyMedium,
@@ -3465,6 +3485,7 @@ private fun LexemeContextExpansion(
             text = "释义来源：" + when {
                 meaningOrigin == FieldOrigin.USER_CORRECTION -> FieldOrigin.USER_CORRECTION.label
                 meaningOrigin == FieldOrigin.IMPORTED -> FieldOrigin.IMPORTED.label
+                meaningOrigin == FieldOrigin.LEARNER_CREATED -> FieldOrigin.LEARNER_CREATED.label
                 lexeme.contextualMeaning != null -> LexemeMeaningSource.CONTEXTUAL.label
                 else -> lexeme.meaningSource.label
             },
@@ -3518,6 +3539,8 @@ private fun LexemeContextExpansion(
                 content = userContent,
                 actions = actions,
                 language = occurrence.language,
+                learnerCreated = lexeme.learnerCreated,
+                recallCue = lexeme.recallCue,
             )
         }
         Row(
@@ -3649,6 +3672,10 @@ internal fun LexemeUserContentEditor(
     actions: LexemeCardActions,
     language: String = "en",
     onDismiss: (() -> Unit)? = null,
+    /** Ticket 04: corrections resolve over the saved creation snapshot, including blanks. */
+    learnerCreated: Boolean = false,
+    /** Ticket 04: learner-written recall cue stored on the lexeme row. */
+    recallCue: String? = null,
 ) {
     val japanese = language == "ja"
     val pronunciationField = if (japanese) UserOverrideField.READING else UserOverrideField.IPA
@@ -3658,6 +3685,7 @@ internal fun LexemeUserContentEditor(
     var tagDraft by rememberSaveable(lexemeId) { mutableStateOf("") }
     var overrideDraft by rememberSaveable(lexemeId) { mutableStateOf<String?>(null) }
     var pronunciationDraft by rememberSaveable(lexemeId) { mutableStateOf<String?>(null) }
+    var recallCueDraft by rememberSaveable(lexemeId) { mutableStateOf<String?>(null) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -3803,10 +3831,37 @@ internal fun LexemeUserContentEditor(
                 onClick = { actions.setFamiliarity(lexemeId, Familiarity.KNOWN) },
             )
         }
+        if (learnerCreated) {
+            StudyTextField(
+                value = recallCueDraft ?: recallCue.orEmpty(),
+                onValueChange = { recallCueDraft = it },
+                label = "区分提示（仅用于区分同名词条）",
+                imeAction = ImeAction.Done,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("lexeme_recall_cue_field"),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TertiaryStudyButton(
+                    onClick = {
+                        actions.setRecallCue(lexemeId, recallCueDraft ?: recallCue)
+                        recallCueDraft = null
+                    },
+                    enabled = recallCueDraft != null && recallCueDraft != recallCue.orEmpty(),
+                    modifier = Modifier.testTag("lexeme_recall_cue_save"),
+                ) {
+                    Text("保存区分提示")
+                }
+            }
+        }
         StudyTextField(
             value = overrideDraft ?: content?.meaningOverride.orEmpty(),
             onValueChange = { overrideDraft = it },
-            label = "纠正释义（不改动词典原文）",
+            label = if (learnerCreated) {
+                "修改释义（不改动创建时的值）"
+            } else {
+                "纠正释义（不改动词典原文）"
+            },
             imeAction = ImeAction.Done,
             modifier = Modifier
                 .fillMaxWidth()
@@ -3821,16 +3876,24 @@ internal fun LexemeUserContentEditor(
                 enabled = !content?.meaningOverride.isNullOrEmpty() || !overrideDraft.isNullOrEmpty(),
                 modifier = Modifier.testTag("lexeme_meaning_override_clear"),
             ) {
-                Text("恢复默认释义")
+                Text(if (learnerCreated) "恢复创建时的释义" else "恢复默认释义")
             }
         }
         StudyTextField(
             value = pronunciationDraft ?: storedPronunciation.orEmpty(),
             onValueChange = { pronunciationDraft = it },
             label = if (japanese) {
-                "纠正读音（假名，不改动词典原文）"
+                if (learnerCreated) {
+                    "修改读音（假名，不改动创建时的值）"
+                } else {
+                    "纠正读音（假名，不改动词典原文）"
+                }
             } else {
-                "纠正读音（IPA，不改动词典原文）"
+                if (learnerCreated) {
+                    "修改读音（IPA，不改动创建时的值）"
+                } else {
+                    "纠正读音（IPA，不改动词典原文）"
+                }
             },
             imeAction = ImeAction.Done,
             modifier = Modifier
@@ -3846,7 +3909,7 @@ internal fun LexemeUserContentEditor(
                 enabled = !storedPronunciation.isNullOrEmpty() || !pronunciationDraft.isNullOrEmpty(),
                 modifier = Modifier.testTag("lexeme_pronunciation_override_clear"),
             ) {
-                Text("恢复默认读音")
+                Text(if (learnerCreated) "恢复创建时的读音" else "恢复默认读音")
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

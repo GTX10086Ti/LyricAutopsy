@@ -718,6 +718,11 @@ fun LyricAutopsyApp(
     val studyEligibilityRepository: StudyEligibilityRepository? = remember(database) {
         database?.let { RoomStudyEligibilityRepository(it) }
     }
+    // Ticket 04: explicit creation and recall-cue writes over the same database.
+    val lexemeLibraryRepository: com.lyricautopsy.app.library.LexemeLibraryRepository? =
+        remember(database) {
+            database?.let { com.lyricautopsy.app.library.RoomLexemeLibraryRepository(it) }
+        }
     var lookupId by rememberSaveable { mutableStateOf<Long?>(null) }
     var lookupOccurrenceId by rememberSaveable { mutableStateOf<Long?>(null) }
     fun openSearchResult(result: SearchResult) {
@@ -1041,6 +1046,7 @@ fun LyricAutopsyApp(
                             lexemeDataSource = lexemeDataSource,
                             lexemeExtraction = lexemeExtractionService,
                             userContentRepository = userContentRepository,
+                            lexemeLibraryRepository = lexemeLibraryRepository,
                             grammarPackFlow = grammarPackFlow,
                             grammarStateFlow = grammarStateFlow,
                             grammarHintsFlow = grammarHintsFlow,
@@ -1228,6 +1234,8 @@ fun LyricAutopsyApp(
                         importRoutePreferencesStore = importRoutePreferencesStore,
                         lyricImportPreferencesStore = lyricImportPreferencesStore,
                         scopeRepository = learningScopeRepository,
+                        reviewLexemeDao = lookupDao,
+                        reviewLexemeLibraryRepository = lexemeLibraryRepository,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxSize(),
@@ -1268,6 +1276,7 @@ fun LyricAutopsyApp(
                 playback = playbackController,
                 userContentRepository = userContentRepository,
                 studyRepository = studyPreferenceRepository,
+                lexemeLibraryRepository = lexemeLibraryRepository,
                 close = {
                     lookupId = null
                     lookupOccurrenceId = null
@@ -1360,6 +1369,13 @@ fun LyricAutopsyApp(
             reextractionPreviewSource = previewSource,
             initialLanguage = vocabularyManagementInitialLanguage,
             startWithImport = vocabularyManagementStartWithImport,
+            lexemeLibraryRepository = lexemeLibraryRepository,
+            onOpenLexeme = { id ->
+                vocabularyManagementOpen = false
+                vocabularyManagementStartWithImport = false
+                lookupOccurrenceId = null
+                lookupId = id
+            },
         )
     }
 
@@ -1496,6 +1512,10 @@ private fun DestinationScreen(
     lyricImportPreferencesStore: LyricImportPreferencesStore? = null,
     /** Ticket 13: review language cards open the shared scope editor. */
     scopeRepository: LearningScopeRepository? = null,
+    /** Ticket 04: reads the bound lexeme row for the revealed review answer. */
+    reviewLexemeDao: com.lyricautopsy.app.data.LexemeDao? = null,
+    /** Ticket 04: writes the learner-written recall cue of a created entry. */
+    reviewLexemeLibraryRepository: com.lyricautopsy.app.library.LexemeLibraryRepository? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -1541,6 +1561,8 @@ private fun DestinationScreen(
                 notices = reviewNotices,
                 library = trackImportRepository.library,
                 scopeRepository = scopeRepository,
+                lexemeDao = reviewLexemeDao,
+                lexemeLibraryRepository = reviewLexemeLibraryRepository,
             )
         }
     }

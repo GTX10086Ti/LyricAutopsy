@@ -23,10 +23,12 @@ import com.lyricautopsy.app.fileimport.ImportRoutePreferencesStore
 import com.lyricautopsy.app.fileimport.PickerRouteResolver
 import com.lyricautopsy.app.lexicon.ReextractionApplyOutcome
 import com.lyricautopsy.app.lexicon.ReextractionPreviewSource
+import com.lyricautopsy.app.library.LexemeLibraryRepository
 import com.lyricautopsy.app.library.ReextractionBatchScreen
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.study.LearningScopeRepository
 import com.lyricautopsy.app.study.LearningScopeScreen
+import com.lyricautopsy.app.study.StudyPreference
 import com.lyricautopsy.app.ui.SecondaryStudyButton
 import com.lyricautopsy.app.vocabulary.VocabularyCombinedImportRepository
 import com.lyricautopsy.app.vocabulary.VocabularyDictionaryImportRepository
@@ -66,15 +68,22 @@ internal fun VocabularyManagementScreen(
     initialLanguage: String = "en",
     /** Ticket 11: local import route from 发音库 starts on the import preview. */
     startWithImport: Boolean = false,
+    /** Ticket 04: explicit creation write seam; null hides 新建词条. */
+    lexemeLibraryRepository: LexemeLibraryRepository? = null,
+    /** Ticket 04: opens the saved detail of a newly created lexeme. */
+    onOpenLexeme: ((Long) -> Unit)? = null,
 ) {
     var language by rememberSaveable { mutableStateOf(initialLanguage) }
     var importOpen by rememberSaveable { mutableStateOf(startWithImport) }
     var scopeLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     var reextractionOpen by rememberSaveable { mutableStateOf(false) }
     var reextractionNotice by remember { mutableStateOf<String?>(null) }
+    var newLexemeOpen by rememberSaveable { mutableStateOf(false) }
+    var newLexemeNotice by remember { mutableStateOf<String?>(null) }
     Dialog(
         onDismissRequest = {
             when {
+                newLexemeOpen -> newLexemeOpen = false
                 reextractionOpen -> reextractionOpen = false
                 importOpen -> importOpen = false
                 else -> onBack()
@@ -85,7 +94,31 @@ internal fun VocabularyManagementScreen(
         Surface(Modifier.fillMaxSize()) {
             val openScope = scopeLanguage
             val reextractionSource = reextractionPreviewSource
-            if (reextractionOpen && reextractionSource != null) {
+            val creationRepository = lexemeLibraryRepository
+            if (newLexemeOpen && creationRepository != null) {
+                NewLexemeForm(
+                    initialLanguage = language,
+                    repository = creationRepository,
+                    onCancel = { newLexemeOpen = false },
+                    onCreated = { created ->
+                        newLexemeOpen = false
+                        val preferenceLabel = when (created.preference) {
+                            StudyPreference.FORCE -> "强制学习"
+                            StudyPreference.IGNORE -> "忽略"
+                            StudyPreference.FOLLOW -> "跟随分组"
+                        }
+                        newLexemeNotice = buildString {
+                            append("已独立保存 · ")
+                            append(preferenceLabel)
+                            if (created.recognitionDefault == 1) {
+                                append(" · 初始默认识别词条")
+                            }
+                        }
+                        onOpenLexeme?.invoke(created.lexemeId)
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (reextractionOpen && reextractionSource != null) {
                 ReextractionBatchScreen(
                     source = reextractionSource,
                     initialLanguage = language,
@@ -167,6 +200,17 @@ internal fun VocabularyManagementScreen(
                             modifier = Modifier.testTag("vocabulary_japanese"),
                         )
                     }
+                    if (creationRepository != null) {
+                        SecondaryStudyButton(
+                            onClick = {
+                                newLexemeNotice = null
+                                newLexemeOpen = true
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_new_lexeme"),
+                        ) { Text("新建词条") }
+                    }
                     SecondaryStudyButton(
                         onClick = { importOpen = true },
                         enabled = vocabularyImportInteractor != null,
@@ -198,6 +242,14 @@ internal fun VocabularyManagementScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.testTag("reextraction_notice"),
+                        )
+                    }
+                    newLexemeNotice?.let { notice ->
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("new_lexeme_notice"),
                         )
                     }
                     if (dao == null) {

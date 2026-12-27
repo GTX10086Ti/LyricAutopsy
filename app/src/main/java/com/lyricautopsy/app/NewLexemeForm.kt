@@ -1,0 +1,303 @@
+package com.lyricautopsy.app
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import com.lyricautopsy.app.library.LexemeCreationOutcome
+import com.lyricautopsy.app.library.LexemeCreationPolicy
+import com.lyricautopsy.app.library.LexemeLibraryRepository
+import com.lyricautopsy.app.library.NewLexemeDraft
+import com.lyricautopsy.app.library.NewLexemeValidation
+import com.lyricautopsy.app.model.SupportedLanguage
+import com.lyricautopsy.app.ui.PrimaryStudyButton
+import kotlinx.coroutines.launch
+
+/**
+ * Ticket 04 · Spec "Selection and creation" 2–3 · Storyboard A scene 3.
+ *
+ * The 新建词条 form. Only language and headword are required; meaning, part of
+ * speech, the written reading (kana or IPA) and 区分提示 stay optional. 加入学习范围
+ * is checked initially and maps to FORCE when checked, IGNORE when unchecked,
+ * for this new entry alone. Cancelling writes nothing and consumes no UUID; an
+ * explicit save always creates a fresh identity, even for an exact duplicate.
+ */
+@Composable
+internal fun NewLexemeForm(
+    initialLanguage: String,
+    repository: LexemeLibraryRepository?,
+    onCancel: () -> Unit,
+    onCreated: (LexemeCreationOutcome.Created) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val prefilledLanguage = SupportedLanguage.fromTag(initialLanguage)?.tag ?: ""
+    var language by rememberSaveable { mutableStateOf(prefilledLanguage) }
+    var headword by rememberSaveable { mutableStateOf("") }
+    var reading by rememberSaveable { mutableStateOf("") }
+    var meaning by rememberSaveable { mutableStateOf("") }
+    var partOfSpeech by rememberSaveable { mutableStateOf("") }
+    var recallCue by rememberSaveable { mutableStateOf("") }
+    var includeInStudyScope by rememberSaveable { mutableStateOf(true) }
+    var validation by remember { mutableStateOf(NewLexemeValidation()) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    fun submit() {
+        if (saving) return
+        val draft = NewLexemeDraft(
+            language = language,
+            headword = headword,
+            meaning = meaning,
+            partOfSpeech = partOfSpeech,
+            writtenReading = reading,
+            recallCue = recallCue,
+            includeInStudyScope = includeInStudyScope,
+        )
+        val local = LexemeCreationPolicy.validate(draft)
+        if (!local.isValid) {
+            validation = local
+            saveError = null
+            return
+        }
+        validation = NewLexemeValidation()
+        saveError = null
+        val target = repository
+        if (target == null) {
+            saveError = "保存词条功能不可用。"
+            return
+        }
+        saving = true
+        scope.launch {
+            when (val outcome = target.create(draft)) {
+                is LexemeCreationOutcome.Created -> {
+                    saving = false
+                    onCreated(outcome)
+                }
+                is LexemeCreationOutcome.Invalid -> {
+                    saving = false
+                    validation = outcome.validation
+                }
+                is LexemeCreationOutcome.Failed -> {
+                    saving = false
+                    saveError = outcome.reason
+                }
+            }
+        }
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "新建词条",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onCancel,
+                    enabled = !saving,
+                    modifier = Modifier.testTag("new_lexeme_cancel"),
+                ) { Text("取消") }
+            }
+            Text("语言", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = language == "ja",
+                    onClick = {
+                        language = if (language == "ja") "" else "ja"
+                        validation = validation.copy(languageError = null)
+                        saveError = null
+                    },
+                    enabled = !saving,
+                    label = { Text("日语") },
+                    modifier = Modifier.testTag("new_lexeme_language_ja"),
+                )
+                FilterChip(
+                    selected = language == "en",
+                    onClick = {
+                        language = if (language == "en") "" else "en"
+                        validation = validation.copy(languageError = null)
+                        saveError = null
+                    },
+                    enabled = !saving,
+                    label = { Text("英语") },
+                    modifier = Modifier.testTag("new_lexeme_language_en"),
+                )
+            }
+            validation.languageError?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("new_lexeme_language_error"),
+                )
+            }
+            OutlinedTextField(
+                value = headword,
+                onValueChange = {
+                    headword = it
+                    validation = validation.copy(headwordError = null)
+                    saveError = null
+                },
+                enabled = !saving,
+                singleLine = true,
+                label = { Text("词头 *") },
+                placeholder = { Text("必填") },
+                isError = validation.headwordError != null,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("new_lexeme_headword"),
+            )
+            validation.headwordError?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("new_lexeme_headword_error"),
+                )
+            }
+            OutlinedTextField(
+                value = reading,
+                onValueChange = {
+                    reading = it
+                    saveError = null
+                },
+                enabled = !saving,
+                singleLine = true,
+                label = { Text("默认读音") },
+                placeholder = { Text("可稍后补充") },
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("new_lexeme_reading"),
+            )
+            OutlinedTextField(
+                value = meaning,
+                onValueChange = {
+                    meaning = it
+                    saveError = null
+                },
+                enabled = !saving,
+                singleLine = true,
+                label = { Text("释义") },
+                placeholder = { Text("可稍后补充") },
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("new_lexeme_meaning"),
+            )
+            OutlinedTextField(
+                value = partOfSpeech,
+                onValueChange = {
+                    partOfSpeech = it
+                    saveError = null
+                },
+                enabled = !saving,
+                singleLine = true,
+                label = { Text("词性") },
+                placeholder = { Text("可稍后补充") },
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("new_lexeme_part_of_speech"),
+            )
+            OutlinedTextField(
+                value = recallCue,
+                onValueChange = {
+                    recallCue = it
+                    saveError = null
+                },
+                enabled = !saving,
+                singleLine = true,
+                label = { Text("区分提示") },
+                placeholder = { Text("仅用于区分同名词条") },
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("new_lexeme_recall_cue"),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = includeInStudyScope,
+                        enabled = !saving,
+                        role = Role.Checkbox,
+                        onValueChange = {
+                            includeInStudyScope = it
+                            saveError = null
+                        },
+                    )
+                    .testTag("new_lexeme_join_scope"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Checkbox(
+                    checked = includeInStudyScope,
+                    onCheckedChange = null,
+                    enabled = !saving,
+                )
+                Text("加入学习范围", style = MaterialTheme.typography.bodyLarge)
+            }
+            Text(
+                text = "同名词条将独立保存，互不覆盖。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            saveError?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("new_lexeme_error"),
+                )
+            }
+        }
+        PrimaryStudyButton(
+            onClick = { submit() },
+            enabled = !saving,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .testTag("new_lexeme_save"),
+        ) {
+            Text(if (saving) "正在保存…" else "保存词条")
+        }
+    }
+}

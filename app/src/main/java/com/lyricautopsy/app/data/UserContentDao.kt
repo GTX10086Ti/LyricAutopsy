@@ -248,6 +248,10 @@ interface UserContentDao {
     @Query("DELETE FROM user_overrides WHERE lexemeId = :lexemeId AND field = :field")
     suspend fun deleteOverride(lexemeId: Long, field: String)
 
+    /** Ticket 04: one-shot override read for effective fields of a created lexeme. */
+    @Query("SELECT * FROM user_overrides WHERE lexemeId = :lexemeId ORDER BY field ASC")
+    suspend fun overridesFor(lexemeId: Long): List<UserOverrideEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertHiddenGrammarPoint(point: HiddenGrammarPointEntity): Long
 

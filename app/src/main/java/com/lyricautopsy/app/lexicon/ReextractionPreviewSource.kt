@@ -8,10 +8,12 @@ import com.lyricautopsy.app.data.LexemeEntity
 import com.lyricautopsy.app.data.LexemeProvenance
 import com.lyricautopsy.app.data.LyricAutopsyDatabase
 import com.lyricautopsy.app.data.OccurrenceEntity
+import com.lyricautopsy.app.data.UserOverrideField
 import com.lyricautopsy.app.data.VocabularyImportedSenseRow
 import com.lyricautopsy.app.library.SongDisplayName
 import com.lyricautopsy.app.library.lyricVersionDisplayName
 import com.lyricautopsy.app.model.SupportedLanguage
+import com.lyricautopsy.app.usercontent.ImportedLexemeFields
 import com.lyricautopsy.app.usercontent.importedLexemeFields
 import java.util.UUID
 import javax.inject.Inject
@@ -304,6 +306,12 @@ class RoomReextractionPreviewSource @Inject constructor(
         val importedHeadwords = readyPacks.keys.associateWith { tag ->
             lexemeDao.importedHeadwordsFor(tag)
         }
+        // Ticket 04: learner-created headwords are recognition candidates for
+        // re-extraction too; dictionary-removal detection still reads only the
+        // imported list above.
+        val learnerCreatedHeadwords = readyPacks.keys.associateWith { tag ->
+            lexemeDao.learnerCreatedHeadwordsFor(tag)
+        }
         val removedDictionaryLanguages = readyPacks.keys.filter { tag ->
             val revision = lexemeDao.dictionaryRevisionFor(tag) ?: 0L
             revision > 0L && importedHeadwords[tag].isNullOrEmpty()
@@ -343,12 +351,14 @@ class RoomReextractionPreviewSource @Inject constructor(
                             ipa = row.ipa,
                             meaning = row.baseMeaning,
                             legacySpanSlot = row.legacySpanSlot,
+                            manuallyAssigned = row.manuallyAssigned,
                         )
                     },
                 )
             },
             readyPacks = readyPacks,
             importedHeadwords = importedHeadwords,
+            learnerCreatedHeadwords = learnerCreatedHeadwords,
             removedDictionaryLanguages = removedDictionaryLanguages,
             clips = clips.map { clip ->
                 ReextractionClipSnapshot(
@@ -365,21 +375,38 @@ class RoomReextractionPreviewSource @Inject constructor(
             },
             dictionaryRevisions = dictionaryRevisions,
         )
+        val userContentDao = database.userContentDao()
         val preview = ReextractionPreviewPlanner.plan(input) { language, normalizedForm ->
-            val senses = dictionaryDao.senses(language, normalizedForm)
-            if (senses.isEmpty()) {
-                null
-            } else {
-                importedLexemeFields(
-                    senses.map { sense ->
-                        VocabularyImportedSenseRow(
-                            partOfSpeech = sense.partOfSpeech,
-                            meaning = sense.meaning,
-                            ipa = sense.ipa,
-                            reading = sense.reading,
-                        )
-                    },
+            val learner = lexemeDao.findLexeme(language, normalizedForm)
+                ?.takeIf { it.learnerCreated }
+            if (learner != null) {
+                // Ticket 04: a created entry resolves corrections over its saved
+                // creation snapshot, including original blanks; imported senses
+                // are never a fallback for it.
+                val overrides = userContentDao.overridesFor(learner.lexemeId)
+                    .associate { it.field to it.value }
+                ImportedLexemeFields(
+                    meaning = overrides[UserOverrideField.MEANING.storageKey] ?: learner.baseMeaning,
+                    ipa = overrides[UserOverrideField.IPA.storageKey] ?: learner.ipa,
+                    reading = overrides[UserOverrideField.READING.storageKey] ?: learner.reading,
+                    partOfSpeech = learner.partOfSpeech,
                 )
+            } else {
+                val senses = dictionaryDao.senses(language, normalizedForm)
+                if (senses.isEmpty()) {
+                    null
+                } else {
+                    importedLexemeFields(
+                        senses.map { sense ->
+                            VocabularyImportedSenseRow(
+                                partOfSpeech = sense.partOfSpeech,
+                                meaning = sense.meaning,
+                                ipa = sense.ipa,
+                                reading = sense.reading,
+                            )
+                        },
+                    )
+                }
             }
         }
         return ReextractionPreviewOutcome.Ready(preview)
@@ -417,6 +444,7 @@ class RoomReextractionPreviewSource @Inject constructor(
             val builtInMeaning = pack?.meaning(span.normalizedForm)
             val builtInReading = pack?.reading(span.normalizedForm)
             val existing = lexemeDao.findLexeme(languageTag, span.normalizedForm)
+            val learnerCreated = existing?.learnerCreated == true
             val lexemeId = if (existing != null) {
                 // Reuse the existing learning record untouched.
                 existing.lexemeId
@@ -462,8 +490,11 @@ class RoomReextractionPreviewSource @Inject constructor(
                         surface = span.surface,
                         utf16Start = span.utf16Start,
                         utf16End = span.utf16End,
-                        contextualMeaning = builtInMeaning,
-                        provenance = if (builtInMeaning != null) {
+                        // A learner-created entry has no dictionary gloss; keep the
+                        // occurrence free of a copied meaning that could outrank
+                        // the saved creation snapshot.
+                        contextualMeaning = if (learnerCreated) null else builtInMeaning,
+                        provenance = if (!learnerCreated && builtInMeaning != null) {
                             LexemeProvenance.DICTIONARY.storageKey
                         } else {
                             null

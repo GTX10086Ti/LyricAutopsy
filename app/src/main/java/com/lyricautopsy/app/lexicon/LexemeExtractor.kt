@@ -73,18 +73,23 @@ data class ExtractedLine(
  *   A longer imported head may replace a shorter built-in hit it fully covers
  *   (such as 心臓 over 心); equal or partial overlaps keep the existing binding
  *   instead of guessing a homograph or conjugation.
+ * - Ticket 04: learner-created [learnerHeadwords] are exact candidates too. At
+ *   the same range an explicit learner headword wins over an inferred built-in
+ *   lemma (such as a saved literal 残って over the lemmatized 残る); partial
+ *   overlaps with a longer built-in phrase still stay unresolved.
  */
 object LexemeExtractor {
     fun extract(
         pack: LanguagePack,
         text: String,
         importedHeadwords: List<String> = emptyList(),
+        learnerHeadwords: List<String> = emptyList(),
     ): ExtractedLine {
         if (text.isBlank()) return ExtractedLine(pack.language, text, emptyList())
 
         val builtIn = pack.tokenize(text)
             .filter { span -> span.isPhrase || !pack.isStopWord(span.surface) }
-        val merged = if (importedHeadwords.isEmpty()) {
+        val merged = if (importedHeadwords.isEmpty() && learnerHeadwords.isEmpty()) {
             MergeResult(
                 candidates = builtIn.map { span ->
                     CandidateSpan(
@@ -97,7 +102,7 @@ object LexemeExtractor {
                 unresolved = emptyList(),
             )
         } else {
-            mergeWithImportedHeads(pack, text, builtIn, importedHeadwords)
+            mergeWithImportedHeads(pack, text, builtIn, importedHeadwords, learnerHeadwords)
         }
 
         val grouped = LinkedHashMap<String, MutableList<CandidateSpan>>()
@@ -140,10 +145,12 @@ object LexemeExtractor {
         val normalizedForm: String,
     )
 
-    private data class ImportedMatch(
+    private data class HeadMatch(
         val utf16Start: Int,
         val utf16End: Int,
         val normalizedForm: String,
+        /** True when this head was explicitly created by the learner. */
+        val learner: Boolean = false,
     )
 
     private data class MergeResult(
@@ -152,7 +159,7 @@ object LexemeExtractor {
     )
 
     private data class ImportedLookup(
-        val accepted: List<ImportedMatch>,
+        val accepted: List<HeadMatch>,
         val ambiguous: List<UnresolvedMatch>,
     )
 
@@ -161,8 +168,9 @@ object LexemeExtractor {
         text: String,
         builtIn: List<TokenSpan>,
         importedHeadwords: List<String>,
+        learnerHeadwords: List<String>,
     ): MergeResult {
-        val lookup = findImportedMatches(pack, text, importedHeadwords)
+        val lookup = findImportedMatches(pack, text, importedHeadwords, learnerHeadwords)
         val keptBuiltIn = builtIn.toMutableList()
         val acceptedImported = mutableListOf<CandidateSpan>()
         val unresolved = lookup.ambiguous.toMutableList()
@@ -181,17 +189,39 @@ object LexemeExtractor {
                 match.utf16Start <= it.utf16Start && it.utf16End <= match.utf16End
             }
             if (equalRange.isNotEmpty()) {
-                if (equalRange.any { it.lemma != match.normalizedForm }) {
+                val conflicting = equalRange.any { it.lemma != match.normalizedForm }
+                if (!conflicting) continue
+                val otherOverlaps = overlapping.filterNot { it in equalRange }
+                val containsOthers = otherOverlaps.all {
+                    match.utf16Start <= it.utf16Start && it.utf16End <= match.utf16End
+                }
+                if (!match.learner || !containsOthers) {
                     unresolved += UnresolvedMatch(
                         surface = text.substring(match.utf16Start, match.utf16End),
                         utf16Start = match.utf16Start,
                         utf16End = match.utf16End,
-                        reason = UnresolvedMatchReason.EQUAL_RANGE_CONFLICT,
-                        candidates = (equalRange.map { it.lemma } + match.normalizedForm)
+                        reason = if (match.learner) {
+                            UnresolvedMatchReason.PARTIAL_OVERLAP
+                        } else {
+                            UnresolvedMatchReason.EQUAL_RANGE_CONFLICT
+                        },
+                        candidates = (overlapping.map { it.lemma } + match.normalizedForm)
                             .distinct()
                             .sorted(),
                     )
+                    continue
                 }
+                // Ticket 04: an explicitly created headword wins over the
+                // inferred built-in lemma at the same range.
+                keptBuiltIn.removeAll { span ->
+                    span.utf16Start < match.utf16End && span.utf16End > match.utf16Start
+                }
+                acceptedImported += CandidateSpan(
+                    surface = text.substring(match.utf16Start, match.utf16End),
+                    utf16Start = match.utf16Start,
+                    utf16End = match.utf16End,
+                    normalizedForm = match.normalizedForm,
+                )
                 continue
             }
             if (!containsAll) {
@@ -236,40 +266,50 @@ object LexemeExtractor {
         pack: LanguagePack,
         text: String,
         importedHeadwords: List<String>,
+        learnerHeadwords: List<String>,
     ): ImportedLookup {
         val mapped = mappedNormalization(pack, text)
         if (mapped.text.isEmpty()) return ImportedLookup(emptyList(), emptyList())
-        val seen = mutableSetOf<Triple<Int, Int, String>>()
-        val raw = mutableListOf<ImportedMatch>()
-        for (rawHead in importedHeadwords) {
-            val identity = rawHead.trim()
-            if (identity.isEmpty() || pack.isStopWord(identity)) continue
-            val needle = pack.normalize(identity)
-            if (needle.isEmpty()) continue
-            var from = 0
-            while (from <= mapped.text.length - needle.length) {
-                val at = mapped.text.indexOf(needle, from)
-                if (at < 0) break
-                val endAt = at + needle.length
-                val start = mapped.sourceStarts[at]
-                val end = mapped.sourceEnds[endAt - 1]
-                if (seen.add(Triple(start, end, identity))) {
-                    raw.add(ImportedMatch(start, end, identity))
+        val indexByKey = HashMap<Triple<Int, Int, String>, Int>()
+        val raw = mutableListOf<HeadMatch>()
+        fun scan(headwords: List<String>, learner: Boolean) {
+            for (rawHead in headwords) {
+                val identity = rawHead.trim()
+                if (identity.isEmpty() || pack.isStopWord(identity)) continue
+                val needle = pack.normalize(identity)
+                if (needle.isEmpty()) continue
+                var from = 0
+                while (from <= mapped.text.length - needle.length) {
+                    val at = mapped.text.indexOf(needle, from)
+                    if (at < 0) break
+                    val endAt = at + needle.length
+                    val start = mapped.sourceStarts[at]
+                    val end = mapped.sourceEnds[endAt - 1]
+                    val key = Triple(start, end, identity)
+                    val existing = indexByKey[key]
+                    if (existing == null) {
+                        indexByKey[key] = raw.size
+                        raw += HeadMatch(start, end, identity, learner)
+                    } else if (learner) {
+                        raw[existing] = raw[existing].copy(learner = true)
+                    }
+                    from = at + 1
                 }
-                from = at + 1
             }
         }
+        scan(importedHeadwords, learner = false)
+        scan(learnerHeadwords, learner = true)
         if (raw.isEmpty()) return ImportedLookup(emptyList(), emptyList())
 
         // Two different heads folding to the same span are ambiguous and stay
         // unresolved; only unambiguous ranges continue.
         val byRange = raw.groupBy { it.utf16Start to it.utf16End }
         val ambiguous = mutableListOf<UnresolvedMatch>()
-        val unambiguous = mutableListOf<ImportedMatch>()
+        val unambiguous = mutableListOf<HeadMatch>()
         for ((range, matches) in byRange) {
             val heads = matches.map { it.normalizedForm }.distinct().sorted()
             if (heads.size == 1) {
-                unambiguous += matches.first()
+                unambiguous += matches.first().copy(learner = matches.any { it.learner })
             } else {
                 ambiguous += UnresolvedMatch(
                     surface = text.substring(range.first, range.second),
@@ -281,9 +321,9 @@ object LexemeExtractor {
             }
         }
         // Longer imported matches win over shorter overlapping imported ones.
-        val accepted = mutableListOf<ImportedMatch>()
+        val accepted = mutableListOf<HeadMatch>()
         val ordered = unambiguous.sortedWith(
-            compareByDescending<ImportedMatch> { it.utf16End - it.utf16Start }
+            compareByDescending<HeadMatch> { it.utf16End - it.utf16Start }
                 .thenBy { it.utf16Start }
                 .thenBy { it.normalizedForm },
         )

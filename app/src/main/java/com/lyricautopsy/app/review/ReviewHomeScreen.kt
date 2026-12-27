@@ -104,6 +104,10 @@ fun ReviewHomeScreen(
     library: Flow<List<LibraryTrack>>? = null,
     /** Ticket 13: language cards open the shared learning-scope editor. */
     scopeRepository: LearningScopeRepository? = null,
+    /** Ticket 04: reads the bound lexeme row for the revealed answer (created snapshots). */
+    lexemeDao: com.lyricautopsy.app.data.LexemeDao? = null,
+    /** Ticket 04: writes the learner-written recall cue of a created entry. */
+    lexemeLibraryRepository: com.lyricautopsy.app.library.LexemeLibraryRepository? = null,
 ) {
     var scopeLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     // The instant the "due" count is computed at. Held per home visit rather than
@@ -351,6 +355,18 @@ fun ReviewHomeScreen(
             }
         }
     }
+    // Ticket 04: the bound lexeme row carries the creation snapshot and origin
+    // of a learner-created entry, including when it has no lyric context yet.
+    val lexemeRecordFlow: Flow<com.lyricautopsy.app.data.LexemeEntity?> = remember(
+        lexemeDao,
+        detailLexemeId,
+    ) {
+        if (lexemeDao != null && detailLexemeId != null) {
+            lexemeDao.observeHeadword(detailLexemeId)
+        } else {
+            flowOf(null)
+        }
+    }
     // Ticket 32: the duration belongs to the context's own recording. The
     // library is the same source song detail uses, so a relink refresh here
     // changes bounds without ever rewriting a saved range.
@@ -423,6 +439,8 @@ fun ReviewHomeScreen(
                     contextsFlow = contextsFlow,
                     userContentRepository = userContentRepository,
                     importedFieldsLookup = importedFieldsLookup,
+                    lexemeRecordFlow = lexemeRecordFlow,
+                    lexemeLibraryRepository = lexemeLibraryRepository,
                     mediaSourceDataSource = mediaSourceDataSource,
                     trackDurations = trackDurations,
                     playback = playback,
