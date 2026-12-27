@@ -12,7 +12,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -53,12 +52,10 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import com.lyricautopsy.app.NewLexemeForm
+import com.lyricautopsy.app.NewLexemeDialog
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -107,21 +104,13 @@ internal fun SelectionNewLexemeDialog(
     onCancel: () -> Unit,
     onCreated: (LexemeCreationOutcome.Created) -> Unit,
 ) {
-    Dialog(
-        onDismissRequest = onCancel,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(Modifier.fillMaxSize()) {
-            NewLexemeForm(
-                initialLanguage = prefill.language,
-                prefill = prefill,
-                repository = repository,
-                onCancel = onCancel,
-                onCreated = onCreated,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
+    NewLexemeDialog(
+        initialLanguage = prefill.language,
+        prefill = prefill,
+        repository = repository,
+        onCancel = onCancel,
+        onCreated = onCreated,
+    )
 }
 
 @Stable

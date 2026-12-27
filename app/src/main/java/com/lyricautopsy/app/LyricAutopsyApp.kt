@@ -1310,6 +1310,10 @@ fun LyricAutopsyApp(
                 userContentRepository = userContentRepository,
                 studyRepository = studyPreferenceRepository,
                 lexemeLibraryRepository = lexemeLibraryRepository,
+                onOpenLexeme = { createdId ->
+                    lookupId = createdId
+                    lookupOccurrenceId = null
+                },
                 close = {
                     lookupId = null
                     lookupOccurrenceId = null
@@ -1330,6 +1334,14 @@ fun LyricAutopsyApp(
                 dictionaryLookupLanguage = null
                 dictionaryLookupForm = null
                 dictionaryLookupDisplay = null
+            },
+            lexemeLibraryRepository = lexemeLibraryRepository,
+            onOpenLexeme = { createdId ->
+                dictionaryLookupLanguage = null
+                dictionaryLookupForm = null
+                dictionaryLookupDisplay = null
+                lookupOccurrenceId = null
+                lookupId = createdId
             },
         )
     }

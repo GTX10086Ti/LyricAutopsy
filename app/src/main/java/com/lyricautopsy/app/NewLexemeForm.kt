@@ -13,6 +13,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.lyricautopsy.app.library.LexemeCreationOutcome
 import com.lyricautopsy.app.library.LexemeCreationPolicy
 import com.lyricautopsy.app.library.LexemeLibraryRepository
@@ -59,27 +62,70 @@ internal fun NewLexemeForm(
     val prefilledLanguage = prefill?.language?.let { SupportedLanguage.fromTag(it)?.tag }
         ?: SupportedLanguage.fromTag(initialLanguage)?.tag
         ?: ""
-    var language by rememberSaveable(prefill?.language, prefill?.headword) {
-        mutableStateOf(prefilledLanguage)
-    }
-    var headword by rememberSaveable(prefill?.language, prefill?.headword) {
-        mutableStateOf(prefill?.headword.orEmpty())
-    }
-    var reading by rememberSaveable(prefill?.language, prefill?.headword) {
-        mutableStateOf(prefill?.writtenReading.orEmpty())
-    }
-    var meaning by rememberSaveable(prefill?.language, prefill?.headword) {
-        mutableStateOf(prefill?.meaning.orEmpty())
-    }
-    var partOfSpeech by rememberSaveable(prefill?.language, prefill?.headword) {
-        mutableStateOf(prefill?.partOfSpeech.orEmpty())
-    }
-    var recallCue by rememberSaveable(prefill?.language, prefill?.headword) {
-        mutableStateOf(prefill?.recallCue.orEmpty())
-    }
-    var includeInStudyScope by rememberSaveable(prefill?.language, prefill?.headword) {
-        mutableStateOf(true)
-    }
+    // Ticket 06: distinct senses of one headword must reset every field, so the
+    // remembered drafts key on all prefilled values, not only language/headword.
+    val prefillLanguage = prefill?.language
+    val prefillHeadword = prefill?.headword
+    val prefillReading = prefill?.writtenReading
+    val prefillMeaning = prefill?.meaning
+    val prefillPartOfSpeech = prefill?.partOfSpeech
+    val prefillRecallCue = prefill?.recallCue
+    var language by rememberSaveable(
+        prefillLanguage,
+        prefillHeadword,
+        prefillReading,
+        prefillMeaning,
+        prefillPartOfSpeech,
+        prefillRecallCue,
+    ) { mutableStateOf(prefilledLanguage) }
+    var headword by rememberSaveable(
+        prefillLanguage,
+        prefillHeadword,
+        prefillReading,
+        prefillMeaning,
+        prefillPartOfSpeech,
+        prefillRecallCue,
+    ) { mutableStateOf(prefill?.headword.orEmpty()) }
+    var reading by rememberSaveable(
+        prefillLanguage,
+        prefillHeadword,
+        prefillReading,
+        prefillMeaning,
+        prefillPartOfSpeech,
+        prefillRecallCue,
+    ) { mutableStateOf(prefill?.writtenReading.orEmpty()) }
+    var meaning by rememberSaveable(
+        prefillLanguage,
+        prefillHeadword,
+        prefillReading,
+        prefillMeaning,
+        prefillPartOfSpeech,
+        prefillRecallCue,
+    ) { mutableStateOf(prefill?.meaning.orEmpty()) }
+    var partOfSpeech by rememberSaveable(
+        prefillLanguage,
+        prefillHeadword,
+        prefillReading,
+        prefillMeaning,
+        prefillPartOfSpeech,
+        prefillRecallCue,
+    ) { mutableStateOf(prefill?.partOfSpeech.orEmpty()) }
+    var recallCue by rememberSaveable(
+        prefillLanguage,
+        prefillHeadword,
+        prefillReading,
+        prefillMeaning,
+        prefillPartOfSpeech,
+        prefillRecallCue,
+    ) { mutableStateOf(prefill?.recallCue.orEmpty()) }
+    var includeInStudyScope by rememberSaveable(
+        prefillLanguage,
+        prefillHeadword,
+        prefillReading,
+        prefillMeaning,
+        prefillPartOfSpeech,
+        prefillRecallCue,
+    ) { mutableStateOf(true) }
     var validation by remember { mutableStateOf(NewLexemeValidation()) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
@@ -317,6 +363,36 @@ internal fun NewLexemeForm(
                 .testTag("new_lexeme_save"),
         ) {
             Text(if (saving) "正在保存…" else "保存词条")
+        }
+    }
+}
+
+/**
+ * Full-screen 新建词条 overlay shared by selection, dictionary-sense and
+ * vocabulary-management creation. Cancelling only dismisses the overlay; the
+ * repository is called on explicit save.
+ */
+@Composable
+internal fun NewLexemeDialog(
+    initialLanguage: String,
+    prefill: NewLexemePrefill?,
+    repository: LexemeLibraryRepository?,
+    onCancel: () -> Unit,
+    onCreated: (LexemeCreationOutcome.Created) -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(Modifier.fillMaxSize()) {
+            NewLexemeForm(
+                initialLanguage = initialLanguage,
+                prefill = prefill,
+                repository = repository,
+                onCancel = onCancel,
+                onCreated = onCreated,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }

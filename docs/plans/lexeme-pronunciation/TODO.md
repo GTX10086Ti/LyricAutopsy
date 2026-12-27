@@ -107,17 +107,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 06 — Save a chosen dictionary sense as a lexeme
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 04
 - **What to build:** Turn a selected dictionary sense into a stand-alone learning entry that retains the learner’s confirmed values.
 - **Reference:** Stories 27–28 · Check 36 (sense snapshot)
 
 ### Acceptance criteria
 
-- [ ] Open 创建独立词条 on the second sense. Prefill its headword, meaning, part of speech and reading. Confirm edited values only on save. Browsing, importing and cancelling create no learning records.
-- [ ] Reorder senses, refresh and remove the reference dictionary, then edit, reset and restore. Verify that the saved second sense and deliberate blanks survive each operation.
-- [ ] Verify extracted entries still resolve corrections, built-in values and imported values in that order. Keep pack audio outside the creation snapshot. Verify audible matching in Ticket 31.
-- [ ] On MuMu compare A 03 and 05 for sense selection, populated editor and saved detail after reset. Delete captures immediately after comparison.
+- [x] Open 创建独立词条 on the second sense. Prefill its headword, meaning, part of speech and reading. Confirm edited values only on save. Browsing, importing and cancelling create no learning records.
+- [x] Reorder senses, refresh and remove the reference dictionary, then edit, reset and restore. Verify that the saved second sense and deliberate blanks survive each operation.
+- [x] Verify extracted entries still resolve corrections, built-in values and imported values in that order. Keep pack audio outside the creation snapshot. Verify audible matching in Ticket 31.
+- [x] On MuMu compare A 03 and 05 for sense selection, populated editor and saved detail after reset. Delete captures immediately after comparison.
+
+**Verification** — Dictionary-only and extracted details now list every sense separately (built-in first when nonblank, then imported senses in `senseOrder`, each with source, POS, meaning and reading/IPA) and offer `创建独立词条` per sense; a learner-created snapshot never offers it. Choosing the second sense opens the shared `NewLexemeDialog` prefilled with headword, meaning, POS and reading (kana/IPA), cue blank and 加入学习范围 checked; only explicit save writes a fresh-UUID `learnerCreated=1` snapshot with confirmed edited values and deliberate blanks as SQL NULL, FORCE/IGNORE per checkbox and first-in-group default, while browsing, importing and cancelling write nothing. The snapshot is independent of `senseOrder` and survives sense reorder, dictionary refresh and imported-dictionary removal; edit overrides then reset restores creation values including blanks, and reopen plus v4 backup restore preserves snapshot/blanks/overrides/preference; extracted entries keep correction → built-in → imported precedence and no pack audio/link/recording is written by creation. `:app:compileDebugKotlin`, `:app:lintDebug`, `:app:testDebugUnitTest` (139 classes, 1485 tests, 0 failures), `:app:compileDebugAndroidTestKotlin` and `DictionarySenseCreationUiDeviceTest` + `DictionarySenseCreationRepositoryDeviceTest` (5/5 on MuMu API 35) passed; two unrelated pre-existing device failures (`VocabularyCombinedImportUiDeviceTest` semantics tag, `VocabularyDictionaryRemovalUiDeviceTest` Espresso back-dismiss) were reproduced alone. On MuMu A 03/A 05, sense selection, populated editor, saved detail and post-reset detail were compared against Storyboard A (sense list/saved/reset detail are uncovered states using the nearest A surfaces); no visual defect remained and all captures/fixtures were deleted.
 
 ---
 

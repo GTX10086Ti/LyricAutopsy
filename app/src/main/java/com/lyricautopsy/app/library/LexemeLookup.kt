@@ -21,6 +21,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.lyricautopsy.app.NewLexemeDialog
 import com.lyricautopsy.app.data.Familiarity
 import com.lyricautopsy.app.data.LexemeDao
 import com.lyricautopsy.app.data.LexemeProvenance
@@ -68,6 +69,8 @@ internal fun LexemeLookup(
     lexemeLibraryRepository: LexemeLibraryRepository? = null,
     /** Ticket 05 seam: tests observe selection copies; production uses the platform clipboard. */
     selectionClipboard: SelectionClipboard? = null,
+    /** Ticket 06: opens the saved detail of a lexeme created from a dictionary sense. */
+    onOpenLexeme: ((Long) -> Unit)? = null,
     close: () -> Unit,
 ) {
     val record by remember(id, dao) { dao.observeHeadword(id) }.collectAsState(null)
@@ -171,6 +174,10 @@ internal fun LexemeLookup(
     }
     val list = rememberLazyListState()
     val selectionPrefillState = remember(id) { mutableStateOf<NewLexemePrefill?>(null) }
+    // Ticket 06: a chosen dictionary sense opens the same editable form; only an
+    // explicit save writes the new independent lexeme.
+    val sensePrefillState = remember(id) { mutableStateOf<NewLexemePrefill?>(null) }
+    var senseCreatedNotice by remember(id) { mutableStateOf<String?>(null) }
     val selectionCoordinator = remember(id) { SelectionCoordinator() }
     val selectionCreateHost = remember(lexemeLibraryRepository, id) {
         lexemeLibraryRepository?.let { repository ->
@@ -276,6 +283,14 @@ internal fun LexemeLookup(
                             modifier = Modifier.testTag("lexeme_detail_recall_cue"),
                         )
                     }
+                    senseCreatedNotice?.let { notice ->
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("lexeme_sense_created_notice"),
+                        )
+                    }
                 }
                 item(key = "lexeme_summary") {
                     LexemeDetailSummaryCard(
@@ -284,6 +299,7 @@ internal fun LexemeLookup(
                     )
                 }
                 item(key = "lexeme_alternatives") {
+                    val senseHeadword = word.displayForm.ifBlank { word.normalizedForm }
                     LexemeAlternativesCard(
                         language = word.language,
                         builtInMeaning = word.baseMeaning,
@@ -293,6 +309,18 @@ internal fun LexemeLookup(
                         content = content,
                         imported = importedFields,
                         learnerCreated = word.learnerCreated,
+                        onCreateFromSense = if (lexemeLibraryRepository != null &&
+                            !word.learnerCreated
+                        ) {
+                            { option ->
+                                sensePrefillState.value = option.prefill(
+                                    language = word.language,
+                                    headword = senseHeadword,
+                                )
+                            }
+                        } else {
+                            null
+                        },
                     )
                 }
                 val detail = studyDetail
@@ -399,6 +427,20 @@ internal fun LexemeLookup(
                 onCreated = { selectionPrefillState.value = null },
             )
         }
+        val pendingSensePrefill = sensePrefillState.value
+        if (pendingSensePrefill != null && lexemeLibraryRepository != null) {
+            NewLexemeDialog(
+                initialLanguage = pendingSensePrefill.language,
+                prefill = pendingSensePrefill,
+                repository = lexemeLibraryRepository,
+                onCancel = { sensePrefillState.value = null },
+                onCreated = { created ->
+                    sensePrefillState.value = null
+                    senseCreatedNotice = lexemeCreationNotice(created)
+                    onOpenLexeme?.invoke(created.lexemeId)
+                },
+            )
+        }
         }
         }
     }
@@ -417,6 +459,10 @@ internal fun LexemeLookup(
     displayForm: String,
     dao: LexemeDao,
     onBack: () -> Unit,
+    /** Ticket 06: explicit creation from a dictionary sense; null keeps the list read-only. */
+    lexemeLibraryRepository: LexemeLibraryRepository? = null,
+    /** Ticket 06: opens the saved detail of the newly created lexeme. */
+    onOpenLexeme: ((Long) -> Unit)? = null,
 ) {
     val groups by remember(language, normalizedForm, dao) {
         dao.observeHeadwordGroups(language, normalizedForm)
@@ -439,75 +485,115 @@ internal fun LexemeLookup(
         readingOverride = null,
         imported = importedFields,
     )
+    var sensePrefill by remember(language, normalizedForm) {
+        mutableStateOf<NewLexemePrefill?>(null)
+    }
+    var createdNotice by remember(language, normalizedForm) { mutableStateOf<String?>(null) }
     Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
-            LazyColumn(
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item {
-                    TextButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("lexeme_detail_back"),
-                    ) { Text("返回") }
-                    Text("词条详情", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        displayForm,
-                        style = MaterialTheme.typography.headlineLarge,
-                        modifier = Modifier.testTag("lexeme_detail_headword"),
-                    )
-                    Text(
-                        text = languageLabel(language) + " · " + groupLabel(groups),
-                        modifier = Modifier.testTag("lexeme_detail_groups"),
-                    )
-                    Text(
-                        text = "仅导入词典数据，没有学习记录；此处只读，不提供纠正、偏好或复习操作。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("lexeme_detail_dictionary_only"),
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.testTag("lexeme_detail_song_context"),
-                    ) {
+        Box(Modifier.fillMaxSize()) {
+            Surface(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    modifier = Modifier.testTag("lexeme_detail_list"),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        TextButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("lexeme_detail_back"),
+                        ) { Text("返回") }
+                        Text("词条详情", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "♫",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.semantics { contentDescription = "歌曲" },
+                            displayForm,
+                            style = MaterialTheme.typography.headlineLarge,
+                            modifier = Modifier.testTag("lexeme_detail_headword"),
                         )
                         Text(
-                            text = "无歌曲",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = languageLabel(language) + " · " + groupLabel(groups),
+                            modifier = Modifier.testTag("lexeme_detail_groups"),
+                        )
+                        Text(
+                            text = "仅导入词典数据，没有学习记录；浏览只读，不提供纠正、偏好或复习操作。" +
+                                "可从任一义项创建独立词条，只有显式保存才会写入学习记录。",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("lexeme_detail_song_count"),
+                            modifier = Modifier.testTag("lexeme_detail_dictionary_only"),
+                        )
+                        createdNotice?.let { notice ->
+                            Text(
+                                text = notice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("lexeme_sense_created_notice"),
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.testTag("lexeme_detail_song_context"),
+                        ) {
+                            Text(
+                                text = "♫",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.semantics { contentDescription = "歌曲" },
+                            )
+                            Text(
+                                text = "无歌曲",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("lexeme_detail_song_count"),
+                            )
+                        }
+                        Text(
+                            text = "当前没有任何歌曲的当前歌词版本包含该词条，暂无歌词语境。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("lexeme_detail_no_context"),
                         )
                     }
-                    Text(
-                        text = "当前没有任何歌曲的当前歌词版本包含该词条，暂无歌词语境。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("lexeme_detail_no_context"),
-                    )
+                    item {
+                        LexemeDetailSummaryCard(
+                            language = language,
+                            resolved = resolved,
+                        )
+                    }
+                    item {
+                        LexemeAlternativesCard(
+                            language = language,
+                            builtInMeaning = builtIn.meaning,
+                            builtInIpa = builtIn.ipa,
+                            builtInReading = builtIn.reading,
+                            builtInPartOfSpeech = builtIn.partOfSpeech,
+                            content = null,
+                            imported = importedFields,
+                            onCreateFromSense = if (lexemeLibraryRepository != null) {
+                                { option ->
+                                    sensePrefill = option.prefill(
+                                        language = language,
+                                        headword = displayForm,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                    }
                 }
-                item {
-                    LexemeDetailSummaryCard(
-                        language = language,
-                        resolved = resolved,
-                    )
-                }
-                item {
-                    LexemeAlternativesCard(
-                        language = language,
-                        builtInMeaning = builtIn.meaning,
-                        builtInIpa = builtIn.ipa,
-                        builtInReading = builtIn.reading,
-                        builtInPartOfSpeech = builtIn.partOfSpeech,
-                        content = null,
-                        imported = importedFields,
-                    )
-                }
+            }
+            val pending = sensePrefill
+            if (pending != null && lexemeLibraryRepository != null) {
+                NewLexemeDialog(
+                    initialLanguage = language,
+                    prefill = pending,
+                    repository = lexemeLibraryRepository,
+                    onCancel = { sensePrefill = null },
+                    onCreated = { created ->
+                        sensePrefill = null
+                        createdNotice = lexemeCreationNotice(created)
+                        onOpenLexeme?.invoke(created.lexemeId)
+                    },
+                )
             }
         }
     }
@@ -652,7 +738,12 @@ private fun LexemeDetailSummaryCard(
     }
 }
 
-/** Ordered alternatives from built-in, learner corrections and imported senses. */
+/**
+ * Ordered alternatives from built-in, learner corrections and imported senses.
+ * Ticket 06: a non-created entry offers 创建独立词条 on each dictionary sense
+ * (built-in and each imported sense in `senseOrder`); corrections and created
+ * snapshots never offer it.
+ */
 @Composable
 private fun LexemeAlternativesCard(
     language: String,
@@ -663,6 +754,7 @@ private fun LexemeAlternativesCard(
     content: LexemeUserContent?,
     imported: ImportedLexemeFields?,
     learnerCreated: Boolean = false,
+    onCreateFromSense: ((DictionarySenseOption) -> Unit)? = null,
 ) {
     val builtInSummary = alternativeSummary(
         language = language,
@@ -691,12 +783,28 @@ private fun LexemeAlternativesCard(
                 style = MaterialTheme.typography.titleSmall,
             )
             builtInSummary?.let { summary ->
-                SelectableSurfaceText(
-                    text = (if (learnerCreated) "自建词条：" else "内置词典：") + summary,
-                    languageTag = language,
-                    textModifier = Modifier.testTag("lexeme_alternative_builtin"),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SelectableSurfaceText(
+                        text = (if (learnerCreated) "自建词条：" else "内置词典：") + summary,
+                        languageTag = language,
+                        textModifier = Modifier.testTag("lexeme_alternative_builtin"),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (!learnerCreated && onCreateFromSense != null) {
+                        SenseCreateButton(
+                            option = DictionarySenseOption(
+                                source = LexemeSenseSource.BUILT_IN,
+                                index = 0,
+                                partOfSpeech = presentValue(builtInPartOfSpeech),
+                                meaning = presentValue(builtInMeaning),
+                                ipa = presentValue(builtInIpa),
+                                reading = presentValue(builtInReading),
+                            ),
+                            onCreateFromSense = onCreateFromSense,
+                            testTag = "lexeme_sense_create_builtin",
+                        )
+                    }
+                }
             }
             correctionSummary?.let { summary ->
                 SelectableSurfaceText(
@@ -714,14 +822,65 @@ private fun LexemeAlternativesCard(
                     ipa = sense.ipa,
                     reading = sense.reading,
                 ) ?: "（无内容）"
-                SelectableSurfaceText(
-                    text = "导入词典 · 释义 ${index + 1}：$summary",
-                    languageTag = language,
-                    textModifier = Modifier.testTag("lexeme_alternative_imported_$index"),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SelectableSurfaceText(
+                        text = "导入词典 · 释义 ${index + 1}：$summary",
+                        languageTag = language,
+                        textModifier = Modifier.testTag("lexeme_alternative_imported_$index"),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (onCreateFromSense != null) {
+                        SenseCreateButton(
+                            option = DictionarySenseOption(
+                                source = LexemeSenseSource.IMPORTED,
+                                index = index,
+                                partOfSpeech = sense.partOfSpeech,
+                                meaning = sense.meaning,
+                                ipa = sense.ipa,
+                                reading = sense.reading,
+                            ),
+                            onCreateFromSense = onCreateFromSense,
+                            testTag = "lexeme_sense_create_imported_$index",
+                        )
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SenseCreateButton(
+    option: DictionarySenseOption,
+    onCreateFromSense: (DictionarySenseOption) -> Unit,
+    testTag: String,
+) {
+    val senseLabel = when (option.source) {
+        LexemeSenseSource.BUILT_IN -> "内置词典释义"
+        LexemeSenseSource.IMPORTED -> "导入词典释义 ${option.index + 1}"
+    }
+    TextButton(
+        onClick = { onCreateFromSense(option) },
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+        modifier = Modifier
+            .testTag(testTag)
+            .semantics { contentDescription = "从${senseLabel}创建独立词条" },
+    ) {
+        Text("创建独立词条")
+    }
+}
+
+/** Shared confirmation text for a lexeme created explicitly from a sense. */
+internal fun lexemeCreationNotice(created: LexemeCreationOutcome.Created): String {
+    val preferenceLabel = when (created.preference) {
+        StudyPreference.FORCE -> "强制学习"
+        StudyPreference.IGNORE -> "忽略"
+        StudyPreference.FOLLOW -> "跟随分组"
+    }
+    return buildString {
+        append("已独立保存 · ")
+        append(preferenceLabel)
+        if (created.recognitionDefault == 1) append(" · 初始默认识别词条")
     }
 }
 

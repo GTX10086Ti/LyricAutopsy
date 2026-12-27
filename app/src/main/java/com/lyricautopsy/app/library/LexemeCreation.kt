@@ -7,6 +7,7 @@ import com.lyricautopsy.app.data.LyricAutopsyDatabase
 import com.lyricautopsy.app.data.StudyScopeDao
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.study.StudyPreference
+import com.lyricautopsy.app.usercontent.ImportedLexemeFields
 import com.lyricautopsy.app.vocabulary.VocabularyHeadwordNormalizer
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -54,6 +55,83 @@ data class NewLexemePrefill(
         recallCue = recallCue,
         includeInStudyScope = includeInStudyScope,
     )
+}
+
+/** Source of one dictionary sense offered for independent creation. */
+enum class LexemeSenseSource(val label: String) {
+    BUILT_IN("内置词典"),
+    IMPORTED("导入词典"),
+}
+
+/**
+ * Ticket 06: one dictionary sense shown on a detail's sense list. The values are
+ * a read-only copy; saving writes a new lexeme row with the confirmed form
+ * values, so the created entry never depends on a later sense order, dictionary
+ * refresh or dictionary removal.
+ */
+data class DictionarySenseOption(
+    val source: LexemeSenseSource,
+    /** Zero-based position inside its source list; display only, never stored. */
+    val index: Int,
+    val partOfSpeech: String? = null,
+    val meaning: String? = null,
+    val ipa: String? = null,
+    val reading: String? = null,
+) {
+    /**
+     * Prefills 新建词条 with the head's display form and this sense's fields.
+     * Japanese kana and English IPA both go to the single written-reading field;
+     * the recall cue stays blank and 加入学习范围 stays checked.
+     */
+    fun prefill(language: String, headword: String): NewLexemePrefill = NewLexemePrefill(
+        language = SupportedLanguage.fromTag(language)?.tag.orEmpty(),
+        headword = headword.trim(),
+        meaning = meaning.orEmpty(),
+        partOfSpeech = partOfSpeech.orEmpty(),
+        writtenReading = if (language == SupportedLanguage.JAPANESE.tag) {
+            reading.orEmpty()
+        } else {
+            ipa.orEmpty()
+        },
+        recallCue = "",
+    )
+}
+
+/**
+ * Ordered senses for one head: the built-in sense first when it carries any
+ * value, then the imported senses in their stored `senseOrder`. Blank fields
+ * stay null so a cleared form field is stored as a deliberate blank on save.
+ */
+internal fun dictionarySenseOptions(
+    builtIn: BuiltInLexemeFields,
+    imported: ImportedLexemeFields?,
+): List<DictionarySenseOption> {
+    val options = mutableListOf<DictionarySenseOption>()
+    fun clean(value: String?): String? = value?.trim()?.takeIf { it.isNotEmpty() }
+    val builtInOption = DictionarySenseOption(
+        source = LexemeSenseSource.BUILT_IN,
+        index = 0,
+        partOfSpeech = clean(builtIn.partOfSpeech),
+        meaning = clean(builtIn.meaning),
+        ipa = clean(builtIn.ipa),
+        reading = clean(builtIn.reading),
+    )
+    if (builtInOption.partOfSpeech != null || builtInOption.meaning != null ||
+        builtInOption.ipa != null || builtInOption.reading != null
+    ) {
+        options += builtInOption
+    }
+    imported?.senses.orEmpty().forEachIndexed { index, sense ->
+        options += DictionarySenseOption(
+            source = LexemeSenseSource.IMPORTED,
+            index = index,
+            partOfSpeech = sense.partOfSpeech,
+            meaning = sense.meaning,
+            ipa = sense.ipa,
+            reading = sense.reading,
+        )
+    }
+    return options
 }
 
 /** Inline validation state of the creation form; blank means no error. */
