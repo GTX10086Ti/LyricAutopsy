@@ -55,7 +55,7 @@ class DefaultMigrationImportService @Inject constructor(
         return MigrationImportReader.read(
             verified,
             dao.librarySnapshot(
-                includeVocabulary = schemaVersion >= MIGRATION_PACKAGE_SCHEMA_VERSION,
+                includeVocabulary = schemaVersion >= MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION,
             ),
         )
     }

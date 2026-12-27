@@ -58,6 +58,9 @@ class RoomMigrationLexemeExportSource @Inject constructor(
                     baseMeaning = lexeme.baseMeaning,
                     meaningSource = lexeme.meaningSource,
                     createdAt = lexeme.createdAt,
+                    learnerCreated = lexeme.learnerCreated,
+                    recallCue = lexeme.recallCue,
+                    recognitionDefault = lexeme.recognitionDefault,
                 )
             },
             occurrences = raw.occurrences.map { occurrence ->
@@ -73,6 +76,7 @@ class RoomMigrationLexemeExportSource @Inject constructor(
                     contextualMeaning = occurrence.contextualMeaning,
                     provenance = occurrence.provenance,
                     createdAt = occurrence.createdAt,
+                    manuallyAssigned = occurrence.manuallyAssigned,
                 )
             },
             languagePacks = raw.languagePacks.map { pack ->

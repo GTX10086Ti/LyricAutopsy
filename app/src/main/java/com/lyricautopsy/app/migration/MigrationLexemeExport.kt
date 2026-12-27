@@ -32,6 +32,12 @@ data class ExportedLexeme(
     val baseMeaning: String?,
     val meaningSource: String?,
     val createdAt: Long,
+    /** v4: true for entries the learner created explicitly, false for extracted rows. */
+    val learnerCreated: Boolean = false,
+    /** v4: optional learner-written recall cue; never derived from gloss or reading. */
+    val recallCue: String? = null,
+    /** v4: designated recognition default marker; 1 or null only, never 0. */
+    val recognitionDefault: Int? = 1,
 )
 
 /**
@@ -62,6 +68,8 @@ data class ExportedOccurrence(
     val createdAt: Long,
     /** Owning lyric version; v1 fixtures default to the legacy Song-UUID scope. */
     val versionUuid: String = trackUuid,
+    /** v4: true when the learner explicitly chose this occurrence's lexeme. */
+    val manuallyAssigned: Boolean = false,
 )
 
 /**
@@ -135,16 +143,27 @@ object MigrationLexemeExport {
                     "baseMeaning" to lexeme.baseMeaning.asJson(),
                     "meaningSource" to lexeme.meaningSource.asJson(),
                     "createdAt" to JsonValue.Num(lexeme.createdAt),
+                    "learnerCreated" to JsonValue.Bool(lexeme.learnerCreated),
+                    "recallCue" to lexeme.recallCue.asJson(),
+                    "recognitionDefault" to (
+                        lexeme.recognitionDefault?.let { JsonValue.Num(it.toLong()) }
+                            ?: JsonValue.Null
+                        ),
                 ),
             )
         }),
     )
 
-    fun decodeLexemes(text: String): List<ExportedLexeme> = Json.parse(text).asArray("lexemes")
+    fun decodeLexemes(
+        text: String,
+        schemaVersion: Int = MIGRATION_PACKAGE_SCHEMA_VERSION,
+    ): List<ExportedLexeme> = Json.parse(text).asArray("lexemes")
         .map { node ->
             val lexeme = node.asObject("lexeme")
+            val v4 = schemaVersion >= MIGRATION_PACKAGE_SCHEMA_VERSION
+            val externalUuid = lexeme.string("externalUuid")
             ExportedLexeme(
-                externalUuid = lexeme.string("externalUuid"),
+                externalUuid = externalUuid,
                 language = lexeme.string("language"),
                 normalizedForm = lexeme.string("normalizedForm"),
                 displayForm = lexeme.string("displayForm"),
@@ -154,6 +173,30 @@ object MigrationLexemeExport {
                 baseMeaning = lexeme.nullableString("baseMeaning"),
                 meaningSource = lexeme.nullableString("meaningSource"),
                 createdAt = lexeme.long("createdAt"),
+                learnerCreated = if (v4) lexeme.bool("learnerCreated") else false,
+                recallCue = if (v4) lexeme.nullableString("recallCue") else null,
+                recognitionDefault = if (v4) {
+                    lexeme.recognitionDefaultMarker(externalUuid)
+                } else {
+                    1
+                },
+            )
+        }
+
+    private fun JsonValue.Obj.recognitionDefaultMarker(uuid: String): Int? =
+        when (val node = entries["recognitionDefault"]) {
+            null -> throw JsonException(
+                "词条 $uuid 缺少字段 'recognitionDefault'（只能为 1 或 null）",
+            )
+            JsonValue.Null -> null
+            is JsonValue.Num -> when (node.value) {
+                1L -> 1
+                else -> throw JsonException(
+                    "词条 $uuid 的 recognitionDefault 只能是 1 或 null，收到 ${node.value}",
+                )
+            }
+            else -> throw JsonException(
+                "词条 $uuid 的 recognitionDefault 必须是整数 1 或 null",
             )
         }
 
@@ -172,6 +215,7 @@ object MigrationLexemeExport {
                     "provenance" to occurrence.provenance.asJson(),
                     "createdAt" to JsonValue.Num(occurrence.createdAt),
                     "versionUuid" to JsonValue.Str(occurrence.versionUuid),
+                    "manuallyAssigned" to JsonValue.Bool(occurrence.manuallyAssigned),
                 ),
             )
         }),
@@ -185,6 +229,7 @@ object MigrationLexemeExport {
             val occurrence = node.asObject("occurrence")
             val trackUuid = occurrence.string("trackUuid")
             val legacy = schemaVersion == MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION
+            val v4 = schemaVersion >= MIGRATION_PACKAGE_SCHEMA_VERSION
             ExportedOccurrence(
                 lexemeUuid = occurrence.string("lexemeUuid"),
                 trackUuid = trackUuid,
@@ -197,6 +242,7 @@ object MigrationLexemeExport {
                 provenance = occurrence.nullableString("provenance"),
                 createdAt = occurrence.long("createdAt"),
                 versionUuid = if (legacy) trackUuid else occurrence.string("versionUuid"),
+                manuallyAssigned = if (v4) occurrence.bool("manuallyAssigned") else false,
             )
         }
 
@@ -245,14 +291,17 @@ object MigrationLexemeExport {
         fun section(name: String): String =
             sections[name] ?: throw JsonException("迁移包缺少数据段 '$name'，无法还原词条与出现位置")
         val snapshot = MigrationLexemeExportSnapshot(
-            lexemes = decodeLexemes(section(MigrationSections.LEXEMES)),
+            lexemes = decodeLexemes(
+                section(MigrationSections.LEXEMES),
+                schemaVersion,
+            ),
             occurrences = decodeOccurrences(
                 section(MigrationSections.OCCURRENCES),
                 schemaVersion,
             ),
             languagePacks = decodeLanguagePacks(section(MigrationSections.LANGUAGE_PACKS)),
         )
-        rejectionReason(snapshot)
+        rejectionReason(snapshot, schemaVersion)
             ?.let { throw JsonException(it) }
         return snapshot
     }
@@ -270,10 +319,16 @@ object MigrationLexemeExport {
      * may claim the same identity, and (3) a row must not cross languages,
      * since that is exactly the merge AC4 forbids.
      */
-    fun rejectionReason(snapshot: MigrationLexemeExportSnapshot): String? {
+    fun rejectionReason(
+        snapshot: MigrationLexemeExportSnapshot,
+        schemaVersion: Int = MIGRATION_PACKAGE_SCHEMA_VERSION,
+    ): String? {
+        val legacyUniqueHeadForm = schemaVersion < MIGRATION_PACKAGE_SCHEMA_VERSION
         val lexemeByHeadForm = LinkedHashMap<Pair<String, String>, ExportedLexeme>()
         val lexemeByUuid = LinkedHashMap<String, ExportedLexeme>()
         val seenUuids = HashSet<String>()
+        val defaultCountsByGroup = LinkedHashMap<Pair<String, String>, Int>()
+        val groups = LinkedHashSet<Pair<String, String>>()
         for (lexeme in snapshot.lexemes) {
             if (lexeme.externalUuid.isBlank()) {
                 return "词条缺少非空 externalUuid：本地 row id 不能替代稳定身份导出"
@@ -287,13 +342,34 @@ object MigrationLexemeExport {
             if (lexeme.normalizedForm.isBlank()) {
                 return "词条 ${lexeme.externalUuid} 缺少非空 normalizedForm"
             }
+            val marker = lexeme.recognitionDefault
+            if (marker != null && marker != 1) {
+                return "词条 ${lexeme.externalUuid} 的 recognitionDefault 只能是 1 或 null，收到 $marker"
+            }
             val headForm = lexeme.language to lexeme.normalizedForm
-            val existing = lexemeByHeadForm.put(headForm, lexeme)
-            if (existing != null) {
-                return "同一语言下的词条重复：language=${lexeme.language}，" +
-                    "normalizedForm=${lexeme.normalizedForm}"
+            groups += headForm
+            if (marker == 1) {
+                defaultCountsByGroup[headForm] = (defaultCountsByGroup[headForm] ?: 0) + 1
+            }
+            if (legacyUniqueHeadForm) {
+                val existing = lexemeByHeadForm.put(headForm, lexeme)
+                if (existing != null) {
+                    return "同一语言下的词条重复：language=${lexeme.language}，" +
+                        "normalizedForm=${lexeme.normalizedForm}"
+                }
             }
             lexemeByUuid[lexeme.externalUuid] = lexeme
+        }
+        for (group in groups) {
+            val count = defaultCountsByGroup[group] ?: 0
+            if (count != 1) {
+                val reason = if (count == 0) {
+                    "没有声明 recognitionDefault=1 的识别默认词条"
+                } else {
+                    "有 $count 个词条同时声明 recognitionDefault=1，只能有一个识别默认词条"
+                }
+                return "词条组 language=${group.first}，normalizedForm=${group.second} $reason"
+            }
         }
 
         val seenIdentities = HashSet<List<Any>>()

@@ -148,9 +148,15 @@ class MigrationPackageAssembler @Inject constructor(
                 vocabularyEntries = vocabularySnapshot.entries,
                 studyPreferences = vocabularySnapshot.studyPreferences,
                 vocabularyRequired = true,
+                schemaVersion = MIGRATION_PACKAGE_SCHEMA_VERSION,
             ),
         )?.let { return MigrationPackageAssemblyResult.Rejected(it) }
 
+        // Reserved v4 pronunciation sections stay empty until their persistent
+        // features land; writing them now keeps the v4 contract stable.
+        val optionalSections = linkedMapOf<String, String>().apply {
+            MigrationSections.OPTIONAL_V4.forEach { put(it, "[]") }
+        }
         val parts = listOf(
             trackSections,
             lexemeSections,
@@ -160,6 +166,7 @@ class MigrationPackageAssembler @Inject constructor(
             userSections,
             vocabularySections,
             MigrationAudioExport.sectionsOf(audioCollection.entries),
+            optionalSections,
         )
 
         val merged = linkedMapOf<String, String>()

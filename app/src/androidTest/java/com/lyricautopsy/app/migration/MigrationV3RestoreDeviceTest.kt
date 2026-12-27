@@ -781,7 +781,8 @@ class MigrationV3RestoreDeviceTest {
         }
         assertEquals(beforeIdentity, rowCounts(target))
 
-        // Same K with a different UUID also blocks both modes.
+        // Same K with a different UUID stays an independent peer. The preview
+        // reports the competing default and MERGE retains the local choice.
         val secondName = "v3-head-target-$suffix.db"
         trackDatabases(secondName)
         val second = openDatabase(secondName)
@@ -805,20 +806,42 @@ class MigrationV3RestoreDeviceTest {
         )
         val headReady = secondService.preview { ByteArrayInputStream(packageBytes) }
             as MigrationImportRead.Ready
-        assertTrue(headReady.preview.isBlocked)
-        assertTrue(
-            headReady.preview.conflicts.any {
-                it.kind == MigrationImportConflictKind.LEXEME_HEAD_FORM_COLLISION && it.blocking
-            },
-        )
-        val beforeHead = rowCounts(second)
-        assertFailsWithMessage("冲突") {
-            secondService.confirm(
-                MigrationImportPrepared(headReady) { ByteArrayInputStream(packageBytes) },
-                MigrationImportMode.REPLACE,
-            )
+        assertFalse(headReady.preview.isBlocked)
+        val defaultConflict = headReady.preview.conflicts.single {
+            it.kind == MigrationImportConflictKind.RECOGNITION_DEFAULT_CONFLICT
         }
-        assertEquals(beforeHead, rowCounts(second))
+        assertFalse(defaultConflict.blocking)
+        assertEquals("lex-en-1", defaultConflict.identity)
+        assertTrue(defaultConflict.detail.contains("other-local-uuid"))
+        val mergedHead = secondService.confirm(
+            MigrationImportPrepared(headReady) { ByteArrayInputStream(packageBytes) },
+            MigrationImportMode.MERGE,
+        )
+        assertEquals(3, mergedHead.insertedLexemes)
+        assertEquals(
+            listOf(listOf("lex-en-1"), listOf("other-local-uuid")),
+            rows(
+                second,
+                "SELECT externalUuid FROM lexemes WHERE language = 'en' " +
+                    "AND normalizedForm = 'linger' ORDER BY externalUuid",
+            ),
+        )
+        assertEquals(
+            listOf(listOf("other-local-uuid")),
+            rows(
+                second,
+                "SELECT externalUuid FROM lexemes WHERE language = 'en' " +
+                    "AND normalizedForm = 'linger' AND recognitionDefault = 1",
+            ),
+        )
+        assertEquals(
+            listOf(listOf("lex-en-1")),
+            rows(
+                second,
+                "SELECT externalUuid FROM lexemes WHERE externalUuid = 'lex-en-1' " +
+                    "AND recognitionDefault IS NULL",
+            ),
+        )
 
         // A hand-built snapshot with an orphan preference is refused inside the transaction.
         val verified = MigrationPackageVerifier.verify { ByteArrayInputStream(packageBytes) }

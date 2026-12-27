@@ -37,6 +37,8 @@ enum class MigrationImportConflictKind {
     LEXEME_UUID_EXISTS,
     /** Another local lexeme already owns (language, normalizedForm). */
     LEXEME_HEAD_FORM_COLLISION,
+    /** The backup claims the recognition default for a group whose local default differs. */
+    RECOGNITION_DEFAULT_CONFLICT,
     /** A review state for this lexeme already exists locally. */
     REVIEW_STATE_EXISTS,
     /** This review event UUID was already recorded locally. */
@@ -142,6 +144,8 @@ data class MigrationImportLibrarySnapshot(
     val practiceClipContents: Map<String, ExportedPracticeClip> = emptyMap(),
     /** Identity `(language, normalizedForm)` for each locally known lexeme UUID. */
     val lexemeIdentities: Map<String, MigrationLexemeIdentity> = emptyMap(),
+    /** Local recognition default UUID per `(language, normalizedForm)` group. */
+    val recognitionDefaults: Map<Pair<String, String>, String> = emptyMap(),
     /** Lexeme UUIDs assigned at each local occurrence position. */
     val occurrencePositions: Map<OccurrencePosition, Set<String>> = emptyMap(),
     /** Positions holding more than one row or any protected legacy slot. */

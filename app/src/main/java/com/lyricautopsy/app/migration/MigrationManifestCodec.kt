@@ -22,6 +22,13 @@ import com.lyricautopsy.app.usercontent.stringOrNull
  * field on a v2 document).
  */
 object MigrationManifestCodec {
+    private val SUPPORTED_SCHEMA_VERSIONS = setOf(
+        MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION.toLong(),
+        MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION.toLong(),
+        MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION.toLong(),
+        MIGRATION_PACKAGE_SCHEMA_VERSION.toLong(),
+    )
+
     /** Serialises a complete package with a fixed key order, or rejects it. */
     fun encode(packageToEncode: MigrationPackage): MigrationPackageEncode {
         val manifest = packageToEncode.manifest
@@ -36,7 +43,8 @@ object MigrationManifestCodec {
             return MigrationPackageEncode.Rejected(
                 "不支持的迁移包 schemaVersion：$schemaVersion，" +
                     "仅支持 $MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION、" +
-                    "$MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION 或 " +
+                    "$MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION、" +
+                    "$MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION 或 " +
                     MIGRATION_PACKAGE_SCHEMA_VERSION,
             )
         }
@@ -160,15 +168,13 @@ object MigrationManifestCodec {
         }
 
         val schemaVersion = manifestNode.longOrNull("schemaVersion")
-        if (schemaVersion != MIGRATION_PACKAGE_SCHEMA_VERSION.toLong() &&
-            schemaVersion != MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION.toLong() &&
-            schemaVersion != MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION.toLong()
-        ) {
+        if (schemaVersion == null || schemaVersion !in SUPPORTED_SCHEMA_VERSIONS) {
             return MigrationPackageDecode.Rejected(
                 "不支持的迁移包 schemaVersion：" +
                     "${manifestNode.entries["schemaVersion"].describeForError()}，" +
                     "仅支持 $MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION、" +
-                    "$MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION 或 " +
+                    "$MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION、" +
+                    "$MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION 或 " +
                     MIGRATION_PACKAGE_SCHEMA_VERSION,
             )
         }
@@ -344,10 +350,11 @@ object MigrationManifestCodec {
             return value.toInt()
         }
         val schema = schemaVersion
-        // v2 keeps its versioned lyrics/markers/clips when the current
-        // constant moves to 3; v3 adds the vocabulary counts on top.
+        // v2 keeps its versioned lyrics/markers/clips; v3 adds the vocabulary
+        // counts and v4 the reserved pronunciation section counts on top.
         val hasV2Sections = schema >= MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION
-        val hasV3Sections = schema >= MIGRATION_PACKAGE_SCHEMA_VERSION
+        val hasV3Sections = schema >= MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION
+        val hasV4Sections = schema >= MIGRATION_PACKAGE_SCHEMA_VERSION
         return MigrationDataSummary(
             tracks = count(MigrationSections.TRACKS),
             lyricLines = count(MigrationSections.LYRIC_LINES),
@@ -396,6 +403,36 @@ object MigrationManifestCodec {
             },
             studyPreferences = if (hasV3Sections) {
                 count(MigrationSections.STUDY_PREFERENCES)
+            } else {
+                0
+            },
+            dictionaryPackageReceipts = if (hasV4Sections) {
+                count(MigrationSections.DICTIONARY_PACKAGE_RECEIPTS)
+            } else {
+                0
+            },
+            pronunciationPacks = if (hasV4Sections) {
+                count(MigrationSections.PRONUNCIATION_PACKS)
+            } else {
+                0
+            },
+            pronunciationRecordings = if (hasV4Sections) {
+                count(MigrationSections.PRONUNCIATION_RECORDINGS)
+            } else {
+                0
+            },
+            pronunciationTargets = if (hasV4Sections) {
+                count(MigrationSections.PRONUNCIATION_TARGETS)
+            } else {
+                0
+            },
+            pronunciationLinks = if (hasV4Sections) {
+                count(MigrationSections.PRONUNCIATION_LINKS)
+            } else {
+                0
+            },
+            pendingPronunciations = if (hasV4Sections) {
+                count(MigrationSections.PENDING_PRONUNCIATIONS)
             } else {
                 0
             },

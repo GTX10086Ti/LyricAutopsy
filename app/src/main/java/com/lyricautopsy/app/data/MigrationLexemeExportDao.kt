@@ -31,6 +31,7 @@ data class MigrationOccurrenceRow(
     @ColumnInfo(name = "contextualMeaning") val contextualMeaning: String?,
     @ColumnInfo(name = "provenance") val provenance: String?,
     @ColumnInfo(name = "createdAt") val createdAt: Long,
+    @ColumnInfo(name = "manuallyAssigned") val manuallyAssigned: Boolean = false,
 )
 
 /**
@@ -73,7 +74,7 @@ interface MigrationLexemeExportDao {
             "o.language AS language, o.surface AS surface, " +
             "o.utf16Start AS utf16Start, o.utf16End AS utf16End, " +
             "o.contextualMeaning AS contextualMeaning, o.provenance AS provenance, " +
-            "o.createdAt AS createdAt " +
+            "o.createdAt AS createdAt, o.manuallyAssigned AS manuallyAssigned " +
             "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +

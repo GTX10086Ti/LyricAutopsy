@@ -313,7 +313,7 @@ class MigrationV3VocabularyExportTest {
             val assembly = assembleV3()
             val packageValue = assembly.packageValue
 
-            assertEquals(MIGRATION_PACKAGE_SCHEMA_VERSION, packageValue.manifest.schemaVersion)
+            assertEquals(MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION, packageValue.manifest.schemaVersion)
             assertEquals(MigrationSections.ALL_V3, packageValue.sections.keys.toList())
             assertEquals(MigrationSections.ALL_V3.toSet(), packageValue.manifest.checksums.keys)
             assertEquals(2, packageValue.manifest.dataSummary.vocabularySettings)
@@ -415,7 +415,7 @@ class MigrationV3VocabularyExportTest {
         assertTrue(tamperedReason.contains("校验和"))
 
         val unsupported = MigrationPackageVerifier.verify(
-            valid.packageText.replaceFirst(Regex("\"schemaVersion\":\\d+"), "\"schemaVersion\":4"),
+            valid.packageText.replaceFirst(Regex("\"schemaVersion\":\\d+"), "\"schemaVersion\":5"),
         ) as MigrationPackageVerification.Rejected
         assertTrue(unsupported.reason.contains("schemaVersion"))
 
@@ -542,14 +542,15 @@ class MigrationV3VocabularyExportTest {
             lexemeIdentities = mapOf(
                 "other-local-lexeme" to MigrationLexemeIdentity("en", "linger"),
             ),
+            recognitionDefaults = mapOf(("en" to "linger") to "other-local-lexeme"),
         )
         val headReady = MigrationImportReader.read(verified, headConflict) as MigrationImportRead.Ready
-        assertTrue(
-            headReady.preview.conflicts.any {
-                it.kind == MigrationImportConflictKind.LEXEME_HEAD_FORM_COLLISION && it.blocking
-            },
-        )
-        assertTrue(headReady.preview.isBlocked)
+        val defaultConflict = headReady.preview.conflicts.single {
+            it.kind == MigrationImportConflictKind.RECOGNITION_DEFAULT_CONFLICT
+        }
+        assertFalse(defaultConflict.blocking)
+        assertTrue(defaultConflict.detail.contains("other-local-lexeme"))
+        assertFalse(headReady.preview.isBlocked)
     }
 
     @Test
@@ -770,15 +771,40 @@ class MigrationV3VocabularyExportTest {
             now = { MigrationImportFixtures.EXPORTED_AT },
             vocabulary = vocabularySource,
         ).assemble(MigrationMediaPolicy.METADATA_ONLY, includeDictionaries)
-        return (result as? MigrationPackageAssemblyResult.Ready
+        val assembly = (result as? MigrationPackageAssemblyResult.Ready
             ?: throw AssertionError("v3 fixture rejected: $result")).assembly
+        return asLegacyV3(assembly)
+    }
+
+    private fun asLegacyV3(assembly: MigrationPackageAssembly): MigrationPackageAssembly {
+        val sections = LinkedHashMap<String, String>()
+        MigrationSections.ALL_V3.forEach { section ->
+            sections[section] = assembly.packageValue.sections.getValue(section)
+        }
+        val summary = MigrationDataSummary.fromSections(
+            sections,
+            MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION,
+        ) ?: throw AssertionError("v3 sections are not arrays")
+        val packageValue = MigrationPackage(
+            manifest = assembly.packageValue.manifest.copy(
+                schemaVersion = MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION,
+                checksums = MigrationChecksums.compute(sections),
+                dataSummary = summary,
+            ),
+            sections = sections,
+        )
+        val text = (MigrationManifestCodec.encode(packageValue) as MigrationPackageEncode.Valid).text
+        return MigrationPackageAssembly(text, packageValue, assembly.audio)
     }
 
     private fun rebuildV3(
         original: MigrationPackage,
         sections: Map<String, String>,
     ): MigrationPackageVerification.Verified {
-        val summary = MigrationDataSummary.fromSections(sections, MIGRATION_PACKAGE_SCHEMA_VERSION)
+        val summary = MigrationDataSummary.fromSections(
+            sections,
+            MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION,
+        )
             ?: throw AssertionError("v3 sections are not arrays")
         val rebuilt = MigrationPackage(
             manifest = original.manifest.copy(

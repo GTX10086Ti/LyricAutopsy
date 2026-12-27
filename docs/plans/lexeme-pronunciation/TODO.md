@@ -53,17 +53,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 03 — Keep identical headwords independent across lookup and transfer
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 02
 - **What to build:** Restore two lexemes with identical language, headword and reading, open either one and recover both histories after another transfer.
 - **Reference:** Stories 24–26, 31, 70, 73 · Checks 19, 32 (identity and text)
 
 ### Acceptance criteria
 
-- [ ] Import a version 4 backup containing two distinct UUIDs for the same visible fields. Search returns each once. Opening and editing either result affects only that identity. Recognition uses the designated default regardless of row order.
-- [ ] Read backup versions 1–3, including v3 with and without dictionary data. Merge by UUID, report competing defaults and keep the local choice. Missing optional sections preserve newer local data on merge.
-- [ ] Preview merge and replace, reject duplicate portable identities and broken references before writes, then export and restore twice. Verify both histories and exactly one recognition default per nonempty group.
-- [ ] On MuMu compare A 05 and 11 for duplicate result rows, selected details and restore preview with a default conflict. Delete captures immediately after comparison.
+- [x] Import a version 4 backup containing two distinct UUIDs for the same visible fields. Search returns each once. Opening and editing either result affects only that identity. Recognition uses the designated default regardless of row order.
+- [x] Read backup versions 1–3, including v3 with and without dictionary data. Merge by UUID, report competing defaults and keep the local choice. Missing optional sections preserve newer local data on merge.
+- [x] Preview merge and replace, reject duplicate portable identities and broken references before writes, then export and restore twice. Verify both histories and exactly one recognition default per nonempty group.
+- [x] On MuMu compare A 05 and 11 for duplicate result rows, selected details and restore preview with a default conflict. Delete captures immediately after comparison.
+
+**Verification** — Backup schema v4 now carries lexeme creation origin, recall cue, recognition-default markers (`1`/`NULL`, `0` rejected), occurrence `manuallyAssigned` and six omitted-safe reserved pronunciation sections; v1–v3 readers stay explicit (v3 with and without dictionary/vocabulary data), and legacy packages normalize to extracted lexemes with no cues or manual markers. Validation rejects duplicate portable identities, broken references, zero or multiple claimed defaults per new group and marker `0` before any write; competing defaults are previewed (`RECOGNITION_DEFAULT_CONFLICT`) with the local choice retained on merge (backup peer inserted as NULL) and the backup default applied on replace, after which `recognitionDefaultViolations()` is empty. Same-headword peers with identical visible fields round-trip twice with independent histories; search returns each identity once and editing one leaves its peer untouched. `:app:compileDebugKotlin`, `:app:lintDebug`, `:app:testDebugUnitTest` (133 classes, 1434 tests, 0 failures), `:app:compileDebugAndroidTestKotlin`, new `MigrationV4RestoreDeviceTest` + `MigrationImportUiDeviceTest` (5/5 on MuMu API 35) and the existing migration device batches (26/26 and 22/22) passed. On MuMu A 05/A 11, duplicate `生` result rows, both separate details and the competing-default restore preview with merge/replace/cancel were compared against Storyboard A; layout differences are the existing pre-V1.4 surfaces and no Ticket 03 defect was found; all captures and fixtures were deleted.
 
 ---
 

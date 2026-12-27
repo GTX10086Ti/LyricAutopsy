@@ -219,13 +219,19 @@ object MigrationImportMerge {
                         detail = "词条 ${lexeme.displayForm} 的 UUID ${lexeme.externalUuid} 已在本机存在",
                     )
                 }
-            } else if ((lexeme.language to lexeme.normalizedForm) in local.lexemeHeadForms) {
-                conflicts += MigrationImportConflict(
-                    kind = MigrationImportConflictKind.LEXEME_HEAD_FORM_COLLISION,
-                    identity = lexeme.externalUuid,
-                    detail = "词条 ${lexeme.normalizedForm} 在本机已有相同语言与词形但 UUID 不同，不能自动合并",
-                    blocking = true,
-                )
+            }
+            if (lexeme.recognitionDefault == 1) {
+                val group = lexeme.language to lexeme.normalizedForm
+                val localDefaultUuid = local.recognitionDefaults[group]
+                if (localDefaultUuid != null && localDefaultUuid != lexeme.externalUuid) {
+                    conflicts += MigrationImportConflict(
+                        kind = MigrationImportConflictKind.RECOGNITION_DEFAULT_CONFLICT,
+                        identity = lexeme.externalUuid,
+                        detail = "词条 ${lexeme.displayForm}（${lexeme.language}/" +
+                            "${lexeme.normalizedForm}）在备份中声明为识别默认，但本机该词头的" +
+                            "默认为 $localDefaultUuid；合并时保留本机默认，备份词条作为同形词条保留",
+                    )
+                }
             }
         }
     }

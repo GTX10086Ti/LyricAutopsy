@@ -58,6 +58,7 @@ class MigrationLexemeExportTest {
             listOf(
                 "externalUuid", "language", "normalizedForm", "displayForm",
                 "partOfSpeech", "ipa", "reading", "baseMeaning", "meaningSource", "createdAt",
+                "learnerCreated", "recallCue", "recognitionDefault",
             ),
             firstObjectKeys(text),
         )
@@ -89,7 +90,8 @@ class MigrationLexemeExportTest {
             "\"normalizedForm\":\"sake\",\"displayForm\":\"sake\"," +
             "\"partOfSpeech\":\"noun\",\"ipa\":\"/ˈsɑːkeɪ/\",\"reading\":null," +
             "\"baseMeaning\":\"日本清酒\",\"meaningSource\":\"DICTIONARY\"," +
-            "\"createdAt\":1700000000000}]"
+            "\"createdAt\":1700000000000,\"learnerCreated\":false," +
+            "\"recallCue\":null,\"recognitionDefault\":1}]"
 
         // Non-ASCII text is written as-is, and an absent optional value is an
         // explicit `null` rather than a dropped key.
@@ -126,7 +128,7 @@ class MigrationLexemeExportTest {
             listOf(
                 "lexemeUuid", "trackUuid", "lineKey", "language", "surface",
                 "utf16Start", "utf16End", "contextualMeaning", "provenance", "createdAt",
-                "versionUuid",
+                "versionUuid", "manuallyAssigned",
             ),
             firstObjectKeys(text),
         )

@@ -20,6 +20,7 @@ import com.lyricautopsy.app.migration.LocalLyricVersionContent
 import com.lyricautopsy.app.migration.LocalVocabularyEntrySnapshot
 import com.lyricautopsy.app.migration.LocalVocabularySnapshot
 import com.lyricautopsy.app.migration.LocalVocabularyStateSnapshot
+import com.lyricautopsy.app.migration.MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION
 import com.lyricautopsy.app.migration.MIGRATION_PACKAGE_SCHEMA_VERSION
 import com.lyricautopsy.app.migration.MigrationImportLibrarySnapshot
 import com.lyricautopsy.app.migration.MigrationImportMerge
@@ -43,11 +44,12 @@ data class LocalTrackIdentity(
     @ColumnInfo(name = "activeVersionUuid") val activeVersionUuid: String?,
 )
 
-/** Flat lexeme identity projection: UUID plus the (language, head form) pair. */
+/** Flat lexeme identity projection: UUID, (language, head form) pair and default marker. */
 data class LocalLexemeIdentity(
     @ColumnInfo(name = "externalUuid") val externalUuid: String,
     @ColumnInfo(name = "language") val language: String,
     @ColumnInfo(name = "normalizedForm") val normalizedForm: String,
+    @ColumnInfo(name = "recognitionDefault") val recognitionDefault: Int? = null,
 )
 
 /** Flat portable position projection of one local occurrence row. */
@@ -199,8 +201,17 @@ interface MigrationImportDao : TrackLyricStateDao {
     @Query("SELECT t.externalUuid, t.sourceFingerprint, s.activeVersionUuid FROM tracks t LEFT JOIN track_lyric_state s ON s.trackId = t.id")
     suspend fun trackIdentities(): List<LocalTrackIdentity>
 
-    @Query("SELECT externalUuid, language, normalizedForm FROM lexemes")
+    @Query("SELECT externalUuid, language, normalizedForm, recognitionDefault FROM lexemes")
     suspend fun lexemeIdentities(): List<LocalLexemeIdentity>
+
+    @Query(
+        "SELECT language, normalizedForm FROM lexemes " +
+            "GROUP BY language, normalizedForm " +
+            "HAVING SUM(CASE WHEN recognitionDefault = 1 THEN 1 ELSE 0 END) <> 1 " +
+            "OR SUM(CASE WHEN recognitionDefault IS NOT NULL AND recognitionDefault <> 1 " +
+            "THEN 1 ELSE 0 END) > 0",
+    )
+    suspend fun recognitionDefaultViolations(): List<RecognitionDefaultViolation>
 
     @Query(
         "SELECT l.externalUuid AS lexemeUuid, t.externalUuid AS trackUuid, " +
@@ -434,6 +445,9 @@ interface MigrationImportDao : TrackLyricStateDao {
             lexemeIdentities = lexemes.associate {
                 it.externalUuid to MigrationLexemeIdentity(it.language, it.normalizedForm)
             },
+            recognitionDefaults = lexemes
+                .filter { it.recognitionDefault == 1 }
+                .associate { (it.language to it.normalizedForm) to it.externalUuid },
             occurrencePositions = occurrencesByPosition.mapValues { (_, rows) ->
                 rows.map { it.lexemeUuid }.toSet()
             },
@@ -501,6 +515,30 @@ interface MigrationImportDao : TrackLyricStateDao {
     @Query("SELECT id FROM lexemes WHERE externalUuid = :uuid LIMIT 1")
     suspend fun lexemeIdFor(uuid: String): Long?
 
+    @Query("SELECT * FROM lexemes WHERE externalUuid = :uuid LIMIT 1")
+    suspend fun lexemeFor(uuid: String): LexemeEntity?
+
+    @Query(
+        "SELECT * FROM lexemes WHERE language = :language AND normalizedForm = :normalizedForm " +
+            "ORDER BY id ASC",
+    )
+    suspend fun lexemesForHeadword(language: String, normalizedForm: String): List<LexemeEntity>
+
+    @Query(
+        "UPDATE lexemes SET learnerCreated = :learnerCreated, recallCue = :recallCue " +
+            "WHERE externalUuid = :uuid",
+    )
+    suspend fun updateLexemeV4Fields(uuid: String, learnerCreated: Boolean, recallCue: String?)
+
+    @Query(
+        "UPDATE lexemes SET recognitionDefault = NULL " +
+            "WHERE language = :language AND normalizedForm = :normalizedForm",
+    )
+    suspend fun clearRecognitionDefaultsForHeadword(language: String, normalizedForm: String): Int
+
+    @Query("UPDATE lexemes SET recognitionDefault = 1 WHERE id = :lexemeId")
+    suspend fun setRecognitionDefault(lexemeId: Long): Int
+
     @Query(
         "SELECT EXISTS(SELECT 1 FROM lexemes WHERE language = :language " +
             "AND normalizedForm = :normalizedForm)",
@@ -531,6 +569,19 @@ interface MigrationImportDao : TrackLyricStateDao {
             "WHERE lexemeId = :lexemeId AND lyricLineId = :lineId AND utf16Start = :start LIMIT 1",
     )
     suspend fun occurrenceIdForLexemeLineStart(lexemeId: Long, lineId: Long, start: Int): Long?
+
+    @Query(
+        "UPDATE occurrences SET contextualMeaning = :contextualMeaning, provenance = :provenance " +
+            "WHERE id = :id",
+    )
+    suspend fun updateOccurrenceContent(
+        id: Long,
+        contextualMeaning: String?,
+        provenance: String?,
+    ): Int
+
+    @Query("UPDATE occurrences SET manuallyAssigned = :manuallyAssigned WHERE id = :id")
+    suspend fun updateOccurrenceManualAssigned(id: Long, manuallyAssigned: Boolean): Int
 
     @Query("SELECT EXISTS(SELECT 1 FROM practice_clips WHERE externalUuid = :externalUuid)")
     suspend fun practiceClipExists(externalUuid: String): Boolean
@@ -661,7 +712,7 @@ interface MigrationImportDao : TrackLyricStateDao {
     )
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertOccurrences(occurrences: List<OccurrenceEntity>)
+    suspend fun insertOccurrences(occurrences: List<OccurrenceEntity>): List<Long>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertReviewState(state: ReviewStateEntity)
@@ -681,7 +732,7 @@ interface MigrationImportDao : TrackLyricStateDao {
     )
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertReviewEvents(events: List<ReviewEventEntity>)
+    suspend fun insertReviewEvents(events: List<ReviewEventEntity>): List<Long>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertGrammarPack(pack: GrammarPackEntity): Long
@@ -827,8 +878,19 @@ interface MigrationImportDao : TrackLyricStateDao {
         expectedVocabulary: LocalVocabularySnapshot? = null,
     ): MigrationImportResult {
         val schemaVersion = snapshot.packageValue.manifest.schemaVersion
-        val supportsVocabulary = schemaVersion >= MIGRATION_PACKAGE_SCHEMA_VERSION
+        val supportsVocabulary = schemaVersion >= MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION
+        val hasV4Identity = schemaVersion >= MIGRATION_PACKAGE_SCHEMA_VERSION
         val liveSnapshot = librarySnapshot(includeVocabulary = supportsVocabulary)
+        com.lyricautopsy.app.migration.MigrationLexemeExport.rejectionReason(
+            com.lyricautopsy.app.migration.MigrationLexemeExportSnapshot(
+                lexemes = snapshot.lexemes,
+                occurrences = snapshot.occurrences,
+                languagePacks = snapshot.languagePacks,
+            ),
+            schemaVersion,
+        )?.let { reason ->
+            error("迁移包词条与出现位置无效，导入已取消：$reason")
+        }
         if (supportsVocabulary) {
             MigrationVocabularyRestore.validate(snapshot)?.let { reason ->
                 error("迁移包词汇与学习设置无效，导入已取消：$reason")
@@ -1092,7 +1154,29 @@ interface MigrationImportDao : TrackLyricStateDao {
 
         var insertedLexemes = 0
         var keptLexemes = 0
+        val packageDefaultByGroup = LinkedHashMap<Pair<String, String>, String>()
+        snapshot.lexemes.forEach { lexeme ->
+            if (lexeme.recognitionDefault == 1) {
+                packageDefaultByGroup[lexeme.language to lexeme.normalizedForm] = lexeme.externalUuid
+            }
+        }
+        val localLexemesByGroupBefore = LinkedHashMap<Pair<String, String>, List<LexemeEntity>>()
+        snapshot.lexemes
+            .map { it.language to it.normalizedForm }
+            .distinct()
+            .forEach { group ->
+                localLexemesByGroupBefore[group] = lexemesForHeadword(group.first, group.second)
+            }
+        if (mode == MigrationImportMode.REPLACE) {
+            // Clear old markers first so an imported default can be written
+            // without violating the one-default-per-group unique index.
+            for (group in localLexemesByGroupBefore.keys) {
+                clearRecognitionDefaultsForHeadword(group.first, group.second)
+            }
+        }
         for (lexeme in snapshot.lexemes) {
+            val group = lexeme.language to lexeme.normalizedForm
+            val localBefore = localLexemesByGroupBefore[group].orEmpty()
             val existing = lexemeIdFor(lexeme.externalUuid)
             if (existing != null) {
                 keptLexemes++
@@ -1106,8 +1190,35 @@ interface MigrationImportDao : TrackLyricStateDao {
                         baseMeaning = lexeme.baseMeaning,
                         meaningSource = lexeme.meaningSource,
                     )
+                    if (hasV4Identity) {
+                        updateLexemeV4Fields(
+                            uuid = lexeme.externalUuid,
+                            learnerCreated = lexeme.learnerCreated,
+                            recallCue = lexeme.recallCue,
+                        )
+                    }
+                } else if (hasV4Identity) {
+                    val current = lexemeFor(lexeme.externalUuid)
+                        ?: error("词条 ${lexeme.externalUuid} 无法读取，导入已取消")
+                    val mergedLearnerCreated = current.learnerCreated || lexeme.learnerCreated
+                    val mergedRecallCue = current.recallCue ?: lexeme.recallCue
+                    if (mergedLearnerCreated != current.learnerCreated ||
+                        mergedRecallCue != current.recallCue
+                    ) {
+                        updateLexemeV4Fields(
+                            uuid = lexeme.externalUuid,
+                            learnerCreated = mergedLearnerCreated,
+                            recallCue = mergedRecallCue,
+                        )
+                    }
                 }
                 continue
+            }
+            val marker = when {
+                lexeme.recognitionDefault != 1 -> null
+                mode == MigrationImportMode.REPLACE -> 1
+                localBefore.isEmpty() -> 1
+                else -> null
             }
             insertLexeme(
                 LexemeEntity(
@@ -1121,17 +1232,26 @@ interface MigrationImportDao : TrackLyricStateDao {
                     baseMeaning = lexeme.baseMeaning,
                     meaningSource = lexeme.meaningSource,
                     createdAt = lexeme.createdAt,
-                    learnerCreated = false,
-                    recognitionDefault = if (
-                        headwordHasLexeme(lexeme.language, lexeme.normalizedForm)
-                    ) {
-                        null
-                    } else {
-                        1
-                    },
+                    learnerCreated = if (hasV4Identity) lexeme.learnerCreated else false,
+                    recallCue = if (hasV4Identity) lexeme.recallCue else null,
+                    recognitionDefault = marker,
                 ),
             )
             insertedLexemes++
+        }
+        if (mode == MigrationImportMode.REPLACE) {
+            for (group in localLexemesByGroupBefore.keys) {
+                val defaultUuid = packageDefaultByGroup[group] ?: continue
+                val defaultLexemeId = lexemeIdFor(defaultUuid)
+                    ?: error("备份中声明为识别默认的词条 $defaultUuid 无法解析，导入已取消")
+                val updated = setRecognitionDefault(defaultLexemeId)
+                check(updated == 1) {
+                    "词条 $defaultUuid 的识别默认标记更新失败，导入已取消"
+                }
+            }
+        }
+        check(recognitionDefaultViolations().isEmpty()) {
+            "识别默认约束校验失败，导入已取消"
         }
 
         val occurrenceEntities = snapshot.occurrences.map { occurrence ->
@@ -1157,9 +1277,36 @@ interface MigrationImportDao : TrackLyricStateDao {
                 contextualMeaning = occurrence.contextualMeaning,
                 provenance = occurrence.provenance,
                 createdAt = occurrence.createdAt,
+                manuallyAssigned = occurrence.manuallyAssigned,
             )
         }
-        insertOccurrences(occurrenceEntities)
+        val insertedOccurrenceIds = insertOccurrences(occurrenceEntities)
+        if (mode == MigrationImportMode.REPLACE) {
+            snapshot.occurrences.forEachIndexed { index, occurrence ->
+                val position = OccurrencePosition(
+                    trackUuid = occurrence.trackUuid,
+                    versionUuid = occurrence.versionUuid,
+                    lineKey = occurrence.lineKey,
+                    utf16Start = occurrence.utf16Start,
+                    utf16End = occurrence.utf16End,
+                )
+                if (position in liveSnapshot.occurrenceCollisionPositions) return@forEachIndexed
+                val entity = occurrenceEntities[index]
+                val existingId = occurrenceIdForLexemeLineStart(
+                    lexemeId = entity.lexemeId,
+                    lineId = entity.lyricLineId,
+                    start = entity.utf16Start,
+                ) ?: return@forEachIndexed
+                updateOccurrenceContent(
+                    id = existingId,
+                    contextualMeaning = occurrence.contextualMeaning,
+                    provenance = occurrence.provenance,
+                )
+                if (hasV4Identity) {
+                    updateOccurrenceManualAssigned(existingId, occurrence.manuallyAssigned)
+                }
+            }
+        }
 
         for (state in snapshot.reviewStates) {
             val lexemeId = lexemeIdFor(state.lexemeUuid)
@@ -1204,7 +1351,7 @@ interface MigrationImportDao : TrackLyricStateDao {
                 schedulerVersion = event.schedulerVersion,
             )
         }
-        insertReviewEvents(eventEntities)
+        val insertedEventIds = insertReviewEvents(eventEntities)
 
         for (entry in snapshot.userContent) {
             applyUserContent(entry, mode)
@@ -1227,8 +1374,8 @@ interface MigrationImportDao : TrackLyricStateDao {
             keptTracks = keptTracks,
             insertedLexemes = insertedLexemes,
             keptLexemes = keptLexemes,
-            insertedOccurrences = occurrenceEntities.size,
-            insertedEvents = eventEntities.size,
+            insertedOccurrences = insertedOccurrenceIds.count { it != -1L },
+            insertedEvents = insertedEventIds.count { it != -1L },
             relinkTracks = snapshot.tracks.count {
                 audioLocators[it.externalUuid] == null && it.mediaSources.isNotEmpty()
             },

@@ -57,6 +57,11 @@ class MigrationImportUiDeviceTest {
                             "track-a",
                             "歌曲 UUID 已在本机存在",
                         ),
+                        MigrationImportConflict(
+                            MigrationImportConflictKind.RECOGNITION_DEFAULT_CONFLICT,
+                            "peer-a",
+                            "备份词条声明为识别默认，本机已有默认词条",
+                        ),
                     ),
                 ),
             ),
@@ -75,6 +80,10 @@ class MigrationImportUiDeviceTest {
             .assertIsDisplayed().assertTextContains("1 首歌曲需要重新选择音频", substring = true)
         composeRule.onNodeWithTag("migration_import_conflict_0")
             .assertIsDisplayed().assertTextContains("本机已有这首歌曲", substring = true)
+        composeRule.onNodeWithTag("migration_import_conflict_1")
+            .assertIsDisplayed().assertTextContains("本机该词头已有默认词条", substring = true)
+        composeRule.onNodeWithTag("migration_import_conflict_1")
+            .assertTextContains("合并时保留本机选择", substring = true)
         composeRule.onNodeWithTag("migration_import_version").assertDoesNotExist()
         composeRule.onAllNodes(hasText("TRACK_UUID_EXISTS", substring = true)).assertCountEquals(0)
         composeRule.onAllNodes(hasText("track-a", substring = true)).assertCountEquals(0)

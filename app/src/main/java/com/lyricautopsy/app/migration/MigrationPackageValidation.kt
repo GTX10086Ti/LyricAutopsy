@@ -34,6 +34,8 @@ object MigrationPackageValidation {
         val studyPreferences: List<ExportedStudyPreference> = emptyList(),
         /** True for v3 packages: every supported language's settings must exist. */
         val vocabularyRequired: Boolean = false,
+        /** Package schema version; legacy versions keep unique head forms. */
+        val schemaVersion: Int = MIGRATION_PACKAGE_SCHEMA_VERSION,
     )
 
     fun rejection(content: Content): String? {
@@ -50,6 +52,7 @@ object MigrationPackageValidation {
                 occurrences = content.occurrences,
                 languagePacks = content.languagePacks,
             ),
+            content.schemaVersion,
         )?.let { return it }
         MigrationReviewExport.rejectionReason(
             MigrationReviewExportSnapshot(content.reviewStates, content.reviewEvents),

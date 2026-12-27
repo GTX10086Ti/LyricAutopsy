@@ -50,7 +50,10 @@ class MigrationV3VocabularyDeviceTest {
         val assembly = assemble(includeDictionaries = true)
         val packageValue = assembly.packageValue
         assertEquals(MIGRATION_PACKAGE_SCHEMA_VERSION, packageValue.manifest.schemaVersion)
-        assertEquals(MigrationSections.ALL_V3, packageValue.sections.keys.toList())
+        assertEquals(MigrationSections.ALL_V4, packageValue.sections.keys.toList())
+        MigrationSections.OPTIONAL_V4.forEach { section ->
+            assertEquals("[]", packageValue.sections.getValue(section))
+        }
         val summary = packageValue.manifest.dataSummary
         assertEquals(2, summary.vocabularySettings)
         assertEquals(3, summary.vocabularyGroups)
@@ -66,7 +69,7 @@ class MigrationV3VocabularyDeviceTest {
         val verified = MigrationPackageVerifier.verify(assembly.packageText)
             as? MigrationPackageVerification.Verified
             ?: throw AssertionError("v3 package did not verify")
-        assertEquals(MigrationSections.ALL_V3, verified.sections.map { it.name })
+        assertEquals(MigrationSections.ALL_V4, verified.sections.map { it.name })
 
         val settings = MigrationVocabularyExport.decodeSettings(
             packageValue.sections.getValue(MigrationSections.VOCABULARY_SETTINGS),

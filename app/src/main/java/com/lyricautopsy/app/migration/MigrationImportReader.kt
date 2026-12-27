@@ -86,10 +86,16 @@ object MigrationImportReader {
         val expectedSections = MigrationSections.forSchemaVersion(schemaVersion)
             ?: return "不支持的迁移包 schemaVersion：$schemaVersion，" +
                 "仅支持 $MIGRATION_PACKAGE_LEGACY_V1_SCHEMA_VERSION、" +
-                "$MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION 或 " +
+                "$MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION、" +
+                "$MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION 或 " +
                 MIGRATION_PACKAGE_SCHEMA_VERSION
         val label = "v$schemaVersion"
-        val missing = expectedSections.filterNot { it in sections }
+        val optionalSections = if (schemaVersion >= MIGRATION_PACKAGE_SCHEMA_VERSION) {
+            MigrationSections.OPTIONAL_V4.toSet()
+        } else {
+            emptySet()
+        }
+        val missing = expectedSections.filterNot { it in sections || it in optionalSections }
         if (missing.isNotEmpty()) {
             return "$label 迁移包缺少数据段：${missing.joinToString("、")}，无法还原完整备份"
         }
@@ -106,6 +112,12 @@ object MigrationImportReader {
             return "数据段校验和不匹配：${checksumMismatches.joinToString("、")}"
         }
         manifest.dataSummary.validateAgainst(sections, schemaVersion)?.let { return it }
+        for (section in optionalSections) {
+            val count = manifest.dataSummary.countFor(section) ?: 0
+            if (count > 0) {
+                return "此备份包含当前版本尚不能还原的发音数据段 '$section'，请更新应用后再导入"
+            }
+        }
         if (packageValue.isEmpty()) {
             return "迁移包为空，无法导入：请重新导出包含数据的备份"
         }
@@ -239,6 +251,7 @@ object MigrationImportReader {
                 studyPreferences = snapshot.studyPreferences,
                 vocabularyRequired = snapshot.packageValue.manifest.schemaVersion >
                     MIGRATION_PACKAGE_LEGACY_V2_SCHEMA_VERSION,
+                schemaVersion = snapshot.packageValue.manifest.schemaVersion,
             ),
         )
 

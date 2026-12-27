@@ -118,7 +118,7 @@ fun MigrationImportControls(
                 "练习片段 ${preview.summary.practiceClips} 条",
                 modifier = Modifier.testTag("migration_import_clip_count"),
             )
-            if (preview.schemaVersion >= MIGRATION_PACKAGE_SCHEMA_VERSION) {
+            if (preview.schemaVersion >= MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION) {
                 Text(
                     "词汇分组 ${preview.summary.vocabularyGroups} 个",
                     modifier = Modifier.testTag("migration_import_vocabulary_group_count"),
@@ -256,6 +256,8 @@ private fun MigrationImportConflictKind.learnerSummary(blocking: Boolean): Strin
         "本机已有这个词条；选择合并或替换来决定如何处理。"
     MigrationImportConflictKind.LEXEME_HEAD_FORM_COLLISION ->
         "本机已有词形相同的词条，无法自动合并。"
+    MigrationImportConflictKind.RECOGNITION_DEFAULT_CONFLICT ->
+        "备份词条声明为识别默认，但本机该词头已有默认词条；合并时保留本机选择。"
     MigrationImportConflictKind.REVIEW_STATE_EXISTS ->
         "本机已有部分词条的复习进度；按所选方式处理。"
     MigrationImportConflictKind.REVIEW_EVENT_EXISTS ->

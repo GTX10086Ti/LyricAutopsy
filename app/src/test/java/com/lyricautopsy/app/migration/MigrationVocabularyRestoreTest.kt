@@ -474,7 +474,7 @@ class MigrationVocabularyRestoreTest {
                 checksums = emptyMap(),
                 dataSummary = MigrationDataSummary(),
                 mediaPolicy = MigrationMediaPolicy.METADATA_ONLY,
-                schemaVersion = MIGRATION_PACKAGE_SCHEMA_VERSION,
+                schemaVersion = MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION,
             ),
             sections = emptyMap(),
         ),

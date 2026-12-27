@@ -119,7 +119,7 @@ object MigrationVocabularyRestore {
      * Returns null for v1/v2 packages (their defaults never touch vocabulary).
      */
     fun validate(snapshot: MigrationImportSnapshot): String? {
-        if (snapshot.packageValue.manifest.schemaVersion < MIGRATION_PACKAGE_SCHEMA_VERSION) {
+        if (snapshot.packageValue.manifest.schemaVersion < MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION) {
             return null
         }
         MigrationVocabularyExport.rejectionReason(
@@ -169,7 +169,7 @@ object MigrationVocabularyRestore {
         localInput: LocalVocabularySnapshot,
         mode: MigrationImportMode,
     ): VocabularyRestorePlan {
-        if (snapshot.packageValue.manifest.schemaVersion < MIGRATION_PACKAGE_SCHEMA_VERSION) {
+        if (snapshot.packageValue.manifest.schemaVersion < MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION) {
             return VocabularyRestorePlan()
         }
         val incoming = vocabularySnapshotOf(snapshot)

@@ -32,6 +32,12 @@ data class MigrationDataSummary(
     val vocabularyMemberships: Int = 0,
     val vocabularyEntries: Int = 0,
     val studyPreferences: Int = 0,
+    val dictionaryPackageReceipts: Int = 0,
+    val pronunciationPacks: Int = 0,
+    val pronunciationRecordings: Int = 0,
+    val pronunciationTargets: Int = 0,
+    val pronunciationLinks: Int = 0,
+    val pendingPronunciations: Int = 0,
 ) {
     /** True only when every section is declared to have no entries. */
     fun isEmpty(): Boolean = allCounts().all { it == 0 }
@@ -56,10 +62,16 @@ data class MigrationDataSummary(
         MigrationSections.VOCABULARY_MEMBERSHIPS -> vocabularyMemberships
         MigrationSections.VOCABULARY_ENTRIES -> vocabularyEntries
         MigrationSections.STUDY_PREFERENCES -> studyPreferences
+        MigrationSections.DICTIONARY_PACKAGE_RECEIPTS -> dictionaryPackageReceipts
+        MigrationSections.PRONUNCIATION_PACKS -> pronunciationPacks
+        MigrationSections.PRONUNCIATION_RECORDINGS -> pronunciationRecordings
+        MigrationSections.PRONUNCIATION_TARGETS -> pronunciationTargets
+        MigrationSections.PRONUNCIATION_LINKS -> pronunciationLinks
+        MigrationSections.PENDING_PRONUNCIATIONS -> pendingPronunciations
         else -> null
     }
 
-    /** Fixed-order v3 counts, also used for the stable JSON key order. */
+    /** Fixed-order v4 counts, also used for the stable JSON key order. */
     fun allCounts(): List<Int> = listOf(
         tracks,
         lyricVersions,
@@ -79,6 +91,12 @@ data class MigrationDataSummary(
         vocabularyMemberships,
         vocabularyEntries,
         studyPreferences,
+        dictionaryPackageReceipts,
+        pronunciationPacks,
+        pronunciationRecordings,
+        pronunciationTargets,
+        pronunciationLinks,
+        pendingPronunciations,
     )
 
     /** Fixed-order counts for [schemaVersion]; older versions keep their original keys. */
@@ -109,6 +127,26 @@ data class MigrationDataSummary(
             audioFiles,
             userContent,
             languagePacks,
+        )
+        MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION -> listOf(
+            tracks,
+            lyricVersions,
+            lyricLines,
+            lexemes,
+            occurrences,
+            reviewStates,
+            reviewEvents,
+            grammarPacks,
+            unboundGrammarMarkers,
+            practiceClips,
+            audioFiles,
+            userContent,
+            languagePacks,
+            vocabularySettings,
+            vocabularyGroups,
+            vocabularyMemberships,
+            vocabularyEntries,
+            studyPreferences,
         )
         else -> allCounts()
     }
@@ -197,6 +235,12 @@ data class MigrationDataSummary(
                 vocabularyMemberships = counts[MigrationSections.VOCABULARY_MEMBERSHIPS] ?: 0,
                 vocabularyEntries = counts[MigrationSections.VOCABULARY_ENTRIES] ?: 0,
                 studyPreferences = counts[MigrationSections.STUDY_PREFERENCES] ?: 0,
+                dictionaryPackageReceipts = counts[MigrationSections.DICTIONARY_PACKAGE_RECEIPTS] ?: 0,
+                pronunciationPacks = counts[MigrationSections.PRONUNCIATION_PACKS] ?: 0,
+                pronunciationRecordings = counts[MigrationSections.PRONUNCIATION_RECORDINGS] ?: 0,
+                pronunciationTargets = counts[MigrationSections.PRONUNCIATION_TARGETS] ?: 0,
+                pronunciationLinks = counts[MigrationSections.PRONUNCIATION_LINKS] ?: 0,
+                pendingPronunciations = counts[MigrationSections.PENDING_PRONUNCIATIONS] ?: 0,
             )
         }
     }

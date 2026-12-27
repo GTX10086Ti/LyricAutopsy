@@ -236,7 +236,7 @@ object MigrationVocabularyExport {
         schemaVersion: Int = MIGRATION_PACKAGE_SCHEMA_VERSION,
         lexemeUuids: Set<String>? = null,
     ): MigrationVocabularyExportSnapshot {
-        if (schemaVersion < MIGRATION_PACKAGE_SCHEMA_VERSION) {
+        if (schemaVersion < MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION) {
             return MigrationVocabularyExportSnapshot()
         }
         fun section(name: String): String =
