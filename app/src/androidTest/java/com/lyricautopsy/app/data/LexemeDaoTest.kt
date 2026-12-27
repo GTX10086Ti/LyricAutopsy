@@ -405,6 +405,170 @@ class LexemeDaoTest {
         assertEquals(2, lexemeDao.lexemes().size)
     }
 
+    @Test
+    fun twoPeersReturnOnlyTheDesignatedDefaultAndMissingDefaultFails() = runBlocking {
+        val line = seedTrackWithLines(listOf("Linger here")).single()
+        lexemeDao.upsertLexemesForVersion(
+            line.trackId,
+            line.versionUuid,
+            listOf(write("linger", listOf(line.lyricLineId))),
+        )
+        val default = requireNotNull(lexemeDao.findLexeme("en", "linger"))
+        assertEquals(1, default.recognitionDefault)
+
+        val peerId = lexemeDao.insertLexeme(
+            LexemeEntity(
+                externalUuid = "uuid-peer",
+                language = "en",
+                normalizedForm = "linger",
+                displayForm = "Linger",
+                partOfSpeech = "noun",
+                ipa = null,
+                baseMeaning = "peer meaning",
+                meaningSource = null,
+                createdAt = 2L,
+                recognitionDefault = null,
+            ),
+        )
+        assertTrue(peerId > 0L)
+        // Only the designated default is returned; the peer never wins by row order.
+        assertEquals(default.lexemeId, lexemeDao.findLexeme("en", "linger")!!.lexemeId)
+        assertEquals(2, lexemeDao.lexemesForHeadword("en", "linger").size)
+        assertTrue(lexemeDao.recognitionDefaultViolations().isEmpty())
+
+        database.openHelper.writableDatabase.execSQL(
+            "UPDATE lexemes SET recognitionDefault = NULL WHERE id = ${default.lexemeId}",
+        )
+        assertEquals(1, lexemeDao.recognitionDefaultViolations().size)
+        val failure = runCatching { lexemeDao.findLexeme("en", "linger") }.exceptionOrNull()
+        assertTrue("missing default must fail: $failure", failure is IllegalStateException)
+        val invariantFailure = runCatching { lexemeDao.checkRecognitionDefaultInvariant() }
+            .exceptionOrNull()
+        assertTrue(invariantFailure is IllegalStateException)
+
+        // Writing the invalid marker 0 is rejected, never stored.
+        val zeroFailure = runCatching {
+            lexemeDao.insertLexeme(
+                LexemeEntity(
+                    externalUuid = "uuid-zero",
+                    language = "en",
+                    normalizedForm = "zero",
+                    displayForm = "zero",
+                    partOfSpeech = null,
+                    ipa = null,
+                    baseMeaning = null,
+                    meaningSource = null,
+                    createdAt = 3L,
+                    recognitionDefault = 0,
+                ),
+            )
+        }.exceptionOrNull()
+        assertTrue(zeroFailure is IllegalArgumentException)
+        assertNull(lexemeDao.findLexeme("en", "zero"))
+    }
+
+    @Test
+    fun newSameRangeOccurrenceIsRejectedEvenForDifferentLexemeAndLegacySpansStayProtected() =
+        runBlocking {
+            val line = seedTrackWithLines(listOf("Linger, linger")).single()
+            lexemeDao.upsertLexemesForVersion(
+                line.trackId,
+                line.versionUuid,
+                listOf(write("linger", listOf(line.lyricLineId), offsets = listOf(0 to 6))),
+            )
+            val peerId = lexemeDao.insertLexeme(
+                LexemeEntity(
+                    externalUuid = "uuid-other",
+                    language = "en",
+                    normalizedForm = "linger",
+                    displayForm = "Linger",
+                    partOfSpeech = "noun",
+                    ipa = null,
+                    baseMeaning = null,
+                    meaningSource = null,
+                    createdAt = 2L,
+                    recognitionDefault = null,
+                ),
+            )
+            val colliding = lexemeDao.insertOccurrences(
+                listOf(
+                    OccurrenceEntity(
+                        lexemeId = peerId,
+                        lyricLineId = line.lyricLineId,
+                        language = "en",
+                        surface = "Linger",
+                        utf16Start = 0,
+                        utf16End = 6,
+                        contextualMeaning = null,
+                        provenance = null,
+                        createdAt = 2L,
+                    ),
+                ),
+            )
+            assertEquals(listOf(-1L), colliding)
+            assertEquals(1, lexemeDao.occurrences().size)
+
+            val accepted = lexemeDao.insertOccurrences(
+                listOf(
+                    OccurrenceEntity(
+                        lexemeId = peerId,
+                        lyricLineId = line.lyricLineId,
+                        language = "en",
+                        surface = "linger",
+                        utf16Start = 8,
+                        utf16End = 14,
+                        contextualMeaning = null,
+                        provenance = null,
+                        createdAt = 2L,
+                    ),
+                ),
+            )
+            assertTrue(accepted.single() > 0L)
+
+            // A legacy collision row protects its whole span from ordinary writes.
+            val original = lexemeDao.occurrences().first()
+            database.openHelper.writableDatabase.execSQL(
+                "UPDATE occurrences SET legacySpanSlot = 99 WHERE id = ${original.occurrenceId}",
+            )
+            assertEquals(
+                listOf(-1L),
+                lexemeDao.insertOccurrences(
+                    listOf(
+                        OccurrenceEntity(
+                            lexemeId = peerId,
+                            lyricLineId = line.lyricLineId,
+                            language = "en",
+                            surface = "Linger",
+                            utf16Start = original.utf16Start,
+                            utf16End = original.utf16End,
+                            contextualMeaning = null,
+                            provenance = null,
+                            createdAt = 3L,
+                        ),
+                    ),
+                ),
+            )
+            val slotFailure = runCatching {
+                lexemeDao.insertOccurrences(
+                    listOf(
+                        OccurrenceEntity(
+                            lexemeId = peerId,
+                            lyricLineId = line.lyricLineId,
+                            language = "en",
+                            surface = "linger",
+                            utf16Start = 8,
+                            utf16End = 14,
+                            contextualMeaning = null,
+                            provenance = null,
+                            createdAt = 3L,
+                            legacySpanSlot = 7L,
+                        ),
+                    ),
+                )
+            }.exceptionOrNull()
+            assertTrue(slotFailure is IllegalArgumentException)
+        }
+
     private fun write(
         normalizedForm: String,
         lyricLineIds: List<Long>,

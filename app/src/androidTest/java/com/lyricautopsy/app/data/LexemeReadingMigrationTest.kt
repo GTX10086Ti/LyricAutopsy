@@ -162,6 +162,7 @@ class LexemeReadingMigrationTest {
                 LyricAutopsyMigrations.MIGRATION_12_13,
                 LyricAutopsyMigrations.MIGRATION_13_14,
                 LyricAutopsyMigrations.MIGRATION_14_15,
+                LyricAutopsyMigrations.MIGRATION_15_16,
             )
             .build()
         try {

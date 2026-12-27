@@ -59,6 +59,12 @@ enum class MigrationImportConflictKind {
     LEXEME_IDENTITY_CONFLICT,
     /** Same practice clip UUID locally, but different snapshot/live content. */
     PRACTICE_CLIP_CONTENT_CONFLICT,
+    /** Same clip snapshot, but the local live occurrence link changed. */
+    PRACTICE_CLIP_LIVE_LINK_CHANGED,
+    /** A legacy same-range occurrence collision exists at a position the package touches. */
+    OCCURRENCE_RANGE_COLLISION,
+    /** The package assigns a different lexeme at a position already assigned locally. */
+    OCCURRENCE_ASSIGNMENT_CONFLICT,
     /** The package uses a schema version this build can read but cannot restore yet. */
     RESTORE_VERSION_NOT_SUPPORTED,
 }
@@ -136,6 +142,10 @@ data class MigrationImportLibrarySnapshot(
     val practiceClipContents: Map<String, ExportedPracticeClip> = emptyMap(),
     /** Identity `(language, normalizedForm)` for each locally known lexeme UUID. */
     val lexemeIdentities: Map<String, MigrationLexemeIdentity> = emptyMap(),
+    /** Lexeme UUIDs assigned at each local occurrence position. */
+    val occurrencePositions: Map<OccurrencePosition, Set<String>> = emptyMap(),
+    /** Positions holding more than one row or any protected legacy slot. */
+    val occurrenceCollisionPositions: Set<OccurrencePosition> = emptySet(),
     /** Immutable content for each locally known lyric version UUID. */
     val lyricVersions: Map<String, LocalLyricVersionContent> = emptyMap(),
     /** Local vocabulary, scope and study preferences used by v3 preview/restore. */

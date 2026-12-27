@@ -31,8 +31,9 @@ enum class LexemeProvenance(val storageKey: String) {
  * expression ([normalizedForm] then contains spaces).
  *
  * [externalUuid] is the stable identity for export/merge; [lexemeId] is only for
- * local joins. `(language, normalizedForm)` is unique so the same head form
- * found in several songs is one review unit, never one per song or occurrence.
+ * local joins. Several lexemes may share one `(language, normalizedForm)` head
+ * form; exactly one peer per nonempty group is the designated recognition
+ * default ([recognitionDefault] = 1), all other peers store NULL.
  *
  * First release merges homographs: a head form that is a noun in one line and a
  * verb in another is one lexeme whose `partOfSpeech` is whatever the first
@@ -43,8 +44,8 @@ enum class LexemeProvenance(val storageKey: String) {
     indices = [
         Index(value = ["externalUuid"], name = "index_lexemes_external_uuid", unique = true),
         Index(
-            value = ["language", "normalizedForm"],
-            name = "index_lexemes_language_normalized_form",
+            value = ["language", "normalizedForm", "recognitionDefault"],
+            name = "index_lexemes_recognition",
             unique = true,
         ),
     ],
@@ -84,6 +85,15 @@ data class LexemeEntity(
     val meaningSource: String?,
     @ColumnInfo(name = "createdAt")
     val createdAt: Long,
+    /** True for entries the learner created explicitly, false for extracted rows. */
+    @ColumnInfo(name = "learnerCreated", defaultValue = "0")
+    val learnerCreated: Boolean = false,
+    /** Optional learner-written recall cue; never derived from gloss or reading. */
+    @ColumnInfo(name = "recallCue")
+    val recallCue: String? = null,
+    /** Designated recognition default marker: 1 or NULL only; 0 is never valid. */
+    @ColumnInfo(name = "recognitionDefault")
+    val recognitionDefault: Int? = 1,
 )
 
 /**
@@ -100,8 +110,11 @@ data class LexemeEntity(
  * can replace it later without touching the dictionary layer on
  * [LexemeEntity.baseMeaning].
  *
- * `(lexemeId, lyricLineId, utf16Start)` is unique, so re-extracting the same line
- * can never duplicate an occurrence.
+ * `(lyricLineId, utf16Start, utf16End, legacySpanSlot)` is unique. Ordinary
+ * writes always use slot 0, so one lyric line holds at most one occurrence per
+ * exact UTF-16 range regardless of its lexeme. A nonzero [legacySpanSlot] is
+ * allocated only by the v15 upgrade for pre-existing same-range collisions and
+ * keeps those rows protected.
  */
 @Entity(
     tableName = "occurrences",
@@ -121,10 +134,9 @@ data class LexemeEntity(
     ],
     indices = [
         Index(value = ["lexemeId"], name = "index_occurrences_lexemeId"),
-        Index(value = ["lyricLineId"], name = "index_occurrences_lyricLineId"),
         Index(
-            value = ["lexemeId", "lyricLineId", "utf16Start"],
-            name = "index_occurrences_identity",
+            value = ["lyricLineId", "utf16Start", "utf16End", "legacySpanSlot"],
+            name = "index_occurrences_span",
             unique = true,
         ),
     ],
@@ -155,4 +167,10 @@ data class OccurrenceEntity(
     val provenance: String?,
     @ColumnInfo(name = "createdAt")
     val createdAt: Long,
+    /** True when the learner explicitly chose this occurrence's lexeme. */
+    @ColumnInfo(name = "manuallyAssigned", defaultValue = "0")
+    val manuallyAssigned: Boolean = false,
+    /** Migration-only disambiguator for legacy same-range rows; ordinary writes use 0. */
+    @ColumnInfo(name = "legacySpanSlot", defaultValue = "0")
+    val legacySpanSlot: Long = 0L,
 )

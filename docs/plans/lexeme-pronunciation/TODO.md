@@ -35,17 +35,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 02 — Upgrade a V1.3 library without losing study data
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Let a returning learner open the upgraded library and continue a song or due review without re-extraction or setup.
 - **Reference:** Story 70 · Check 32 (upgrade)
 
 ### Acceptance criteria
 
-- [ ] Install the complete Room v16 contract in one transactional v15 upgrade. Compare fresh, empty upgraded and populated upgraded databases, including constraints, indices and foreign keys.
-- [ ] Verify stable local IDs and UUIDs, original recognition defaults, occurrence IDs, clip links, corrections, groups, preferences, tags, history and schedules. Open a linked clip and the next due card.
-- [ ] Preserve and report legacy same-range collisions without collapsing rows. Reject new collisions at that position even for different lexemes. Inject failure mid-upgrade, verify the intact v15 library and retry successfully.
-- [ ] On MuMu compare the existing result, detail and review content in A 05 and 06 before and after upgrade. Verify the same entries and due state. Delete captures immediately after comparison.
+- [x] Install the complete Room v16 contract in one transactional v15 upgrade. Compare fresh, empty upgraded and populated upgraded databases, including constraints, indices and foreign keys.
+- [x] Verify stable local IDs and UUIDs, original recognition defaults, occurrence IDs, clip links, corrections, groups, preferences, tags, history and schedules. Open a linked clip and the next due card.
+- [x] Preserve and report legacy same-range collisions without collapsing rows. Reject new collisions at that position even for different lexemes. Inject failure mid-upgrade, verify the intact v15 library and retry successfully.
+- [x] On MuMu compare the existing result, detail and review content in A 05 and 06 before and after upgrade. Verify the same entries and due state. Delete captures immediately after comparison.
+
+**Verification** — Installed Room v16 (six pronunciation/resource tables, lexeme recognition defaults replacing spelling uniqueness, occurrence span identity with migration-only `legacySpanSlot`) and a transactional `MIGRATION_15_16` that backfills one default per V1.3 lexeme and preserves every ID, UUID, sequence high-water mark, clip link, correction, group, preference, tag, history and schedule. `Migration15To16Test` (4/4 on MuMu API 35) compares fresh, empty-upgraded and populated-upgraded schema signatures (columns, defaults, indices, foreign keys), opens a linked clip and the next due card, preserves legacy same-range collisions while rejecting new same-range inserts for any lexeme, and proves injected mid-upgrade failure rolls back to an intact v15 library before a successful retry. Callers updated: designated-default lookup with invariant check (no row-order fallback), extraction/refresh guards, search dedupe by lexeme ID, occurrence collision reporting in re-extraction/export/restore and clip live-link reconciliation. `:app:compileDebugKotlin`, `:app:lintDebug`, `:app:testDebugUnitTest` (131 classes, 1420 tests, 0 failures), `:app:compileDebugAndroidTestKotlin`, `verify-migration.py` and updated migration/DAO device classes (54/54, final 19/19 rerun) passed; `SearchActiveVersionTest#lookupRetainsMeaningWhenTheLastExampleBecomesInactive` also fails on baseline `733a058`. On MuMu A 05/A 06, search results, lexeme detail and review home/prompt/answer (including due state and correction) were identical before and after upgrade (seeded populated v15 database fixture, then driven through the app UI); all captures and fixtures were deleted.
 
 ---
 

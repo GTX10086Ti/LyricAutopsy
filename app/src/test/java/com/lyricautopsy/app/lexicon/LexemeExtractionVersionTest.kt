@@ -15,6 +15,7 @@ import com.lyricautopsy.app.data.LyricLineValidityState
 import com.lyricautopsy.app.data.LyricTimingSource
 import com.lyricautopsy.app.data.OccurrenceEntity
 import com.lyricautopsy.app.data.PendingLexemeExtractionEntity
+import com.lyricautopsy.app.data.RecognitionDefaultViolation
 import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.review.LexemeCountByLanguage
 import com.lyricautopsy.app.review.ReviewLexemeContext
@@ -407,8 +408,43 @@ class LexemeExtractionVersionTest {
             it.trackId == trackId && it.versionUuid == versionUuid && it.lyricLineId in lyricLineIds
         }
 
-        override suspend fun findLexeme(language: String, normalizedForm: String): LexemeEntity? =
-            lexemeRows.firstOrNull { it.language == language && it.normalizedForm == normalizedForm }
+        override suspend fun findDesignatedLexeme(
+            language: String,
+            normalizedForm: String,
+        ): LexemeEntity? = lexemeRows.firstOrNull {
+            it.language == language && it.normalizedForm == normalizedForm &&
+                it.recognitionDefault == 1
+        }
+
+        override suspend fun lexemesForHeadword(
+            language: String,
+            normalizedForm: String,
+        ): List<LexemeEntity> = lexemeRows
+            .filter { it.language == language && it.normalizedForm == normalizedForm }
+            .sortedBy { it.lexemeId }
+
+        override suspend fun lexemeById(id: Long): LexemeEntity? =
+            lexemeRows.firstOrNull { it.lexemeId == id }
+
+        override suspend fun findLexeme(language: String, normalizedForm: String): LexemeEntity? {
+            val designated = findDesignatedLexeme(language, normalizedForm)
+            if (designated != null) return designated
+            check(lexemesForHeadword(language, normalizedForm).isEmpty()) {
+                "No recognition default for $language/$normalizedForm"
+            }
+            return null
+        }
+
+        override suspend fun recognitionDefaultViolations(): List<RecognitionDefaultViolation> =
+            lexemeRows.groupBy { it.language to it.normalizedForm }.mapNotNull { (key, rows) ->
+                val defaults = rows.count { it.recognitionDefault == 1 }
+                val invalid = rows.any { it.recognitionDefault != null && it.recognitionDefault != 1 }
+                if (defaults != 1 || invalid) {
+                    RecognitionDefaultViolation(key.first, key.second)
+                } else {
+                    null
+                }
+            }
 
         override suspend fun findByExternalUuid(externalUuid: String): LexemeEntity? =
             lexemeRows.firstOrNull { it.externalUuid == externalUuid }
@@ -420,7 +456,7 @@ class LexemeExtractionVersionTest {
 
         override suspend fun occurrences(): List<OccurrenceEntity> = occurrenceRows.sortedBy { it.occurrenceId }
 
-        override suspend fun insertLexeme(lexeme: LexemeEntity): Long {
+        override suspend fun insertLexemeRow(lexeme: LexemeEntity): Long {
             if (findLexeme(lexeme.language, lexeme.normalizedForm) != null) return -1L
             if (lexemeRows.any { it.externalUuid == lexeme.externalUuid }) return -1L
             val id = nextLexemeId++
@@ -455,7 +491,27 @@ class LexemeExtractionVersionTest {
             return before - occurrenceRows.size
         }
 
-        override suspend fun insertOccurrences(occurrences: List<OccurrenceEntity>): List<Long> =
+        override suspend fun spanHasLegacySlot(
+            lyricLineId: Long,
+            utf16Start: Int,
+            utf16End: Int,
+        ): Boolean = occurrenceRows.any {
+            it.lyricLineId == lyricLineId && it.utf16Start == utf16Start &&
+                it.utf16End == utf16End && it.legacySpanSlot != 0L
+        }
+
+        override suspend fun occurrencesAtSpan(
+            lyricLineId: Long,
+            utf16Start: Int,
+            utf16End: Int,
+        ): List<OccurrenceEntity> = occurrenceRows
+            .filter {
+                it.lyricLineId == lyricLineId && it.utf16Start == utf16Start &&
+                    it.utf16End == utf16End
+            }
+            .sortedWith(compareBy({ it.legacySpanSlot }, { it.occurrenceId }))
+
+        override suspend fun insertOccurrenceRows(occurrences: List<OccurrenceEntity>): List<Long> =
             occurrences.map { occurrence ->
                 val duplicate = occurrenceRows.any {
                     it.lexemeId == occurrence.lexemeId &&

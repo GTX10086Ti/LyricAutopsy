@@ -110,9 +110,9 @@ interface LexemeExtraction {
  * - only when no language of the run is usable *and* a pack exists but is not
  *   installed does the run return
  *   [LexemeExtractionResult.LanguagePackNotInstalled], writing nothing;
- * - all writes happen in one Room transaction, and both the lexeme identity
- *   `(language, normalizedForm)` and the occurrence identity
- *   `(lexemeId, lyricLineId, utf16Start)` are unique, so re-running is idempotent.
+ * - all writes happen in one Room transaction; extraction reuses the designated
+ *   recognition default for `(language, normalizedForm)` and occurrences are
+ *   unique per lyric line and exact UTF-16 range, so re-running is idempotent.
  *
  * Ticket 02 splits automatic from explicit work:
  * - [finishInitialPass] reads only `pending_lexeme_extractions` rows for the
@@ -329,6 +329,8 @@ class LexemeExtractionService @Inject constructor(
                             null
                         },
                         createdAt = now,
+                        learnerCreated = false,
+                        recognitionDefault = 1,
                     ),
                     occurrences = lexeme.occurrences.map { occurrence ->
                         OccurrenceEntity(

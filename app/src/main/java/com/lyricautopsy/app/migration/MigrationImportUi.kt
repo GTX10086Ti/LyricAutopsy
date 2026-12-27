@@ -278,6 +278,12 @@ private fun MigrationImportConflictKind.learnerSummary(blocking: Boolean): Strin
         "词条标识在本机对应不同的语言或词形，无法合并。"
     MigrationImportConflictKind.PRACTICE_CLIP_CONTENT_CONFLICT ->
         "练习片段标识与本机已有内容冲突，无法合并。"
+    MigrationImportConflictKind.PRACTICE_CLIP_LIVE_LINK_CHANGED ->
+        "练习片段快照相同但本机关联词条不同，将保留本机关联。"
+    MigrationImportConflictKind.OCCURRENCE_RANGE_COLLISION ->
+        "同一歌词位置在本机存在旧版重复记录，保留全部本机记录。"
+    MigrationImportConflictKind.OCCURRENCE_ASSIGNMENT_CONFLICT ->
+        "同一歌词位置在本机已关联其他词条，无法自动合并。"
     MigrationImportConflictKind.RESTORE_VERSION_NOT_SUPPORTED ->
         "此备份版本包含词汇与学习设置，当前版本尚不能还原；请取消导入并更新应用后重试。"
 }.let { summary ->

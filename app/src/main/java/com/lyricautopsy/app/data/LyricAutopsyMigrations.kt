@@ -576,6 +576,104 @@ object LyricAutopsyMigrations {
         }
     }
 
+    /**
+     * v16: several lexemes may share one head form with one designated
+     * recognition default; occurrences are identified by line and exact UTF-16
+     * range with migration-only legacy slots; six pronunciation tables are
+     * installed empty. The statements mirror `migration-15-16.sql` one by one
+     * inside Room's upgrade transaction.
+     */
+    val MIGRATION_15_16 = object : Migration(15, 16) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            for (statement in V15_TO_V16_STATEMENTS) {
+                db.execSQL(statement)
+            }
+            check(db.query("PRAGMA foreign_key_check").use { !it.moveToFirst() }) {
+                "Foreign key violations after migration 15 to 16"
+            }
+            val missingDefault = db.query(
+                "SELECT COUNT(*) FROM lexemes WHERE recognitionDefault IS NOT 1",
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            check(missingDefault == 0L) {
+                "Migration 15 to 16 left $missingDefault lexemes without a recognition default"
+            }
+        }
+    }
+
+    private val V15_TO_V16_STATEMENTS: List<String> = listOf(
+        "ALTER TABLE lexemes ADD COLUMN learnerCreated INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE lexemes ADD COLUMN recallCue TEXT",
+        "ALTER TABLE lexemes ADD COLUMN recognitionDefault INTEGER",
+        "UPDATE lexemes SET recognitionDefault = 1",
+        "CREATE UNIQUE INDEX index_lexemes_recognition " +
+            "ON lexemes(language, normalizedForm, recognitionDefault)",
+        "DROP INDEX index_lexemes_language_normalized_form",
+        "ALTER TABLE occurrences ADD COLUMN manuallyAssigned INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE occurrences ADD COLUMN legacySpanSlot INTEGER NOT NULL DEFAULT 0",
+        "CREATE INDEX v15_span_scan ON occurrences(lyricLineId, utf16Start, utf16End, id)",
+        "UPDATE occurrences SET legacySpanSlot = id WHERE EXISTS (" +
+            "SELECT 1 FROM occurrences AS earlier " +
+            "WHERE earlier.lyricLineId = occurrences.lyricLineId " +
+            "AND earlier.utf16Start = occurrences.utf16Start " +
+            "AND earlier.utf16End = occurrences.utf16End " +
+            "AND earlier.id < occurrences.id)",
+        "CREATE UNIQUE INDEX index_occurrences_span " +
+            "ON occurrences(lyricLineId, utf16Start, utf16End, legacySpanSlot)",
+        "DROP INDEX v15_span_scan",
+        "DROP INDEX index_occurrences_identity",
+        "DROP INDEX index_occurrences_lyricLineId",
+        "CREATE TABLE dictionary_package_receipts (" +
+            "language TEXT NOT NULL, packageId TEXT NOT NULL, version TEXT NOT NULL, " +
+            "appliedRevision INTEGER NOT NULL, PRIMARY KEY (language, packageId))",
+        "CREATE TABLE pronunciation_packs (" +
+            "packUuid TEXT NOT NULL PRIMARY KEY, language TEXT NOT NULL, packageId TEXT, " +
+            "version TEXT, displayName TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, " +
+            "priority INTEGER NOT NULL, generation TEXT)",
+        "CREATE UNIQUE INDEX index_pronunciation_packs_package " +
+            "ON pronunciation_packs(language, packageId)",
+        "CREATE TABLE pronunciation_recordings (" +
+            "recordingUuid TEXT NOT NULL PRIMARY KEY, packUuid TEXT, sourceId TEXT, " +
+            "normalizedForm TEXT, readingKey TEXT, label TEXT NOT NULL, " +
+            "sourceOrder INTEGER NOT NULL DEFAULT 0, contentSha256 TEXT NOT NULL, " +
+            "byteSize INTEGER NOT NULL, durationMs INTEGER NOT NULL, relativePath TEXT, " +
+            "FOREIGN KEY (packUuid) REFERENCES pronunciation_packs(packUuid) ON DELETE CASCADE)",
+        "CREATE UNIQUE INDEX index_pronunciation_recordings_source " +
+            "ON pronunciation_recordings(packUuid, sourceId)",
+        "CREATE INDEX index_pronunciation_recordings_match " +
+            "ON pronunciation_recordings(packUuid, normalizedForm, readingKey)",
+        "CREATE UNIQUE INDEX index_pronunciation_recordings_path " +
+            "ON pronunciation_recordings(relativePath)",
+        "CREATE TABLE pronunciation_targets (" +
+            "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, lexemeId INTEGER, " +
+            "dictionarySource TEXT, language TEXT NOT NULL, normalizedForm TEXT NOT NULL, " +
+            "displayForm TEXT NOT NULL, flagged INTEGER NOT NULL DEFAULT 0, readingNote TEXT, " +
+            "FOREIGN KEY (lexemeId) REFERENCES lexemes(id) ON DELETE CASCADE)",
+        "CREATE UNIQUE INDEX index_pronunciation_targets_lexeme " +
+            "ON pronunciation_targets(lexemeId)",
+        "CREATE UNIQUE INDEX index_pronunciation_targets_dictionary " +
+            "ON pronunciation_targets(language, normalizedForm, dictionarySource)",
+        "CREATE INDEX index_pronunciation_targets_flagged " +
+            "ON pronunciation_targets(flagged, language, normalizedForm)",
+        "CREATE TABLE pronunciation_links (" +
+            "targetId INTEGER NOT NULL, recordingUuid TEXT NOT NULL, kind TEXT NOT NULL, " +
+            "customLabel TEXT, sortOrder INTEGER NOT NULL DEFAULT 0, preferred INTEGER, " +
+            "PRIMARY KEY (targetId, recordingUuid), " +
+            "FOREIGN KEY (targetId) REFERENCES pronunciation_targets(id) ON DELETE CASCADE, " +
+            "FOREIGN KEY (recordingUuid) REFERENCES pronunciation_recordings(recordingUuid) " +
+            "ON DELETE CASCADE)",
+        "CREATE UNIQUE INDEX index_pronunciation_links_preferred " +
+            "ON pronunciation_links(targetId, preferred)",
+        "CREATE INDEX index_pronunciation_links_recording " +
+            "ON pronunciation_links(recordingUuid)",
+        "CREATE TABLE pending_pronunciations (" +
+            "requestUuid TEXT NOT NULL PRIMARY KEY, language TEXT NOT NULL, " +
+            "selectedText TEXT NOT NULL, lexemeId INTEGER, trackExternalUuid TEXT, " +
+            "versionUuid TEXT, lineKey TEXT, contextText TEXT, createdAt INTEGER NOT NULL, " +
+            "FOREIGN KEY (lexemeId) REFERENCES lexemes(id) ON DELETE SET NULL)",
+        "CREATE INDEX index_pending_pronunciations_lexeme " +
+            "ON pending_pronunciations(lexemeId)",
+    )
+
 }
 
 

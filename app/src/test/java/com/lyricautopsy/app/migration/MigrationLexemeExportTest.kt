@@ -490,6 +490,40 @@ class MigrationLexemeExportTest {
         )
     }
 
+    @Test
+    fun `same range with a different lexeme uuid is reported as a position collision`() {
+        val otherLexeme = englishLexeme().copy(
+            externalUuid = "uuid-other",
+            normalizedForm = "sip",
+            displayForm = "sip",
+        )
+        val first = englishOccurrence()
+        val second = first.copy(lexemeUuid = "uuid-other")
+        val reason = MigrationLexemeExport.rejectionReason(
+            MigrationLexemeExportSnapshot(
+                lexemes = listOf(englishLexeme(), otherLexeme),
+                occurrences = listOf(first, second),
+                languagePacks = LANGUAGE_PACKS,
+            ),
+        )
+        assertTrue(
+            "同一位置即使词条 UUID 不同也必须报告重复：$reason",
+            (reason ?: "").contains("重复") && (reason ?: "").contains("UTF-16"),
+        )
+
+        // A different exclusive end is a different position and stays exportable.
+        val differentEnd = first.copy(lexemeUuid = "uuid-other", utf16End = 20)
+        assertNull(
+            MigrationLexemeExport.rejectionReason(
+                MigrationLexemeExportSnapshot(
+                    lexemes = listOf(englishLexeme(), otherLexeme),
+                    occurrences = listOf(first, differentEnd),
+                    languagePacks = LANGUAGE_PACKS,
+                ),
+            ),
+        )
+    }
+
     // -----------------------------------------------------------------
     // The database seam refuses instead of dropping rows
     // -----------------------------------------------------------------

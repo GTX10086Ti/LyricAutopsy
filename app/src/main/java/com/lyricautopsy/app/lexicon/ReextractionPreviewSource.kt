@@ -342,6 +342,7 @@ class RoomReextractionPreviewSource @Inject constructor(
                             reading = row.reading,
                             ipa = row.ipa,
                             meaning = row.baseMeaning,
+                            legacySpanSlot = row.legacySpanSlot,
                         )
                     },
                 )
@@ -440,6 +441,8 @@ class RoomReextractionPreviewSource @Inject constructor(
                             null
                         },
                         createdAt = now,
+                        learnerCreated = false,
+                        recognitionDefault = 1,
                     ),
                 )
                 if (insertedId > 0L) {

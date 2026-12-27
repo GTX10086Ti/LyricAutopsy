@@ -30,6 +30,10 @@ import com.lyricautopsy.app.search.SearchDao
  *
  * v13 adds `practice_clips`: learner-named passages that point at a song and
  * originating lyric line without copying audio or changing lyric timing.
+ *
+ * v16 allows several lexemes per head form with one designated recognition
+ * default, identifies occurrences by line and exact UTF-16 range, and adds the
+ * six pronunciation/resource tables.
  */
 @Database(
     entities = [
@@ -61,8 +65,14 @@ import com.lyricautopsy.app.search.SearchDao
         VocabularyLanguageStateEntity::class,
         LexemeStudyPreferenceEntity::class,
         PendingLexemeExtractionEntity::class,
+        DictionaryPackageReceiptEntity::class,
+        PronunciationPackEntity::class,
+        PronunciationRecordingEntity::class,
+        PronunciationTargetEntity::class,
+        PronunciationLinkEntity::class,
+        PendingPronunciationEntity::class,
     ],
-    version = 15,
+    version = 16,
     exportSchema = true,
 )
 abstract class LyricAutopsyDatabase : RoomDatabase() {

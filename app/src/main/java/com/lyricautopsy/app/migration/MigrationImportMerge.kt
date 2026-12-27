@@ -72,6 +72,18 @@ data class MigrationLexemeIdentity(
     val normalizedForm: String,
 )
 
+/** Portable position of one occurrence: Song, version, line key and UTF-16 range. */
+data class OccurrencePosition(
+    val trackUuid: String,
+    val versionUuid: String,
+    val lineKey: String,
+    val utf16Start: Int,
+    val utf16End: Int,
+) {
+    fun label(): String =
+        "$trackUuid/$versionUuid/$lineKey@$utf16Start–$utf16End"
+}
+
 /**
  * Library conflict detection shared by preview ([MigrationImportReader]) and
  * the write transaction ([com.lyricautopsy.app.data.MigrationImportDao]).
@@ -135,6 +147,7 @@ object MigrationImportMerge {
         val conflicts = mutableListOf<MigrationImportConflict>()
         trackConflicts(snapshot, local, conflicts)
         lexemeConflicts(snapshot, local, conflicts)
+        occurrenceConflicts(snapshot, local, conflicts)
         versionConflicts(snapshot, local, conflicts)
         reviewConflicts(snapshot, local, conflicts)
         grammarAndUserContentConflicts(snapshot, local, conflicts)
@@ -211,6 +224,52 @@ object MigrationImportMerge {
                     kind = MigrationImportConflictKind.LEXEME_HEAD_FORM_COLLISION,
                     identity = lexeme.externalUuid,
                     detail = "词条 ${lexeme.normalizedForm} 在本机已有相同语言与词形但 UUID 不同，不能自动合并",
+                    blocking = true,
+                )
+            }
+        }
+    }
+
+    /**
+     * Occurrence positions are compared by Song, version, line key and UTF-16
+     * range, never by lexeme UUID. Local legacy same-range collisions stay
+     * preserved and reported; a different assignment at an occupied position
+     * is never silently collapsed.
+     */
+    private fun occurrenceConflicts(
+        snapshot: MigrationImportSnapshot,
+        local: MigrationImportLibrarySnapshot,
+        conflicts: MutableList<MigrationImportConflict>,
+    ) {
+        snapshot.occurrences.forEach { occurrence ->
+            val position = OccurrencePosition(
+                trackUuid = occurrence.trackUuid,
+                versionUuid = occurrence.versionUuid,
+                lineKey = occurrence.lineKey,
+                utf16Start = occurrence.utf16Start,
+                utf16End = occurrence.utf16End,
+            )
+            val localLexemes = local.occurrencePositions[position]
+            if (position in local.occurrenceCollisionPositions) {
+                val includesBackupLexeme = localLexemes?.contains(occurrence.lexemeUuid) == true
+                conflicts += MigrationImportConflict(
+                    kind = MigrationImportConflictKind.OCCURRENCE_RANGE_COLLISION,
+                    identity = position.label(),
+                    detail = if (includesBackupLexeme) {
+                        "本机同一歌词位置存在多条旧记录（旧版重复），保留全部本机记录，不合并新行：" +
+                            position.label()
+                    } else {
+                        "本机同一歌词位置存在多条旧记录且不包含备份词条 " +
+                            "${occurrence.lexemeUuid}，无法安全合并：" + position.label()
+                    },
+                    blocking = !includesBackupLexeme,
+                )
+            } else if (localLexemes != null && occurrence.lexemeUuid !in localLexemes) {
+                conflicts += MigrationImportConflict(
+                    kind = MigrationImportConflictKind.OCCURRENCE_ASSIGNMENT_CONFLICT,
+                    identity = position.label(),
+                    detail = "本机同一歌词位置已关联其他词条（${localLexemes.joinToString()}），" +
+                        "不能静默覆盖为 ${occurrence.lexemeUuid}：" + position.label(),
                     blocking = true,
                 )
             }
@@ -345,13 +404,20 @@ object MigrationImportMerge {
         snapshot.practiceClips.forEach { clip ->
             val existingContent = local.practiceClipContents[clip.externalUuid]
             if (existingContent != null) {
-                if (existingContent != clip) {
+                if (existingContent.withoutLiveLink() != clip.withoutLiveLink()) {
                     conflicts += MigrationImportConflict(
                         kind = MigrationImportConflictKind.PRACTICE_CLIP_CONTENT_CONFLICT,
                         identity = clip.externalUuid,
                         detail = "练习片段 ${clip.externalUuid} 在本机已存在但内容不同" +
                             "（区间、文本或 live 引用不一致），不能覆盖本机片段",
                         blocking = true,
+                    )
+                } else if (existingContent != clip) {
+                    conflicts += MigrationImportConflict(
+                        kind = MigrationImportConflictKind.PRACTICE_CLIP_LIVE_LINK_CHANGED,
+                        identity = clip.externalUuid,
+                        detail = "练习片段 ${clip.externalUuid} 的快照相同但本机 live 关联词条不同，" +
+                            "保留本机关联",
                     )
                 } else {
                     conflicts += MigrationImportConflict(
@@ -369,4 +435,8 @@ object MigrationImportMerge {
             }
         }
     }
+
+    /** Clip snapshot without the live occurrence link, reconciled separately. */
+    private fun ExportedPracticeClip.withoutLiveLink(): ExportedPracticeClip =
+        copy(liveLineVersionUuid = null, liveLexemeUuid = null, liveOccurrenceStart = null)
 }

@@ -498,6 +498,41 @@ class ReextractionPreviewPlannerTest {
         assertTrue(unresolved.note.orEmpty().contains("不一致"))
     }
 
+    @Test
+    fun `legacy same-range collision stays unresolved and is never reassigned or duplicated`() =
+        runBlocking {
+            val input = ReextractionPreviewInput(
+                trackId = 1L,
+                songTitle = "重複",
+                versionUuid = "version-a",
+                versionName = "orig",
+                lines = listOf(
+                    line(
+                        lineId = 5L,
+                        order = 1,
+                        text = "生",
+                        occurrences = listOf(
+                            occurrence(10L, 1L, "生", "生", 0, 1, "生", "なま"),
+                            occurrence(12L, 2L, "生", "生", 0, 1, "生", "せい")
+                                .copy(legacySpanSlot = 12L),
+                        ),
+                    ),
+                ),
+                readyPacks = mapOf("ja" to japanese),
+            )
+
+            val preview = ReextractionPreviewPlanner.plan(input)
+
+            assertTrue(preview.additions.isEmpty())
+            assertTrue(preview.replacements.isEmpty())
+            assertTrue(preview.removals.isEmpty())
+            val unresolved = preview.unresolved.single()
+            assertEquals(10L, unresolved.before?.occurrenceId)
+            assertEquals(0, unresolved.before?.utf16Start)
+            assertEquals(1, unresolved.before?.utf16End)
+            assertTrue(unresolved.note.orEmpty().contains("旧版重复"))
+        }
+
     private fun line(
         lineId: Long,
         order: Int,

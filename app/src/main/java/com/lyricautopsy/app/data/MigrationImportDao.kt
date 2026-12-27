@@ -24,6 +24,7 @@ import com.lyricautopsy.app.migration.MIGRATION_PACKAGE_SCHEMA_VERSION
 import com.lyricautopsy.app.migration.MigrationImportLibrarySnapshot
 import com.lyricautopsy.app.migration.MigrationImportMerge
 import com.lyricautopsy.app.migration.MigrationLexemeIdentity
+import com.lyricautopsy.app.migration.OccurrencePosition
 import com.lyricautopsy.app.migration.MigrationImportMode
 import com.lyricautopsy.app.migration.MigrationImportResult
 import com.lyricautopsy.app.migration.MigrationImportSnapshot
@@ -47,6 +48,17 @@ data class LocalLexemeIdentity(
     @ColumnInfo(name = "externalUuid") val externalUuid: String,
     @ColumnInfo(name = "language") val language: String,
     @ColumnInfo(name = "normalizedForm") val normalizedForm: String,
+)
+
+/** Flat portable position projection of one local occurrence row. */
+data class LocalOccurrencePositionRow(
+    @ColumnInfo(name = "lexemeUuid") val lexemeUuid: String,
+    @ColumnInfo(name = "trackUuid") val trackUuid: String,
+    @ColumnInfo(name = "versionUuid") val versionUuid: String,
+    @ColumnInfo(name = "lineKey") val lineKey: String,
+    @ColumnInfo(name = "utf16Start") val utf16Start: Int,
+    @ColumnInfo(name = "utf16End") val utf16End: Int,
+    @ColumnInfo(name = "legacySpanSlot") val legacySpanSlot: Long,
 )
 
 /** Flat projection of one stored lyric version used for merge validation. */
@@ -189,6 +201,17 @@ interface MigrationImportDao : TrackLyricStateDao {
 
     @Query("SELECT externalUuid, language, normalizedForm FROM lexemes")
     suspend fun lexemeIdentities(): List<LocalLexemeIdentity>
+
+    @Query(
+        "SELECT l.externalUuid AS lexemeUuid, t.externalUuid AS trackUuid, " +
+            "ll.versionUuid AS versionUuid, ll.lineKey AS lineKey, " +
+            "o.utf16Start AS utf16Start, o.utf16End AS utf16End, " +
+            "o.legacySpanSlot AS legacySpanSlot FROM occurrences o " +
+            "JOIN lexemes l ON l.id = o.lexemeId " +
+            "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
+            "JOIN tracks t ON t.id = ll.trackId",
+    )
+    suspend fun occurrencePositions(): List<LocalOccurrencePositionRow>
 
     @Query(
         "SELECT l.externalUuid AS externalUuid FROM review_states s " +
@@ -393,6 +416,15 @@ interface MigrationImportDao : TrackLyricStateDao {
             )
         }
         val clipContents = practiceClipRows().associate { it.externalUuid to it.toExported() }
+        val occurrencesByPosition = occurrencePositions().groupBy { row ->
+            OccurrencePosition(
+                trackUuid = row.trackUuid,
+                versionUuid = row.versionUuid,
+                lineKey = row.lineKey,
+                utf16Start = row.utf16Start,
+                utf16End = row.utf16End,
+            )
+        }
         return MigrationImportLibrarySnapshot(
             trackUuids = tracks.map { it.externalUuid }.toSet(),
             activeVersionUuids = tracks.associate { it.externalUuid to it.activeVersionUuid },
@@ -402,6 +434,12 @@ interface MigrationImportDao : TrackLyricStateDao {
             lexemeIdentities = lexemes.associate {
                 it.externalUuid to MigrationLexemeIdentity(it.language, it.normalizedForm)
             },
+            occurrencePositions = occurrencesByPosition.mapValues { (_, rows) ->
+                rows.map { it.lexemeUuid }.toSet()
+            },
+            occurrenceCollisionPositions = occurrencesByPosition
+                .filter { (_, rows) -> rows.size > 1 || rows.any { it.legacySpanSlot != 0L } }
+                .keys,
             reviewStateLexemeUuids = reviewStateLexemeUuids().toSet(),
             reviewEventUuids = reviewEventUuids().toSet(),
             grammarPackTrackUuids = grammarPackTrackUuids().toSet(),
@@ -462,6 +500,12 @@ interface MigrationImportDao : TrackLyricStateDao {
 
     @Query("SELECT id FROM lexemes WHERE externalUuid = :uuid LIMIT 1")
     suspend fun lexemeIdFor(uuid: String): Long?
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM lexemes WHERE language = :language " +
+            "AND normalizedForm = :normalizedForm)",
+    )
+    suspend fun headwordHasLexeme(language: String, normalizedForm: String): Boolean
 
     @Query(
         "SELECT id FROM lyric_lines " +
@@ -589,7 +633,17 @@ interface MigrationImportDao : TrackLyricStateDao {
     suspend fun insertLyricLines(lines: List<LyricLineEntity>)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertLexeme(lexeme: LexemeEntity): Long
+    suspend fun insertLexemeRow(lexeme: LexemeEntity): Long
+
+    /** Restore writes reject the invalid marker 0; first-in-group rows carry 1. */
+    @Transaction
+    suspend fun insertLexeme(lexeme: LexemeEntity): Long {
+        val marker = lexeme.recognitionDefault
+        require(marker == null || marker == 1) {
+            "recognitionDefault must be 1 or NULL, was $marker"
+        }
+        return insertLexemeRow(lexeme)
+    }
 
     @Query(
         "UPDATE lexemes SET displayForm = :displayForm, partOfSpeech = :partOfSpeech, " +
@@ -1067,6 +1121,14 @@ interface MigrationImportDao : TrackLyricStateDao {
                     baseMeaning = lexeme.baseMeaning,
                     meaningSource = lexeme.meaningSource,
                     createdAt = lexeme.createdAt,
+                    learnerCreated = false,
+                    recognitionDefault = if (
+                        headwordHasLexeme(lexeme.language, lexeme.normalizedForm)
+                    ) {
+                        null
+                    } else {
+                        1
+                    },
                 ),
             )
             insertedLexemes++

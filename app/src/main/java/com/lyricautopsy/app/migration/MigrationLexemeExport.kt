@@ -326,17 +326,22 @@ object MigrationLexemeExport {
                     "${occurrence.language}，与其词条语言 ${lexeme.language} 不一致：" +
                     "不同语言的数据不得混为一条"
             }
+            // Position identity is the song, version, line key and exact UTF-16
+            // range. The lexeme UUID is deliberately excluded: a legacy
+            // same-range collision must be detected and reported, never
+            // collapsed or exported as two rows for one position.
             val identity = listOf<Any>(
-                occurrence.lexemeUuid,
                 occurrence.trackUuid,
                 occurrence.versionUuid,
                 occurrence.lineKey,
                 occurrence.utf16Start,
+                occurrence.utf16End,
             )
             if (!seenIdentities.add(identity)) {
-                return "同一歌词行中的出现位置重复：词条 ${occurrence.lexemeUuid}，" +
+                return "同一歌词行中的出现位置重复（同一歌曲/版本/歌词行/UTF-16 范围）：" +
+                    "词条 ${occurrence.lexemeUuid}，歌曲 ${occurrence.trackUuid}，" +
                     "versionUuid=${occurrence.versionUuid}，lineKey=${occurrence.lineKey}，" +
-                    "utf16Start=${occurrence.utf16Start}"
+                    "范围=${occurrence.utf16Start}–${occurrence.utf16End}"
             }
         }
 

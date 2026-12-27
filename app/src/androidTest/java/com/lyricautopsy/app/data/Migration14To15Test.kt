@@ -47,7 +47,7 @@ class Migration14To15Test {
     fun v14UpgradeCreatesVocabularyTablesWithForeignKeysAndDefaults() {
         withRoom { room ->
             val db = room.openHelper.writableDatabase
-            assertEquals(15, db.version)
+            assertEquals(16, db.version)
             assertEquals(newTables, vocabularyTables(db))
             assertFalse(db.query("PRAGMA foreign_key_check").use { it.moveToFirst() })
             val defaults = db.query("PRAGMA table_info(vocabulary_groups)").use { cursor ->
@@ -65,7 +65,7 @@ class Migration14To15Test {
         repeat(2) {
             withRoom { room ->
                 val db = room.openHelper.writableDatabase
-                assertEquals(15, db.version)
+                assertEquals(16, db.version)
                 assertEquals(before, snapshot(db))
                 // WAL reads can use a different connection. Exercise the writer directly.
                 try {
@@ -116,11 +116,15 @@ class Migration14To15Test {
     )
 
     private fun withRoom(
-        migration: Migration = LyricAutopsyMigrations.MIGRATION_14_15,
+        migration: Migration? = null,
         block: (LyricAutopsyDatabase) -> Unit,
     ) {
+        val migrations = listOfNotNull(
+            migration ?: LyricAutopsyMigrations.MIGRATION_14_15,
+            LyricAutopsyMigrations.MIGRATION_15_16,
+        ).toTypedArray()
         val room = Room.databaseBuilder(context, LyricAutopsyDatabase::class.java, name)
-            .addMigrations(migration)
+            .addMigrations(*migrations)
             .allowMainThreadQueries()
             .build()
         try {
@@ -140,7 +144,15 @@ class Migration14To15Test {
         "practice_clips", "user_lexeme_content", "user_overrides", "tags", "lexeme_tags",
         "review_states", "review_events",
     ).associateWith { table ->
-        db.query("SELECT * FROM $table ORDER BY rowid").use { cursor ->
+        // Compare the original v14 column set; v16 appends new lexeme/occurrence columns.
+        val columns = when (table) {
+            "lexemes" -> "id, externalUuid, language, normalizedForm, displayForm, partOfSpeech, " +
+                "ipa, reading, baseMeaning, meaningSource, createdAt"
+            "occurrences" -> "id, lexemeId, lyricLineId, language, surface, utf16Start, utf16End, " +
+                "contextualMeaning, provenance, createdAt"
+            else -> "*"
+        }
+        db.query("SELECT $columns FROM $table ORDER BY rowid").use { cursor ->
             buildList {
                 while (cursor.moveToNext()) add(List(cursor.columnCount) { cursor.getString(it) })
             }

@@ -260,6 +260,92 @@ class MigrationImportMergeContractTest {
         assertTrue(reason.orEmpty().contains(MigrationImportFixtures.EN_A))
     }
 
+    @Test
+    fun `local legacy same-range collision is reported and never collapsed`() = runBlocking {
+        val base = fixtureSnapshot()
+        val occurrence = base.occurrences.first()
+        val position = OccurrencePosition(
+            trackUuid = occurrence.trackUuid,
+            versionUuid = occurrence.versionUuid,
+            lineKey = occurrence.lineKey,
+            utf16Start = occurrence.utf16Start,
+            utf16End = occurrence.utf16End,
+        )
+
+        val sameLexemeLocal = MigrationImportLibrarySnapshot(
+            occurrencePositions = mapOf(position to setOf(occurrence.lexemeUuid, "legacy-peer")),
+            occurrenceCollisionPositions = setOf(position),
+        )
+        val preserved = MigrationImportMerge.conflicts(base, sameLexemeLocal)
+            .single { it.kind == MigrationImportConflictKind.OCCURRENCE_RANGE_COLLISION }
+        assertFalse(preserved.blocking)
+        assertTrue(preserved.detail.contains("旧版重复"))
+
+        val otherLexemeLocal = MigrationImportLibrarySnapshot(
+            occurrencePositions = mapOf(position to setOf("legacy-peer")),
+            occurrenceCollisionPositions = setOf(position),
+        )
+        val blocked = MigrationImportMerge.conflicts(base, otherLexemeLocal)
+            .single { it.kind == MigrationImportConflictKind.OCCURRENCE_RANGE_COLLISION }
+        assertTrue(blocked.blocking)
+    }
+
+    @Test
+    fun `different lexeme at an occupied local position blocks instead of collapsing`() = runBlocking {
+        val base = fixtureSnapshot()
+        val occurrence = base.occurrences.first()
+        val position = OccurrencePosition(
+            trackUuid = occurrence.trackUuid,
+            versionUuid = occurrence.versionUuid,
+            lineKey = occurrence.lineKey,
+            utf16Start = occurrence.utf16Start,
+            utf16End = occurrence.utf16End,
+        )
+        val local = MigrationImportLibrarySnapshot(
+            occurrencePositions = mapOf(position to setOf("lexeme-other")),
+        )
+        val conflict = MigrationImportMerge.conflicts(base, local)
+            .single { it.kind == MigrationImportConflictKind.OCCURRENCE_ASSIGNMENT_CONFLICT }
+        assertTrue(conflict.blocking)
+        assertTrue(conflict.detail.contains("lexeme-other"))
+    }
+
+    @Test
+    fun `changed live clip link is reconciled separately from clip content`() = runBlocking {
+        val attached = sampleClip().copy(
+            status = MigrationPracticeClipExport.STATUS_ATTACHED,
+            liveLineVersionUuid = MigrationImportFixtures.EN_A,
+            liveLexemeUuid = MigrationImportFixtures.EN_LEXEME,
+            liveOccurrenceStart = 24,
+        )
+        val base = fixtureSnapshot().copy(practiceClips = listOf(attached))
+        val local = MigrationImportLibrarySnapshot(
+            practiceClipContents = mapOf(
+                attached.externalUuid to attached.copy(liveLexemeUuid = "lexeme-reassigned"),
+            ),
+        )
+        val conflicts = MigrationImportMerge.conflicts(base, local)
+        val linkChanged = conflicts.single {
+            it.kind == MigrationImportConflictKind.PRACTICE_CLIP_LIVE_LINK_CHANGED
+        }
+        assertFalse(linkChanged.blocking)
+        assertTrue(conflicts.none { it.kind == MigrationImportConflictKind.PRACTICE_CLIP_CONTENT_CONFLICT })
+
+        val changedContent = local.copy(
+            practiceClipContents = mapOf(
+                attached.externalUuid to attached.copy(
+                    liveLexemeUuid = "lexeme-reassigned",
+                    endMs = attached.endMs + 1L,
+                ),
+            ),
+        )
+        assertTrue(
+            MigrationImportMerge.conflicts(base, changedContent).any {
+                it.kind == MigrationImportConflictKind.PRACTICE_CLIP_CONTENT_CONFLICT && it.blocking
+            },
+        )
+    }
+
     private suspend fun fixtureSnapshot(): MigrationImportSnapshot =
         (MigrationImportReader.read(
             MigrationImportFixtures.verified(),

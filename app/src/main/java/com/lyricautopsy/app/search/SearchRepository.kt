@@ -163,11 +163,9 @@ class SearchRepositoryImpl @Inject constructor(
                     // not in this lexeme result still becomes lexeme-backed when
                     // the LEFT JOIN found one (for example when only the
                     // imported meaning matched the query).
-                    val lexemesByKey = LinkedHashMap<VocabularyKey, LexemeHit>()
-                    lexemes.forEach { hit ->
-                        lexemesByKey.putIfAbsent(VocabularyKey(hit.language, hit.lemma), hit)
-                    }
-                    lexemesByKey.values.forEach { hit ->
+                    val lexemeHeadForms = HashSet<VocabularyKey>()
+                    lexemes.distinctBy { it.lexemeId }.forEach { hit ->
+                        lexemeHeadForms += VocabularyKey(hit.language, hit.lemma)
                         add(
                             score(
                                 queryKey,
@@ -184,7 +182,7 @@ class SearchRepositoryImpl @Inject constructor(
                     }
                     dictionary.forEach { hit ->
                         val key = VocabularyKey(hit.language, hit.normalizedForm)
-                        if (lexemesByKey.containsKey(key)) return@forEach
+                        if (key in lexemeHeadForms) return@forEach
                         val result = when {
                             hit.lexemeId != null -> vocabularyResultFromDictionaryLexeme(hit)
                             else -> dictionaryOnlyResult(hit)

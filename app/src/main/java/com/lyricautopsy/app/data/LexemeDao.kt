@@ -91,6 +91,13 @@ data class OccurrenceSpanRow(
     @ColumnInfo(name = "reading") val reading: String?,
     @ColumnInfo(name = "ipa") val ipa: String?,
     @ColumnInfo(name = "baseMeaning") val baseMeaning: String?,
+    @ColumnInfo(name = "legacySpanSlot") val legacySpanSlot: Long = 0L,
+)
+
+/** One headword group that breaks the one-recognition-default invariant. */
+data class RecognitionDefaultViolation(
+    @ColumnInfo(name = "language") val language: String,
+    @ColumnInfo(name = "normalizedForm") val normalizedForm: String,
 )
 
 /** A lexeme to persist together with every occurrence found for it in one run. */
@@ -247,9 +254,51 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
     ): Flow<List<ReviewLexemeContext>>
 
     @Query(
-        "SELECT * FROM lexemes WHERE language = :language AND normalizedForm = :normalizedForm LIMIT 1",
+        "SELECT * FROM lexemes WHERE language = :language AND normalizedForm = :normalizedForm " +
+            "AND recognitionDefault = 1 LIMIT 1",
     )
-    suspend fun findLexeme(language: String, normalizedForm: String): LexemeEntity?
+    suspend fun findDesignatedLexeme(language: String, normalizedForm: String): LexemeEntity?
+
+    @Query(
+        "SELECT * FROM lexemes WHERE language = :language AND normalizedForm = :normalizedForm " +
+            "ORDER BY id ASC",
+    )
+    suspend fun lexemesForHeadword(language: String, normalizedForm: String): List<LexemeEntity>
+
+    @Query("SELECT * FROM lexemes WHERE id = :id LIMIT 1")
+    suspend fun lexemeById(id: Long): LexemeEntity?
+
+    /**
+     * The designated recognition default for a head form, or null when the group
+     * has no lexeme at all. A missing default among existing peers is an
+     * invariant failure; row order never picks a match.
+     */
+    suspend fun findLexeme(language: String, normalizedForm: String): LexemeEntity? {
+        val designated = findDesignatedLexeme(language, normalizedForm)
+        if (designated != null) return designated
+        check(lexemesForHeadword(language, normalizedForm).isEmpty()) {
+            "No recognition default for $language/$normalizedForm"
+        }
+        return null
+    }
+
+    /** Expect zero rows after migration, restore and each membership write. */
+    @Query(
+        "SELECT language, normalizedForm FROM lexemes " +
+            "GROUP BY language, normalizedForm " +
+            "HAVING SUM(CASE WHEN recognitionDefault = 1 THEN 1 ELSE 0 END) <> 1 " +
+            "OR SUM(CASE WHEN recognitionDefault IS NOT NULL AND recognitionDefault <> 1 " +
+            "THEN 1 ELSE 0 END) > 0",
+    )
+    suspend fun recognitionDefaultViolations(): List<RecognitionDefaultViolation>
+
+    suspend fun checkRecognitionDefaultInvariant() {
+        val violation = recognitionDefaultViolations().firstOrNull() ?: return
+        error(
+            "Recognition default invariant violated for " +
+                "${violation.language}/${violation.normalizedForm}",
+        )
+    }
 
     /**
      * Stable-identity lookup used by the user-content restore: an export names a
@@ -334,7 +383,8 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
             l.normalizedForm AS normalizedForm,
             l.reading AS reading,
             l.ipa AS ipa,
-            l.baseMeaning AS baseMeaning
+            l.baseMeaning AS baseMeaning,
+            o.legacySpanSlot AS legacySpanSlot
         FROM occurrences o
         INNER JOIN lyric_lines ll ON ll.id = o.lyricLineId
         INNER JOIN lexemes l ON l.id = o.lexemeId
@@ -450,23 +500,39 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
         lyricLineIds: List<Long>,
     ): Int
 
-    /**
-     * IGNORE (not ABORT) so a concurrent extraction that already inserted the
-     * same `(language, normalizedForm)` head form cannot fail the run: the
-     * caller re-reads the stored row instead. Returns `-1` on that conflict.
-     */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertLexeme(lexeme: LexemeEntity): Long
+    suspend fun insertLexemeRow(lexeme: LexemeEntity): Long
 
     /**
-     * Refreshes the dictionary-derived fields of an existing lexeme after a pack
-     * upgrade. `externalUuid` and `createdAt` are identity/history and stay.
+     * Rejects the invalid marker 0 and requires the first lexeme of a group to
+     * carry the designated default. IGNORE (not ABORT) keeps a concurrent or
+     * duplicate designated default from crashing the run: the caller re-reads
+     * the stored row instead. Returns `-1` on that conflict.
+     */
+    @Transaction
+    suspend fun insertLexeme(lexeme: LexemeEntity): Long {
+        val marker = lexeme.recognitionDefault
+        require(marker == null || marker == 1) {
+            "recognitionDefault must be 1 or NULL, was $marker"
+        }
+        if (marker == null) {
+            require(lexemesForHeadword(lexeme.language, lexeme.normalizedForm).isNotEmpty()) {
+                "First lexeme for ${lexeme.language}/${lexeme.normalizedForm} must be the default"
+            }
+        }
+        return insertLexemeRow(lexeme)
+    }
+
+    /**
+     * Refreshes the dictionary-derived fields of an extracted lexeme after a pack
+     * upgrade. `externalUuid` and `createdAt` are identity/history and stay;
+     * learner-created rows keep their confirmed creation snapshot.
      */
     @Query(
         "UPDATE `lexemes` SET `displayForm` = :displayForm, `partOfSpeech` = :partOfSpeech, " +
             "`ipa` = :ipa, `reading` = :reading, `baseMeaning` = :baseMeaning, " +
             "`meaningSource` = :meaningSource " +
-            "WHERE `id` = :lexemeId",
+            "WHERE `id` = :lexemeId AND `learnerCreated` = 0",
     )
     suspend fun refreshLexemeDictionaryFields(
         lexemeId: Long,
@@ -478,9 +544,58 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
         meaningSource: String?,
     )
 
-    /** IGNORE keeps the unique occurrence identity authoritative across re-runs. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertOccurrences(occurrences: List<OccurrenceEntity>): List<Long>
+    suspend fun insertOccurrenceRows(occurrences: List<OccurrenceEntity>): List<Long>
+
+    /**
+     * Ordinary occurrence writes always use slot 0. A span group that contains
+     * any legacy collision row is protected from automatic insertion, and the
+     * unique span index rejects a new same-range row even for another lexeme.
+     */
+    @Transaction
+    suspend fun insertOccurrences(occurrences: List<OccurrenceEntity>): List<Long> {
+        if (occurrences.isEmpty()) return emptyList()
+        occurrences.forEach { occurrence ->
+            require(occurrence.legacySpanSlot == 0L) {
+                "Only the v15 upgrade may allocate a legacy span slot"
+            }
+        }
+        val protectedSpans = occurrences
+            .map { Triple(it.lyricLineId, it.utf16Start, it.utf16End) }
+            .distinct()
+            .filter { (lineId, start, end) -> spanHasLegacySlot(lineId, start, end) }
+            .toSet()
+        val result = MutableList(occurrences.size) { -1L }
+        val insertable = occurrences.indices.filter { index ->
+            val occurrence = occurrences[index]
+            Triple(occurrence.lyricLineId, occurrence.utf16Start, occurrence.utf16End) !in
+                protectedSpans
+        }
+        if (insertable.isNotEmpty()) {
+            val rowIds = insertOccurrenceRows(insertable.map { occurrences[it] })
+            insertable.forEachIndexed { position, original -> result[original] = rowIds[position] }
+        }
+        return result
+    }
+
+    /** True when any row of this exact span is a protected legacy collision row. */
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM occurrences WHERE lyricLineId = :lyricLineId " +
+            "AND utf16Start = :utf16Start AND utf16End = :utf16End AND legacySpanSlot <> 0)",
+    )
+    suspend fun spanHasLegacySlot(lyricLineId: Long, utf16Start: Int, utf16End: Int): Boolean
+
+    /** Every stored row of one exact span, including protected legacy slots. */
+    @Query(
+        "SELECT * FROM occurrences WHERE lyricLineId = :lyricLineId " +
+            "AND utf16Start = :utf16Start AND utf16End = :utf16End " +
+            "ORDER BY legacySpanSlot ASC, id ASC",
+    )
+    suspend fun occurrencesAtSpan(
+        lyricLineId: Long,
+        utf16Start: Int,
+        utf16End: Int,
+    ): List<OccurrenceEntity>
 
     /**
      * Ticket 20: removes only one confirmed obsolete occurrence. Its Lexeme and
@@ -598,8 +713,9 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
 
 /**
  * Shared write body for both explicit extraction and the transactional pending
- * pass: reuse the unique `(language, normalizedForm)` lexeme, insert a new one
- * when absent, and insert occurrences with IGNORE identity semantics.
+ * pass: reuse the designated recognition default for `(language, normalizedForm)`,
+ * insert a new default lexeme when the group is absent, and insert occurrences
+ * with unique-span semantics.
  *
  * A null incoming dictionary field never clears a stored value: imported and
  * built-in data stay separated and a weaker refresh cannot erase what an
@@ -609,22 +725,26 @@ private suspend fun LexemeDao.applyLexemeWrites(writes: List<LexemeWrite>): Int 
     suspend fun resolveLexemeId(lexeme: LexemeEntity): Long {
         val existing = findLexeme(lexeme.language, lexeme.normalizedForm)
         if (existing != null) {
-            refreshLexemeDictionaryFields(
-                lexemeId = existing.lexemeId,
-                displayForm = lexeme.displayForm,
-                partOfSpeech = lexeme.partOfSpeech ?: existing.partOfSpeech,
-                ipa = lexeme.ipa ?: existing.ipa,
-                reading = lexeme.reading ?: existing.reading,
-                baseMeaning = lexeme.baseMeaning ?: existing.baseMeaning,
-                meaningSource = if (lexeme.baseMeaning != null) {
-                    lexeme.meaningSource ?: existing.meaningSource
-                } else {
-                    existing.meaningSource
-                },
-            )
+            if (!existing.learnerCreated) {
+                refreshLexemeDictionaryFields(
+                    lexemeId = existing.lexemeId,
+                    displayForm = lexeme.displayForm,
+                    partOfSpeech = lexeme.partOfSpeech ?: existing.partOfSpeech,
+                    ipa = lexeme.ipa ?: existing.ipa,
+                    reading = lexeme.reading ?: existing.reading,
+                    baseMeaning = lexeme.baseMeaning ?: existing.baseMeaning,
+                    meaningSource = if (lexeme.baseMeaning != null) {
+                        lexeme.meaningSource ?: existing.meaningSource
+                    } else {
+                        existing.meaningSource
+                    },
+                )
+            }
             return existing.lexemeId
         }
-        val insertedId = insertLexeme(lexeme)
+        val insertedId = insertLexeme(
+            lexeme.copy(learnerCreated = false, recognitionDefault = 1),
+        )
         if (insertedId > 0L) return insertedId
         return findLexeme(lexeme.language, lexeme.normalizedForm)?.lexemeId ?: 0L
     }

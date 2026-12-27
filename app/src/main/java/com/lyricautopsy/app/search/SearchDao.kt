@@ -338,6 +338,7 @@ interface SearchDao {
         ) AS e
         LEFT JOIN lexemes l
           ON l.language = e.language AND l.normalizedForm = e.normalizedForm
+          AND l.recognitionDefault = 1
         ORDER BY e.language ASC, e.normalizedForm ASC
         """,
     )

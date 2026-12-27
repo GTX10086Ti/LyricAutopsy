@@ -181,6 +181,8 @@ data class ReextractionOccurrenceSnapshot(
     val reading: String? = null,
     val ipa: String? = null,
     val meaning: String? = null,
+    /** Nonzero only for pre-existing same-range collision rows kept by the v15 upgrade. */
+    val legacySpanSlot: Long = 0L,
 )
 
 /** One active-version line and the occurrences currently stored on it. */
@@ -389,6 +391,15 @@ object ReextractionPreviewPlanner {
             .filter { it.occurrenceId != null }
             .groupBy { it.occurrenceId }
 
+        // Legacy same-range collisions (and any duplicate span group) stay
+        // untouched: they are reported as unresolved overlaps and never
+        // reassigned or inserted over by a later pass.
+        val collisionGroups = line.occurrences
+            .groupBy { it.utf16Start to it.utf16End }
+            .filter { (_, rows) -> rows.size > 1 || rows.any { it.legacySpanSlot != 0L } }
+        val collisionRanges = collisionGroups.keys
+        val collisionOccurrenceIds = collisionGroups.values.flatten().map { it.occurrenceId }.toSet()
+
         val currentSpans = mutableListOf<ReextractionSpan>()
         val invalidCurrentIds = mutableSetOf<Long>()
         for (occurrence in line.occurrences) {
@@ -420,15 +431,31 @@ object ReextractionPreviewPlanner {
                         else -> "原位置语言与当前行不一致，保持原样。"
                     },
                 )
+            } else if (occurrence.occurrenceId in collisionOccurrenceIds) {
+                invalidCurrentIds += occurrence.occurrenceId
             }
             currentSpans += span
+        }
+        val spanByOccurrenceId = currentSpans.associateBy { it.occurrenceId }
+        for ((range, rows) in collisionGroups) {
+            val proposedOverlap = proposed.firstOrNull { overlaps(it, range.first, range.second) }
+            changes += unresolvedChange(
+                line = line,
+                before = spanByOccurrenceId[rows.first().occurrenceId],
+                proposed = proposedOverlap,
+                note = "同一歌词位置存在多条旧记录（旧版重复），保持原样。",
+            )
         }
 
         // Exact identity matches stay untouched and never appear as changes.
         val remainingCurrent = currentSpans
             .filter { it.occurrenceId !in invalidCurrentIds }
             .toMutableList()
-        val remainingProposed = proposed.toMutableList()
+        val remainingProposed = proposed
+            .filter { candidate ->
+                collisionRanges.none { range -> overlaps(candidate, range.first, range.second) }
+            }
+            .toMutableList()
         val proposedIterator = remainingProposed.iterator()
         while (proposedIterator.hasNext()) {
             val candidate = proposedIterator.next()

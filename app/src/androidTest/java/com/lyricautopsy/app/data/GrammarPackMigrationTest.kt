@@ -43,6 +43,7 @@ class GrammarPackMigrationTest {
                 LyricAutopsyMigrations.MIGRATION_12_13,
                 LyricAutopsyMigrations.MIGRATION_13_14,
                 LyricAutopsyMigrations.MIGRATION_14_15,
+                LyricAutopsyMigrations.MIGRATION_15_16,
             )
             .build()
         try {
@@ -261,7 +262,7 @@ class GrammarPackMigrationTest {
         const val TRACK_ID = 1L
         const val TRACK_UUID = "44444444-1111-2222-3333-444444444444"
         /** Generated `app/schemas/.../14.json` identity hash after the lyric-version schema. */
-        const val V15_IDENTITY_HASH = "bb7f424949c661f24ae3885ec623af27"
+        const val V15_IDENTITY_HASH = "a1d4c325a16302155b893b10ebc54885"
         val NEW_TABLES = listOf(
             "grammar_packs",
             "grammar_pack_lines",

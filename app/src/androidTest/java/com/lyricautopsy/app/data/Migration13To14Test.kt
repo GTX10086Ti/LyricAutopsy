@@ -41,6 +41,9 @@ class Migration13To14Test {
                     "vocabulary_entries", "vocabulary_senses", "vocabulary_groups",
                     "vocabulary_memberships", "vocabulary_language_state",
                     "lexeme_study_preferences", "pending_lexeme_extractions",
+                    "dictionary_package_receipts", "pronunciation_packs",
+                    "pronunciation_recordings", "pronunciation_targets",
+                    "pronunciation_links", "pending_pronunciations",
                 ),
                 tableNames(db) -"room_master_table",
             )
@@ -304,6 +307,7 @@ class Migration13To14Test {
                 LyricAutopsyMigrations.MIGRATION_12_13,
                 LyricAutopsyMigrations.MIGRATION_13_14,
                 LyricAutopsyMigrations.MIGRATION_14_15,
+                LyricAutopsyMigrations.MIGRATION_15_16,
             )
             .build()
         try {
@@ -601,6 +605,7 @@ class Migration13To14Test {
                 LyricAutopsyMigrations.MIGRATION_12_13,
                 LyricAutopsyMigrations.MIGRATION_13_14,
                 LyricAutopsyMigrations.MIGRATION_14_15,
+                LyricAutopsyMigrations.MIGRATION_15_16,
             )
             .build()
 
@@ -775,6 +780,6 @@ class Migration13To14Test {
     )
 
     private companion object {
-        const val V15_IDENTITY_HASH = "bb7f424949c661f24ae3885ec623af27"
+        const val V15_IDENTITY_HASH = "a1d4c325a16302155b893b10ebc54885"
     }
 }

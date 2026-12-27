@@ -202,7 +202,7 @@ class MigrationV1RestoreDeviceTest {
         cleanups += { runCatching { reopenedTarget.close() } }
         cleanups += { runCatching { reopenedReference.close() } }
 
-        assertEquals("Room schema counter stays v15", listOf(listOf("15")), queryRows(reopenedTarget, "PRAGMA user_version"))
+        assertEquals("Room schema counter stays v16", listOf(listOf("16")), queryRows(reopenedTarget, "PRAGMA user_version"))
         assertEquals(
             listOf(
                 listOf(
@@ -407,6 +407,7 @@ class MigrationV1RestoreDeviceTest {
                 LyricAutopsyMigrations.MIGRATION_12_13,
                 LyricAutopsyMigrations.MIGRATION_13_14,
                 LyricAutopsyMigrations.MIGRATION_14_15,
+                LyricAutopsyMigrations.MIGRATION_15_16,
             )
             .allowMainThreadQueries()
             .build()
