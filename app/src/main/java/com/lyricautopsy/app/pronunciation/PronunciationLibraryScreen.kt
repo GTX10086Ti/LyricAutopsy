@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.lyricautopsy.app.data.InstalledPronunciationPackRow
 import com.lyricautopsy.app.data.PronunciationResourceDao
 import com.lyricautopsy.app.ui.StudyChoiceChip
 import kotlinx.coroutines.flow.Flow
@@ -75,6 +76,8 @@ fun PronunciationLibraryScreen(
     resourceDao: PronunciationResourceDao? = null,
     catalog: PronunciationResourceCatalog = PronunciationResourceCatalog.default(),
     linkLauncher: ExternalLinkLauncher? = null,
+    onImportPack: (PronunciationLanguage) -> Unit = {},
+    focusLanguage: PronunciationLanguage? = null,
 ) {
     val context = LocalContext.current
     val launcher = linkLauncher ?: remember(context) {
@@ -92,12 +95,28 @@ fun PronunciationLibraryScreen(
     val englishInstalled by remember(resourceDao) {
         resourceDao.installedSummaryFlow(PronunciationLanguage.ENGLISH)
     }.collectAsState(initial = InstalledResourceSummary())
+    val japanesePacks by remember(resourceDao) {
+        resourceDao.installedPacksFlow(PronunciationLanguage.JAPANESE)
+    }.collectAsState(initial = emptyList())
+    val englishPacks by remember(resourceDao) {
+        resourceDao.installedPacksFlow(PronunciationLanguage.ENGLISH)
+    }.collectAsState(initial = emptyList())
+    val installedPacks = if (state.selectedLanguage == PronunciationLanguage.JAPANESE) {
+        japanesePacks
+    } else {
+        englishPacks
+    }
 
     LaunchedEffect(japaneseInstalled) {
         state = state.withInstalled(PronunciationLanguage.JAPANESE, japaneseInstalled)
     }
     LaunchedEffect(englishInstalled) {
         state = state.withInstalled(PronunciationLanguage.ENGLISH, englishInstalled)
+    }
+    LaunchedEffect(focusLanguage) {
+        if (focusLanguage != null) {
+            state = state.selectLanguage(focusLanguage)
+        }
     }
 
     Dialog(
@@ -258,14 +277,38 @@ fun PronunciationLibraryScreen(
                             }
                         }
                     }
+                    if (installedPacks.isNotEmpty()) {
+                        SectionEyeline(
+                            title = "已安装发音包",
+                            titleTag = "installed_packs_title",
+                            tag = "本地",
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("installed_packs_list"),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            installedPacks.forEach { pack ->
+                                InstalledPackRow(pack = pack)
+                            }
+                        }
+                    }
                     SectionEyeline(
                         title = "可选资源",
                         titleTag = "optional_resources_title",
                     )
                     ResourceRow(
+                        leading = "⇧",
+                        title = "导入资源包",
+                        subtitle = "标准 ZIP 格式 1 · 日语 / 英语发音包，离线安装",
+                        onClick = { onImportPack(state.selectedLanguage) },
+                        modifier = Modifier.testTag("pronunciation_import_pack"),
+                    )
+                    ResourceRow(
                         leading = "⇩",
                         title = "导入本地资源",
-                        subtitle = "导入本地 CSV / TSV 词典；ZIP 资源包将在后续版本提供",
+                        subtitle = "导入本地 CSV / TSV 词典（V1.3）",
                         onClick = { onLocalImport(state.selectedLanguage) },
                         modifier = Modifier.testTag("pronunciation_import_local"),
                     )
@@ -379,6 +422,43 @@ private fun PronunciationResourceDao?.installedSummaryFlow(
             pronunciationPacks = counts.pronunciationPacks,
             pronunciationRecordings = counts.pronunciationRecordings,
         )
+    }
+}
+
+private fun PronunciationResourceDao?.installedPacksFlow(
+    language: PronunciationLanguage,
+): Flow<List<InstalledPronunciationPackRow>> {
+    val dao = this ?: return flowOf(emptyList())
+    return dao.observeInstalledPacks(language.tag)
+}
+
+@Composable
+private fun InstalledPackRow(pack: InstalledPronunciationPackRow) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp, horizontal = 2.dp)
+            .testTag("installed_pack_row_${pack.packUuid}")
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = pack.displayName,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.testTag("installed_pack_name"),
+            )
+            Text(
+                text = "${pack.recordingCount} 条 · ${formatByteSize(pack.totalBytes)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("installed_pack_meta"),
+            )
+        }
     }
 }
 

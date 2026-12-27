@@ -1,0 +1,730 @@
+package com.lyricautopsy.app.pronunciation
+
+import com.lyricautopsy.app.data.PronunciationPackEntity
+import com.lyricautopsy.app.data.PronunciationRecordingEntity
+import com.lyricautopsy.app.model.SupportedLanguage
+import com.lyricautopsy.app.usercontent.Json
+import com.lyricautopsy.app.usercontent.JsonException
+import com.lyricautopsy.app.usercontent.JsonValue
+import com.lyricautopsy.app.usercontent.stringOrNull
+import com.lyricautopsy.app.vocabulary.VocabularyFileParser
+import com.lyricautopsy.app.vocabulary.VocabularyHeadwordNormalizer
+import com.lyricautopsy.app.vocabulary.VocabularyImportDelimiter
+import com.lyricautopsy.app.vocabulary.VocabularyParseOutcome
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.text.Normalizer
+import java.util.UUID
+
+internal const val PACK_MANIFEST_PATH = "manifest.json"
+internal const val PACK_TABLE_PATH = "pronunciation.csv"
+internal const val PACK_FORMAT_VERSION = 1L
+internal const val PACK_TYPE_PRONUNCIATION = "pronunciation"
+
+private val TABLE_COLUMNS = listOf("recording_id", "headword", "reading", "label", "audio")
+private val RESERVED_ROOT_FILES = setOf(
+    "manifest.json",
+    "pronunciation.csv",
+    "dictionary.csv",
+    "LICENSE.txt",
+)
+private val EXTENSION_PATTERN = Regex("[a-z0-9]{1,5}")
+private const val MAX_ID_LENGTH = 200
+private const val MAX_LABEL_LENGTH = 200
+
+data class PronunciationPackManifest(
+    val formatVersion: Int,
+    val packageId: String,
+    val version: String,
+    val name: String,
+    val language: String,
+    val type: String,
+    val author: String?,
+) {
+    val supportedLanguage: SupportedLanguage
+        get() = SupportedLanguage.fromTag(language)
+            ?: error("Unsupported manifest language: $language")
+
+    val typeLabel: String
+        get() = when (type) {
+            PACK_TYPE_PRONUNCIATION -> "发音包"
+            else -> type
+        }
+}
+
+internal sealed interface ManifestParseResult {
+    data class Valid(val manifest: PronunciationPackManifest) : ManifestParseResult
+    data class Rejected(val reason: String) : ManifestParseResult
+}
+
+internal fun parseStandardManifest(text: String): ManifestParseResult {
+    val source = text.removePrefix("\uFEFF")
+    if (source.isBlank()) return ManifestParseResult.Rejected("manifest.json 为空")
+    val root = try {
+        Json.parse(source)
+    } catch (exception: JsonException) {
+        return ManifestParseResult.Rejected(
+            "manifest.json 不是有效的 JSON：${exception.message ?: "格式错误"}",
+        )
+    }
+    if (root !is JsonValue.Obj) {
+        return ManifestParseResult.Rejected("manifest.json 顶层必须是对象")
+    }
+    val formatVersion = (root.entries["formatVersion"] as? JsonValue.Num)?.value
+        ?: return ManifestParseResult.Rejected("manifest.json 缺少整数 formatVersion")
+    if (formatVersion != PACK_FORMAT_VERSION) {
+        return ManifestParseResult.Rejected(
+            "不支持的资源格式版本：$formatVersion（仅支持 $PACK_FORMAT_VERSION）",
+        )
+    }
+    val packageId = root.stringOrNull("packageId")?.trim().orEmpty()
+    if (packageId.isEmpty()) {
+        return ManifestParseResult.Rejected("manifest.json 缺少非空 packageId")
+    }
+    if (packageId.length > MAX_ID_LENGTH || packageId.hasControlChars()) {
+        return ManifestParseResult.Rejected("manifest.json 的 packageId 无效")
+    }
+    val version = root.stringOrNull("version")?.trim().orEmpty()
+    if (version.isEmpty()) {
+        return ManifestParseResult.Rejected("manifest.json 缺少非空 version")
+    }
+    if (version.length > MAX_ID_LENGTH || version.hasControlChars()) {
+        return ManifestParseResult.Rejected("manifest.json 的 version 无效")
+    }
+    val name = root.stringOrNull("name")?.trim().orEmpty()
+    if (name.isEmpty()) {
+        return ManifestParseResult.Rejected("manifest.json 缺少非空 name")
+    }
+    if (name.length > MAX_LABEL_LENGTH || name.hasControlChars()) {
+        return ManifestParseResult.Rejected("manifest.json 的 name 无效")
+    }
+    val language = root.stringOrNull("language")?.trim().orEmpty()
+    if (language != "ja" && language != "en") {
+        return ManifestParseResult.Rejected(
+            "不支持的资源包语言：${language.ifEmpty { "（缺失）" }}（仅支持 ja、en）",
+        )
+    }
+    val type = root.stringOrNull("type")?.trim().orEmpty()
+    if (type != PACK_TYPE_PRONUNCIATION) {
+        return ManifestParseResult.Rejected(
+            if (type == "dictionary" || type == "combined") {
+                "暂不支持 $type 类型资源包（当前仅支持 $PACK_TYPE_PRONUNCIATION）"
+            } else {
+                "不支持的资源包类型：${type.ifEmpty { "（缺失）" }}"
+            },
+        )
+    }
+    val authorNode = root.entries["author"]
+    val author = when (authorNode) {
+        null, JsonValue.Null -> null
+        is JsonValue.Str -> authorNode.value.trim().takeIf { it.isNotEmpty() }
+        else -> return ManifestParseResult.Rejected("manifest.json 的 author 必须是字符串")
+    }
+    if (author != null && (author.length > MAX_LABEL_LENGTH || author.hasControlChars())) {
+        return ManifestParseResult.Rejected("manifest.json 的 author 无效")
+    }
+    return ManifestParseResult.Valid(
+        PronunciationPackManifest(
+            formatVersion = formatVersion.toInt(),
+            packageId = packageId,
+            version = version,
+            name = name,
+            language = language,
+            type = type,
+            author = author,
+        ),
+    )
+}
+
+private fun String.hasControlChars(): Boolean = any { it < ' ' || it == '\u007F' }
+
+enum class PronunciationPackErrorKind(val label: String) {
+    MISSING_FILE("缺失"),
+    UNDECODABLE("无法解码"),
+    INVALID_ROW("命名错误"),
+}
+
+data class PronunciationPackRejectedRow(
+    val kind: PronunciationPackErrorKind,
+    val sourceRowNumber: Int,
+    val recordingId: String?,
+    val audioPath: String?,
+    val reason: String,
+)
+
+data class PronunciationPackAcceptedRecording(
+    val sourceId: String,
+    val normalizedForm: String,
+    val readingKey: String?,
+    val label: String,
+    val sourceOrder: Int,
+    val audioPath: String,
+    val contentSha256: String,
+    val byteSize: Long,
+    val durationMs: Long,
+)
+
+internal data class ParsedPronunciationRow(
+    val dataIndex: Int,
+    val sourceRowNumber: Int,
+    val recordingId: String,
+    val headword: String,
+    val normalizedForm: String,
+    val readingKey: String?,
+    val label: String,
+    val audioPath: String,
+    val errorKind: PronunciationPackErrorKind? = null,
+    val errorReason: String? = null,
+)
+
+internal data class PronunciationTableParse(
+    val rows: List<ParsedPronunciationRow>,
+    val fatalReason: String? = null,
+)
+
+internal data class OpenedPronunciationPack(
+    val archive: StandardZipArchive,
+    val manifest: PronunciationPackManifest,
+    val table: PronunciationTableParse,
+)
+
+internal sealed interface PronunciationPackOpenOutcome {
+    data class Opened(val pack: OpenedPronunciationPack) : PronunciationPackOpenOutcome
+    data class Rejected(val reason: String) : PronunciationPackOpenOutcome
+}
+
+internal fun openStandardPronunciationPack(
+    source: ZipByteSource,
+    limits: StandardPronunciationZipLimits,
+): PronunciationPackOpenOutcome {
+    val archive = when (val opened = StandardZipArchive.open(source, limits)) {
+        is StandardZipOpenResult.Rejected -> return PronunciationPackOpenOutcome.Rejected(opened.reason)
+        is StandardZipOpenResult.Opened -> opened.archive
+    }
+    fun reject(reason: String): PronunciationPackOpenOutcome {
+        archive.close()
+        return PronunciationPackOpenOutcome.Rejected(reason)
+    }
+    if (PACK_MANIFEST_PATH !in archive.entries) {
+        return reject("资源包缺少 manifest.json")
+    }
+    val manifestText = try {
+        val bytes = archive.readEntryBytes(
+            PACK_MANIFEST_PATH,
+            limits.maxManifestBytes.toLong(),
+            "manifest.json",
+        )
+        decodeStrictUtf8(bytes)
+    } catch (exception: ZipFormatException) {
+        return reject(exception.message ?: "无法读取 manifest.json")
+    } catch (_: ArchiveEntryMissingException) {
+        return reject("资源包缺少 manifest.json")
+    } catch (_: CharacterCodingException) {
+        return reject("manifest.json 不是有效的 UTF-8 文本")
+    }
+    val manifest = when (val parsed = parseStandardManifest(manifestText)) {
+        is ManifestParseResult.Rejected -> return reject(parsed.reason)
+        is ManifestParseResult.Valid -> parsed.manifest
+    }
+    if (PACK_TABLE_PATH !in archive.entries) {
+        return reject("资源包缺少 pronunciation.csv")
+    }
+    val tableBytes = try {
+        archive.readEntryBytes(PACK_TABLE_PATH, limits.maxTableBytes.toLong(), "pronunciation.csv")
+    } catch (exception: ZipFormatException) {
+        return reject(exception.message ?: "无法读取 pronunciation.csv")
+    } catch (_: ArchiveEntryMissingException) {
+        return reject("资源包缺少 pronunciation.csv")
+    }
+    val table = parsePronunciationTable(tableBytes, manifest, limits)
+    if (table.fatalReason != null) {
+        return reject(table.fatalReason)
+    }
+    return PronunciationPackOpenOutcome.Opened(
+        OpenedPronunciationPack(archive = archive, manifest = manifest, table = table),
+    )
+}
+
+internal fun parsePronunciationTable(
+    bytes: ByteArray,
+    manifest: PronunciationPackManifest,
+    limits: StandardPronunciationZipLimits,
+): PronunciationTableParse {
+    val text = try {
+        decodeStrictUtf8(bytes)
+    } catch (_: CharacterCodingException) {
+        return PronunciationTableParse(emptyList(), "pronunciation.csv 不是有效的 UTF-8 文本")
+    }
+    val source = text.removePrefix("\uFEFF")
+    if (source.isBlank()) {
+        return PronunciationTableParse(emptyList(), "pronunciation.csv 为空")
+    }
+    val parsed = when (
+        val outcome = VocabularyFileParser.parse(
+            text = source,
+            delimiter = VocabularyImportDelimiter.CSV,
+            hasHeaders = true,
+        )
+    ) {
+        is VocabularyParseOutcome.Failure ->
+            return PronunciationTableParse(emptyList(), "pronunciation.csv 解析失败：${outcome.reason}")
+        is VocabularyParseOutcome.Success -> outcome.file
+    }
+    val header = parsed.header ?: return PronunciationTableParse(
+        emptyList(),
+        "pronunciation.csv 缺少表头",
+    )
+    val headerCells = header.map { it.trim() }
+    if (headerCells.size != TABLE_COLUMNS.size || headerCells.toSet() != TABLE_COLUMNS.toSet()) {
+        return PronunciationTableParse(
+            emptyList(),
+            "pronunciation.csv 表头必须为 ${TABLE_COLUMNS.joinToString(",")}",
+        )
+    }
+    val columnIndex = TABLE_COLUMNS.associateWith { headerCells.indexOf(it) }
+    if (parsed.dataRecords.size > limits.maxRecordingRows) {
+        return PronunciationTableParse(
+            emptyList(),
+            "pronunciation.csv 行数过多：${parsed.dataRecords.size}（上限 ${limits.maxRecordingRows}）",
+        )
+    }
+    if (parsed.dataRecords.isEmpty()) {
+        return PronunciationTableParse(emptyList(), "pronunciation.csv 没有录音记录")
+    }
+    val language = manifest.supportedLanguage
+    val rows = ArrayList<ParsedPronunciationRow>(parsed.dataRecords.size)
+    val seenIds = HashSet<String>()
+    parsed.dataRecords.forEachIndexed { dataIndex, record ->
+        val cells = record.cells
+        fun cell(name: String): String =
+            cells.getOrNull(columnIndex.getValue(name))?.trim().orEmpty()
+        val recordingId = cell("recording_id")
+        if (recordingId.isNotEmpty() && !seenIds.add(recordingId)) {
+            return PronunciationTableParse(
+                emptyList(),
+                "recording_id 重复：$recordingId（第 ${record.sourceRowNumber} 行）",
+            )
+        }
+        val headword = cell("headword")
+        val readingRaw = cell("reading")
+        val readingKey = readingRaw.trim().let { trimmed ->
+            if (trimmed.isEmpty()) null else Normalizer.normalize(trimmed, Normalizer.Form.NFC)
+        }
+        val label = cell("label")
+        val audioRaw = cell("audio")
+        var errorKind: PronunciationPackErrorKind? = null
+        var errorReason: String? = null
+        var normalizedForm = ""
+        var audioPath = ""
+        if (cells.size != TABLE_COLUMNS.size) {
+            errorKind = PronunciationPackErrorKind.INVALID_ROW
+            errorReason = "列数不符：期望 ${TABLE_COLUMNS.size} 列，实际 ${cells.size} 列"
+        } else if (recordingId.isEmpty()) {
+            errorKind = PronunciationPackErrorKind.INVALID_ROW
+            errorReason = "缺少 recording_id"
+        } else if (recordingId.length > MAX_ID_LENGTH || recordingId.hasControlChars()) {
+            errorKind = PronunciationPackErrorKind.INVALID_ROW
+            errorReason = "recording_id 无效"
+        } else if (headword.isEmpty()) {
+            errorKind = PronunciationPackErrorKind.INVALID_ROW
+            errorReason = "缺少 headword"
+        } else {
+            normalizedForm = VocabularyHeadwordNormalizer.normalize(language, headword)
+            if (normalizedForm.isBlank()) {
+                errorKind = PronunciationPackErrorKind.INVALID_ROW
+                errorReason = "无法规范化 headword"
+            }
+        }
+        if (errorKind == null && label.length > MAX_LABEL_LENGTH) {
+            errorKind = PronunciationPackErrorKind.INVALID_ROW
+            errorReason = "label 过长"
+        }
+        if (errorKind == null) {
+            when (
+                val check = checkArchivePath(
+                    audioRaw,
+                    limits.maxPathLength,
+                    allowDirectory = false,
+                )
+            ) {
+                is ArchivePathCheck.Valid -> {
+                    audioPath = check.path
+                    if (check.path in RESERVED_ROOT_FILES) {
+                        errorKind = PronunciationPackErrorKind.INVALID_ROW
+                        errorReason = "音频路径与资源包文件冲突：${check.path}"
+                    }
+                }
+                is ArchivePathCheck.Blank -> {
+                    errorKind = PronunciationPackErrorKind.INVALID_ROW
+                    errorReason = "缺少 audio 路径"
+                }
+                is ArchivePathCheck.Malformed -> {
+                    errorKind = PronunciationPackErrorKind.INVALID_ROW
+                    errorReason = "音频路径无效：${check.reason}"
+                }
+                is ArchivePathCheck.Traversal -> {
+                    return PronunciationTableParse(
+                        emptyList(),
+                        "${check.reason}（第 ${record.sourceRowNumber} 行）",
+                    )
+                }
+            }
+        }
+        rows += ParsedPronunciationRow(
+            dataIndex = dataIndex,
+            sourceRowNumber = record.sourceRowNumber,
+            recordingId = recordingId,
+            headword = headword,
+            normalizedForm = normalizedForm,
+            readingKey = readingKey,
+            label = label,
+            audioPath = audioPath,
+            errorKind = errorKind,
+            errorReason = errorReason,
+        )
+    }
+    return PronunciationTableParse(rows)
+}
+
+private fun decodeStrictUtf8(bytes: ByteArray): String {
+    val decoder = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+    return decoder.decode(ByteBuffer.wrap(bytes)).toString()
+}
+
+fun interface PronunciationAudioProbe {
+    fun probe(file: File): PronunciationAudioProbeResult
+}
+
+sealed interface PronunciationAudioProbeResult {
+    data class Playable(val durationMs: Long) : PronunciationAudioProbeResult
+    data class Unplayable(val reason: String) : PronunciationAudioProbeResult
+}
+
+data class ExistingInstalledPack(
+    val pack: PronunciationPackEntity,
+    val recordings: List<PronunciationRecordingEntity>,
+    val rootDir: File,
+)
+
+data class PlannedPronunciationRecording(
+    val accepted: PronunciationPackAcceptedRecording,
+    val recordingUuid: String,
+    val relativePath: String,
+    val preservedExisting: Boolean,
+    val copyFromArchive: Boolean,
+)
+
+data class PronunciationPackPreview(
+    val archiveFileName: String,
+    val archivePath: String,
+    val archivePrivateBytes: Long,
+    val manifest: PronunciationPackManifest,
+    val accepted: List<PronunciationPackAcceptedRecording>,
+    val rejected: List<PronunciationPackRejectedRow>,
+    val plannedRecordings: List<PlannedPronunciationRecording>,
+    val removedRecordingUuids: List<String>,
+    val existingPack: PronunciationPackEntity?,
+    val existingRecordings: List<PronunciationRecordingEntity>,
+    val proposedPackUuid: String,
+    val generation: String?,
+    val needsNewGeneration: Boolean,
+    val isIdentical: Boolean,
+    val installedBytes: Long,
+    val existingPackBytes: Long,
+    val peakBytes: Long,
+    val spaceRequiredBytes: Long,
+    val spaceAvailableBytes: Long?,
+    val spaceBlocked: Boolean,
+) {
+    val language: SupportedLanguage get() = manifest.supportedLanguage
+    val validCount: Int get() = accepted.size
+    val rejectedCount: Int get() = rejected.size
+    val requiresAcknowledgement: Boolean get() = rejected.isNotEmpty()
+    val canInstall: Boolean get() = accepted.isNotEmpty() && !spaceBlocked
+
+    fun canConfirm(acknowledged: Boolean): Boolean =
+        canInstall && (!requiresAcknowledgement || acknowledged)
+
+    val statusLabel: String
+        get() = when {
+            isIdentical -> "内容一致，无需更改"
+            existingPack != null -> "更新已有发音包"
+            else -> "新安装"
+        }
+
+    val additions: Int get() = plannedRecordings.count { !it.preservedExisting }
+    val retained: Int get() = plannedRecordings.count { it.preservedExisting }
+    val removals: Int get() = removedRecordingUuids.size
+
+    fun rejectionSummary(): String = PronunciationPackErrorKind.entries
+        .mapNotNull { kind ->
+            val count = rejected.count { it.kind == kind }
+            if (count == 0) null else "${kind.label} $count 个"
+        }
+        .joinToString(" · ")
+}
+
+sealed interface PronunciationPackInspectionOutcome {
+    data class Preview(val preview: PronunciationPackPreview) : PronunciationPackInspectionOutcome
+    data class Rejected(
+        val reason: String,
+        val details: List<String> = emptyList(),
+    ) : PronunciationPackInspectionOutcome
+}
+
+data class PronunciationPackAppliedSummary(
+    val language: String,
+    val packageId: String,
+    val version: String,
+    val displayName: String,
+    val packUuid: String,
+    val generation: String,
+    val recordingCount: Int,
+    val installedBytes: Long,
+    val removedRecordings: Int,
+    val rejectedCount: Int,
+    val noChange: Boolean,
+)
+
+sealed interface PronunciationPackInstallOutcome {
+    data class Applied(val summary: PronunciationPackAppliedSummary) : PronunciationPackInstallOutcome
+    data class Stale(val reason: String) : PronunciationPackInstallOutcome
+    data class Failed(val reason: String) : PronunciationPackInstallOutcome
+}
+
+internal class StandardPronunciationPackInspector(
+    private val probe: PronunciationAudioProbe,
+    private val limits: StandardPronunciationZipLimits = StandardPronunciationZipLimits.DEFAULT,
+) {
+    fun inspect(
+        opened: OpenedPronunciationPack,
+        archiveFileName: String,
+        archivePath: String,
+        archivePrivateBytes: Long,
+        workDir: File,
+        existing: ExistingInstalledPack?,
+        availableBytes: Long?,
+        generateUuid: () -> String = { UUID.randomUUID().toString() },
+    ): PronunciationPackInspectionOutcome {
+        val manifest = opened.manifest
+        val language = manifest.supportedLanguage
+        workDir.mkdirs()
+        val rejected = ArrayList<PronunciationPackRejectedRow>()
+        val accepted = ArrayList<PronunciationPackAcceptedRecording>()
+        for (row in opened.table.rows) {
+            if (row.errorKind != null) {
+                rejected += PronunciationPackRejectedRow(
+                    kind = row.errorKind,
+                    sourceRowNumber = row.sourceRowNumber,
+                    recordingId = row.recordingId.takeIf { it.isNotBlank() },
+                    audioPath = row.audioPath.takeIf { it.isNotBlank() },
+                    reason = row.errorReason ?: "无效记录",
+                )
+                continue
+            }
+            val entry = opened.archive.entries[row.audioPath]
+            if (entry == null) {
+                rejected += PronunciationPackRejectedRow(
+                    kind = PronunciationPackErrorKind.MISSING_FILE,
+                    sourceRowNumber = row.sourceRowNumber,
+                    recordingId = row.recordingId,
+                    audioPath = row.audioPath,
+                    reason = "音频文件不存在：${row.audioPath}",
+                )
+                continue
+            }
+            if (entry.uncompressedSize > limits.maxSingleAudioBytes) {
+                rejected += PronunciationPackRejectedRow(
+                    kind = PronunciationPackErrorKind.UNDECODABLE,
+                    sourceRowNumber = row.sourceRowNumber,
+                    recordingId = row.recordingId,
+                    audioPath = row.audioPath,
+                    reason = "音频文件超过单个文件大小上限",
+                )
+                continue
+            }
+            val temp = File(workDir, "probe-${generateUuid()}.bin")
+            val digest = try {
+                opened.archive.copyEntryTo(row.audioPath, temp, limits.maxSingleAudioBytes)
+            } catch (exception: ZipFormatException) {
+                temp.delete()
+                return PronunciationPackInspectionOutcome.Rejected(
+                    "压缩包条目损坏：${exception.message ?: row.audioPath}",
+                )
+            } catch (_: ArchiveEntryMissingException) {
+                temp.delete()
+                rejected += PronunciationPackRejectedRow(
+                    kind = PronunciationPackErrorKind.MISSING_FILE,
+                    sourceRowNumber = row.sourceRowNumber,
+                    recordingId = row.recordingId,
+                    audioPath = row.audioPath,
+                    reason = "音频文件不存在：${row.audioPath}",
+                )
+                continue
+            }
+            val probeResult = try {
+                probe.probe(temp)
+            } catch (exception: RuntimeException) {
+                PronunciationAudioProbeResult.Unplayable(
+                    exception.message?.takeIf { it.isNotBlank() } ?: "无法解码音频",
+                )
+            }
+            val byteSize = temp.length()
+            temp.delete()
+            when (probeResult) {
+                is PronunciationAudioProbeResult.Unplayable -> {
+                    rejected += PronunciationPackRejectedRow(
+                        kind = PronunciationPackErrorKind.UNDECODABLE,
+                        sourceRowNumber = row.sourceRowNumber,
+                        recordingId = row.recordingId,
+                        audioPath = row.audioPath,
+                        reason = probeResult.reason,
+                    )
+                }
+                is PronunciationAudioProbeResult.Playable -> {
+                    if (probeResult.durationMs <= 0L) {
+                        rejected += PronunciationPackRejectedRow(
+                            kind = PronunciationPackErrorKind.UNDECODABLE,
+                            sourceRowNumber = row.sourceRowNumber,
+                            recordingId = row.recordingId,
+                            audioPath = row.audioPath,
+                            reason = "无法读取音频时长",
+                        )
+                    } else {
+                        accepted += PronunciationPackAcceptedRecording(
+                            sourceId = row.recordingId,
+                            normalizedForm = row.normalizedForm,
+                            readingKey = row.readingKey,
+                            label = row.label,
+                            sourceOrder = row.dataIndex,
+                            audioPath = row.audioPath,
+                            contentSha256 = digest.sha256,
+                            byteSize = byteSize,
+                            durationMs = probeResult.durationMs,
+                        )
+                    }
+                }
+            }
+        }
+        if (accepted.isEmpty()) {
+            return PronunciationPackInspectionOutcome.Rejected(
+                reason = "没有可用的录音文件",
+                details = rejected.map { "第 ${it.sourceRowNumber} 行：${it.reason}" },
+            )
+        }
+        val existingPack = existing?.pack
+        val existingRows = existing?.recordings.orEmpty()
+        val existingBySourceId = existingRows
+            .filter { it.sourceId != null }
+            .associateBy { it.sourceId!! }
+        fun compatibleOld(row: PronunciationPackAcceptedRecording): PronunciationRecordingEntity? {
+            val old = existingBySourceId[row.sourceId] ?: return null
+            if (existingPack == null || old.packUuid != existingPack.packUuid) return null
+            if (old.normalizedForm != row.normalizedForm) return null
+            if (old.readingKey != row.readingKey) return null
+            return old
+        }
+        val preservedUuids = accepted.mapNotNull { compatibleOld(it)?.recordingUuid }.toSet()
+        val removed = existingRows.filter { it.recordingUuid !in preservedUuids }
+        val anyFileChanged = accepted.any { row ->
+            val old = compatibleOld(row)
+            old == null ||
+                existingPack?.generation == null ||
+                old.contentSha256 != row.contentSha256 ||
+                old.byteSize != row.byteSize ||
+                old.relativePath == null ||
+                !isReadableFile(existing!!.rootDir, old.relativePath)
+        }
+        val needsNewGeneration = existing == null ||
+            existingPack?.generation == null ||
+            removed.isNotEmpty() ||
+            anyFileChanged
+        val generation = if (needsNewGeneration) {
+            generateUuid()
+        } else {
+            existingPack?.generation
+        }
+        val planned = accepted.map { row ->
+            val old = compatibleOld(row)
+            val recordingUuid = old?.recordingUuid ?: generateUuid()
+            val relativePath = if (needsNewGeneration) {
+                buildPackRelativePath(language.tag, generation!!, recordingUuid, row.audioPath)
+            } else {
+                old!!.relativePath!!
+            }
+            PlannedPronunciationRecording(
+                accepted = row,
+                recordingUuid = recordingUuid,
+                relativePath = relativePath,
+                preservedExisting = old != null,
+                copyFromArchive = needsNewGeneration,
+            )
+        }
+        val existingPackBytes = existingRows.sumOf { it.byteSize }
+        val installedBytes = accepted.sumOf { it.byteSize }
+        val stagedBytes = if (needsNewGeneration) installedBytes else 0L
+        val peakBytes = existingPackBytes + stagedBytes + archivePrivateBytes.coerceAtLeast(0L)
+        val spaceBlocked = availableBytes != null && availableBytes < stagedBytes
+        val isIdentical = existingPack != null &&
+            !needsNewGeneration &&
+            removed.isEmpty() &&
+            existingPack.version == manifest.version &&
+            existingPack.displayName == manifest.name &&
+            existingRows.size == accepted.size &&
+            accepted.all { row ->
+                val old = compatibleOld(row)
+                old != null &&
+                    old.label == row.label &&
+                    old.sourceOrder == row.sourceOrder &&
+                    old.contentSha256 == row.contentSha256 &&
+                    old.byteSize == row.byteSize &&
+                    old.durationMs == row.durationMs
+            }
+        val preview = PronunciationPackPreview(
+            archiveFileName = archiveFileName,
+            archivePath = archivePath,
+            archivePrivateBytes = archivePrivateBytes,
+            manifest = manifest,
+            accepted = accepted,
+            rejected = rejected,
+            plannedRecordings = planned,
+            removedRecordingUuids = removed.map { it.recordingUuid },
+            existingPack = existingPack,
+            existingRecordings = existingRows,
+            proposedPackUuid = existingPack?.packUuid ?: generateUuid(),
+            generation = generation,
+            needsNewGeneration = needsNewGeneration,
+            isIdentical = isIdentical,
+            installedBytes = installedBytes,
+            existingPackBytes = existingPackBytes,
+            peakBytes = peakBytes,
+            spaceRequiredBytes = stagedBytes,
+            spaceAvailableBytes = availableBytes,
+            spaceBlocked = spaceBlocked,
+        )
+        return PronunciationPackInspectionOutcome.Preview(preview)
+    }
+}
+
+private fun isReadableFile(rootDir: File, relativePath: String): Boolean {
+    val file = File(rootDir, relativePath)
+    return file.isFile && file.canRead()
+}
+
+internal fun buildPackRelativePath(
+    language: String,
+    generation: String,
+    recordingUuid: String,
+    archiveAudioPath: String,
+): String {
+    val fileName = archiveAudioPath.substringAfterLast('/')
+    val extension = fileName.substringAfterLast('.', missingDelimiterValue = "")
+        .lowercase()
+        .takeIf { it.isNotEmpty() && EXTENSION_PATTERN.matches(it) }
+        ?: "audio"
+    return "packs/$language/$generation/$recordingUuid.$extension"
+}

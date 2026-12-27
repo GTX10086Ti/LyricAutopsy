@@ -150,4 +150,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** Ticket 11: read-only installed resource counts for the 发音库 surface. */
     abstract fun pronunciationResourceDao(): PronunciationResourceDao
+
+    /** Ticket 12: read/write gateway for installed pronunciation packs. */
+    abstract fun pronunciationPackDao(): PronunciationPackDao
 }

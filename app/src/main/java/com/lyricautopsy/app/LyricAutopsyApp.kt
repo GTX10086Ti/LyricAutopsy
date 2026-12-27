@@ -114,8 +114,14 @@ import com.lyricautopsy.app.playback.BackgroundPlaybackAvailability
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackSessionEntryPoint
 import com.lyricautopsy.app.playback.PlaybackState
+import com.lyricautopsy.app.pronunciation.AndroidPronunciationPackEnvironment
 import com.lyricautopsy.app.pronunciation.ExternalLinkLauncher
+import com.lyricautopsy.app.pronunciation.PronunciationLanguage
 import com.lyricautopsy.app.pronunciation.PronunciationLibraryScreen
+import com.lyricautopsy.app.pronunciation.PronunciationPackEnvironment
+import com.lyricautopsy.app.pronunciation.PronunciationPackImportScreen
+import com.lyricautopsy.app.pronunciation.PronunciationPackPicker
+import com.lyricautopsy.app.pronunciation.PronunciationPackRepository
 import com.lyricautopsy.app.pronunciation.PronunciationResourceCatalog
 import com.lyricautopsy.app.review.REVIEW_EVENT_WRITE_ERROR_TEST_TAG
 import com.lyricautopsy.app.review.ReviewEventWriter
@@ -242,6 +248,10 @@ fun LyricAutopsyApp(
     pronunciationResourceCatalog: PronunciationResourceCatalog = PronunciationResourceCatalog.default(),
     /** Ticket 11: external browser launcher seam; null uses the Android ACTION_VIEW launcher. */
     pronunciationLinkLauncher: ExternalLinkLauncher? = null,
+    /** Ticket 12: local ZIP environment seam; null uses Android private storage and SAF. */
+    pronunciationPackEnvironment: PronunciationPackEnvironment? = null,
+    /** Ticket 12: injectable picker seam; null launches the Android SAF document picker. */
+    pronunciationPackPicker: PronunciationPackPicker? = null,
 ) {
     // Ticket 22 / P17, P19: one preparation seam for the whole app. Song detail,
     // a lexeme context and a revealed review answer all prepare the same
@@ -294,6 +304,19 @@ fun LyricAutopsyApp(
     var vocabularyManagementStartWithImport by rememberSaveable { mutableStateOf(false) }
     var vocabularyManagementInitialLanguage by rememberSaveable { mutableStateOf("en") }
     var pronunciationLibraryOpen by rememberSaveable { mutableStateOf(false) }
+    var pronunciationPackImportOpen by rememberSaveable { mutableStateOf(false) }
+    var pronunciationLibraryFocusLanguage by rememberSaveable { mutableStateOf<String?>(null) }
+    val packEnvironment = pronunciationPackEnvironment ?: remember(applicationContext) {
+        AndroidPronunciationPackEnvironment(applicationContext)
+    }
+    val packRepository = remember(database, packEnvironment) {
+        database?.let { db -> PronunciationPackRepository(db, packEnvironment) }
+    }
+    LaunchedEffect(packRepository) {
+        if (packRepository != null) {
+            runCatching { packRepository.cleanupUnreferencedFiles() }
+        }
+    }
     var topBarMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
     var diagnosticsTracks by remember { mutableStateOf<List<LibraryTrack>>(emptyList()) }
@@ -795,6 +818,7 @@ fun LyricAutopsyApp(
         vocabularyManagementOpen = false
         vocabularyManagementStartWithImport = false
         pronunciationLibraryOpen = false
+        pronunciationPackImportOpen = false
         managedTrack = TrackDetailIdentity(trackId = 0L)
         reextractionPreviewTrackId = 0L
         reextractionPreviewVersionUuid = null
@@ -886,6 +910,7 @@ fun LyricAutopsyApp(
                                 },
                                 onOpenPronunciationLibrary = {
                                     topBarMenuExpanded = false
+                                    pronunciationPackImportOpen = false
                                     pronunciationLibraryOpen = true
                                 },
                             )
@@ -1381,9 +1406,13 @@ fun LyricAutopsyApp(
 
     if (pronunciationLibraryOpen) {
         PronunciationLibraryScreen(
-            onBack = { pronunciationLibraryOpen = false },
+            onBack = {
+                pronunciationLibraryOpen = false
+                pronunciationPackImportOpen = false
+            },
             onLocalImport = { language ->
                 pronunciationLibraryOpen = false
+                pronunciationPackImportOpen = false
                 vocabularyManagementInitialLanguage = language.tag
                 vocabularyManagementStartWithImport = true
                 vocabularyManagementOpen = true
@@ -1391,6 +1420,27 @@ fun LyricAutopsyApp(
             resourceDao = database?.pronunciationResourceDao(),
             catalog = pronunciationResourceCatalog,
             linkLauncher = pronunciationLinkLauncher,
+            onImportPack = { language ->
+                pronunciationLibraryFocusLanguage = language.tag
+                if (packRepository != null) {
+                    pronunciationPackImportOpen = true
+                }
+            },
+            focusLanguage = pronunciationLibraryFocusLanguage?.let { tag ->
+                PronunciationLanguage.entries.firstOrNull { it.tag == tag }
+            },
+        )
+    }
+
+    if (pronunciationPackImportOpen && packRepository != null) {
+        PronunciationPackImportScreen(
+            repository = packRepository,
+            environment = packEnvironment,
+            picker = pronunciationPackPicker,
+            onInstalled = { language ->
+                pronunciationLibraryFocusLanguage = language.tag
+            },
+            onBack = { pronunciationPackImportOpen = false },
         )
     }
 

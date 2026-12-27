@@ -203,17 +203,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 12 — Install a standard pronunciation ZIP offline
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 02
 - **What to build:** Pick, inspect and install a local format 1 audio pack whose recordings remain available after deleting the ZIP.
 - **Reference:** Stories 60, 63–64, 68 · Checks 9, 28 (installation and lookup)
 
 ### Acceptance criteria
 
-- [ ] Pick Japanese and English pronunciation archives through Android. Read the manifest and UTF-8 recording table, validate stable package and recording identities and decode the actual media. Show valid counts, errors, installed size and peak space.
-- [ ] Reject unsupported, malformed, empty or wholly unplayable input, duplicate IDs, conflicting paths, traversal, excessive entries and excessive expanded bytes. Bound reads during extraction. Verify rejected input leaves the library intact.
-- [ ] Confirm a fresh install into private storage, delete both sources, restart offline and decode indexed files for each language. Reimport identical content without duplicates. Verify no enrollment, assignment or dictionary change.
-- [ ] On MuMu compare A 09 and 10 for file preview, errors, confirmation and installed counts in both languages. Delete captures immediately after comparison.
+- [x] Pick Japanese and English pronunciation archives through Android. Read the manifest and UTF-8 recording table, validate stable package and recording identities and decode the actual media. Show valid counts, errors, installed size and peak space.
+- [x] Reject unsupported, malformed, empty or wholly unplayable input, duplicate IDs, conflicting paths, traversal, excessive entries and excessive expanded bytes. Bound reads during extraction. Verify rejected input leaves the library intact.
+- [x] Confirm a fresh install into private storage, delete both sources, restart offline and decode indexed files for each language. Reimport identical content without duplicates. Verify no enrollment, assignment or dictionary change.
+- [x] On MuMu compare A 09 and 10 for file preview, errors, confirmation and installed counts in both languages. Delete captures immediately after comparison.
+
+**Verification** — Added a bounded single-pass standard format-1 ZIP reader (`manifest.json` + strict UTF-8 `pronunciation.csv`, `type=pronunciation`; dictionary/combined editions clearly rejected until Ticket 13) that enforces entry/expanded-byte limits, rejects traversal, duplicate/conflicting paths, duplicate recording IDs, unsupported/broken/encrypted/ZIP64 archives, and verifies real decodable media (`MediaExtractor`/`MediaCodec` probe, duration, SHA-256, byte size). Preview shows language/package/version, valid counts, per-row errors, installed size, peak space and free-space blocking; partial failures require explicit acknowledgement and a pack with no playable recordings is rejected. Confirmed installs stage audio into immutable private generations under `filesDir/pronunciation`, publish `pronunciation_packs`/`pronunciation_recordings` in one Room transaction with `(language, packageId)` + `recording_id` identity (UUID preserved when headword and reading key agree, including NULL), clean obsolete files and make identical reimport a no-op with stable UUIDs; no lexeme, occurrence, target, link or dictionary rows change. The 发音库 surface lists installed packs and counts for both languages and adds `导入资源包` while keeping the Ticket 11 CSV/TSV route. `:app:compileDebugKotlin`, `:app:lintDebug`, `:app:testDebugUnitTest` (135 classes, 1461 tests, 0 failures), `:app:compileDebugAndroidTestKotlin` and `PronunciationPackRepositoryDeviceTest` + `PronunciationPackImportScreenDeviceTest` + `PronunciationPackShellDeviceTest` (11/11 on MuMu API 35 after one transient 30 s Compose wait timeout on the first run) passed. On MuMu A 09/A 10, Japanese/English previews, partial-error acknowledgement, unsupported-version rejection, confirmation/applied state, installed counts and restart after deleting the source ZIPs were compared against Storyboard A; differences (pronunciation-only edition, inline error list, peak-space line) were recorded as intentional and all captures and device fixtures were deleted.
 
 ---
 
