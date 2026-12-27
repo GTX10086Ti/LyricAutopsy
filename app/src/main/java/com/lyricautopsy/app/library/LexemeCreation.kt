@@ -223,9 +223,8 @@ class RoomLexemeLibraryRepository(
                 if (lexeme == null) {
                     return@withTransaction RecallCueOutcome.Failed("词条不存在，无法保存区分提示")
                 }
-                if (!lexeme.learnerCreated) {
-                    return@withTransaction RecallCueOutcome.Failed("只能为自建词条保存区分提示")
-                }
+                // Ticket 07: the cue belongs to one lexeme id and may be written
+                // for extracted same-headword peers as well as created entries.
                 val updated = lexemeDao.updateRecallCue(lexemeId, normalized)
                 check(updated == 1) { "无法保存区分提示" }
                 RecallCueOutcome.Saved(lexemeId, normalized)

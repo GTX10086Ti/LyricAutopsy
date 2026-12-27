@@ -473,8 +473,11 @@ interface LexemeDao : LexemeDataSource, ReviewLexemeDataSource {
     )
     suspend fun learnerCreatedHeadwordsFor(language: String): List<String>
 
-    /** Ticket 04: only a learner-created entry stores a user-written recall cue. */
-    @Query("UPDATE lexemes SET recallCue = :cue WHERE id = :lexemeId AND learnerCreated = 1")
+    /**
+     * Ticket 07: any lexeme may carry a learner-written recall cue, including
+     * extracted same-headword peers. The write targets exactly one row id.
+     */
+    @Query("UPDATE lexemes SET recallCue = :cue WHERE id = :lexemeId")
     suspend fun updateRecallCue(lexemeId: Long, cue: String?): Int
 
     /**

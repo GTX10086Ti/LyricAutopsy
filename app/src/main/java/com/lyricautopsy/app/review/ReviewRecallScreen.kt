@@ -43,6 +43,8 @@ data class ReviewRecallCard(
     val normalizedForm: String,
     val position: Int,
     val total: Int,
+    /** Ticket 07: learner-written cue of this exact lexeme; never derived from answer data. */
+    val recallCue: String? = null,
 ) {
     /** Persisted tag resolved to the UI label; unknown tags stay as stored. */
     val languageLabel: String
@@ -53,6 +55,10 @@ data class ReviewRecallCard(
 
     val progressLabel: String
         get() = "第 $position / $total 词条"
+
+    /** Explicitly written cue only; a blank cue shows nothing extra before reveal. */
+    val cueLabel: String?
+        get() = recallCue?.trim()?.takeIf { it.isNotEmpty() }?.let { "区分提示：$it" }
 
     /** Screen-reader text: the lexeme and its language, nothing else. */
     val contentDescription: String
@@ -127,6 +133,7 @@ private fun cardAt(
         normalizedForm = entry.normalizedForm,
         position = present.indexOf(lexemeId) + 1,
         total = present.size,
+        recallCue = entry.recallCue,
     )
 }
 
@@ -212,6 +219,16 @@ fun ReviewRecallScreen(
                         contentDescription = card.contentDescription
                     },
             )
+            // Ticket 07: only the learner's own cue may appear before reveal.
+            card.cueLabel?.let { cue ->
+                Text(
+                    text = cue,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("review_recall_cue"),
+                )
+            }
             ReviewStageNotices(notices)
             Text(
                 text = "先判断，再展开详情",

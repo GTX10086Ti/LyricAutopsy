@@ -809,26 +809,35 @@ internal val ReviewSessionStateSaver = listSaver<ReviewSessionState?, Any>(
 
 /**
  * Ticket 16: saves the started session's frozen lexeme snapshot as a flat list
- * of `(id, languageTag, normalizedForm)` triples.
+ * of `(id, languageTag, normalizedForm, recallCue)` entries.
  *
  * The live entries Flow follows the current learning scope, so a scope edit can
  * drop the card on screen or reorder the round. The snapshot is what keeps the
  * ordered identities, current card and completed set stable across scope
- * changes and recreation; a malformed triple is skipped instead of restoring a
- * half-valid entry. An older save without this slot simply restores an empty
- * snapshot and falls back to the live entries as before.
+ * changes and recreation; a malformed entry is skipped instead of restoring a
+ * half-valid one. An older save without this slot simply restores an empty
+ * snapshot and falls back to the live entries as before. Ticket 07 adds the
+ * learner-written cue so a recreated recall page still shows the same cue.
  */
 internal val ReviewSessionEntriesSaver = listSaver<List<ReviewLexemeEntry>, Any>(
     save = { entries ->
-        entries.flatMap { listOf(it.lexemeId, it.languageTag, it.normalizedForm) }
+        entries.flatMap {
+            listOf(it.lexemeId, it.languageTag, it.normalizedForm, it.recallCue.orEmpty())
+        }
     },
     restore = { slots ->
-        slots.chunked(3).mapNotNull { chunk ->
-            if (chunk.size != 3) return@mapNotNull null
+        slots.chunked(4).mapNotNull { chunk ->
+            if (chunk.size != 4) return@mapNotNull null
             val id = (chunk[0] as? Number)?.toLong() ?: return@mapNotNull null
             val language = chunk[1] as? String ?: return@mapNotNull null
             val form = chunk[2] as? String ?: return@mapNotNull null
-            ReviewLexemeEntry(lexemeId = id, languageTag = language, normalizedForm = form)
+            val cue = (chunk[3] as? String)?.takeIf { it.isNotEmpty() }
+            ReviewLexemeEntry(
+                lexemeId = id,
+                languageTag = language,
+                normalizedForm = form,
+                recallCue = cue,
+            )
         }
     },
 )

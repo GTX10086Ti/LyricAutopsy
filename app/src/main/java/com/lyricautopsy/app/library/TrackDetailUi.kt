@@ -3674,7 +3674,7 @@ internal fun LexemeUserContentEditor(
     onDismiss: (() -> Unit)? = null,
     /** Ticket 04: corrections resolve over the saved creation snapshot, including blanks. */
     learnerCreated: Boolean = false,
-    /** Ticket 04: learner-written recall cue stored on the lexeme row. */
+    /** Ticket 04/07: learner-written recall cue stored on the lexeme row. */
     recallCue: String? = null,
 ) {
     val japanese = language == "ja"
@@ -3831,27 +3831,27 @@ internal fun LexemeUserContentEditor(
                 onClick = { actions.setFamiliarity(lexemeId, Familiarity.KNOWN) },
             )
         }
-        if (learnerCreated) {
-            StudyTextField(
-                value = recallCueDraft ?: recallCue.orEmpty(),
-                onValueChange = { recallCueDraft = it },
-                label = "区分提示（仅用于区分同名词条）",
-                imeAction = ImeAction.Done,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("lexeme_recall_cue_field"),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TertiaryStudyButton(
-                    onClick = {
-                        actions.setRecallCue(lexemeId, recallCueDraft ?: recallCue)
-                        recallCueDraft = null
-                    },
-                    enabled = recallCueDraft != null && recallCueDraft != recallCue.orEmpty(),
-                    modifier = Modifier.testTag("lexeme_recall_cue_save"),
-                ) {
-                    Text("保存区分提示")
-                }
+        // Ticket 07: every learning entry may carry its own learner-written cue,
+        // including extracted same-headword peers.
+        StudyTextField(
+            value = recallCueDraft ?: recallCue.orEmpty(),
+            onValueChange = { recallCueDraft = it },
+            label = "区分提示（仅用于区分同名词条）",
+            imeAction = ImeAction.Done,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("lexeme_recall_cue_field"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TertiaryStudyButton(
+                onClick = {
+                    actions.setRecallCue(lexemeId, recallCueDraft ?: recallCue)
+                    recallCueDraft = null
+                },
+                enabled = recallCueDraft != null && recallCueDraft != recallCue.orEmpty(),
+                modifier = Modifier.testTag("lexeme_recall_cue_save"),
+            ) {
+                Text("保存区分提示")
             }
         }
         StudyTextField(

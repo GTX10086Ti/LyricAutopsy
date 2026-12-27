@@ -140,6 +140,42 @@ class StudyScopePolicyTest {
     }
 
     @Test
+    fun `same headword peers inherit group membership but keep individual preferences`() {
+        val memberships = mapOf("n5" to setOf("生"))
+        val lexemes = listOf(
+            ScopeLexemeCandidate(1L, "生", StudyPreference.FOLLOW),
+            ScopeLexemeCandidate(2L, "生", StudyPreference.IGNORE),
+            ScopeLexemeCandidate(3L, "生", StudyPreference.FORCE),
+        )
+
+        assertEquals(
+            setOf(1L, 3L),
+            StudyScopePolicy.proposedInScopeLexemeIds(
+                lexemes, ScopeMode.SELECTED, setOf("n5"), memberships,
+            ),
+        )
+        // Without the selected group only the FORCE peer remains eligible.
+        assertEquals(
+            setOf(3L),
+            StudyScopePolicy.proposedInScopeLexemeIds(
+                lexemes, ScopeMode.SELECTED, emptySet(), memberships,
+            ),
+        )
+        // Swapping preferences swaps the eligible peers; the headword is not the identity.
+        val swapped = listOf(
+            ScopeLexemeCandidate(1L, "生", StudyPreference.IGNORE),
+            ScopeLexemeCandidate(2L, "生", StudyPreference.FORCE),
+            ScopeLexemeCandidate(3L, "生", StudyPreference.FOLLOW),
+        )
+        assertEquals(
+            setOf(2L, 3L),
+            StudyScopePolicy.proposedInScopeLexemeIds(
+                swapped, ScopeMode.SELECTED, setOf("n5"), memberships,
+            ),
+        )
+    }
+
+    @Test
     fun `language normalization falls back to English for unsupported tags`() {
         assertEquals(SupportedLanguage.JAPANESE, StudyScopePolicy.normalizeLanguage("ja"))
         assertEquals(SupportedLanguage.ENGLISH, StudyScopePolicy.normalizeLanguage("en"))

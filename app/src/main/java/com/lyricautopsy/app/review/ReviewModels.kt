@@ -17,6 +17,12 @@ data class ReviewLexemeEntry(
     val languageTag: String,
     @ColumnInfo(name = "normalizedForm")
     val normalizedForm: String,
+    /**
+     * Ticket 07: the learner-written recall cue of this exact lexeme row. Never
+     * derived from a gloss, part of speech, reading or audio label.
+     */
+    @ColumnInfo(name = "recallCue")
+    val recallCue: String? = null,
 )
 
 /** Room projection for `GROUP BY language`; only supported tags reach the UI. */

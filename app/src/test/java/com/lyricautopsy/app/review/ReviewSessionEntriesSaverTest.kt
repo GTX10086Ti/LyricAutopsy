@@ -12,16 +12,16 @@ import org.junit.Test
  */
 class ReviewSessionEntriesSaverTest {
     @Test
-    fun `session entries round-trip with language and form`() {
+    fun `session entries round-trip with language form and cue`() {
         val entries = listOf(
-            ReviewLexemeEntry(1L, "en", "happy"),
+            ReviewLexemeEntry(1L, "en", "happy", recallCue = "joy"),
             ReviewLexemeEntry(2L, "ja", "心"),
-            ReviewLexemeEntry(3L, "en", "harbor"),
+            ReviewLexemeEntry(3L, "ja", "生", recallCue = "食物相关"),
         )
 
         val slots = save(entries)
 
-        assertEquals(9, slots.size)
+        assertEquals(12, slots.size)
         assertEquals(entries, restore(slots))
     }
 
@@ -34,18 +34,18 @@ class ReviewSessionEntriesSaverTest {
     }
 
     @Test
-    fun `malformed or partial triples are skipped instead of inventing entries`() {
+    fun `malformed or partial entries are skipped instead of inventing entries`() {
         val slots = listOf<Any>(
-            1L, "en", "happy",
-            "not-a-number", "ja", "心",
-            3L, "ja", "空",
+            1L, "en", "happy", "",
+            "not-a-number", "ja", "心", "",
+            3L, "ja", "空", "空の",
             4L, "en",
         )
 
         assertEquals(
             listOf(
                 ReviewLexemeEntry(1L, "en", "happy"),
-                ReviewLexemeEntry(3L, "ja", "空"),
+                ReviewLexemeEntry(3L, "ja", "空", recallCue = "空の"),
             ),
             restore(slots),
         )

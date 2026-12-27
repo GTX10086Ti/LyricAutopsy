@@ -319,7 +319,7 @@ class LexemeCreationRepositoryDeviceTest {
         reopenedContent.clearOverride(created.lexemeId, UserOverrideField.MEANING)
         assertTrue(resolved(database, contentOf(reopenedContent, created.lexemeId)).meaning.isMissing)
 
-        // Extracted lexemes keep their existing correction/reset behavior and no cue write.
+        // Extracted lexemes keep their existing correction/reset behavior.
         val extractedId = database.lexemeDao().insertLexeme(
             com.lyricautopsy.app.data.LexemeEntity(
                 externalUuid = "extracted-linger",
@@ -333,7 +333,18 @@ class LexemeCreationRepositoryDeviceTest {
                 createdAt = 10L,
             ),
         )
-        assertTrue(repository.setRecallCue(extractedId, "cue") is RecallCueOutcome.Failed)
+        // Ticket 07: an extracted lexeme may store its own cue; its created peer is untouched.
+        val reopenedRepository = RoomLexemeLibraryRepository(
+            database,
+            now = { 500L },
+            newExternalUuid = { "uuid-unused" },
+        )
+        assertEquals(
+            RecallCueOutcome.Saved(extractedId, "cue"),
+            reopenedRepository.setRecallCue(extractedId, "  cue  "),
+        )
+        assertEquals("cue", requireNotNull(database.lexemeDao().lexemeById(extractedId)).recallCue)
+        assertNull(requireNotNull(database.lexemeDao().lexemeById(created.lexemeId)).recallCue)
         reopenedContent.setOverride(extractedId, UserOverrideField.MEANING, "久久不散")
         val extractedResolved = resolveLexemeFields(
             language = "en",

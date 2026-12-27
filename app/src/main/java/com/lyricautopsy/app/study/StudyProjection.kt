@@ -31,6 +31,7 @@ object StudyProjection {
      */
     const val SCOPED_SELECT: String =
         "SELECT l.id AS lexemeId, l.language AS language, l.normalizedForm AS normalizedForm, " +
+            "l.recallCue AS recallCue, " +
             "COALESCE(p.preference, 'FOLLOW') AS preference, " +
             "COALESCE(u.familiarity, 'UNKNOWN') AS familiarity, " +
             "r.dueAt AS dueAt, " +
@@ -102,7 +103,8 @@ object StudyProjection {
     /** SINGLE/MIXED candidates: exactly `inScope = 1 AND (isNew = 1 OR isDue = 1)`. */
     const val QUEUE_ENTRIES: String =
         SCOPED_BY_LANGUAGES + " " +
-            "SELECT lexemeId AS lexemeId, language AS language, normalizedForm AS normalizedForm " +
+            "SELECT lexemeId AS lexemeId, language AS language, normalizedForm AS normalizedForm, " +
+            "recallCue AS recallCue " +
             "FROM scoped " +
             "WHERE inScope = 1 AND (dueAt <= :now OR (dueAt IS NULL AND familiarity <> 'KNOWN')) " +
             "ORDER BY language ASC, normalizedForm ASC, lexemeId ASC"

@@ -308,7 +308,9 @@ internal fun ReviewDetailAnswer(
                 modifier = Modifier.testTag("review_detail_contexts_empty"),
             )
         }
-        if (head != null || (hasRecord && learnerCreated)) {
+        // Ticket 07: a stored lexeme row carries its own part of speech even
+        // when the answer has no active lyric example.
+        if (head != null || hasRecord) {
             Text(
                 text = "词性：${resolvedFields.partOfSpeech.value ?: "词性未标注"}",
                 style = MaterialTheme.typography.bodyMedium,

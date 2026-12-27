@@ -121,17 +121,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 07 — Review same-headword lexemes independently
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 03
 - **What to build:** Study two meanings of 生 in the same group with separate preferences, recall cues and ratings.
 - **Reference:** Stories 26, 29–30, 51 · Checks 18, 21, 42 (study and reveal)
 
 ### Acceptance criteria
 
-- [ ] Seed two 生 entries. Group import includes both by language and normalized headword without creating more entries. Exercise 跟随分组, 强制学习 and 忽略 separately.
-- [ ] Show only the ordinary prompt and an explicitly written 区分提示 before reveal. Test blank and populated cues. Inspect TalkBack actions and labels for leaks of reading, meaning, part of speech or audio.
-- [ ] Reveal, provisionally rate and submit one entry. Verify only its history, familiarity and schedule change. Reopen and restore both entries with independent preferences and cues.
-- [ ] On MuMu compare A 06 before and after reveal, with and without a cue, and after advancing to the other 生. Delete captures immediately after comparison.
+- [x] Seed two 生 entries. Group import includes both by language and normalized headword without creating more entries. Exercise 跟随分组, 强制学习 and 忽略 separately.
+- [x] Show only the ordinary prompt and an explicitly written 区分提示 before reveal. Test blank and populated cues. Inspect TalkBack actions and labels for leaks of reading, meaning, part of speech or audio.
+- [x] Reveal, provisionally rate and submit one entry. Verify only its history, familiarity and schedule change. Reopen and restore both entries with independent preferences and cues.
+- [x] On MuMu compare A 06 before and after reveal, with and without a cue, and after advancing to the other 生. Delete captures immediately after comparison.
+
+**Verification** — Group membership (language + normalized headword) now demonstrably includes both 生 peers without creating lexemes, while `FOLLOW`/`FORCE`/`IGNORE`, familiarity, history and schedule stay per lexeme ID. The review queue projects each lexeme's own learner-written `recallCue`; before reveal the prompt shows only headword/language plus an optional `区分提示：…` (blank shows nothing), and unmerged TalkBack text, content/state descriptions, actions and tags contain no reading, meaning, part of speech, audio or answer leaks; reveal is silent and only `下一词` commits the provisional rating for that one peer. Recall cues can now be written for any existing lexeme (including extracted same-headword peers) and editing one peer never touches its twin; `ReviewDetailAnswer` shows POS for extracted entries without active lyric contexts. `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug`, `:app:testDebugUnitTest` (136 classes, 1466 tests, 0 failures) and `SameHeadwordReviewDeviceTest` + `ReviewRecallUiTest` + `ReviewDetailContextsUiTest` (27/27 on MuMu API 35) passed, plus the affected review/creation/migration device batches. On MuMu A 06, prompt without a cue, prompt with a populated cue, revealed answer and advancing to the other 生 were compared against Storyboard A (the revealed answer's missing POS was fixed and recaptured); remaining differences are pre-existing header/rating layout and the `区分提示：` punctuation, and all captures and fixtures were deleted.
 
 ---
 
