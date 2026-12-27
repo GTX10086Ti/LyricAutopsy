@@ -181,17 +181,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 11 — Offer optional resource links by language
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** None — can start immediately
 - **What to build:** Let a learner find Japanese or English downloads and deliberately open an external browser while retaining a fully offline app.
 - **Reference:** Stories 60–61 · Check 17 (app link handling)
 
 ### Acceptance criteria
 
-- [ ] On a clean install and upgrade, show optional dictionary, audio and combined resources by language, with a local import route. Installed content remains usable without a download.
-- [ ] Use a test destination to verify the selected link opens only on tap. Handle no browser and returning without a file. Inspect the installed manifest for absence of Internet permission and confirm no automatic fetch.
-- [ ] Keep unreleased destinations distinct from verified downloads. Record real-link acceptance separately in Tickets 34 and 35.
-- [ ] On MuMu compare A 10 for empty and installed libraries, language selection, resource actions and return from the browser. Delete captures immediately after comparison.
+- [x] On a clean install and upgrade, show optional dictionary, audio and combined resources by language, with a local import route. Installed content remains usable without a download.
+- [x] Use a test destination to verify the selected link opens only on tap. Handle no browser and returning without a file. Inspect the installed manifest for absence of Internet permission and confirm no automatic fetch.
+- [x] Keep unreleased destinations distinct from verified downloads. Record real-link acceptance separately in Tickets 34 and 35.
+- [x] On MuMu compare A 10 for empty and installed libraries, language selection, resource actions and return from the browser. Delete captures immediately after comparison.
+
+**Verification** — Added the overflow-menu 发音库 surface (Storyboard A 10) with real local installed counts from `vocabulary_entries`/`pronunciation_packs`/`pronunciation_recordings`, 日语/英语 selection with an explicit empty state, a local CSV/TSV import route (ZIP import remains Tickets 12–13), and a 可选下载 sheet offering 词典/发音/合并包 per language. The shipped catalog marks every destination 未发布 (no fake links; real-link acceptance stays Tickets 34–35); an injectable catalog/launcher seam accepts verified https test destinations that open `ACTION_VIEW` + `CATEGORY_BROWSABLE` with the exact URL only on tap, show a clear no-browser message, and leave state untouched on return. `:app:compileDebugKotlin`, `:app:lintDebug`, `:app:testDebugUnitTest` (132 classes, 1426 tests, 0 failures), `:app:compileDebugAndroidTestKotlin` and the new device classes `PronunciationLibraryScreenDeviceTest` + `PronunciationLibraryShellDeviceTest` (9/9 on MuMu API 35) passed; the installed manifest requests no `INTERNET`/`ACCESS_NETWORK_STATE` permission and the merged manifest adds the `ACTION_VIEW` + `https` query. On MuMu (720×1280, 320 dpi, dark, font scale 1.0) A 10 was compared for empty/installed libraries, language selection, unreleased vs verified actions, Chrome launch with the test URL, no-browser feedback and browser return; differences (icon vs text 导入资源, real counts, 导入本地资源 until ZIP import, status labels) were recorded as intentional and all captures/fixtures were deleted.
 
 ---
 

@@ -147,4 +147,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** Ticket 13: shared study eligibility projection and per-language scope state. */
     abstract fun studyScopeDao(): StudyScopeDao
+
+    /** Ticket 11: read-only installed resource counts for the 发音库 surface. */
+    abstract fun pronunciationResourceDao(): PronunciationResourceDao
 }

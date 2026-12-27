@@ -62,9 +62,13 @@ internal fun VocabularyManagementScreen(
     scopeRepository: LearningScopeRepository? = null,
     /** Ticket 20: multi-Song re-extraction preview and confirmation seam. */
     reextractionPreviewSource: ReextractionPreviewSource? = null,
+    /** Ticket 11: local import route from 发音库 opens this language directly. */
+    initialLanguage: String = "en",
+    /** Ticket 11: local import route from 发音库 starts on the import preview. */
+    startWithImport: Boolean = false,
 ) {
-    var language by rememberSaveable { mutableStateOf("en") }
-    var importOpen by rememberSaveable { mutableStateOf(false) }
+    var language by rememberSaveable { mutableStateOf(initialLanguage) }
+    var importOpen by rememberSaveable { mutableStateOf(startWithImport) }
     var scopeLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     var reextractionOpen by rememberSaveable { mutableStateOf(false) }
     var reextractionNotice by remember { mutableStateOf<String?>(null) }

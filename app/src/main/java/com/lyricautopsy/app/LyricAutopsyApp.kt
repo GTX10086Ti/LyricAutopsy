@@ -114,6 +114,9 @@ import com.lyricautopsy.app.playback.BackgroundPlaybackAvailability
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackSessionEntryPoint
 import com.lyricautopsy.app.playback.PlaybackState
+import com.lyricautopsy.app.pronunciation.ExternalLinkLauncher
+import com.lyricautopsy.app.pronunciation.PronunciationLibraryScreen
+import com.lyricautopsy.app.pronunciation.PronunciationResourceCatalog
 import com.lyricautopsy.app.review.REVIEW_EVENT_WRITE_ERROR_TEST_TAG
 import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewFinalResult
@@ -235,6 +238,10 @@ fun LyricAutopsyApp(
      */
     playbackEntryRequest: PlaybackSessionEntryPoint? = null,
     onPlaybackEntryConsumed: () -> Unit = {},
+    /** Ticket 11: optional resource catalog; shipped default has no published links. */
+    pronunciationResourceCatalog: PronunciationResourceCatalog = PronunciationResourceCatalog.default(),
+    /** Ticket 11: external browser launcher seam; null uses the Android ACTION_VIEW launcher. */
+    pronunciationLinkLauncher: ExternalLinkLauncher? = null,
 ) {
     // Ticket 22 / P17, P19: one preparation seam for the whole app. Song detail,
     // a lexeme context and a revealed review answer all prepare the same
@@ -284,6 +291,9 @@ fun LyricAutopsyApp(
     var dictionaryLookupDisplay by rememberSaveable { mutableStateOf<String?>(null) }
     var dataSheetOpen by rememberSaveable { mutableStateOf(false) }
     var vocabularyManagementOpen by rememberSaveable { mutableStateOf(false) }
+    var vocabularyManagementStartWithImport by rememberSaveable { mutableStateOf(false) }
+    var vocabularyManagementInitialLanguage by rememberSaveable { mutableStateOf("en") }
+    var pronunciationLibraryOpen by rememberSaveable { mutableStateOf(false) }
     var topBarMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
     var diagnosticsTracks by remember { mutableStateOf<List<LibraryTrack>>(emptyList()) }
@@ -778,6 +788,8 @@ fun LyricAutopsyApp(
         dictionaryLookupDisplay = null
         dataSheetOpen = false
         vocabularyManagementOpen = false
+        vocabularyManagementStartWithImport = false
+        pronunciationLibraryOpen = false
         managedTrack = TrackDetailIdentity(trackId = 0L)
         reextractionPreviewTrackId = 0L
         reextractionPreviewVersionUuid = null
@@ -863,7 +875,13 @@ fun LyricAutopsyApp(
                                 },
                                 onOpenVocabulary = {
                                     topBarMenuExpanded = false
+                                    vocabularyManagementStartWithImport = false
+                                    vocabularyManagementInitialLanguage = "en"
                                     vocabularyManagementOpen = true
+                                },
+                                onOpenPronunciationLibrary = {
+                                    topBarMenuExpanded = false
+                                    pronunciationLibraryOpen = true
                                 },
                             )
                         }
@@ -1329,7 +1347,10 @@ fun LyricAutopsyApp(
     if (vocabularyManagementOpen) {
         VocabularyManagementScreen(
             dao = database?.vocabularyDao(),
-            onBack = { vocabularyManagementOpen = false },
+            onBack = {
+                vocabularyManagementOpen = false
+                vocabularyManagementStartWithImport = false
+            },
             vocabularyImportInteractor = vocabularyImportInteractor,
             dictionaryImportRepository = vocabularyDictionaryRepository,
             membershipRepository = vocabularyMembershipRepository,
@@ -1337,6 +1358,23 @@ fun LyricAutopsyApp(
             importRoutePreferencesStore = importRoutePreferencesStore,
             scopeRepository = learningScopeRepository,
             reextractionPreviewSource = previewSource,
+            initialLanguage = vocabularyManagementInitialLanguage,
+            startWithImport = vocabularyManagementStartWithImport,
+        )
+    }
+
+    if (pronunciationLibraryOpen) {
+        PronunciationLibraryScreen(
+            onBack = { pronunciationLibraryOpen = false },
+            onLocalImport = { language ->
+                pronunciationLibraryOpen = false
+                vocabularyManagementInitialLanguage = language.tag
+                vocabularyManagementStartWithImport = true
+                vocabularyManagementOpen = true
+            },
+            resourceDao = database?.pronunciationResourceDao(),
+            catalog = pronunciationResourceCatalog,
+            linkLauncher = pronunciationLinkLauncher,
         )
     }
 
@@ -1362,6 +1400,7 @@ private fun BoxTopBarOverflow(
     onExpandedChange: (Boolean) -> Unit,
     onOpenData: () -> Unit,
     onOpenVocabulary: () -> Unit,
+    onOpenPronunciationLibrary: () -> Unit,
 ) {
     androidx.compose.foundation.layout.Box {
         IconButton(
@@ -1374,6 +1413,11 @@ private fun BoxTopBarOverflow(
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
             DropdownMenuItem(text = { Text("词库管理") }, onClick = onOpenVocabulary, modifier = Modifier.testTag("open_vocabulary_management"))
+            DropdownMenuItem(
+                text = { Text("发音库") },
+                onClick = onOpenPronunciationLibrary,
+                modifier = Modifier.testTag("open_pronunciation_library"),
+            )
             DropdownMenuItem(
                 text = { Text("数据与备份") },
                 onClick = onOpenData,
