@@ -457,7 +457,9 @@ class PronunciationPackRepositoryDeviceTest {
             .filter { it.recordingUuid in updatePreview.removedRecordingUuids }
             .map { it.sourceId })
 
-        val summary = applied(repository.install(updatePreview, acknowledged = false))
+        val summary = applied(
+            repository.install(updatePreview, acknowledged = false, replaceConfirmed = true),
+        )
         assertFalse(summary.noChange)
         assertEquals(oldPack.packUuid, summary.packUuid)
         assertEquals(1, summary.removedRecordings)

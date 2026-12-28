@@ -44,6 +44,7 @@ class PronunciationPackRepository(
         archiveFileName: String,
         archivePrivateBytes: Long,
         simpleLanguage: SupportedLanguage? = null,
+        simpleTargetPackUuid: String? = null,
     ): PronunciationPackInspectionOutcome = withContext(Dispatchers.IO) {
         val root = environment.pronunciationRoot()
         val workDir = File(environment.cacheWorkRoot(), "inspect-${UUID.randomUUID()}")
@@ -83,6 +84,7 @@ class PronunciationPackRepository(
                             workDir = workDir,
                             candidates = simpleCandidates(pack.language, root),
                             availableBytes = environment.usableBytes(root),
+                            targetPackUuid = simpleTargetPackUuid,
                         )
                     } finally {
                         runCatching { pack.archive.close() }
@@ -158,6 +160,43 @@ class PronunciationPackRepository(
         )
     }
 
+    /**
+     * Ticket 15: a simple archive has no package identity, so the replacement
+     * target is chosen explicitly. Re-planning reuses the probed rows and writes
+     * nothing, so retained, changed, removed and lost counts follow the choice.
+     */
+    suspend fun selectSimpleTarget(
+        preview: PronunciationPackPreview,
+        targetPackUuid: String?,
+    ): PronunciationPackInspectionOutcome = withContext(Dispatchers.IO) {
+        val simple = preview.simple
+            ?: return@withContext PronunciationPackInspectionOutcome.Rejected(
+                "当前预览不是简单 ZIP，无法选择替换目标。",
+            )
+        val root = environment.pronunciationRoot()
+        val candidates = simpleCandidates(simple.language, root)
+        if (targetPackUuid != null && candidates.none { it.pack.packUuid == targetPackUuid }) {
+            return@withContext PronunciationPackInspectionOutcome.Rejected(
+                "所选发音包已不存在，请重新预览。",
+            )
+        }
+        PronunciationPackInspectionOutcome.Preview(
+            buildSimplePreview(
+                language = simple.language,
+                archiveFileName = preview.archiveFileName,
+                archivePath = preview.archivePath,
+                archivePrivateBytes = preview.archivePrivateBytes,
+                fileCount = simple.fileCount,
+                accepted = preview.accepted,
+                rejected = preview.rejected,
+                candidates = candidates,
+                targetPackUuid = targetPackUuid,
+                availableBytes = environment.usableBytes(root),
+                generateUuid = { UUID.randomUUID().toString() },
+            ),
+        )
+    }
+
     /** Installs the edition's preselected components (Ticket 12 call site). */
     suspend fun install(
         preview: PronunciationPackPreview,
@@ -165,15 +204,24 @@ class PronunciationPackRepository(
     ): PronunciationPackInstallOutcome =
         install(preview, preview.defaultSelection, acknowledged)
 
+    /** Ticket 15: same preselected components with the whole-pack confirmation. */
+    suspend fun install(
+        preview: PronunciationPackPreview,
+        acknowledged: Boolean,
+        replaceConfirmed: Boolean,
+    ): PronunciationPackInstallOutcome =
+        install(preview, preview.defaultSelection, acknowledged, replaceConfirmed)
+
     /**
      * Ticket 13: installs exactly the selected components. An empty selection,
-     * a missing component or unacknowledged skips are rejected before anything
-     * is staged.
+     * a missing component, unacknowledged skips or an unconfirmed whole-pack
+     * replacement are rejected before anything is staged.
      */
     suspend fun install(
         preview: PronunciationPackPreview,
         selection: ResourceComponentSelection,
         acknowledged: Boolean,
+        replaceConfirmed: Boolean = false,
     ): PronunciationPackInstallOutcome {
         val blocker = preview.selectionBlocker(selection)
         if (blocker != null) {
@@ -182,6 +230,11 @@ class PronunciationPackRepository(
         if (preview.requiresAcknowledgement(selection) && !acknowledged) {
             return PronunciationPackInstallOutcome.Failed(
                 "请先确认跳过 ${preview.rejectedCount} 个错误文件",
+            )
+        }
+        if (preview.requiresWholePackConfirmation(selection) && !replaceConfirmed) {
+            return PronunciationPackInstallOutcome.Failed(
+                "请先确认整包替换现有发音包：将失去 ${preview.lostRecordings} 条此前可播放的录音",
             )
         }
         return mutex.withLock {
@@ -454,18 +507,23 @@ class PronunciationPackRepository(
     }
 
     /**
-     * Ticket 14: a simple archive has no package identity, so staleness is
-     * re-derived from the complete installed inventory of the language.
+     * Ticket 15: a simple archive keeps no package identity, so an explicit
+     * target is rechecked against its installed rows. Without a target the
+     * install must not duplicate an inventory that appeared since the preview.
      */
     private suspend fun isSimpleAudioStale(preview: PronunciationPackPreview): Boolean {
-        val identityKeys = simpleInventory(preview.accepted.map { it.simpleIdentity() })
-        val match = dao.simplePacks(preview.language.tag).firstOrNull { pack ->
-            simpleInventory(dao.recordingsForPack(pack.packUuid).map { it.simpleIdentity() }) ==
-                identityKeys
-        }
         val expected = preview.existingPack
-        if (expected == null) return match != null
-        if (match?.packUuid != expected.packUuid) return true
+        if (expected == null) {
+            val identityKeys = simpleInventory(preview.accepted.map { it.simpleIdentity() })
+            return dao.simplePacks(preview.language.tag).any { pack ->
+                simpleInventory(dao.recordingsForPack(pack.packUuid).map { it.simpleIdentity() }) ==
+                    identityKeys
+            }
+        }
+        val currentPack = dao.simplePacks(preview.language.tag)
+            .firstOrNull { it.packUuid == expected.packUuid }
+            ?: return true
+        if (currentPack != expected) return true
         val currentRows = dao.recordingsForPack(expected.packUuid)
         return currentRows.sortedBy { it.recordingUuid } !=
             preview.existingRecordings.sortedBy { it.recordingUuid }
@@ -516,6 +574,7 @@ class PronunciationPackRepository(
             recordingCount = if (audioSummary != null) preview.accepted.size else 0,
             installedBytes = if (audioSummary != null) preview.installedBytes else 0L,
             removedRecordings = audioSummary?.removed ?: 0,
+            lostRecordings = if (audioSummary != null) preview.lostRecordings else 0,
             rejectedCount = if (selection.audio) preview.rejectedCount else 0,
             noChange = preview.isIdentical,
             audioApplied = audioSummary != null,
@@ -604,7 +663,12 @@ class PronunciationPackRepository(
         return AppliedAudio(pack = pack, removed = preview.removedRecordingUuids.size)
     }
 
-    /** Discards unreferenced staging and retired generation directories on restart. */
+    /**
+     * Ticket 15: finishes an interrupted update on startup or when the library
+     * opens. Staging is always unreferenced; a retired generation is reclaimed
+     * only when no pack row and no recording path still points into it, so an
+     * active, shared or user-owned file is never deleted.
+     */
     suspend fun cleanupUnreferencedFiles() {
         mutex.withLock {
             withContext(Dispatchers.IO) {
@@ -615,11 +679,18 @@ class PronunciationPackRepository(
                 }
                 val active = runCatching { dao.activeGenerations().toSet() }
                     .getOrDefault(emptySet())
+                val referenced = runCatching {
+                    dao.referencedPaths().mapNotNull { generationDirectoryKey(it) }.toSet()
+                }.getOrDefault(emptySet())
                 val packsDir = File(root, "packs")
                 packsDir.listFiles()?.forEach { languageDir ->
                     if (languageDir.isDirectory) {
                         languageDir.listFiles()?.forEach { generationDir ->
-                            if (generationDir.name !in active) {
+                            val keep = generationDir.isDirectory && (
+                                generationDir.name in active ||
+                                    (languageDir.name to generationDir.name) in referenced
+                                )
+                            if (!keep) {
                                 runCatching { generationDir.deleteRecursively() }
                             }
                         }
@@ -642,4 +713,17 @@ class PronunciationPackRepository(
             }
         }
     }
+}
+
+/**
+ * `packs/<language>/<generation>/<file>` → the generation directory it belongs
+ * to. Anything else is not a managed pack file and is never reclaimed.
+ */
+internal fun generationDirectoryKey(relativePath: String): Pair<String, String>? {
+    val parts = relativePath.split('/')
+    if (parts.size < 4 || parts[0] != "packs") return null
+    val language = parts[1]
+    val generation = parts[2]
+    if (language.isBlank() || generation.isBlank()) return null
+    return language to generation
 }

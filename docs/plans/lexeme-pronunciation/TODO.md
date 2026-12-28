@@ -269,17 +269,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 15 — Replace an entire pack and recover interrupted updates
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 13, Ticket 14
 - **What to build:** Show what a replacement would remove, then install the accepted release as a unit or retain the working library on failure.
 - **Reference:** Stories 63–67, 69 · Checks 29, 30, 34, 41, 43 (inventory and recovery)
 
 ### Acceptance criteria
 
-- [ ] Select the target explicitly for simple ZIPs. Preview retained, changed, removed and skipped items. Count each previously playable recording lost after all omissions exactly once. Require both skip acknowledgement where applicable and explicit whole-pack confirmation.
-- [ ] Stage and verify files at new private paths with sufficient peak space. Revalidate the preview. Commit selected text, receipts, complete audio inventory and active generation together. Repeating the update produces no extra rows or stale recordings.
-- [ ] Cancel and inject stale input, low space, write failure and process death before commit. Reopen with the old set intact. Interrupt after switching and before cleanup. Reopen with the new set intact and reclaim only unreferenced staging and retired files.
-- [ ] On MuMu compare A 09 and 10 for loss counts, confirmation gates, progress, failure, cancellation and recovered inventory. Delete captures immediately after comparison.
+- [x] Select the target explicitly for simple ZIPs. Preview retained, changed, removed and skipped items. Count each previously playable recording lost after all omissions exactly once. Require both skip acknowledgement where applicable and explicit whole-pack confirmation.
+- [x] Stage and verify files at new private paths with sufficient peak space. Revalidate the preview. Commit selected text, receipts, complete audio inventory and active generation together. Repeating the update produces no extra rows or stale recordings.
+- [x] Cancel and inject stale input, low space, write failure and process death before commit. Reopen with the old set intact. Interrupt after switching and before cleanup. Reopen with the new set intact and reclaim only unreferenced staging and retired files.
+- [x] On MuMu compare A 09 and 10 for loss counts, confirmation gates, progress, failure, cancellation and recovered inventory. Delete captures immediately after comparison.
+
+**Verification** — The preview now reports retained, changed, added, removed and skipped recordings together with each distinct previously playable recording lost after all omissions counted once, and an installed audio generation is replaced only after skip acknowledgement and an explicit whole-pack confirmation. Simple ZIPs offer explicit replacement targets (preselected only for an identical inventory so the Ticket 14 no-op survives) and reuse an existing row only through a one-to-one match on audio content, language, headword and reading. Staging verifies digest, size, decodability and duration before promotion, the transaction revalidates the preview and commits dictionary, receipt, pack generation and the complete recording inventory together, and `cleanupUnreferencedFiles` now reclaims staging plus only generations that are neither active nor referenced, running at startup and when the pronunciation library opens so an interruption before commit or after the switch recovers to the old or the new set. `PronunciationPackReplacementTest` (10), `PackReplacementRecoveryDeviceTest` (6) and `PackReplacementScreenDeviceTest` (2) cover classification and loss de-duplication, both confirmation gates, stale, low space, write failure, injected pre-commit and post-switch interruptions, restart cleanup and idempotent repeats; `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` (0 errors, 42 warnings) and `:app:testDebugUnitTest` (143 classes, 1519 tests, 0 failures) passed, and 43/43 connected tests passed on MuMu for the new classes and every pronunciation import/library regression class (re-run by the parent). On MuMu A 09 and A 10 the loss count, both gates, the applied result and the recovered inventory after replacement were compared; the in-page replacement confirmation, the change summary card and the recovered counts are intentional differences, and all captures, fixtures and temporary device files were deleted with `wm size/density/font` restored.
 
 ---
 

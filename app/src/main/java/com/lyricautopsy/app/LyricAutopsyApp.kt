@@ -319,6 +319,13 @@ fun LyricAutopsyApp(
             runCatching { packRepository.cleanupUnreferencedFiles() }
         }
     }
+    // Ticket 15: opening 发音库 also finishes an interrupted replacement, so a
+    // retired generation left behind by a killed process is reclaimed.
+    LaunchedEffect(pronunciationLibraryOpen, packRepository) {
+        if (pronunciationLibraryOpen && packRepository != null) {
+            runCatching { packRepository.cleanupUnreferencedFiles() }
+        }
+    }
     var topBarMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
     var diagnosticsTracks by remember { mutableStateOf<List<LibraryTrack>>(emptyList()) }

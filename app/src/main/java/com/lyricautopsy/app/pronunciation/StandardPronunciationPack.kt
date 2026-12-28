@@ -532,6 +532,52 @@ data class PlannedPronunciationRecording(
     val relativePath: String,
     val preservedExisting: Boolean,
     val copyFromArchive: Boolean,
+    /** Ticket 15: keeps its identity and link but its bytes, label or order differ. */
+    val changedExisting: Boolean = false,
+)
+
+/**
+ * Ticket 15: what a whole-pack replacement does to the currently installed
+ * recordings. [skipped] counts the archive files the learner acknowledged
+ * dropping, [lost] counts each distinct previously playable recording that ends
+ * up without a compatible successor.
+ */
+data class PronunciationRecordingChange(
+    val retained: Int = 0,
+    val changed: Int = 0,
+    val added: Int = 0,
+    val removed: Int = 0,
+    val skipped: Int = 0,
+    val lost: Int = 0,
+)
+
+internal fun summarizeRecordingChange(
+    existing: List<PronunciationRecordingEntity>,
+    planned: List<PlannedPronunciationRecording>,
+    skipped: Int,
+    wasPlayable: (PronunciationRecordingEntity) -> Boolean = { true },
+): PronunciationRecordingChange {
+    val preserved = planned.filter { it.preservedExisting }
+    val preservedUuids = preserved.map { it.recordingUuid }.toSet()
+    val removedRows = existing
+        .filter { it.recordingUuid !in preservedUuids }
+        .distinctBy { it.recordingUuid }
+    return PronunciationRecordingChange(
+        retained = preserved.count { !it.changedExisting },
+        changed = preserved.count { it.changedExisting },
+        added = planned.size - preserved.size,
+        removed = removedRows.size,
+        skipped = skipped,
+        lost = removedRows.count { wasPlayable(it) },
+    )
+}
+
+/** Ticket 15: an installed simple collection the learner may replace explicitly. */
+data class SimpleReplacementTarget(
+    val packUuid: String,
+    val displayName: String,
+    val recordingCount: Int,
+    val installedBytes: Long,
 )
 
 /**
@@ -583,6 +629,10 @@ data class PronunciationPackPreview(
     val dictionaryLocalChanges: Boolean = false,
     val dictionaryAppliedFromThisEdition: Boolean = false,
     val audioDefaultSelected: Boolean = true,
+    /** Ticket 15: installed simple collections offered as an explicit replacement target. */
+    val simpleTargets: List<SimpleReplacementTarget> = emptyList(),
+    val selectedSimpleTargetUuid: String? = null,
+    val recordingChange: PronunciationRecordingChange = PronunciationRecordingChange(),
 ) {
     val isSimpleArchive: Boolean get() = simple != null
     val language: SupportedLanguage
@@ -629,6 +679,17 @@ data class PronunciationPackPreview(
 
     val requiresAcknowledgement: Boolean get() = requiresAcknowledgement(defaultSelection)
 
+    /**
+     * Ticket 15: replacing an installed audio pack swaps its whole generation, so
+     * it needs its own confirmation even when every skip is already acknowledged.
+     * A repeat of the identical inventory replaces nothing and needs none.
+     */
+    fun requiresWholePackConfirmation(selection: ResourceComponentSelection): Boolean =
+        selection.audio && existingPack != null && needsNewGeneration
+
+    val requiresWholePackConfirmation: Boolean
+        get() = requiresWholePackConfirmation(defaultSelection)
+
     fun canInstall(selection: ResourceComponentSelection): Boolean {
         if (!selection.anySelected) return false
         if (selection.audio && spaceBlocked) return false
@@ -639,8 +700,19 @@ data class PronunciationPackPreview(
 
     val canInstall: Boolean get() = canInstall(defaultSelection)
 
+    fun canConfirm(
+        selection: ResourceComponentSelection,
+        acknowledged: Boolean,
+        replaceConfirmed: Boolean,
+    ): Boolean {
+        if (!canInstall(selection)) return false
+        if (requiresAcknowledgement(selection) && !acknowledged) return false
+        if (requiresWholePackConfirmation(selection) && !replaceConfirmed) return false
+        return true
+    }
+
     fun canConfirm(selection: ResourceComponentSelection, acknowledged: Boolean): Boolean =
-        canInstall(selection) && (!requiresAcknowledgement(selection) || acknowledged)
+        canConfirm(selection, acknowledged, replaceConfirmed = !requiresWholePackConfirmation(selection))
 
     fun canConfirm(acknowledged: Boolean): Boolean = canConfirm(defaultSelection, acknowledged)
 
@@ -665,6 +737,12 @@ data class PronunciationPackPreview(
     val additions: Int get() = plannedRecordings.count { !it.preservedExisting }
     val retained: Int get() = plannedRecordings.count { it.preservedExisting }
     val removals: Int get() = removedRecordingUuids.size
+
+    /** Ticket 15: kept unchanged, kept but rewritten, and the distinct loss count. */
+    val retainedUnchanged: Int get() = recordingChange.retained
+    val changedRecordings: Int get() = recordingChange.changed
+    val skippedRecordings: Int get() = recordingChange.skipped
+    val lostRecordings: Int get() = recordingChange.lost
 
     fun rejectionSummary(): String = PronunciationPackErrorKind.entries
         .mapNotNull { kind ->
@@ -702,6 +780,8 @@ data class PronunciationPackAppliedSummary(
     val recordingCount: Int = 0,
     val installedBytes: Long = 0L,
     val removedRecordings: Int = 0,
+    /** Ticket 15: previously playable recordings this replacement did not keep. */
+    val lostRecordings: Int = 0,
     val rejectedCount: Int = 0,
     val noChange: Boolean = false,
     val audioApplied: Boolean = false,
@@ -907,6 +987,12 @@ internal class StandardPronunciationPackInspector(
                 relativePath = relativePath,
                 preservedExisting = old != null,
                 copyFromArchive = needsNewGeneration,
+                changedExisting = old != null && (
+                    old.contentSha256 != row.contentSha256 ||
+                        old.byteSize != row.byteSize ||
+                        old.label != row.label ||
+                        old.durationMs != row.durationMs
+                    ),
             )
         }
         val existingPackBytes = existingRows.sumOf { it.byteSize }
@@ -943,6 +1029,15 @@ internal class StandardPronunciationPackInspector(
         val audioDefaultSelected = manifest.hasAudioComponent && (
             manifest.type == PACK_TYPE_PRONUNCIATION || !audioIdentical
             )
+        val recordingChange = summarizeRecordingChange(
+            existing = existingRows,
+            planned = planned,
+            skipped = rejected.size,
+            wasPlayable = { row ->
+                val path = row.relativePath
+                path != null && existing != null && isReadableFile(existing.rootDir, path)
+            },
+        )
         val preview = PronunciationPackPreview(
             archiveFileName = archiveFileName,
             archivePath = archivePath,
@@ -971,6 +1066,7 @@ internal class StandardPronunciationPackInspector(
             dictionaryLocalChanges = dictionaryLocalChanges,
             dictionaryAppliedFromThisEdition = dictionaryAppliedFromThisEdition,
             audioDefaultSelected = audioDefaultSelected,
+            recordingChange = recordingChange,
         )
         return PronunciationPackInspectionOutcome.Preview(preview)
     }

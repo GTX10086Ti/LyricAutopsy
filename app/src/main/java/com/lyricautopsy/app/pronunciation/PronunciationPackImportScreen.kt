@@ -23,6 +23,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -95,7 +96,9 @@ fun PronunciationPackImportScreen(
         mutableStateOf<PronunciationPackInspectionOutcome.NeedsLanguage?>(null)
     }
     var acknowledged by remember { mutableStateOf(false) }
+    var replaceConfirmed by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
+    var retargeting by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var installing by remember { mutableStateOf(false) }
     var installError by remember { mutableStateOf<String?>(null) }
@@ -139,6 +142,7 @@ fun PronunciationPackImportScreen(
         rejected = null
         installError = null
         acknowledged = false
+        replaceConfirmed = false
         dictionaryDiffOpen = false
         components = ResourceComponentSelection.NONE
         languagePrompt = null
@@ -184,6 +188,7 @@ fun PronunciationPackImportScreen(
                     preview = inspection.preview
                     components = inspection.preview.defaultSelection
                     acknowledged = false
+                    replaceConfirmed = false
                     dictionaryDiffOpen = false
                 }
             }
@@ -200,6 +205,50 @@ fun PronunciationPackImportScreen(
             privateCopy = archivePrivateCopy,
             language = language.language,
         )
+    }
+
+    /**
+     * Ticket 15: a simple ZIP has no package identity, so the learner names the
+     * installed collection to replace (or none for a new one). Re-planning keeps
+     * the probed rows and only re-derives the counts.
+     */
+    fun selectSimpleTarget(targetPackUuid: String?) {
+        val current = preview ?: return
+        if (current.simple == null) return
+        if (loading || installing || retargeting || applied != null) return
+        if (current.selectedSimpleTargetUuid == targetPackUuid) return
+        requestToken += 1
+        val token = requestToken
+        installError = null
+        acknowledged = false
+        replaceConfirmed = false
+        retargeting = true
+        scope.launch {
+            val outcome = try {
+                withContext(Dispatchers.IO) {
+                    repository.selectSimpleTarget(current, targetPackUuid)
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (exception: RuntimeException) {
+                PronunciationPackInspectionOutcome.Rejected(
+                    exception.message?.takeIf { it.isNotBlank() }
+                        ?: "无法切换替换目标，请重新预览。",
+                )
+            }
+            if (token != requestToken) return@launch
+            when (outcome) {
+                is PronunciationPackInspectionOutcome.Preview -> {
+                    preview = outcome.preview
+                    installError = null
+                }
+                is PronunciationPackInspectionOutcome.Rejected -> {
+                    installError = outcome.reason
+                }
+                is PronunciationPackInspectionOutcome.NeedsLanguage -> Unit
+            }
+            retargeting = false
+        }
     }
 
     fun handleSelection(selection: PronunciationPackSelection?) {
@@ -219,6 +268,7 @@ fun PronunciationPackImportScreen(
         applied = null
         installError = null
         acknowledged = false
+        replaceConfirmed = false
         dictionaryDiffOpen = false
         components = ResourceComponentSelection.NONE
         languagePrompt = null
@@ -305,13 +355,17 @@ fun PronunciationPackImportScreen(
 
     fun confirmInstall() {
         val current = preview ?: return
-        if (installing || applied != null || !current.canConfirm(components, acknowledged)) return
+        if (installing || applied != null ||
+            !current.canConfirm(components, acknowledged, replaceConfirmed)
+        ) {
+            return
+        }
         installing = true
         installError = null
         scope.launch {
             val outcome = try {
                 withContext(Dispatchers.IO) {
-                    repository.install(current, components, acknowledged)
+                    repository.install(current, components, acknowledged, replaceConfirmed)
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -595,11 +649,16 @@ fun PronunciationPackImportScreen(
                             preview = current,
                             acknowledged = acknowledged,
                             onAcknowledge = { acknowledged = it },
+                            replaceConfirmed = replaceConfirmed,
+                            onReplaceConfirm = { replaceConfirmed = it },
                             selection = components,
                             onSelectionChange = {
                                 components = it
                                 acknowledged = false
+                                replaceConfirmed = false
                             },
+                            onSimpleTargetChange = { selectSimpleTarget(it) },
+                            retargeting = retargeting,
                             dictionaryDiffOpen = dictionaryDiffOpen,
                             onOpenDictionaryDiff = { dictionaryDiffOpen = true },
                             onCloseDictionaryDiff = { dictionaryDiffOpen = false },
@@ -634,8 +693,12 @@ private fun PreviewContent(
     preview: PronunciationPackPreview,
     acknowledged: Boolean,
     onAcknowledge: (Boolean) -> Unit,
+    replaceConfirmed: Boolean,
+    onReplaceConfirm: (Boolean) -> Unit,
     selection: ResourceComponentSelection,
     onSelectionChange: (ResourceComponentSelection) -> Unit,
+    onSimpleTargetChange: (String?) -> Unit,
+    retargeting: Boolean,
     dictionaryDiffOpen: Boolean,
     onOpenDictionaryDiff: () -> Unit,
     onCloseDictionaryDiff: () -> Unit,
@@ -764,13 +827,24 @@ private fun PreviewContent(
                 modifier = Modifier.testTag("pack_preview_peak_space"),
             )
         }
-        if (preview.existingPack != null) {
+        if (preview.hasAudioComponent) {
             Text(
-                text = "新增 ${preview.additions} 条 · 保留 ${preview.retained} 条 · 移除 ${preview.removals} 条",
+                text = "保留 ${preview.retainedUnchanged} 条 · 变更 ${preview.changedRecordings} 条 · " +
+                    "新增 ${preview.additions} 条 · 移除 ${preview.removals} 条 · " +
+                    "跳过 ${preview.skippedRecordings} 条",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("pack_preview_changes"),
             )
+            if (preview.lostRecordings > 0) {
+                Text(
+                    text = "整包替换后将失去 ${preview.lostRecordings} 条此前可播放的录音",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("pack_preview_lost"),
+                )
+            }
         }
         if (preview.spaceBlocked) {
             Text(
@@ -816,6 +890,54 @@ private fun PreviewContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("pack_simple_voices_more"),
                 )
+            }
+        }
+    }
+
+    if (preview.simple != null && preview.simpleTargets.isNotEmpty()) {
+        StudySectionCard(modifier = Modifier.testTag("pack_simple_target_section")) {
+            Text(
+                text = "替换目标",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.testTag("pack_simple_target_title"),
+            )
+            Text(
+                text = "简单 ZIP 没有包 ID：必须明确选择要替换的发音包，" +
+                    "或者保留现有集合。只有内容、语言、词条与读音一致才会沿用旧偏好。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("pack_simple_target_note"),
+            )
+            SimpleTargetRow(
+                title = "新发音包",
+                detail = "保留现有集合，不替换任何已安装发音包",
+                selected = preview.selectedSimpleTargetUuid == null,
+                enabled = interactionEnabled && applied == null && !retargeting,
+                tag = "pack_simple_target_new",
+                onClick = { onSimpleTargetChange(null) },
+            )
+            preview.simpleTargets.forEach { target ->
+                SimpleTargetRow(
+                    title = target.displayName,
+                    detail = "${target.recordingCount} 条 · ${formatByteSize(target.installedBytes)}",
+                    selected = preview.selectedSimpleTargetUuid == target.packUuid,
+                    enabled = interactionEnabled && applied == null && !retargeting,
+                    tag = "pack_simple_target_${target.packUuid}",
+                    onClick = { onSimpleTargetChange(target.packUuid) },
+                )
+            }
+            if (retargeting) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                    Text(
+                        text = "正在重新计算替换结果…",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("pack_simple_target_loading"),
+                    )
+                }
             }
         }
     }
@@ -994,6 +1116,54 @@ private fun PreviewContent(
         }
     }
 
+    if (preview.requiresWholePackConfirmation(selection) && applied == null) {
+        StudySectionCard(
+            modifier = Modifier.testTag("pack_replace_section")
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        ) {
+            Text(
+                text = "整包替换",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.testTag("pack_replace_title"),
+            )
+            Text(
+                text = "确认后会整体切换到新的发音包：共移除 ${preview.removals} 条旧录音，" +
+                    "其中 ${preview.lostRecordings} 条此前可播放的录音将无法再播放。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("pack_replace_summary"),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .toggleable(
+                        value = replaceConfirmed,
+                        enabled = interactionEnabled && !installing,
+                        role = Role.Checkbox,
+                        onValueChange = onReplaceConfirm,
+                    )
+                    .testTag("pack_replace_confirm"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Checkbox(checked = replaceConfirmed, onCheckedChange = null)
+                Text(
+                    text = "我确认整包替换现有发音包",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (!replaceConfirmed) {
+                Text(
+                    text = "取消会保留完整旧包。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("pack_replace_required"),
+                )
+            }
+        }
+    }
+
     Text(
         text = if (preview.hasDictionaryComponent) {
             "确认导入只把所选内容写入本地：词典按现有合并规则更新，录音复制到应用私有存储；" +
@@ -1096,7 +1266,12 @@ private fun PreviewContent(
             }
             if (summary.removedRecordings > 0) {
                 Text(
-                    text = "已移除旧录音 ${summary.removedRecordings} 条",
+                    text = "已移除旧录音 ${summary.removedRecordings} 条" +
+                        if (summary.lostRecordings > 0) {
+                            " · 其中 ${summary.lostRecordings} 条此前可播放"
+                        } else {
+                            ""
+                        },
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.testTag("pack_import_applied_removed"),
                 )
@@ -1113,7 +1288,8 @@ private fun PreviewContent(
     if (applied == null) {
         PrimaryStudyButton(
             onClick = onConfirm,
-            enabled = preview.canConfirm(selection, acknowledged) && !installing && interactionEnabled,
+            enabled = preview.canConfirm(selection, acknowledged, replaceConfirmed) &&
+                !installing && interactionEnabled,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("pack_import_confirm"),
@@ -1178,6 +1354,46 @@ private fun audioComponentDetail(preview: PronunciationPackPreview): String {
         if (preview.isIdentical) add("已安装")
     }
     return parts.joinToString(" · ")
+}
+
+/** Ticket 15: one explicit simple-ZIP replacement target, radio style. */
+@Composable
+private fun SimpleTargetRow(
+    title: String,
+    detail: String,
+    selected: Boolean,
+    enabled: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(
+                value = selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onValueChange = { checked -> if (checked) onClick() },
+            )
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 /** Ticket 13: 查看词典差异 — local values beside the package's proposed text. */

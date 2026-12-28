@@ -191,9 +191,186 @@ internal fun simpleDisplayName(archiveFileName: String): String {
 }
 
 /**
+ * Ticket 15: matches every accepted file to at most one installed row of the
+ * same content, language, headword, reading and label. A reused file name never
+ * transfers a preference, and an ambiguous extra copy stays unbound.
+ */
+internal fun planSimplePreservation(
+    ordered: List<PronunciationPackAcceptedRecording>,
+    existingRows: List<PronunciationRecordingEntity>,
+): List<PronunciationRecordingEntity?> {
+    val available = existingRows
+        .groupBy { it.simpleIdentity() }
+        .mapValues { (_, rows) -> rows.sortedBy { it.recordingUuid }.toMutableList() }
+    return ordered.map { row ->
+        val bucket = available[row.simpleIdentity()]
+        if (bucket.isNullOrEmpty()) null else bucket.removeAt(0)
+    }
+}
+
+/**
+ * Ticket 15: only a complete inventory match may preselect a simple-ZIP
+ * replacement target; anything else has to be chosen explicitly. Reinstalling
+ * the same inventory therefore stays a no-op.
+ */
+internal fun defaultSimpleTargetPackUuid(
+    candidates: List<ExistingInstalledPack>,
+    accepted: List<PronunciationPackAcceptedRecording>,
+): String? {
+    val keys = simpleInventory(accepted.map { it.simpleIdentity() })
+    return candidates.firstOrNull { candidate ->
+        simpleInventory(candidate.recordings.map { it.simpleIdentity() }) == keys
+    }?.pack?.packUuid
+}
+
+internal fun simpleReplacementTargets(
+    candidates: List<ExistingInstalledPack>,
+): List<SimpleReplacementTarget> = candidates.map { candidate ->
+    SimpleReplacementTarget(
+        packUuid = candidate.pack.packUuid,
+        displayName = candidate.pack.displayName,
+        recordingCount = candidate.recordings.size,
+        installedBytes = candidate.recordings.sumOf { it.byteSize },
+    )
+}
+
+/**
+ * Plans a simple ZIP against the chosen replacement target without probing
+ * again, so switching the target in the preview re-derives every count.
+ */
+internal fun buildSimplePreview(
+    language: SupportedLanguage,
+    archiveFileName: String,
+    archivePath: String,
+    archivePrivateBytes: Long,
+    fileCount: Int,
+    accepted: List<PronunciationPackAcceptedRecording>,
+    rejected: List<PronunciationPackRejectedRow>,
+    candidates: List<ExistingInstalledPack>,
+    targetPackUuid: String?,
+    availableBytes: Long?,
+    generateUuid: () -> String,
+): PronunciationPackPreview {
+    val ordered = accepted
+        .sortedWith(
+            compareBy(
+                { it.normalizedForm },
+                { it.readingKey.orEmpty() },
+                { it.label },
+                { it.contentSha256 },
+            ),
+        )
+        .mapIndexed { index, row -> row.copy(sourceOrder = index) }
+    val requested = targetPackUuid?.let { uuid ->
+        candidates.firstOrNull { it.pack.packUuid == uuid }
+    }
+    val target = requested ?: candidates.firstOrNull {
+        it.pack.packUuid == defaultSimpleTargetPackUuid(candidates, ordered)
+    }
+    val existingRows = target?.recordings.orEmpty()
+    val preserved = planSimplePreservation(ordered, existingRows)
+    val preservedUuids = preserved.filterNotNull().map { it.recordingUuid }.toSet()
+    val removed = existingRows.filter { it.recordingUuid !in preservedUuids }
+    val anyFileChanged = ordered.indices.any { index ->
+        val old = preserved[index]
+        val row = ordered[index]
+        old == null ||
+            target?.pack?.generation == null ||
+            old.contentSha256 != row.contentSha256 ||
+            old.byteSize != row.byteSize ||
+            old.relativePath == null ||
+            !isReadableFile(target.rootDir, old.relativePath)
+    }
+    val needsNewGeneration = target == null ||
+        target.pack.generation == null ||
+        removed.isNotEmpty() ||
+        anyFileChanged
+    val generation = if (needsNewGeneration) generateUuid() else target?.pack?.generation
+    val planned = ordered.mapIndexed { index, row ->
+        val old = preserved[index]
+        val recordingUuid = old?.recordingUuid ?: generateUuid()
+        val relativePath = if (needsNewGeneration) {
+            buildPackRelativePath(language.tag, generation!!, recordingUuid, row.audioPath)
+        } else {
+            old!!.relativePath!!
+        }
+        PlannedPronunciationRecording(
+            accepted = row,
+            recordingUuid = recordingUuid,
+            relativePath = relativePath,
+            preservedExisting = old != null,
+            copyFromArchive = needsNewGeneration,
+            changedExisting = old != null && (
+                old.label != row.label ||
+                    old.durationMs != row.durationMs ||
+                    old.contentSha256 != row.contentSha256
+                ),
+        )
+    }
+    val existingPackBytes = existingRows.sumOf { it.byteSize }
+    val installedBytes = ordered.sumOf { it.byteSize }
+    val stagedBytes = if (needsNewGeneration) installedBytes else 0L
+    val spaceBlocked = availableBytes != null && availableBytes < stagedBytes
+    val isIdentical = target != null &&
+        !needsNewGeneration &&
+        removed.isEmpty() &&
+        existingRows.size == ordered.size &&
+        ordered.indices.all { index ->
+            val old = preserved[index] ?: return@all false
+            val row = ordered[index]
+            old.label == row.label &&
+                old.sourceOrder == row.sourceOrder &&
+                old.contentSha256 == row.contentSha256 &&
+                old.byteSize == row.byteSize &&
+                old.durationMs == row.durationMs
+        }
+    return PronunciationPackPreview(
+        archiveFileName = archiveFileName,
+        archivePath = archivePath,
+        archivePrivateBytes = archivePrivateBytes,
+        manifest = null,
+        simple = SimpleArchivePreview(
+            language = language,
+            displayName = simpleDisplayName(archiveFileName),
+            fileCount = fileCount,
+            recordingCount = ordered.size,
+            missingReadingCount = ordered.count { it.readingKey == null },
+            voiceCount = ordered.map { it.normalizedForm to it.readingKey }.distinct().size,
+        ),
+        accepted = ordered,
+        rejected = rejected,
+        plannedRecordings = planned,
+        removedRecordingUuids = removed.map { it.recordingUuid },
+        existingPack = target?.pack,
+        existingRecordings = existingRows,
+        proposedPackUuid = target?.pack?.packUuid ?: generateUuid(),
+        generation = generation,
+        needsNewGeneration = needsNewGeneration,
+        isIdentical = isIdentical,
+        installedBytes = installedBytes,
+        existingPackBytes = existingPackBytes,
+        peakBytes = existingPackBytes + stagedBytes + archivePrivateBytes.coerceAtLeast(0L),
+        spaceRequiredBytes = stagedBytes,
+        spaceAvailableBytes = availableBytes,
+        spaceBlocked = spaceBlocked,
+        simpleTargets = simpleReplacementTargets(candidates),
+        selectedSimpleTargetUuid = target?.pack?.packUuid,
+        recordingChange = summarizeRecordingChange(
+            existing = existingRows,
+            planned = planned,
+            skipped = rejected.size,
+            wasPlayable = { row ->
+                val path = row.relativePath
+                path != null && target != null && isReadableFile(target.rootDir, path)
+            },
+        ),
+    )
+}
+
+/**
  * Inspects accepted files of a simple archive: probe every entry with the device
  * decoder, report malformed, ambiguous and undecodable files one by one, and
- * match an already installed simple pack by its complete inventory.
+ * plan the result against the explicitly chosen replacement target.
  */
 internal class SimplePronunciationPackInspector(
     private val probe: PronunciationAudioProbe,
@@ -207,6 +384,7 @@ internal class SimplePronunciationPackInspector(
         workDir: File,
         candidates: List<ExistingInstalledPack>,
         availableBytes: Long?,
+        targetPackUuid: String? = null,
         generateUuid: () -> String = { UUID.randomUUID().toString() },
     ): PronunciationPackInspectionOutcome {
         val language = opened.language
@@ -339,109 +517,20 @@ internal class SimplePronunciationPackInspector(
                 details = rejected.map { "${it.audioPath}：${it.reason}" },
             )
         }
-        val ordered = accepted
-            .sortedWith(
-                compareBy(
-                    { it.normalizedForm },
-                    { it.readingKey.orEmpty() },
-                    { it.label },
-                    { it.contentSha256 },
-                ),
-            )
-            .mapIndexed { index, row -> row.copy(sourceOrder = index) }
-        val identityKeys = simpleInventory(ordered.map { it.simpleIdentity() })
-        val existing = candidates.firstOrNull { candidate ->
-            simpleInventory(candidate.recordings.map { it.simpleIdentity() }) == identityKeys
-        }
-        val existingRows = existing?.recordings.orEmpty()
-        val availableByOld = existingRows
-            .groupBy { it.simpleIdentity() }
-            .mapValues { (_, rows) -> rows.sortedBy { it.recordingUuid }.toMutableList() }
-        val preserved = ArrayList<PronunciationRecordingEntity?>(ordered.size)
-        ordered.forEach { row ->
-            val bucket = availableByOld[row.simpleIdentity()]
-            preserved += if (bucket.isNullOrEmpty()) null else bucket.removeAt(0)
-        }
-        val preservedUuids = preserved.filterNotNull().map { it.recordingUuid }.toSet()
-        val removed = existingRows.filter { it.recordingUuid !in preservedUuids }
-        val anyFileChanged = ordered.indices.any { index ->
-            val old = preserved[index]
-            val row = ordered[index]
-            old == null ||
-                existing?.pack?.generation == null ||
-                old.contentSha256 != row.contentSha256 ||
-                old.byteSize != row.byteSize ||
-                old.relativePath == null ||
-                !isReadableFile(existing!!.rootDir, old.relativePath)
-        }
-        val needsNewGeneration = existing == null ||
-            existing.pack.generation == null ||
-            removed.isNotEmpty() ||
-            anyFileChanged
-        val generation = if (needsNewGeneration) generateUuid() else existing?.pack?.generation
-        val planned = ordered.mapIndexed { index, row ->
-            val old = preserved[index]
-            val recordingUuid = old?.recordingUuid ?: generateUuid()
-            val relativePath = if (needsNewGeneration) {
-                buildPackRelativePath(language.tag, generation!!, recordingUuid, row.audioPath)
-            } else {
-                old!!.relativePath!!
-            }
-            PlannedPronunciationRecording(
-                accepted = row,
-                recordingUuid = recordingUuid,
-                relativePath = relativePath,
-                preservedExisting = old != null,
-                copyFromArchive = needsNewGeneration,
-            )
-        }
-        val existingPackBytes = existingRows.sumOf { it.byteSize }
-        val installedBytes = ordered.sumOf { it.byteSize }
-        val stagedBytes = if (needsNewGeneration) installedBytes else 0L
-        val spaceBlocked = availableBytes != null && availableBytes < stagedBytes
-        val isIdentical = existing != null &&
-            !needsNewGeneration &&
-            removed.isEmpty() &&
-            existingRows.size == ordered.size &&
-            ordered.indices.all { index ->
-                val old = preserved[index] ?: return@all false
-                val row = ordered[index]
-                old.label == row.label &&
-                    old.sourceOrder == row.sourceOrder &&
-                    old.contentSha256 == row.contentSha256 &&
-                    old.byteSize == row.byteSize &&
-                    old.durationMs == row.durationMs
-            }
-        val preview = PronunciationPackPreview(
-            archiveFileName = archiveFileName,
-            archivePath = archivePath,
-            archivePrivateBytes = archivePrivateBytes,
-            manifest = null,
-            simple = SimpleArchivePreview(
+        return PronunciationPackInspectionOutcome.Preview(
+            buildSimplePreview(
                 language = language,
-                displayName = simpleDisplayName(archiveFileName),
+                archiveFileName = archiveFileName,
+                archivePath = archivePath,
+                archivePrivateBytes = archivePrivateBytes,
                 fileCount = opened.files.size,
-                recordingCount = ordered.size,
-                missingReadingCount = ordered.count { it.readingKey == null },
-                voiceCount = ordered.map { it.normalizedForm to it.readingKey }.distinct().size,
+                accepted = accepted,
+                rejected = rejected,
+                candidates = candidates,
+                targetPackUuid = targetPackUuid,
+                availableBytes = availableBytes,
+                generateUuid = generateUuid,
             ),
-            accepted = ordered,
-            rejected = rejected,
-            plannedRecordings = planned,
-            removedRecordingUuids = removed.map { it.recordingUuid },
-            existingPack = existing?.pack,
-            existingRecordings = existingRows,
-            proposedPackUuid = existing?.pack?.packUuid ?: generateUuid(),
-            generation = generation,
-            needsNewGeneration = needsNewGeneration,
-            isIdentical = isIdentical,
-            installedBytes = installedBytes,
-            existingPackBytes = existingPackBytes,
-            peakBytes = existingPackBytes + stagedBytes + archivePrivateBytes.coerceAtLeast(0L),
-            spaceRequiredBytes = stagedBytes,
-            spaceAvailableBytes = availableBytes,
-            spaceBlocked = spaceBlocked,
         )
-        return PronunciationPackInspectionOutcome.Preview(preview)
     }
 }
