@@ -25,6 +25,17 @@ interface PronunciationPackDao {
     )
     suspend fun recordingsForPack(packUuid: String): List<PronunciationRecordingEntity>
 
+    /**
+     * Ticket 14: installed simple collections of one language. They have no
+     * authoritative package ID, so a repeat import compares their full
+     * inventory instead of a manifest identity.
+     */
+    @Query(
+        "SELECT * FROM pronunciation_packs WHERE language = :language AND packageId IS NULL " +
+            "ORDER BY priority ASC, packUuid ASC",
+    )
+    suspend fun simplePacks(language: String): List<PronunciationPackEntity>
+
     @Query("SELECT COALESCE(MAX(priority), -1) FROM pronunciation_packs WHERE language = :language")
     suspend fun maxPriority(language: String): Int
 

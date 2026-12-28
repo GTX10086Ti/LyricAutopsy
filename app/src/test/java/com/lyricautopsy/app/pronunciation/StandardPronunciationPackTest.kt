@@ -1,4 +1,4 @@
-package com.lyricautopsy.app.pronunciation
+﻿package com.lyricautopsy.app.pronunciation
 
 import com.lyricautopsy.app.data.PronunciationPackEntity
 import com.lyricautopsy.app.data.PronunciationRecordingEntity
@@ -200,12 +200,12 @@ class StandardPronunciationPackTest {
         )
         val result = preview(inspect(file))
 
-        assertEquals("lyricautopsy.ja.test", result.manifest.packageId)
-        assertEquals("1.0.0", result.manifest.version)
-        assertEquals("日语测试发音包", result.manifest.name)
-        assertEquals("ja", result.manifest.language)
-        assertEquals("pronunciation", result.manifest.type)
-        assertEquals("LyricAutopsy", result.manifest.author)
+        assertEquals("lyricautopsy.ja.test", result.manifest!!.packageId)
+        assertEquals("1.0.0", result.manifest!!.version)
+        assertEquals("日语测试发音包", result.manifest!!.name)
+        assertEquals("ja", result.manifest!!.language)
+        assertEquals("pronunciation", result.manifest!!.type)
+        assertEquals("LyricAutopsy", result.manifest!!.author)
         assertEquals(2, result.validCount)
         assertEquals(0, result.rejectedCount)
         assertEquals(SupportedLanguage.JAPANESE, result.language)
@@ -256,8 +256,8 @@ class StandardPronunciationPackTest {
         )
         val result = preview(inspect(file))
 
-        assertEquals("en", result.manifest.language)
-        assertNull(result.manifest.author)
+        assertEquals("en", result.manifest!!.language)
+        assertNull(result.manifest!!.author)
         assertEquals(2, result.validCount)
         assertEquals("record", result.accepted[0].normalizedForm)
         assertEquals("ˈrɛkɔːd", result.accepted[0].readingKey)

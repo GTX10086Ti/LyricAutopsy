@@ -1,4 +1,4 @@
-package com.lyricautopsy.app.pronunciation
+﻿package com.lyricautopsy.app.pronunciation
 
 import com.lyricautopsy.app.data.DictionaryPackageReceiptEntity
 import com.lyricautopsy.app.data.PronunciationPackEntity
@@ -381,7 +381,7 @@ class StandardResourceDictionaryTest {
                 VocabularyDictionarySnapshot(),
             ),
         )
-        assertEquals("词典", preview.manifest.typeLabel)
+        assertEquals("词典", preview.manifest!!.typeLabel)
         assertEquals(0, preview.validCount)
         assertTrue(preview.dictionaryDefaultSelected)
         assertEquals(ResourceComponentSelection.DICTIONARY_ONLY, preview.defaultSelection)

@@ -5,6 +5,7 @@ import com.lyricautopsy.app.data.DictionaryPackageReceiptEntity
 import com.lyricautopsy.app.data.LyricAutopsyDatabase
 import com.lyricautopsy.app.data.PronunciationPackEntity
 import com.lyricautopsy.app.data.PronunciationRecordingEntity
+import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.vocabulary.RoomVocabularyDictionaryImportRepository
 import com.lyricautopsy.app.vocabulary.VocabularyDictionaryPlan
 import java.io.File
@@ -36,11 +37,13 @@ class PronunciationPackRepository(
     private val dictionaryRepository = RoomVocabularyDictionaryImportRepository(database)
     private val mutex = Mutex()
     private val inspector = StandardPronunciationPackInspector(environment.audioProbe(), limits)
+    private val simpleInspector = SimplePronunciationPackInspector(environment.audioProbe(), limits)
 
     suspend fun inspect(
         archiveFile: File,
         archiveFileName: String,
         archivePrivateBytes: Long,
+        simpleLanguage: SupportedLanguage? = null,
     ): PronunciationPackInspectionOutcome = withContext(Dispatchers.IO) {
         val root = environment.pronunciationRoot()
         val workDir = File(environment.cacheWorkRoot(), "inspect-${UUID.randomUUID()}")
@@ -54,12 +57,38 @@ class PronunciationPackRepository(
             )
         }
         try {
-            when (val opened = openStandardPronunciationPack(source, limits)) {
-                is PronunciationPackOpenOutcome.Rejected -> {
+            when (val opened = openPronunciationArchive(source, limits, simpleLanguage)) {
+                is PronunciationArchiveOpenOutcome.Rejected -> {
                     runCatching { source.close() }
                     PronunciationPackInspectionOutcome.Rejected(opened.reason)
                 }
-                is PronunciationPackOpenOutcome.Opened -> {
+                // Ticket 14: a simple ZIP waits for the language chosen during
+                // preview; nothing was probed and nothing is written.
+                is PronunciationArchiveOpenOutcome.NeedsLanguage -> {
+                    runCatching { source.close() }
+                    PronunciationPackInspectionOutcome.NeedsLanguage(
+                        archiveFileName = archiveFileName,
+                        fileCount = opened.fileCount,
+                        recognizedCount = opened.recognizedCount,
+                    )
+                }
+                is PronunciationArchiveOpenOutcome.Simple -> {
+                    val pack = opened.pack
+                    try {
+                        simpleInspector.inspect(
+                            opened = pack,
+                            archiveFileName = archiveFileName,
+                            archivePath = archiveFile.absolutePath,
+                            archivePrivateBytes = archivePrivateBytes,
+                            workDir = workDir,
+                            candidates = simpleCandidates(pack.language, root),
+                            availableBytes = environment.usableBytes(root),
+                        )
+                    } finally {
+                        runCatching { pack.archive.close() }
+                    }
+                }
+                is PronunciationArchiveOpenOutcome.Standard -> {
                     val pack = opened.pack
                     try {
                         val manifest = pack.manifest
@@ -118,6 +147,17 @@ class PronunciationPackRepository(
         }
     }
 
+    private suspend fun simpleCandidates(
+        language: SupportedLanguage,
+        root: File,
+    ): List<ExistingInstalledPack> = dao.simplePacks(language.tag).map { pack ->
+        ExistingInstalledPack(
+            pack = pack,
+            recordings = dao.recordingsForPack(pack.packUuid),
+            rootDir = root,
+        )
+    }
+
     /** Installs the edition's preselected components (Ticket 12 call site). */
     suspend fun install(
         preview: PronunciationPackPreview,
@@ -155,7 +195,7 @@ class PronunciationPackRepository(
     ): PronunciationPackInstallOutcome {
         val root = environment.pronunciationRoot()
         root.mkdirs()
-        val manifest = preview.manifest
+        val languageTag = preview.language.tag
         val generation = preview.generation
         val stageAudio = selection.audio && preview.needsNewGeneration
         var stagingDir: File? = null
@@ -171,7 +211,7 @@ class PronunciationPackRepository(
                 if (generation == null) {
                     return PronunciationPackInstallOutcome.Failed("缺少目标存储目录")
                 }
-                File(root, "packs/${manifest.language}/$generation")
+                File(root, "packs/$languageTag/$generation")
             } else {
                 null
             }
@@ -238,7 +278,7 @@ class PronunciationPackRepository(
                         .getOrDefault(emptySet())
                     if (oldGeneration !in active) {
                         runCatching {
-                            File(root, "packs/${manifest.language}/$oldGeneration")
+                            File(root, "packs/$languageTag/$oldGeneration")
                                 .deleteRecursively()
                         }
                     }
@@ -281,85 +321,105 @@ class PronunciationPackRepository(
             )
         }
         try {
-            when (val opened = openStandardPronunciationPack(source, limits)) {
-                is PronunciationPackOpenOutcome.Rejected -> {
+            val archive = when (
+                val opened = openPronunciationArchive(source, limits, preview.simple?.language)
+            ) {
+                is PronunciationArchiveOpenOutcome.Rejected -> {
                     runCatching { source.close() }
                     return PronunciationPackInstallOutcome.Failed(
                         "源压缩包不可用：${opened.reason}",
                     )
                 }
-                is PronunciationPackOpenOutcome.Opened -> {
-                    val pack = opened.pack
-                    try {
-                        if (pack.manifest != preview.manifest) {
+                is PronunciationArchiveOpenOutcome.NeedsLanguage -> {
+                    runCatching { source.close() }
+                    return PronunciationPackInstallOutcome.Failed(
+                        "源压缩包内容已变化，请重新预览。",
+                    )
+                }
+                is PronunciationArchiveOpenOutcome.Standard -> {
+                    if (opened.pack.manifest != preview.manifest) {
+                        runCatching { opened.pack.archive.close() }
+                        return PronunciationPackInstallOutcome.Failed(
+                            "源压缩包内容已变化，请重新预览。",
+                        )
+                    }
+                    opened.pack.archive
+                }
+                is PronunciationArchiveOpenOutcome.Simple -> {
+                    if (preview.simple == null ||
+                        opened.pack.language != preview.simple.language
+                    ) {
+                        runCatching { opened.pack.archive.close() }
+                        return PronunciationPackInstallOutcome.Failed(
+                            "源压缩包内容已变化，请重新预览。",
+                        )
+                    }
+                    opened.pack.archive
+                }
+            }
+            try {
+                val probe = environment.audioProbe()
+                for (planned in preview.plannedRecordings) {
+                    val accepted = planned.accepted
+                    val fileName = planned.relativePath.substringAfterLast('/')
+                    val stagedFile = File(stagingDir, fileName)
+                    val digest = try {
+                        archive.copyEntryTo(
+                            accepted.audioPath,
+                            stagedFile,
+                            limits.maxSingleAudioBytes,
+                        )
+                    } catch (exception: ZipFormatException) {
+                        return PronunciationPackInstallOutcome.Failed(
+                            "读取音频失败：${exception.message ?: accepted.audioPath}",
+                        )
+                    } catch (_: ArchiveEntryMissingException) {
+                        return PronunciationPackInstallOutcome.Failed(
+                            "源压缩包缺少音频文件：${accepted.audioPath}",
+                        )
+                    }
+                    if (digest.sha256 != accepted.contentSha256 ||
+                        digest.byteSize != accepted.byteSize
+                    ) {
+                        return PronunciationPackInstallOutcome.Failed(
+                            "源压缩包内容已变化，请重新预览。",
+                        )
+                    }
+                    if (!stagedFile.isFile || !stagedFile.canRead() ||
+                        stagedFile.length() != accepted.byteSize
+                    ) {
+                        return PronunciationPackInstallOutcome.Failed(
+                            "暂存音频校验失败：文件不可读",
+                        )
+                    }
+                    when (val probeResult = probe.probe(stagedFile)) {
+                        is PronunciationAudioProbeResult.Unplayable ->
                             return PronunciationPackInstallOutcome.Failed(
-                                "源压缩包内容已变化，请重新预览。",
+                                "暂存音频无法解码：${probeResult.reason}",
                             )
-                        }
-                        val probe = environment.audioProbe()
-                        for (planned in preview.plannedRecordings) {
-                            val accepted = planned.accepted
-                            val fileName = planned.relativePath.substringAfterLast('/')
-                            val stagedFile = File(stagingDir, fileName)
-                            val digest = try {
-                                pack.archive.copyEntryTo(
-                                    accepted.audioPath,
-                                    stagedFile,
-                                    limits.maxSingleAudioBytes,
-                                )
-                            } catch (exception: ZipFormatException) {
+                        is PronunciationAudioProbeResult.Playable -> {
+                            if (probeResult.durationMs != accepted.durationMs) {
                                 return PronunciationPackInstallOutcome.Failed(
-                                    "读取音频失败：${exception.message ?: accepted.audioPath}",
-                                )
-                            } catch (_: ArchiveEntryMissingException) {
-                                return PronunciationPackInstallOutcome.Failed(
-                                    "源压缩包缺少音频文件：${accepted.audioPath}",
+                                    "暂存音频校验失败：时长不一致",
                                 )
                             }
-                            if (digest.sha256 != accepted.contentSha256 ||
-                                digest.byteSize != accepted.byteSize
-                            ) {
-                                return PronunciationPackInstallOutcome.Failed(
-                                    "源压缩包内容已变化，请重新预览。",
-                                )
-                            }
-                            if (!stagedFile.isFile || !stagedFile.canRead() ||
-                                stagedFile.length() != accepted.byteSize
-                            ) {
-                                return PronunciationPackInstallOutcome.Failed(
-                                    "暂存音频校验失败：文件不可读",
-                                )
-                            }
-                            when (val probeResult = probe.probe(stagedFile)) {
-                                is PronunciationAudioProbeResult.Unplayable ->
-                                    return PronunciationPackInstallOutcome.Failed(
-                                        "暂存音频无法解码：${probeResult.reason}",
-                                    )
-                                is PronunciationAudioProbeResult.Playable -> {
-                                    if (probeResult.durationMs != accepted.durationMs) {
-                                        return PronunciationPackInstallOutcome.Failed(
-                                            "暂存音频校验失败：时长不一致",
-                                        )
-                                    }
-                                }
-                            }
                         }
-                        val stagedCount = stagingDir.listFiles()?.count { it.isFile } ?: 0
-                        if (stagedCount != preview.plannedRecordings.size) {
-                            return PronunciationPackInstallOutcome.Failed("暂存文件数量不一致")
-                        }
-                        finalDir.parentFile?.mkdirs()
-                        if (finalDir.exists()) {
-                            return PronunciationPackInstallOutcome.Failed("目标存储目录已存在，请重新预览")
-                        }
-                        if (!stagingDir.renameTo(finalDir)) {
-                            return PronunciationPackInstallOutcome.Failed("无法发布暂存文件")
-                        }
-                        return null
-                    } finally {
-                        runCatching { pack.archive.close() }
                     }
                 }
+                val stagedCount = stagingDir.listFiles()?.count { it.isFile } ?: 0
+                if (stagedCount != preview.plannedRecordings.size) {
+                    return PronunciationPackInstallOutcome.Failed("暂存文件数量不一致")
+                }
+                finalDir.parentFile?.mkdirs()
+                if (finalDir.exists()) {
+                    return PronunciationPackInstallOutcome.Failed("目标存储目录已存在，请重新预览")
+                }
+                if (!stagingDir.renameTo(finalDir)) {
+                    return PronunciationPackInstallOutcome.Failed("无法发布暂存文件")
+                }
+                return null
+            } finally {
+                runCatching { archive.close() }
             }
         } catch (exception: ZipFormatException) {
             return PronunciationPackInstallOutcome.Failed(
@@ -380,13 +440,32 @@ class PronunciationPackRepository(
         selection: ResourceComponentSelection,
     ): Boolean {
         if (!selection.audio || !preview.hasAudioComponent) return false
-        val manifest = preview.manifest
+        if (preview.simple != null) return isSimpleAudioStale(preview)
+        val manifest = requireNotNull(preview.manifest) { "Standard preview without manifest" }
         val currentPack = dao.findStandardPack(manifest.language, manifest.packageId)
         val expected = preview.existingPack
         if (expected == null) {
             return currentPack != null
         }
         if (currentPack != expected) return true
+        val currentRows = dao.recordingsForPack(expected.packUuid)
+        return currentRows.sortedBy { it.recordingUuid } !=
+            preview.existingRecordings.sortedBy { it.recordingUuid }
+    }
+
+    /**
+     * Ticket 14: a simple archive has no package identity, so staleness is
+     * re-derived from the complete installed inventory of the language.
+     */
+    private suspend fun isSimpleAudioStale(preview: PronunciationPackPreview): Boolean {
+        val identityKeys = simpleInventory(preview.accepted.map { it.simpleIdentity() })
+        val match = dao.simplePacks(preview.language.tag).firstOrNull { pack ->
+            simpleInventory(dao.recordingsForPack(pack.packUuid).map { it.simpleIdentity() }) ==
+                identityKeys
+        }
+        val expected = preview.existingPack
+        if (expected == null) return match != null
+        if (match?.packUuid != expected.packUuid) return true
         val currentRows = dao.recordingsForPack(expected.packUuid)
         return currentRows.sortedBy { it.recordingUuid } !=
             preview.existingRecordings.sortedBy { it.recordingUuid }
@@ -407,12 +486,12 @@ class PronunciationPackRepository(
     ): PronunciationPackAppliedSummary {
         val manifest = preview.manifest
         val plan = preview.dictionaryPlan
-        val applyDictionary = selection.dictionary && plan != null
+        val applyDictionary = selection.dictionary && plan != null && manifest != null
         var dictionaryRevision: Long? = null
         if (applyDictionary) {
             dictionaryRepository.writeChanges(plan!!)
             dictionaryRepository.bumpRevisions(plan)
-            dictionaryRevision = dictionaryDao.dictionaryRevision(manifest.language) ?: 0L
+            dictionaryRevision = dictionaryDao.dictionaryRevision(manifest!!.language) ?: 0L
             dao.upsertDictionaryReceipt(
                 DictionaryPackageReceiptEntity(
                     language = manifest.language,
@@ -428,10 +507,10 @@ class PronunciationPackRepository(
             null
         }
         return PronunciationPackAppliedSummary(
-            language = manifest.language,
-            packageId = manifest.packageId,
-            version = manifest.version,
-            displayName = manifest.name,
+            language = preview.language.tag,
+            packageId = manifest?.packageId,
+            version = manifest?.version,
+            displayName = preview.displayName,
             packUuid = audioSummary?.pack?.packUuid,
             generation = audioSummary?.pack?.generation,
             recordingCount = if (audioSummary != null) preview.accepted.size else 0,
@@ -440,6 +519,7 @@ class PronunciationPackRepository(
             rejectedCount = if (selection.audio) preview.rejectedCount else 0,
             noChange = preview.isIdentical,
             audioApplied = audioSummary != null,
+            isSimpleArchive = preview.isSimpleArchive,
             dictionaryApplied = applyDictionary,
             dictionaryAdditions = if (applyDictionary) plan!!.additions else 0,
             dictionaryUpdated = if (applyDictionary) plan!!.updated else 0,
@@ -461,25 +541,28 @@ class PronunciationPackRepository(
 
     private suspend fun applyAudio(preview: PronunciationPackPreview): AppliedAudio {
         val manifest = preview.manifest
+        val languageTag = preview.language.tag
         val existing = preview.existingPack
         val generation = preview.generation
             ?: error("Missing target generation")
         val pack = if (existing == null) {
-            val priority = dao.maxPriority(manifest.language) + 1
+            val priority = dao.maxPriority(languageTag) + 1
             PronunciationPackEntity(
                 packUuid = preview.proposedPackUuid,
-                language = manifest.language,
-                packageId = manifest.packageId,
-                version = manifest.version,
-                displayName = manifest.name,
+                language = languageTag,
+                // A simple ZIP carries no authoritative package ID or version.
+                packageId = manifest?.packageId,
+                version = manifest?.version,
+                displayName = preview.displayName,
                 enabled = true,
                 priority = priority,
                 generation = generation,
             )
         } else {
             existing.copy(
-                version = manifest.version,
-                displayName = manifest.name,
+                version = manifest?.version ?: existing.version,
+                // A repeat of the same inventory keeps its installed name.
+                displayName = if (preview.isIdentical) existing.displayName else preview.displayName,
                 generation = generation,
             )
         }

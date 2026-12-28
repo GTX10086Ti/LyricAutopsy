@@ -1,4 +1,4 @@
-package com.lyricautopsy.app.pronunciation
+﻿package com.lyricautopsy.app.pronunciation
 
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -281,9 +281,9 @@ class PronunciationPackRepositoryDeviceTest {
 
         val jaZip = japaneseZip()
         val jaPreview = preview(repository.inspect(jaZip, "ja-pack.zip", 0L))
-        assertEquals("ja", jaPreview.manifest.language)
-        assertEquals("日语日常发音包", jaPreview.manifest.name)
-        assertEquals("1.0.0", jaPreview.manifest.version)
+        assertEquals("ja", jaPreview.manifest!!.language)
+        assertEquals("日语日常发音包", jaPreview.manifest!!.name)
+        assertEquals("1.0.0", jaPreview.manifest!!.version)
         assertEquals("新安装", jaPreview.statusLabel)
         assertEquals(3, jaPreview.validCount)
         assertEquals(0, jaPreview.rejectedCount)
@@ -343,7 +343,7 @@ class PronunciationPackRepositoryDeviceTest {
 
         val enZip = englishZip()
         val enPreview = preview(repository.inspect(enZip, "en-pack.zip", 0L))
-        assertEquals("en", enPreview.manifest.language)
+        assertEquals("en", enPreview.manifest!!.language)
         assertEquals(2, enPreview.validCount)
         assertEquals(0, enPreview.rejectedCount)
         val enSummary = applied(repository.install(enPreview, acknowledged = false))

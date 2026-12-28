@@ -150,6 +150,7 @@ enum class PronunciationPackErrorKind(val label: String) {
     MISSING_FILE("缺失"),
     UNDECODABLE("无法解码"),
     INVALID_ROW("命名错误"),
+    AMBIGUOUS_NAME("名称歧义"),
 }
 
 data class PronunciationPackRejectedRow(
@@ -161,7 +162,12 @@ data class PronunciationPackRejectedRow(
 )
 
 data class PronunciationPackAcceptedRecording(
-    val sourceId: String,
+    /**
+     * The archive's own recording ID, or null for a simple ZIP, which carries
+     * none. An internal identity is never presented as if it came from a file.
+     */
+    val sourceId: String?,
+    val displayHeadword: String = "",
     val normalizedForm: String,
     val readingKey: String?,
     val label: String,
@@ -210,6 +216,14 @@ internal fun openStandardPronunciationPack(
         is StandardZipOpenResult.Rejected -> return PronunciationPackOpenOutcome.Rejected(opened.reason)
         is StandardZipOpenResult.Opened -> opened.archive
     }
+    return openStandardPronunciationPackFromArchive(archive, limits)
+}
+
+/** Reads a standard pack from an archive that is already open. */
+internal fun openStandardPronunciationPackFromArchive(
+    archive: StandardZipArchive,
+    limits: StandardPronunciationZipLimits,
+): PronunciationPackOpenOutcome {
     fun reject(reason: String): PronunciationPackOpenOutcome {
         archive.close()
         return PronunciationPackOpenOutcome.Rejected(reason)
@@ -287,6 +301,64 @@ internal fun openStandardPronunciationPack(
             manifest = manifest,
             table = table,
             dictionary = dictionary,
+        ),
+    )
+}
+
+/**
+ * Ticket 14: one entry point for both accepted archive shapes. A `manifest.json`
+ * selects the standard reader; anything else is a simple ZIP whose language the
+ * learner supplies at preview. A simple archive is never read as a standard pack
+ * just because a file looks like a manifest.
+ */
+internal sealed interface PronunciationArchiveOpenOutcome {
+    data class Standard(val pack: OpenedPronunciationPack) : PronunciationArchiveOpenOutcome
+    data class Simple(val pack: OpenedSimpleArchive) : PronunciationArchiveOpenOutcome
+
+    data class NeedsLanguage(
+        val fileCount: Int,
+        val recognizedCount: Int,
+    ) : PronunciationArchiveOpenOutcome
+
+    data class Rejected(val reason: String) : PronunciationArchiveOpenOutcome
+}
+
+internal fun openPronunciationArchive(
+    source: ZipByteSource,
+    limits: StandardPronunciationZipLimits,
+    simpleLanguage: SupportedLanguage?,
+): PronunciationArchiveOpenOutcome {
+    val archive = when (val opened = StandardZipArchive.open(source, limits)) {
+        is StandardZipOpenResult.Rejected ->
+            return PronunciationArchiveOpenOutcome.Rejected(opened.reason)
+        is StandardZipOpenResult.Opened -> opened.archive
+    }
+    if (PACK_MANIFEST_PATH in archive.entries) {
+        return when (val outcome = openStandardPronunciationPackFromArchive(archive, limits)) {
+            is PronunciationPackOpenOutcome.Rejected ->
+                PronunciationArchiveOpenOutcome.Rejected(outcome.reason)
+            is PronunciationPackOpenOutcome.Opened ->
+                PronunciationArchiveOpenOutcome.Standard(outcome.pack)
+        }
+    }
+    val listing = listSimpleArchiveFiles(archive, limits)
+    if (listing.reason != null) {
+        archive.close()
+        return PronunciationArchiveOpenOutcome.Rejected(listing.reason)
+    }
+    val recognized = listing.files.count { it.name is SimpleRecordingName.Parsed }
+    if (simpleLanguage == null) {
+        archive.close()
+        return PronunciationArchiveOpenOutcome.NeedsLanguage(
+            fileCount = listing.files.size,
+            recognizedCount = recognized,
+        )
+    }
+    return PronunciationArchiveOpenOutcome.Simple(
+        OpenedSimpleArchive(
+            archive = archive,
+            language = simpleLanguage,
+            files = listing.files,
         ),
     )
 }
@@ -485,7 +557,9 @@ data class PronunciationPackPreview(
     val archiveFileName: String,
     val archivePath: String,
     val archivePrivateBytes: Long,
-    val manifest: PronunciationPackManifest,
+    /** Null for a simple ZIP, which carries no manifest and no archive identity. */
+    val manifest: PronunciationPackManifest?,
+    val simple: SimpleArchivePreview? = null,
     val accepted: List<PronunciationPackAcceptedRecording>,
     val rejected: List<PronunciationPackRejectedRow>,
     val plannedRecordings: List<PlannedPronunciationRecording>,
@@ -510,8 +584,17 @@ data class PronunciationPackPreview(
     val dictionaryAppliedFromThisEdition: Boolean = false,
     val audioDefaultSelected: Boolean = true,
 ) {
-    val language: SupportedLanguage get() = manifest.supportedLanguage
-    val hasAudioComponent: Boolean get() = manifest.hasAudioComponent
+    val isSimpleArchive: Boolean get() = simple != null
+    val language: SupportedLanguage
+        get() = simple?.language ?: requireNotNull(manifest) { "Preview has no language" }.supportedLanguage
+    val displayName: String get() = simple?.displayName ?: manifest!!.name
+    val originLabel: String
+        get() = if (simple != null) {
+            "简单 ZIP · ${language.displayName} · 个人收藏"
+        } else {
+            "v${manifest!!.version} · ${language.displayName} · ${manifest.typeLabel}"
+        }
+    val hasAudioComponent: Boolean get() = manifest?.hasAudioComponent ?: true
     val hasDictionaryComponent: Boolean get() = dictionary != null
     val validCount: Int get() = accepted.size
     val rejectedCount: Int get() = rejected.size
@@ -573,6 +656,7 @@ data class PronunciationPackPreview(
     val statusLabel: String
         get() = when {
             isIdentical -> "内容一致，无需更改"
+            simple != null -> "新安装 · 简单 ZIP"
             existingPack != null -> "更新已有发音包"
             dictionaryAppliedFromThisEdition -> "更新已安装资源"
             else -> "新安装"
@@ -596,12 +680,22 @@ sealed interface PronunciationPackInspectionOutcome {
         val reason: String,
         val details: List<String> = emptyList(),
     ) : PronunciationPackInspectionOutcome
+
+    /**
+     * Ticket 14: a simple ZIP was recognised and waits for the language chosen
+     * during preview. Nothing has been probed or written yet.
+     */
+    data class NeedsLanguage(
+        val archiveFileName: String,
+        val fileCount: Int,
+        val recognizedCount: Int,
+    ) : PronunciationPackInspectionOutcome
 }
 
 data class PronunciationPackAppliedSummary(
     val language: String,
-    val packageId: String,
-    val version: String,
+    val packageId: String?,
+    val version: String?,
     val displayName: String,
     val packUuid: String? = null,
     val generation: String? = null,
@@ -611,6 +705,7 @@ data class PronunciationPackAppliedSummary(
     val rejectedCount: Int = 0,
     val noChange: Boolean = false,
     val audioApplied: Boolean = false,
+    val isSimpleArchive: Boolean = false,
     val dictionaryApplied: Boolean = false,
     val dictionaryAdditions: Int = 0,
     val dictionaryUpdated: Int = 0,
@@ -731,6 +826,7 @@ internal class StandardPronunciationPackInspector(
                     } else {
                         accepted += PronunciationPackAcceptedRecording(
                             sourceId = row.recordingId,
+                            displayHeadword = row.headword,
                             normalizedForm = row.normalizedForm,
                             readingKey = row.readingKey,
                             label = row.label,
@@ -768,7 +864,8 @@ internal class StandardPronunciationPackInspector(
             .filter { it.sourceId != null }
             .associateBy { it.sourceId!! }
         fun compatibleOld(row: PronunciationPackAcceptedRecording): PronunciationRecordingEntity? {
-            val old = existingBySourceId[row.sourceId] ?: return null
+            val sourceId = row.sourceId ?: return null
+            val old = existingBySourceId[sourceId] ?: return null
             if (existingPack == null || old.packUuid != existingPack.packUuid) return null
             if (old.normalizedForm != row.normalizedForm) return null
             if (old.readingKey != row.readingKey) return null
@@ -879,7 +976,7 @@ internal class StandardPronunciationPackInspector(
     }
 }
 
-private fun isReadableFile(rootDir: File, relativePath: String): Boolean {
+internal fun isReadableFile(rootDir: File, relativePath: String): Boolean {
     val file = File(rootDir, relativePath)
     return file.isFile && file.canRead()
 }

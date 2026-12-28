@@ -250,7 +250,7 @@ class ResourceEditionImportDeviceTest {
     fun dictionaryEditionInstallsTextAndRecordsTheAppliedRevision() = runBlocking {
         val zip = dictionaryEdition()
         val preview = preview(repository.inspect(zip, zip.name, 0L))
-        assertEquals("dictionary", preview.manifest.type)
+        assertEquals("dictionary", preview.manifest!!.type)
         assertEquals("词典", preview.manifest.typeLabel)
         assertEquals(2, preview.dictionaryValidCount)
         assertEquals(0, preview.validCount)

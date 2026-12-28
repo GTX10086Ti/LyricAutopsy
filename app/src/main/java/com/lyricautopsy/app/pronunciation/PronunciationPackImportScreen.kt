@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.ui.PrimaryStudyButton
 import com.lyricautopsy.app.ui.StudySectionCard
 import com.lyricautopsy.app.ui.TertiaryStudyButton
@@ -90,6 +91,9 @@ fun PronunciationPackImportScreen(
     var components by remember { mutableStateOf(ResourceComponentSelection.NONE) }
     var dictionaryDiffOpen by remember { mutableStateOf(false) }
     var rejected by remember { mutableStateOf<PronunciationPackInspectionOutcome.Rejected?>(null) }
+    var languagePrompt by remember {
+        mutableStateOf<PronunciationPackInspectionOutcome.NeedsLanguage?>(null)
+    }
     var acknowledged by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -116,6 +120,88 @@ fun PronunciationPackImportScreen(
         archivePrivateCopy = false
     }
 
+    /**
+     * Ticket 14: a simple ZIP has no manifest, so its language is chosen during
+     * preview. Inspecting without a language returns that prompt and keeps the
+     * picked file available for the retry.
+     */
+    fun inspectLoadedArchive(
+        file: File,
+        displayName: String,
+        privateCopy: Boolean,
+        language: SupportedLanguage?,
+    ) {
+        requestToken += 1
+        val token = requestToken
+        loadJob?.cancel()
+        archiveDisplayName = displayName
+        preview = null
+        rejected = null
+        installError = null
+        acknowledged = false
+        dictionaryDiffOpen = false
+        components = ResourceComponentSelection.NONE
+        languagePrompt = null
+        loadError = null
+        loading = true
+        loadJob = scope.launch {
+            val inspection = try {
+                withContext(Dispatchers.IO) {
+                    repository.inspect(
+                        archiveFile = file,
+                        archiveFileName = displayName,
+                        archivePrivateBytes = if (privateCopy) file.length() else 0L,
+                        simpleLanguage = language,
+                    )
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (exception: RuntimeException) {
+                PronunciationPackInspectionOutcome.Rejected(
+                    exception.message?.takeIf { it.isNotBlank() }
+                        ?: "读取压缩包失败，请重新选择。",
+                )
+            }
+            if (token != requestToken) return@launch
+            when (inspection) {
+                is PronunciationPackInspectionOutcome.Rejected -> {
+                    rejected = inspection
+                    privateArchiveFile?.let { environment.deletePrivateArchive(it) }
+                    privateArchiveFile = null
+                    archiveFile = null
+                    archivePrivateCopy = false
+                }
+                is PronunciationPackInspectionOutcome.NeedsLanguage -> {
+                    archiveFile = file
+                    archivePrivateCopy = privateCopy
+                    if (privateCopy) privateArchiveFile = file
+                    languagePrompt = inspection
+                }
+                is PronunciationPackInspectionOutcome.Preview -> {
+                    archiveFile = file
+                    archivePrivateCopy = privateCopy
+                    if (privateCopy) privateArchiveFile = file
+                    preview = inspection.preview
+                    components = inspection.preview.defaultSelection
+                    acknowledged = false
+                    dictionaryDiffOpen = false
+                }
+            }
+            loading = false
+        }
+    }
+
+    fun chooseSimpleLanguage(language: PronunciationLanguage) {
+        val file = archiveFile ?: return
+        if (loading || installing) return
+        inspectLoadedArchive(
+            file = file,
+            displayName = archiveDisplayName ?: "未知文件名",
+            privateCopy = archivePrivateCopy,
+            language = language.language,
+        )
+    }
+
     fun handleSelection(selection: PronunciationPackSelection?) {
         if (selection == null) return
         val uri = selection.uriString
@@ -135,6 +221,7 @@ fun PronunciationPackImportScreen(
         acknowledged = false
         dictionaryDiffOpen = false
         components = ResourceComponentSelection.NONE
+        languagePrompt = null
         loadError = null
         loading = true
         loadJob = scope.launch {
@@ -145,19 +232,11 @@ fun PronunciationPackImportScreen(
                             displayName = load.displayName,
                             reason = load.reason,
                         )
-                        is PronunciationPackArchiveLoad.Ready -> {
-                            val inspection = repository.inspect(
-                                archiveFile = load.file,
-                                archiveFileName = load.displayName,
-                                archivePrivateBytes = if (load.privateCopy) load.byteSize else 0L,
-                            )
-                            LoadedArchive.Ready(
-                                file = load.file,
-                                displayName = load.displayName,
-                                privateCopy = load.privateCopy,
-                                inspection = inspection,
-                            )
-                        }
+                        is PronunciationPackArchiveLoad.Ready -> LoadedArchive.Ready(
+                            file = load.file,
+                            displayName = load.displayName,
+                            privateCopy = load.privateCopy,
+                        )
                     }
                 }
             } catch (cancellation: CancellationException) {
@@ -177,31 +256,15 @@ fun PronunciationPackImportScreen(
                     } else {
                         loaded.reason
                     }
+                    loading = false
                 }
-                is LoadedArchive.Ready -> {
-                    archiveDisplayName = loaded.displayName
-                    when (val inspection = loaded.inspection) {
-                        is PronunciationPackInspectionOutcome.Rejected -> {
-                            rejected = inspection
-                            if (loaded.privateCopy) {
-                                environment.deletePrivateArchive(loaded.file)
-                            }
-                        }
-                        is PronunciationPackInspectionOutcome.Preview -> {
-                            archiveFile = loaded.file
-                            archivePrivateCopy = loaded.privateCopy
-                            if (loaded.privateCopy) {
-                                privateArchiveFile = loaded.file
-                            }
-                            preview = inspection.preview
-                            components = inspection.preview.defaultSelection
-                            acknowledged = false
-                            dictionaryDiffOpen = false
-                        }
-                    }
-                }
+                is LoadedArchive.Ready -> inspectLoadedArchive(
+                    file = loaded.file,
+                    displayName = loaded.displayName,
+                    privateCopy = loaded.privateCopy,
+                    language = null,
+                )
             }
-            loading = false
         }
     }
 
@@ -390,7 +453,8 @@ fun PronunciationPackImportScreen(
                                 )
                             } else {
                                 Text(
-                                    text = "选择本地标准 ZIP 发音包（日语 / 英语）。检查通过并确认后才会复制到应用私有存储。",
+                                    text = "选择本地 ZIP：标准资源包，或按文件名命名的个人录音集合（日语 / 英语）。" +
+                                        "检查通过并确认后才会复制到应用私有存储。",
                                     style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.testTag("pack_import_choose_hint"),
                                 )
@@ -442,6 +506,57 @@ fun PronunciationPackImportScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.testTag("pack_import_picker_waiting"),
                                 )
+                            }
+                        }
+                    }
+
+                    languagePrompt?.let { prompt ->
+                        StudySectionCard(
+                            modifier = Modifier
+                                .testTag("pack_simple_language_prompt")
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                        ) {
+                            Text(
+                                text = "这些文件没有资源包清单",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.testTag("pack_simple_language_title"),
+                            )
+                            Text(
+                                text = "检测到 ${prompt.fileCount} 个文件，其中 " +
+                                    "${prompt.recognizedCount} 个可按文件名识别词条。" +
+                                    "请选择这些录音的语言，预览会按该语言解析词条与读音。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.testTag("pack_simple_language_subtitle"),
+                            )
+                            Text(
+                                text = "简单 ZIP 没有权威的包 ID 或录音 ID；词条、读音和标签只从文件名解析，" +
+                                    "未标注读音的录音保留待确认。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("pack_simple_language_note"),
+                            )
+                            PronunciationLanguage.entries.forEachIndexed { index, language ->
+                                if (index == 0) {
+                                    PrimaryStudyButton(
+                                        onClick = { chooseSimpleLanguage(language) },
+                                        enabled = !loading && !installing,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("pack_simple_language_${language.tag}"),
+                                    ) {
+                                        Text("这些是${language.displayName}录音")
+                                    }
+                                } else {
+                                    TertiaryStudyButton(
+                                        onClick = { chooseSimpleLanguage(language) },
+                                        enabled = !loading && !installing,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("pack_simple_language_${language.tag}"),
+                                    ) {
+                                        Text("这些是${language.displayName}录音")
+                                    }
+                                }
                             }
                         }
                     }
@@ -502,13 +617,15 @@ fun PronunciationPackImportScreen(
     }
 }
 
+/** How many parsed voices the preview lists before summarising the rest. */
+private const val SIMPLE_VOICE_PREVIEW_LIMIT = 20
+
 private sealed interface LoadedArchive {
     data class Failed(val displayName: String?, val reason: String) : LoadedArchive
     data class Ready(
         val file: File,
         val displayName: String,
         val privateCopy: Boolean,
-        val inspection: PronunciationPackInspectionOutcome,
     ) : LoadedArchive
 }
 
@@ -547,31 +664,40 @@ private fun PreviewContent(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = preview.manifest.name,
+                    text = preview.displayName,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.testTag("pack_preview_name"),
                 )
                 Text(
-                    text = "v${preview.manifest.version} · ${preview.language.displayName} · " +
-                        preview.manifest.typeLabel,
+                    text = preview.originLabel,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("pack_preview_meta"),
                 )
-                Text(
-                    text = "包 ID：${preview.manifest.packageId}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("pack_preview_package_id"),
-                )
+                val packageId = preview.manifest?.packageId
+                if (packageId != null) {
+                    Text(
+                        text = "包 ID：$packageId",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("pack_preview_package_id"),
+                    )
+                } else {
+                    Text(
+                        text = "无权威包 ID 或录音 ID：词条、读音与标签只按文件名解析",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("pack_preview_simple_note"),
+                    )
+                }
                 Text(
                     text = "文件：${preview.archiveFileName}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("pack_import_file_name"),
                 )
-                preview.manifest.author?.let { author ->
+                preview.manifest?.author?.let { author ->
                     Text(
                         text = "作者：$author",
                         style = MaterialTheme.typography.bodySmall,
@@ -654,6 +780,43 @@ private fun PreviewContent(
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.testTag("pack_preview_space_blocked"),
             )
+        }
+    }
+
+    preview.simple?.let { simple ->
+        StudySectionCard(modifier = Modifier.testTag("pack_simple_voices")) {
+            Text(
+                text = "解析出 ${simple.voiceCount} 组语音 · ${simple.recordingCount} 条录音",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.testTag("pack_simple_voices_title"),
+            )
+            if (simple.missingReadingCount > 0) {
+                Text(
+                    text = "未标注读音 ${simple.missingReadingCount} 条：保留待确认，" +
+                        "不会按文件名指派发音",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("pack_simple_missing_readings"),
+                )
+            }
+            preview.accepted.take(SIMPLE_VOICE_PREVIEW_LIMIT).forEachIndexed { index, row ->
+                Text(
+                    text = "${row.displayHeadword} · " +
+                        "${row.readingKey ?: "未标注读音"} · " +
+                        (row.label.ifEmpty { "未标注标签" }) +
+                        " · ${row.durationMs} ms",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("pack_simple_voice_$index"),
+                )
+            }
+            if (preview.accepted.size > SIMPLE_VOICE_PREVIEW_LIMIT) {
+                Text(
+                    text = "另有 ${preview.accepted.size - SIMPLE_VOICE_PREVIEW_LIMIT} 条录音未在此列出。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("pack_simple_voices_more"),
+                )
+            }
         }
     }
 
@@ -891,7 +1054,11 @@ private fun PreviewContent(
             val languageLabel = PronunciationLanguage.entries
                 .firstOrNull { it.tag == summary.language }?.displayName ?: summary.language
             Text(
-                text = "$languageLabel · ${summary.displayName} · v${summary.version}",
+                text = if (summary.isSimpleArchive) {
+                    "$languageLabel · ${summary.displayName} · 简单 ZIP"
+                } else {
+                    "$languageLabel · ${summary.displayName} · v${summary.version}"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("pack_import_applied_pack"),
             )

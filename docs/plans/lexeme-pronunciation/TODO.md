@@ -251,17 +251,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 14 — Import a simple ZIP of named recordings
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 12
 - **What to build:** Import a personal collection by filename and distinguish voices without authoring a manifest.
 - **Reference:** Stories 12, 23, 62–64 · Checks 28, 35 (parsing and inventory)
 
 ### Acceptance criteria
 
-- [ ] Ask for language during preview. Parse 残る【のこる】@女声.mp3 and the corresponding 男声 as separate voices. Test headword only, optional reading, optional label and English names.
-- [ ] List ambiguous or malformed names and decoder failures individually. Apply the same archive limits and skip acknowledgement as a standard pack. Keep missing readings available for later evaluation without assigning a voice by filename alone.
-- [ ] Remove the source, reopen offline and verify both voices decode. Recognize an identical inventory without duplicate installation. Treat a simple ZIP as having no authoritative recording IDs.
-- [ ] On MuMu compare A 09 for language choice, parsed voices, rejected names and the repeat-import result. Delete captures immediately after comparison.
+- [x] Ask for language during preview. Parse 残る【のこる】@女声.mp3 and the corresponding 男声 as separate voices. Test headword only, optional reading, optional label and English names.
+- [x] List ambiguous or malformed names and decoder failures individually. Apply the same archive limits and skip acknowledgement as a standard pack. Keep missing readings available for later evaluation without assigning a voice by filename alone.
+- [x] Remove the source, reopen offline and verify both voices decode. Recognize an identical inventory without duplicate installation. Treat a simple ZIP as having no authoritative recording IDs.
+- [x] On MuMu compare A 09 for language choice, parsed voices, rejected names and the repeat-import result. Delete captures immediately after comparison.
+
+**Verification** — A ZIP without `manifest.json` is now read as a simple collection: the preview asks for the language, then parses `<headword>【<reading>】@<label>` (Japanese and English names, optional reading and label) under the same bounded archive limits as a standard pack. Accepted recordings are staged into private managed storage and probe-decoded; malformed names, ambiguous voices and undecodable files are listed individually and require explicit skip acknowledgement, and a recording without a reading keeps `reading_key` NULL so no voice is inferred from its filename. The pack row stores `packageId`, `version` and `sourceId` as NULL instead of inventing authoritative IDs, and a repeat import is judged by the complete content/headword/reading/label inventory, so a rebuilt archive in a different entry order is a no-op with no new rows or files. `SimpleRecordingNameTest` (9), new `SimpleZipImportDeviceTest` (4) and `SimpleZipImportScreenDeviceTest` (3) cover language selection, the separated 女声/男声 voices, rejected names, deletion of the source with offline decoding of both voices, and the identical-inventory result; `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` (0 errors, 42 warnings) and `:app:testDebugUnitTest` (142 classes, 1509 tests, 0 failures) passed, and 31/31 connected tests passed on MuMu (the two new classes plus six standard-pronunciation regression classes, re-run by the parent). On MuMu A 09 the language card, the parsed voice list with an unlabelled reading, the per-file rejections, the disabled confirmation and the acknowledged result were compared, including the repeat import showing 内容一致，无需更改; the added voice-summary card, the no-authoritative-ID note and inline error details are intentional, and all captures, fixtures and device files were deleted with `wm size/density/font` restored.
 
 ---
 
