@@ -233,17 +233,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 13 — Import a dictionary or just the missing part of a release
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 12
 - **What to build:** Install dictionary-only and combined editions while protecting locally enriched text and preserving valid definitions when audio fails.
 - **Reference:** Stories 61–65 · Checks 28, 29, 33
 
 ### Acceptance criteria
 
-- [ ] Import standalone and combined editions sharing language, package ID and version. Interpret kana or IPA correctly. Keep existing CSV and TSV behavior and verify additions, updates and retained rows separately from audio counts.
-- [ ] Install text, enrich it through another file and open the combined edition. Track the applied edition and post-merge revision. Preselect only missing audio, offer 查看词典差异 and require explicit text reapplication. Repeat in the opposite component order.
-- [ ] Report missing, invalid and undecodable recordings individually. Require acknowledgement for skips. Allow valid definitions alone, reject an empty selection and verify audio-only changes leave text untouched.
-- [ ] On MuMu compare A 09 for component toggles, local differences, file errors, disabled confirmation, acknowledgement and result. Delete captures immediately after comparison.
+- [x] Import standalone and combined editions sharing language, package ID and version. Interpret kana or IPA correctly. Keep existing CSV and TSV behavior and verify additions, updates and retained rows separately from audio counts.
+- [x] Install text, enrich it through another file and open the combined edition. Track the applied edition and post-merge revision. Preselect only missing audio, offer 查看词典差异 and require explicit text reapplication. Repeat in the opposite component order.
+- [x] Report missing, invalid and undecodable recordings individually. Require acknowledgement for skips. Allow valid definitions alone, reject an empty selection and verify audio-only changes leave text untouched.
+- [x] On MuMu compare A 09 for component toggles, local differences, file errors, disabled confirmation, acknowledgement and result. Delete captures immediately after comparison.
+
+**Verification** — Format-1 reading now accepts `dictionary`, `pronunciation` and `combined` editions sharing package ID, language and version: the new `StandardResourceDictionary` parses `dictionary.csv` with the V1.3 field rules (kana for Japanese, IPA for English, per-row defects reported by source row, structural defects fatal) and builds 查看词典差异 from the existing dictionary plan. The preview selects dictionary and audio independently, preselects only the missing part of a repeated release, keeps locally enriched text unchecked until the learner reviews the difference and explicitly selects it, records the applied edition and post-merge revision in `dictionary_package_receipts`, and commits text plus audio in one transaction with stale revalidation and rollback. `StandardResourceDictionaryTest` (7), the updated `StandardPronunciationPackTest`, new `ResourceEditionImportDeviceTest` (5) and `ResourceEditionImportScreenDeviceTest` (3) cover both component orders, individual missing/undecodable/invalid files with skip acknowledgement, the rejected empty selection, valid-definitions-only success and the audio-only import that leaves text untouched; `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` (0 errors, 42 warnings) and `:app:testDebugUnitTest` (141 classes, 1500 tests, 0 failures) passed, and 28/28 connected tests passed on MuMu (new classes plus the five Ticket 12 pronunciation suites, re-run by the parent). On MuMu A 09 the dictionary-only preview and result, the combined-edition component toggles with the local-difference warning, the 词典差异 sheet, per-file errors, the disabled confirmation and the acknowledged audio-only result were compared; the added statistics rows and inline error details are intentional, and all captures, fixtures and device files were deleted with `wm size/density/font` restored.
 
 ---
 

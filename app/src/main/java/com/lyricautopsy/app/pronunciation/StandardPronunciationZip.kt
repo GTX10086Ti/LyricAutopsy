@@ -25,6 +25,7 @@ data class StandardPronunciationZipLimits(
     val maxCentralDirectoryBytes: Int = 16 * 1024 * 1024,
     val maxManifestBytes: Int = 64 * 1024,
     val maxTableBytes: Int = 8 * 1024 * 1024,
+    val maxDictionaryBytes: Int = 8 * 1024 * 1024,
     val maxRecordingRows: Int = 20_000,
     val maxSingleEntryBytes: Long = 128L * 1024 * 1024,
     val maxSingleAudioBytes: Long = 64L * 1024 * 1024,

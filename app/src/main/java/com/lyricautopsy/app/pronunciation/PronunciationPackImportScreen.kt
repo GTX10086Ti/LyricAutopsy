@@ -87,6 +87,8 @@ fun PronunciationPackImportScreen(
     var privateArchiveFile by remember { mutableStateOf<File?>(null) }
     var archiveDisplayName by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<PronunciationPackPreview?>(null) }
+    var components by remember { mutableStateOf(ResourceComponentSelection.NONE) }
+    var dictionaryDiffOpen by remember { mutableStateOf(false) }
     var rejected by remember { mutableStateOf<PronunciationPackInspectionOutcome.Rejected?>(null) }
     var acknowledged by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
@@ -131,6 +133,8 @@ fun PronunciationPackImportScreen(
         applied = null
         installError = null
         acknowledged = false
+        dictionaryDiffOpen = false
+        components = ResourceComponentSelection.NONE
         loadError = null
         loading = true
         loadJob = scope.launch {
@@ -190,7 +194,9 @@ fun PronunciationPackImportScreen(
                                 privateArchiveFile = loaded.file
                             }
                             preview = inspection.preview
+                            components = inspection.preview.defaultSelection
                             acknowledged = false
+                            dictionaryDiffOpen = false
                         }
                     }
                 }
@@ -236,17 +242,19 @@ fun PronunciationPackImportScreen(
 
     fun confirmInstall() {
         val current = preview ?: return
-        if (installing || applied != null || !current.canConfirm(acknowledged)) return
+        if (installing || applied != null || !current.canConfirm(components, acknowledged)) return
         installing = true
         installError = null
         scope.launch {
             val outcome = try {
-                withContext(Dispatchers.IO) { repository.install(current, acknowledged) }
+                withContext(Dispatchers.IO) {
+                    repository.install(current, components, acknowledged)
+                }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (exception: RuntimeException) {
                 PronunciationPackInstallOutcome.Failed(
-                    "安装发音包失败，未写入任何更改：" +
+                    "安装资源包失败，未写入任何更改：" +
                         (exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"),
                 )
             }
@@ -472,6 +480,14 @@ fun PronunciationPackImportScreen(
                             preview = current,
                             acknowledged = acknowledged,
                             onAcknowledge = { acknowledged = it },
+                            selection = components,
+                            onSelectionChange = {
+                                components = it
+                                acknowledged = false
+                            },
+                            dictionaryDiffOpen = dictionaryDiffOpen,
+                            onOpenDictionaryDiff = { dictionaryDiffOpen = true },
+                            onCloseDictionaryDiff = { dictionaryDiffOpen = false },
                             installing = installing,
                             installError = installError,
                             applied = applied,
@@ -501,6 +517,11 @@ private fun PreviewContent(
     preview: PronunciationPackPreview,
     acknowledged: Boolean,
     onAcknowledge: (Boolean) -> Unit,
+    selection: ResourceComponentSelection,
+    onSelectionChange: (ResourceComponentSelection) -> Unit,
+    dictionaryDiffOpen: Boolean,
+    onOpenDictionaryDiff: () -> Unit,
+    onCloseDictionaryDiff: () -> Unit,
     installing: Boolean,
     installError: String?,
     applied: PronunciationPackAppliedSummary?,
@@ -508,6 +529,9 @@ private fun PreviewContent(
     onConfirm: () -> Unit,
     onDone: () -> Unit,
 ) {
+    if (dictionaryDiffOpen) {
+        DictionaryDiffDialog(preview = preview, onClose = onCloseDictionaryDiff)
+    }
     StudySectionCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -579,26 +603,41 @@ private fun PreviewContent(
             }
         }
         Text(
-            text = "可用录音 ${preview.validCount} 条 · 预计占用 ${formatByteSize(preview.installedBytes)}",
+            text = if (preview.hasAudioComponent) {
+                "可用录音 ${preview.validCount} 条 · 预计占用 ${formatByteSize(preview.installedBytes)}"
+            } else {
+                "仅含词典文本 · 不需要录音空间"
+            },
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.testTag("pack_preview_valid"),
         )
-        Text(
-            text = "错误 ${preview.rejectedCount} 项",
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (preview.rejectedCount > 0) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            modifier = Modifier.testTag("pack_preview_rejected_count"),
-        )
-        Text(
-            text = "峰值空间：${formatByteSize(preview.peakBytes)}（含暂存与现有发音包）",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("pack_preview_peak_space"),
-        )
+        if (preview.dictionary != null) {
+            Text(
+                text = "可用词条 ${preview.dictionaryValidCount} 条 · " +
+                    "新增 ${preview.dictionaryAdditions} · 更新 ${preview.dictionaryUpdated} · " +
+                    "保留 ${preview.dictionaryRetained}",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("pack_preview_dictionary_counts"),
+            )
+        }
+        if (preview.hasAudioComponent) {
+            Text(
+                text = "错误 ${preview.rejectedCount} 项",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (preview.rejectedCount > 0) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.testTag("pack_preview_rejected_count"),
+            )
+            Text(
+                text = "峰值空间：${formatByteSize(preview.peakBytes)}（含暂存与现有发音包）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("pack_preview_peak_space"),
+            )
+        }
         if (preview.existingPack != null) {
             Text(
                 text = "新增 ${preview.additions} 条 · 保留 ${preview.retained} 条 · 移除 ${preview.removals} 条",
@@ -615,6 +654,111 @@ private fun PreviewContent(
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.testTag("pack_preview_space_blocked"),
             )
+        }
+    }
+
+    if (preview.hasDictionaryComponent || preview.hasAudioComponent) {
+        StudySectionCard(modifier = Modifier.testTag("pack_components_section")) {
+            Text(
+                text = "选择导入内容",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.testTag("pack_components_title"),
+            )
+            if (preview.dictionary != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = selection.dictionary,
+                            enabled = interactionEnabled && applied == null,
+                            role = Role.Checkbox,
+                            onValueChange = { checked ->
+                                onSelectionChange(selection.copy(dictionary = checked))
+                            },
+                        )
+                        .testTag("pack_component_dictionary"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Checkbox(checked = selection.dictionary, onCheckedChange = null)
+                    Text(
+                        text = "词条词典",
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Text(
+                    text = dictionaryComponentDetail(preview),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(start = 40.dp)
+                        .testTag("pack_component_dictionary_detail"),
+                )
+                TextButton(
+                    onClick = onOpenDictionaryDiff,
+                    enabled = interactionEnabled && applied == null,
+                    modifier = Modifier.testTag("pack_dictionary_diff"),
+                ) { Text("查看词典差异") }
+                if (preview.dictionaryLocalChanges) {
+                    Text(
+                        text = "本地词典已有修改或补充内容，需确认差异后才会重新应用文本。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("pack_dictionary_local_changes"),
+                    )
+                }
+                if (preview.dictionaryRejectedCount > 0) {
+                    Text(
+                        text = "词条放弃 ${preview.dictionaryRejectedCount} 行",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("pack_dictionary_rejected_count"),
+                    )
+                }
+            }
+            if (preview.hasAudioComponent) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = selection.audio,
+                            enabled = interactionEnabled && applied == null,
+                            role = Role.Checkbox,
+                            onValueChange = { checked ->
+                                onSelectionChange(selection.copy(audio = checked))
+                            },
+                        )
+                        .testTag("pack_component_audio"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Checkbox(checked = selection.audio, onCheckedChange = null)
+                    Text(
+                        text = "配套发音包",
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Text(
+                    text = audioComponentDetail(preview),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(start = 40.dp)
+                        .testTag("pack_component_audio_detail"),
+                )
+            }
+            preview.selectionBlocker(selection)?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("pack_selection_blocked"),
+                )
+            }
         }
     }
 
@@ -658,7 +802,8 @@ private fun PreviewContent(
                     .heightIn(min = 48.dp)
                     .toggleable(
                         value = acknowledged,
-                        enabled = interactionEnabled && applied == null,
+                        enabled = interactionEnabled && applied == null &&
+                            preview.requiresAcknowledgement(selection),
                         role = Role.Checkbox,
                         onValueChange = onAcknowledge,
                     )
@@ -676,7 +821,7 @@ private fun PreviewContent(
                 )
             }
         }
-        if (!acknowledged && applied == null) {
+        if (preview.requiresAcknowledgement(selection) && !acknowledged && applied == null) {
             Text(
                 text = "请先确认跳过错误文件。",
                 style = MaterialTheme.typography.bodySmall,
@@ -687,7 +832,12 @@ private fun PreviewContent(
     }
 
     Text(
-        text = "确认导入只把录音复制到应用私有存储，不会创建词条、学习记录或修改词典。",
+        text = if (preview.hasDictionaryComponent) {
+            "确认导入只把所选内容写入本地：词典按现有合并规则更新，录音复制到应用私有存储；" +
+                "不会创建学习记录。"
+        } else {
+            "确认导入只把录音复制到应用私有存储，不会创建词条、学习记录或修改词典。"
+        },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.testTag("pack_import_readonly"),
@@ -746,10 +896,30 @@ private fun PreviewContent(
                 modifier = Modifier.testTag("pack_import_applied_pack"),
             )
             Text(
-                text = "已安装录音 ${summary.recordingCount} 条 · 占用 ${formatByteSize(summary.installedBytes)}",
+                text = if (summary.audioApplied) {
+                    "已安装录音 ${summary.recordingCount} 条 · 占用 ${formatByteSize(summary.installedBytes)}"
+                } else {
+                    "未改动录音"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("pack_import_applied_counts"),
             )
+            if (summary.dictionaryApplied) {
+                Text(
+                    text = "已更新词典：新增 ${summary.dictionaryAdditions} · " +
+                        "更新 ${summary.dictionaryUpdated} · 保留 ${summary.dictionaryRetained}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("pack_import_applied_dictionary"),
+                )
+            }
+            summary.appliedDictionaryRevision?.let { revision ->
+                Text(
+                    text = "已应用词典版本 v${summary.version} · 合并后修订 $revision",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("pack_import_applied_dictionary_revision"),
+                )
+            }
             if (summary.rejectedCount > 0) {
                 Text(
                     text = "已跳过错误文件 ${summary.rejectedCount} 个",
@@ -765,7 +935,7 @@ private fun PreviewContent(
                 )
             }
             Text(
-                text = "未创建新的学习记录或修改词典；可安全删除源压缩包。",
+                text = "未创建新的学习记录；可安全删除源压缩包。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("pack_import_applied_note"),
@@ -776,7 +946,7 @@ private fun PreviewContent(
     if (applied == null) {
         PrimaryStudyButton(
             onClick = onConfirm,
-            enabled = preview.canConfirm(acknowledged) && !installing && interactionEnabled,
+            enabled = preview.canConfirm(selection, acknowledged) && !installing && interactionEnabled,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("pack_import_confirm"),
@@ -811,5 +981,133 @@ private fun PreviewContent(
                 .fillMaxWidth()
                 .testTag("pack_import_done"),
         ) { Text("完成") }
+    }
+}
+
+private fun dictionaryComponentDetail(preview: PronunciationPackPreview): String {
+    if (preview.dictionaryValidCount == 0) return "包内没有可用的词条"
+    val parts = buildList {
+        add("可用 ${preview.dictionaryValidCount} 条")
+        add("新增 ${preview.dictionaryAdditions}")
+        add("更新 ${preview.dictionaryUpdated}")
+        add("保留 ${preview.dictionaryRetained}")
+        if (preview.dictionaryUnresolved > 0) add("待确认 ${preview.dictionaryUnresolved}")
+        if (preview.dictionaryLocalChanges) add("本地已有修改")
+        if (preview.dictionaryAppliedFromThisEdition) add("已应用此版本")
+    }
+    return parts.joinToString(" · ")
+}
+
+private fun audioComponentDetail(preview: PronunciationPackPreview): String {
+    if (preview.accepted.isEmpty()) return "包内没有可用的录音文件"
+    val parts = buildList {
+        add("可用 ${preview.validCount} 条")
+        add("预计占用 ${formatByteSize(preview.installedBytes)}")
+        if (preview.existingPack != null) {
+            add("新增 ${preview.additions}")
+            add("保留 ${preview.retained}")
+            add("移除 ${preview.removals}")
+        }
+        if (preview.isIdentical) add("已安装")
+    }
+    return parts.joinToString(" · ")
+}
+
+/** Ticket 13: 查看词典差异 — local values beside the package's proposed text. */
+@Composable
+private fun DictionaryDiffDialog(
+    preview: PronunciationPackPreview,
+    onClose: () -> Unit,
+) {
+    val diff = remember(preview.dictionaryPlan) {
+        resourceDictionaryDiff(preview.dictionaryPlan)
+    }
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .testTag("pack_dictionary_diff_sheet"),
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(17.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "词典差异",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("pack_dictionary_diff_title"),
+                )
+                Text(
+                    text = "共 ${diff.totalChanged} 条变化 · 新增 ${diff.additions} · " +
+                        "更新 ${diff.updates} · 保留 ${diff.retained}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("pack_dictionary_diff_summary"),
+                )
+                if (diff.isEmpty) {
+                    Text(
+                        text = "包内文本与本地内容一致，没有需要重新应用的词条。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("pack_dictionary_diff_empty"),
+                    )
+                }
+                diff.entries.forEachIndexed { index, entry ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pack_dictionary_diff_row_$index"),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = entry.headword,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (entry.localValues.isEmpty()) {
+                                "本地：尚未收录"
+                            } else {
+                                "本地：" + entry.localValues.joinToString(" / ")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "包内：" + entry.packageValues.joinToString(" / "),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                if (diff.totalChanged > diff.entries.size) {
+                    Text(
+                        text = "另有 ${diff.totalChanged - diff.entries.size} 条变化未在此列出。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (preview.dictionaryLocalChanges) {
+                    Text(
+                        text = "本地修改不会被静默覆盖：保持「词条词典」未选中即可只补录音，显式选中后才重新应用文本。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TertiaryStudyButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pack_dictionary_diff_close"),
+                ) { Text("返回预览") }
+            }
+        }
     }
 }

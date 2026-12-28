@@ -51,4 +51,21 @@ interface PronunciationPackDao {
 
     @Query("SELECT relativePath FROM pronunciation_recordings WHERE relativePath IS NOT NULL")
     suspend fun referencedPaths(): List<String>
+
+    /**
+     * Ticket 13: the last applied dictionary edition of one standard release
+     * and the dictionary revision the merge produced. Text and audio are
+     * tracked independently.
+     */
+    @Query(
+        "SELECT * FROM dictionary_package_receipts " +
+            "WHERE language = :language AND packageId = :packageId LIMIT 1",
+    )
+    suspend fun findDictionaryReceipt(
+        language: String,
+        packageId: String,
+    ): DictionaryPackageReceiptEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDictionaryReceipt(receipt: DictionaryPackageReceiptEntity)
 }

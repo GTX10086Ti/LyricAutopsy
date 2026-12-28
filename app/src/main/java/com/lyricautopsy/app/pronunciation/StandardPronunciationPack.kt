@@ -1,5 +1,6 @@
 package com.lyricautopsy.app.pronunciation
 
+import com.lyricautopsy.app.data.DictionaryPackageReceiptEntity
 import com.lyricautopsy.app.data.PronunciationPackEntity
 import com.lyricautopsy.app.data.PronunciationRecordingEntity
 import com.lyricautopsy.app.model.SupportedLanguage
@@ -7,6 +8,7 @@ import com.lyricautopsy.app.usercontent.Json
 import com.lyricautopsy.app.usercontent.JsonException
 import com.lyricautopsy.app.usercontent.JsonValue
 import com.lyricautopsy.app.usercontent.stringOrNull
+import com.lyricautopsy.app.vocabulary.VocabularyDictionaryPlan
 import com.lyricautopsy.app.vocabulary.VocabularyFileParser
 import com.lyricautopsy.app.vocabulary.VocabularyHeadwordNormalizer
 import com.lyricautopsy.app.vocabulary.VocabularyImportDelimiter
@@ -50,8 +52,16 @@ data class PronunciationPackManifest(
     val typeLabel: String
         get() = when (type) {
             PACK_TYPE_PRONUNCIATION -> "发音包"
+            PACK_TYPE_DICTIONARY -> "词典"
+            PACK_TYPE_COMBINED -> "合并包"
             else -> type
         }
+
+    /** Ticket 13: a dictionary-only edition carries no pronunciation table. */
+    val hasAudioComponent: Boolean get() = type != PACK_TYPE_DICTIONARY
+
+    /** Ticket 13: a pronunciation-only edition carries no dictionary table. */
+    val hasDictionaryComponent: Boolean get() = type != PACK_TYPE_PRONUNCIATION
 }
 
 internal sealed interface ManifestParseResult {
@@ -107,13 +117,9 @@ internal fun parseStandardManifest(text: String): ManifestParseResult {
         )
     }
     val type = root.stringOrNull("type")?.trim().orEmpty()
-    if (type != PACK_TYPE_PRONUNCIATION) {
+    if (type != PACK_TYPE_PRONUNCIATION && type != PACK_TYPE_DICTIONARY && type != PACK_TYPE_COMBINED) {
         return ManifestParseResult.Rejected(
-            if (type == "dictionary" || type == "combined") {
-                "暂不支持 $type 类型资源包（当前仅支持 $PACK_TYPE_PRONUNCIATION）"
-            } else {
-                "不支持的资源包类型：${type.ifEmpty { "（缺失）" }}"
-            },
+            "不支持的资源包类型：${type.ifEmpty { "（缺失）" }}",
         )
     }
     val authorNode = root.entries["author"]
@@ -188,6 +194,7 @@ internal data class OpenedPronunciationPack(
     val archive: StandardZipArchive,
     val manifest: PronunciationPackManifest,
     val table: PronunciationTableParse,
+    val dictionary: ResourceDictionaryParse? = null,
 )
 
 internal sealed interface PronunciationPackOpenOutcome {
@@ -228,6 +235,38 @@ internal fun openStandardPronunciationPack(
         is ManifestParseResult.Rejected -> return reject(parsed.reason)
         is ManifestParseResult.Valid -> parsed.manifest
     }
+    // Ticket 13: `dictionary` editions carry only the text table; `combined`
+    // editions carry both and each component is selected independently.
+    var dictionary: ResourceDictionaryParse? = null
+    if (manifest.hasDictionaryComponent) {
+        if (PACK_DICTIONARY_PATH !in archive.entries) {
+            return reject("资源包缺少 dictionary.csv")
+        }
+        val dictionaryBytes = try {
+            archive.readEntryBytes(
+                PACK_DICTIONARY_PATH,
+                limits.maxDictionaryBytes.toLong(),
+                PACK_DICTIONARY_PATH,
+            )
+        } catch (exception: ZipFormatException) {
+            return reject(exception.message ?: "无法读取 dictionary.csv")
+        } catch (_: ArchiveEntryMissingException) {
+            return reject("资源包缺少 dictionary.csv")
+        }
+        val parsedDictionary = parseResourceDictionaryTable(dictionaryBytes, manifest)
+        parsedDictionary.fatalReason?.let { return reject(it) }
+        dictionary = parsedDictionary
+    }
+    if (!manifest.hasAudioComponent) {
+        return PronunciationPackOpenOutcome.Opened(
+            OpenedPronunciationPack(
+                archive = archive,
+                manifest = manifest,
+                table = PronunciationTableParse(emptyList()),
+                dictionary = dictionary,
+            ),
+        )
+    }
     if (PACK_TABLE_PATH !in archive.entries) {
         return reject("资源包缺少 pronunciation.csv")
     }
@@ -243,7 +282,12 @@ internal fun openStandardPronunciationPack(
         return reject(table.fatalReason)
     }
     return PronunciationPackOpenOutcome.Opened(
-        OpenedPronunciationPack(archive = archive, manifest = manifest, table = table),
+        OpenedPronunciationPack(
+            archive = archive,
+            manifest = manifest,
+            table = table,
+            dictionary = dictionary,
+        ),
     )
 }
 
@@ -388,7 +432,7 @@ internal fun parsePronunciationTable(
     return PronunciationTableParse(rows)
 }
 
-private fun decodeStrictUtf8(bytes: ByteArray): String {
+internal fun decodeStrictUtf8(bytes: ByteArray): String {
     val decoder = Charsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT)
         .onUnmappableCharacter(CodingErrorAction.REPORT)
@@ -418,6 +462,25 @@ data class PlannedPronunciationRecording(
     val copyFromArchive: Boolean,
 )
 
+/**
+ * Ticket 13: which components of one edition the learner asks to install.
+ * Dictionary and audio are independent; both may be off only long enough to be
+ * rejected as an empty selection.
+ */
+data class ResourceComponentSelection(
+    val dictionary: Boolean,
+    val audio: Boolean,
+) {
+    val anySelected: Boolean get() = dictionary || audio
+
+    companion object {
+        val NONE = ResourceComponentSelection(dictionary = false, audio = false)
+        val DICTIONARY_ONLY = ResourceComponentSelection(dictionary = true, audio = false)
+        val AUDIO_ONLY = ResourceComponentSelection(dictionary = false, audio = true)
+        val BOTH = ResourceComponentSelection(dictionary = true, audio = true)
+    }
+}
+
 data class PronunciationPackPreview(
     val archiveFileName: String,
     val archivePath: String,
@@ -439,20 +502,79 @@ data class PronunciationPackPreview(
     val spaceRequiredBytes: Long,
     val spaceAvailableBytes: Long?,
     val spaceBlocked: Boolean,
+    val dictionary: ResourceDictionaryParse? = null,
+    val dictionaryPlan: VocabularyDictionaryPlan? = null,
+    val dictionaryReceipt: DictionaryPackageReceiptEntity? = null,
+    val dictionaryRevision: Long = 0L,
+    val dictionaryLocalChanges: Boolean = false,
+    val dictionaryAppliedFromThisEdition: Boolean = false,
+    val audioDefaultSelected: Boolean = true,
 ) {
     val language: SupportedLanguage get() = manifest.supportedLanguage
+    val hasAudioComponent: Boolean get() = manifest.hasAudioComponent
+    val hasDictionaryComponent: Boolean get() = dictionary != null
     val validCount: Int get() = accepted.size
     val rejectedCount: Int get() = rejected.size
-    val requiresAcknowledgement: Boolean get() = rejected.isNotEmpty()
-    val canInstall: Boolean get() = accepted.isNotEmpty() && !spaceBlocked
+    val dictionaryValidCount: Int get() = dictionary?.validRows?.size ?: 0
+    val dictionaryRejectedCount: Int get() = dictionary?.rejected?.size ?: 0
+    val dictionaryAdditions: Int get() = dictionaryPlan?.additions ?: 0
+    val dictionaryUpdated: Int get() = dictionaryPlan?.updated ?: 0
+    val dictionaryRetained: Int get() = dictionaryPlan?.retained ?: 0
+    val dictionaryUnresolved: Int
+        get() = (dictionaryPlan?.unresolved ?: 0) + (dictionaryPlan?.unresolvedBindings ?: 0)
+    val dictionaryHasChanges: Boolean get() = dictionaryPlan?.hasChanges == true
 
-    fun canConfirm(acknowledged: Boolean): Boolean =
-        canInstall && (!requiresAcknowledgement || acknowledged)
+    /**
+     * Ticket 13 preselect rule: only the missing part of a repeated release is
+     * checked. Locally changed or enriched text stays unchecked until the
+     * learner reviews 查看词典差异 and selects it explicitly.
+     */
+    val dictionaryDefaultSelected: Boolean
+        get() = dictionary != null &&
+            dictionaryHasChanges &&
+            !dictionaryLocalChanges &&
+            !dictionaryAppliedFromThisEdition
+
+    val defaultSelection: ResourceComponentSelection
+        get() = ResourceComponentSelection(
+            dictionary = dictionaryDefaultSelected,
+            audio = hasAudioComponent && audioDefaultSelected,
+        )
+
+    fun requiresAcknowledgement(selection: ResourceComponentSelection): Boolean =
+        selection.audio && rejected.isNotEmpty()
+
+    val requiresAcknowledgement: Boolean get() = requiresAcknowledgement(defaultSelection)
+
+    fun canInstall(selection: ResourceComponentSelection): Boolean {
+        if (!selection.anySelected) return false
+        if (selection.audio && spaceBlocked) return false
+        if (selection.dictionary && dictionaryValidCount == 0) return false
+        if (selection.audio && accepted.isEmpty()) return false
+        return true
+    }
+
+    val canInstall: Boolean get() = canInstall(defaultSelection)
+
+    fun canConfirm(selection: ResourceComponentSelection, acknowledged: Boolean): Boolean =
+        canInstall(selection) && (!requiresAcknowledgement(selection) || acknowledged)
+
+    fun canConfirm(acknowledged: Boolean): Boolean = canConfirm(defaultSelection, acknowledged)
+
+    /** Why confirmation is unavailable for [selection], or null when it is. */
+    fun selectionBlocker(selection: ResourceComponentSelection): String? = when {
+        !selection.anySelected -> "请至少选择词典或录音中的一项"
+        selection.dictionary && dictionaryValidCount == 0 -> "所选资源包没有可用的词典词条"
+        selection.audio && accepted.isEmpty() -> "所选资源包没有可用的录音文件"
+        selection.audio && spaceBlocked -> "存储空间不足，无法安装所选录音"
+        else -> null
+    }
 
     val statusLabel: String
         get() = when {
             isIdentical -> "内容一致，无需更改"
             existingPack != null -> "更新已有发音包"
+            dictionaryAppliedFromThisEdition -> "更新已安装资源"
             else -> "新安装"
         }
 
@@ -481,13 +603,21 @@ data class PronunciationPackAppliedSummary(
     val packageId: String,
     val version: String,
     val displayName: String,
-    val packUuid: String,
-    val generation: String,
-    val recordingCount: Int,
-    val installedBytes: Long,
-    val removedRecordings: Int,
-    val rejectedCount: Int,
-    val noChange: Boolean,
+    val packUuid: String? = null,
+    val generation: String? = null,
+    val recordingCount: Int = 0,
+    val installedBytes: Long = 0L,
+    val removedRecordings: Int = 0,
+    val rejectedCount: Int = 0,
+    val noChange: Boolean = false,
+    val audioApplied: Boolean = false,
+    val dictionaryApplied: Boolean = false,
+    val dictionaryAdditions: Int = 0,
+    val dictionaryUpdated: Int = 0,
+    val dictionaryRetained: Int = 0,
+    val dictionaryUnresolved: Int = 0,
+    val dictionaryRejectedCount: Int = 0,
+    val appliedDictionaryRevision: Long? = null,
 )
 
 sealed interface PronunciationPackInstallOutcome {
@@ -509,6 +639,10 @@ internal class StandardPronunciationPackInspector(
         existing: ExistingInstalledPack?,
         availableBytes: Long?,
         generateUuid: () -> String = { UUID.randomUUID().toString() },
+        dictionary: ResourceDictionaryParse? = opened.dictionary,
+        dictionaryPlan: VocabularyDictionaryPlan? = null,
+        dictionaryReceipt: DictionaryPackageReceiptEntity? = null,
+        dictionaryRevision: Long = 0L,
     ): PronunciationPackInspectionOutcome {
         val manifest = opened.manifest
         val language = manifest.supportedLanguage
@@ -610,14 +744,26 @@ internal class StandardPronunciationPackInspector(
                 }
             }
         }
-        if (accepted.isEmpty()) {
-            return PronunciationPackInspectionOutcome.Rejected(
-                reason = "没有可用的录音文件",
-                details = rejected.map { "第 ${it.sourceRowNumber} 行：${it.reason}" },
-            )
+        val dictionaryValidCount = dictionary?.validRows?.size ?: 0
+        if (!manifest.hasAudioComponent) {
+            if (dictionaryValidCount == 0) {
+                return PronunciationPackInspectionOutcome.Rejected(
+                    reason = "没有可用的词典词条",
+                    details = dictionary?.rejected.orEmpty().map { "第 ${it.sourceRowNumber} 行：${it.reason}" },
+                )
+            }
+        } else if (accepted.isEmpty()) {
+            // A pronunciation-only edition needs playable audio. A combined
+            // edition may still install its valid definitions alone.
+            if (manifest.type == PACK_TYPE_PRONUNCIATION || dictionaryValidCount == 0) {
+                return PronunciationPackInspectionOutcome.Rejected(
+                    reason = "没有可用的录音文件",
+                    details = rejected.map { "第 ${it.sourceRowNumber} 行：${it.reason}" },
+                )
+            }
         }
-        val existingPack = existing?.pack
-        val existingRows = existing?.recordings.orEmpty()
+        val existingPack = if (manifest.hasAudioComponent) existing?.pack else null
+        val existingRows = if (manifest.hasAudioComponent) existing?.recordings.orEmpty() else emptyList()
         val existingBySourceId = existingRows
             .filter { it.sourceId != null }
             .associateBy { it.sourceId!! }
@@ -639,10 +785,12 @@ internal class StandardPronunciationPackInspector(
                 old.relativePath == null ||
                 !isReadableFile(existing!!.rootDir, old.relativePath)
         }
-        val needsNewGeneration = existing == null ||
-            existingPack?.generation == null ||
-            removed.isNotEmpty() ||
-            anyFileChanged
+        val needsNewGeneration = manifest.hasAudioComponent && (
+            existing == null ||
+                existingPack?.generation == null ||
+                removed.isNotEmpty() ||
+                anyFileChanged
+            )
         val generation = if (needsNewGeneration) {
             generateUuid()
         } else {
@@ -669,21 +817,35 @@ internal class StandardPronunciationPackInspector(
         val stagedBytes = if (needsNewGeneration) installedBytes else 0L
         val peakBytes = existingPackBytes + stagedBytes + archivePrivateBytes.coerceAtLeast(0L)
         val spaceBlocked = availableBytes != null && availableBytes < stagedBytes
-        val isIdentical = existingPack != null &&
-            !needsNewGeneration &&
-            removed.isEmpty() &&
-            existingPack.version == manifest.version &&
-            existingPack.displayName == manifest.name &&
-            existingRows.size == accepted.size &&
-            accepted.all { row ->
-                val old = compatibleOld(row)
-                old != null &&
-                    old.label == row.label &&
-                    old.sourceOrder == row.sourceOrder &&
-                    old.contentSha256 == row.contentSha256 &&
-                    old.byteSize == row.byteSize &&
-                    old.durationMs == row.durationMs
-            }
+        val audioIdentical = !manifest.hasAudioComponent || (
+            existingPack != null &&
+                !needsNewGeneration &&
+                removed.isEmpty() &&
+                existingPack.version == manifest.version &&
+                existingPack.displayName == manifest.name &&
+                existingRows.size == accepted.size &&
+                accepted.all { row ->
+                    val old = compatibleOld(row)
+                    old != null &&
+                        old.label == row.label &&
+                        old.sourceOrder == row.sourceOrder &&
+                        old.contentSha256 == row.contentSha256 &&
+                        old.byteSize == row.byteSize &&
+                        old.durationMs == row.durationMs
+                }
+            )
+        val dictionaryAppliedFromThisEdition = dictionaryReceipt != null &&
+            dictionaryReceipt.version == manifest.version &&
+            dictionaryReceipt.appliedRevision == dictionaryRevision
+        val dictionaryLocalChanges = dictionaryPlan != null &&
+            dictionaryRevision > 0L &&
+            (dictionaryReceipt == null || dictionaryReceipt.appliedRevision != dictionaryRevision)
+        val dictionaryIdentical = !manifest.hasDictionaryComponent ||
+            !(dictionaryPlan?.hasChanges ?: false) || dictionaryAppliedFromThisEdition
+        val isIdentical = audioIdentical && dictionaryIdentical
+        val audioDefaultSelected = manifest.hasAudioComponent && (
+            manifest.type == PACK_TYPE_PRONUNCIATION || !audioIdentical
+            )
         val preview = PronunciationPackPreview(
             archiveFileName = archiveFileName,
             archivePath = archivePath,
@@ -705,6 +867,13 @@ internal class StandardPronunciationPackInspector(
             spaceRequiredBytes = stagedBytes,
             spaceAvailableBytes = availableBytes,
             spaceBlocked = spaceBlocked,
+            dictionary = dictionary,
+            dictionaryPlan = dictionaryPlan,
+            dictionaryReceipt = dictionaryReceipt,
+            dictionaryRevision = dictionaryRevision,
+            dictionaryLocalChanges = dictionaryLocalChanges,
+            dictionaryAppliedFromThisEdition = dictionaryAppliedFromThisEdition,
+            audioDefaultSelected = audioDefaultSelected,
         )
         return PronunciationPackInspectionOutcome.Preview(preview)
     }

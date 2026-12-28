@@ -274,8 +274,6 @@ class StandardPronunciationPackTest {
             "{\"formatVersion\":1,\"packageId\":\"p\",\"version\":\" \",\"name\":\"n\",\"language\":\"ja\",\"type\":\"pronunciation\"}" to "version",
             "{\"formatVersion\":1,\"packageId\":\"p\",\"version\":\"1\",\"language\":\"ja\",\"type\":\"pronunciation\"}" to "name",
             "{\"formatVersion\":1,\"packageId\":\"p\",\"version\":\"1\",\"name\":\"n\",\"language\":\"fr\",\"type\":\"pronunciation\"}" to "语言",
-            "{\"formatVersion\":1,\"packageId\":\"p\",\"version\":\"1\",\"name\":\"n\",\"language\":\"ja\",\"type\":\"dictionary\"}" to "暂不支持 dictionary",
-            "{\"formatVersion\":1,\"packageId\":\"p\",\"version\":\"1\",\"name\":\"n\",\"language\":\"ja\",\"type\":\"combined\"}" to "暂不支持 combined",
             "{\"formatVersion\":1,\"packageId\":\"p\",\"version\":\"1\",\"name\":\"n\",\"language\":\"ja\",\"type\":\"other\"}" to "不支持的资源包类型",
             "{not json" to "JSON",
             "[]" to "顶层",
