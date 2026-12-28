@@ -135,6 +135,7 @@ class MigrationImportControllerTest {
         var previewCalls: Int = 0
             private set
         val confirmModes = mutableListOf<MigrationImportMode>()
+        val confirmChoices = mutableListOf<Map<String, MigrationOccurrenceChoice>>()
         private var failed = false
 
         override suspend fun preview(openStream: () -> InputStream): MigrationImportRead {
@@ -187,8 +188,10 @@ class MigrationImportControllerTest {
         override suspend fun confirm(
             prepared: MigrationImportPrepared,
             mode: MigrationImportMode,
+            occurrenceChoices: Map<String, MigrationOccurrenceChoice>,
         ): MigrationImportResult {
             confirmModes += mode
+            confirmChoices += occurrenceChoices
             if (failFirstConfirm && !failed) {
                 failed = true
                 throw IOException("模拟写入失败")

@@ -291,7 +291,54 @@ class MigrationImportMergeContractTest {
     }
 
     @Test
-    fun `different lexeme at an occupied local position blocks instead of collapsing`() = runBlocking {
+    fun `different lexeme at an occupied local position previews both choices and defaults to local`() =
+        runBlocking {
+            val base = fixtureSnapshot()
+            val occurrence = base.occurrences.first()
+            val position = OccurrencePosition(
+                trackUuid = occurrence.trackUuid,
+                versionUuid = occurrence.versionUuid,
+                lineKey = occurrence.lineKey,
+                utf16Start = occurrence.utf16Start,
+                utf16End = occurrence.utf16End,
+            )
+            val local = MigrationImportLibrarySnapshot(
+                occurrencePositions = mapOf(position to setOf("lexeme-other")),
+                occurrenceManualAssignments = mapOf(position to true),
+                lexemeIdentities = mapOf(
+                    "lexeme-other" to MigrationLexemeIdentity("en", "lingered"),
+                ),
+            )
+            val ready = MigrationImportReader.read(MigrationImportFixtures.verified(), local)
+                as MigrationImportRead.Ready
+            assertFalse(ready.preview.isBlocked)
+            val assignment = ready.preview.occurrenceAssignments.single()
+            assertEquals(position, assignment.position)
+            assertEquals("lexeme-other", assignment.localLexemeUuid)
+            assertEquals(occurrence.lexemeUuid, assignment.backupLexemeUuid)
+            assertTrue(assignment.localManuallyAssigned)
+            assertEquals(
+                MigrationOccurrenceChoice.KEEP_LOCAL,
+                assignment.defaultChoice,
+            )
+            val conflict = ready.preview.conflicts
+                .single { it.kind == MigrationImportConflictKind.OCCURRENCE_ASSIGNMENT_CONFLICT }
+            assertFalse(conflict.blocking)
+            // Both choices are named, the local one first.
+            assertTrue(conflict.detail, conflict.detail.contains("保留本机关联"))
+            assertTrue(conflict.detail, conflict.detail.contains("改用备份关联"))
+            assertTrue(conflict.detail, conflict.detail.contains("lingered"))
+            // An ordinary conflict never borrows the legacy exception.
+            assertTrue(
+                ready.preview.conflicts.none {
+                    it.kind == MigrationImportConflictKind.OCCURRENCE_RANGE_COLLISION
+                },
+            )
+            assertNull(MigrationImportMerge.blockingRejection(base, local))
+        }
+
+    @Test
+    fun `legacy collision position is reported but never offered as an ordinary choice`() = runBlocking {
         val base = fixtureSnapshot()
         val occurrence = base.occurrences.first()
         val position = OccurrencePosition(
@@ -302,13 +349,99 @@ class MigrationImportMergeContractTest {
             utf16End = occurrence.utf16End,
         )
         val local = MigrationImportLibrarySnapshot(
-            occurrencePositions = mapOf(position to setOf("lexeme-other")),
+            occurrencePositions = mapOf(position to setOf("legacy-peer", "legacy-peer-2")),
+            occurrenceCollisionPositions = setOf(position),
+            occurrenceManualAssignments = mapOf(position to true),
         )
-        val conflict = MigrationImportMerge.conflicts(base, local)
-            .single { it.kind == MigrationImportConflictKind.OCCURRENCE_ASSIGNMENT_CONFLICT }
-        assertTrue(conflict.blocking)
-        assertTrue(conflict.detail.contains("lexeme-other"))
+        val ready = MigrationImportReader.read(MigrationImportFixtures.verified(), local)
+            as MigrationImportRead.Ready
+        assertTrue(ready.preview.occurrenceAssignments.isEmpty())
+        assertTrue(
+            ready.preview.conflicts.any {
+                it.kind == MigrationImportConflictKind.OCCURRENCE_RANGE_COLLISION
+            },
+        )
+        assertTrue(
+            ready.preview.conflicts.none {
+                it.kind == MigrationImportConflictKind.OCCURRENCE_ASSIGNMENT_CONFLICT
+            },
+        )
     }
+
+    @Test
+    fun `clip at a conflicting position is reconciled before its contents are compared`() =
+        runBlocking {
+            val occurrence = fixtureSnapshot().occurrences.first()
+            val attached = sampleClip().copy(
+                status = MigrationPracticeClipExport.STATUS_ATTACHED,
+                liveLineVersionUuid = MigrationImportFixtures.EN_A,
+                liveLexemeUuid = MigrationImportFixtures.EN_LEXEME,
+                liveOccurrenceStart = occurrence.utf16Start,
+            )
+            val base = fixtureSnapshot().copy(practiceClips = listOf(attached))
+            val position = OccurrencePosition(
+                trackUuid = occurrence.trackUuid,
+                versionUuid = occurrence.versionUuid,
+                lineKey = occurrence.lineKey,
+                utf16Start = occurrence.utf16Start,
+                utf16End = occurrence.utf16End,
+            )
+            val local = MigrationImportLibrarySnapshot(
+                practiceClipContents = mapOf(
+                    attached.externalUuid to attached.copy(liveLexemeUuid = "lexeme-reassigned"),
+                ),
+                occurrencePositions = mapOf(position to setOf("lexeme-reassigned")),
+                occurrenceManualAssignments = mapOf(position to true),
+            )
+            val ready = MigrationImportReader.read(MigrationImportFixtures.verified(), local)
+                as MigrationImportRead.Ready
+            val conflicts = MigrationImportMerge.conflicts(base, local)
+            assertFalse(ready.preview.isBlocked)
+            assertTrue(
+                "reader must expose the same conflict",
+                ready.preview.conflicts.any {
+                    it.kind == MigrationImportConflictKind.OCCURRENCE_ASSIGNMENT_CONFLICT
+                },
+            )
+            assertTrue(MigrationImportMerge.occurrenceAssignments(base, local).isNotEmpty())
+            // The surviving occurrence keeps one link, so the clip is an existing
+            // record rather than "content changed" or "live link silently moved".
+            assertTrue(
+                conflicts.any {
+                    it.kind == MigrationImportConflictKind.PRACTICE_CLIP_EXISTS && !it.blocking
+                },
+            )
+            assertTrue(
+                conflicts.none {
+                    it.kind == MigrationImportConflictKind.PRACTICE_CLIP_CONTENT_CONFLICT
+                },
+            )
+            assertTrue(
+                conflicts.none {
+                    it.kind == MigrationImportConflictKind.PRACTICE_CLIP_LIVE_LINK_CHANGED
+                },
+            )
+            assertTrue(
+                conflicts.any {
+                    it.kind == MigrationImportConflictKind.OCCURRENCE_ASSIGNMENT_CONFLICT
+                },
+            )
+
+            // A genuinely edited clip range is still a blocking content conflict.
+            val edited = local.copy(
+                practiceClipContents = mapOf(
+                    attached.externalUuid to attached.copy(
+                        liveLexemeUuid = "lexeme-reassigned",
+                        endMs = attached.endMs + 1L,
+                    ),
+                ),
+            )
+            assertTrue(
+                MigrationImportMerge.conflicts(base, edited).any {
+                    it.kind == MigrationImportConflictKind.PRACTICE_CLIP_CONTENT_CONFLICT && it.blocking
+                },
+            )
+        }
 
     @Test
     fun `changed live clip link is reconciled separately from clip content`() = runBlocking {

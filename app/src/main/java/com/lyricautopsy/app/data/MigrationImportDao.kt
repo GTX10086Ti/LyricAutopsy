@@ -25,6 +25,7 @@ import com.lyricautopsy.app.migration.MIGRATION_PACKAGE_SCHEMA_VERSION
 import com.lyricautopsy.app.migration.MigrationImportLibrarySnapshot
 import com.lyricautopsy.app.migration.MigrationImportMerge
 import com.lyricautopsy.app.migration.MigrationLexemeIdentity
+import com.lyricautopsy.app.migration.MigrationOccurrenceChoice
 import com.lyricautopsy.app.migration.OccurrencePosition
 import com.lyricautopsy.app.migration.MigrationImportMode
 import com.lyricautopsy.app.migration.MigrationImportResult
@@ -52,6 +53,12 @@ data class LocalLexemeIdentity(
     @ColumnInfo(name = "recognitionDefault") val recognitionDefault: Int? = null,
 )
 
+/** Flat lexeme reading projection, used only to label a conflicting choice. */
+data class LocalLexemeReading(
+    @ColumnInfo(name = "externalUuid") val externalUuid: String,
+    @ColumnInfo(name = "reading") val reading: String?,
+)
+
 /** Flat portable position projection of one local occurrence row. */
 data class LocalOccurrencePositionRow(
     @ColumnInfo(name = "lexemeUuid") val lexemeUuid: String,
@@ -60,6 +67,21 @@ data class LocalOccurrencePositionRow(
     @ColumnInfo(name = "lineKey") val lineKey: String,
     @ColumnInfo(name = "utf16Start") val utf16Start: Int,
     @ColumnInfo(name = "utf16End") val utf16End: Int,
+    @ColumnInfo(name = "legacySpanSlot") val legacySpanSlot: Long,
+    @ColumnInfo(name = "manuallyAssigned") val manuallyAssigned: Boolean,
+)
+
+/**
+ * One stored occurrence at an exact line span, used to decide and to guard a
+ * conflicting assignment before it is resolved in place.
+ */
+data class LocalOccurrenceSpanRow(
+    @ColumnInfo(name = "occurrenceId") val occurrenceId: Long,
+    @ColumnInfo(name = "lexemeId") val lexemeId: Long,
+    @ColumnInfo(name = "lexemeUuid") val lexemeUuid: String,
+    @ColumnInfo(name = "utf16Start") val utf16Start: Int,
+    @ColumnInfo(name = "utf16End") val utf16End: Int,
+    @ColumnInfo(name = "manuallyAssigned") val manuallyAssigned: Boolean,
     @ColumnInfo(name = "legacySpanSlot") val legacySpanSlot: Long,
 )
 
@@ -204,6 +226,9 @@ interface MigrationImportDao : TrackLyricStateDao {
     @Query("SELECT externalUuid, language, normalizedForm, recognitionDefault FROM lexemes")
     suspend fun lexemeIdentities(): List<LocalLexemeIdentity>
 
+    @Query("SELECT externalUuid, reading FROM lexemes")
+    suspend fun lexemeReadings(): List<LocalLexemeReading>
+
     @Query(
         "SELECT language, normalizedForm FROM lexemes " +
             "GROUP BY language, normalizedForm " +
@@ -217,12 +242,60 @@ interface MigrationImportDao : TrackLyricStateDao {
         "SELECT l.externalUuid AS lexemeUuid, t.externalUuid AS trackUuid, " +
             "ll.versionUuid AS versionUuid, ll.lineKey AS lineKey, " +
             "o.utf16Start AS utf16Start, o.utf16End AS utf16End, " +
-            "o.legacySpanSlot AS legacySpanSlot FROM occurrences o " +
+            "o.legacySpanSlot AS legacySpanSlot, o.manuallyAssigned AS manuallyAssigned " +
+            "FROM occurrences o " +
             "JOIN lexemes l ON l.id = o.lexemeId " +
             "JOIN lyric_lines ll ON ll.id = o.lyricLineId " +
             "JOIN tracks t ON t.id = ll.trackId",
     )
     suspend fun occurrencePositions(): List<LocalOccurrencePositionRow>
+
+    @Query(
+        "SELECT o.id AS occurrenceId, o.lexemeId AS lexemeId, l.externalUuid AS lexemeUuid, " +
+            "o.utf16Start AS utf16Start, o.utf16End AS utf16End, " +
+            "o.manuallyAssigned AS manuallyAssigned, o.legacySpanSlot AS legacySpanSlot " +
+            "FROM occurrences o JOIN lexemes l ON l.id = o.lexemeId " +
+            "WHERE o.lyricLineId = :lineId AND o.utf16Start = :start AND o.utf16End = :end " +
+            "ORDER BY o.id ASC",
+    )
+    suspend fun occurrenceRowsAtSpan(
+        lineId: Long,
+        start: Int,
+        end: Int,
+    ): List<LocalOccurrenceSpanRow>
+
+    /** Occurrence ids sharing one line and start offset, used to remap a clip. */
+    @Query(
+        "SELECT id FROM occurrences WHERE lyricLineId = :lineId AND utf16Start = :start " +
+            "ORDER BY id ASC",
+    )
+    suspend fun occurrenceIdsAtStart(lineId: Long, start: Int): List<Long>
+
+    /**
+     * Adopts the backup's assignment on the surviving local row when the
+     * learner explicitly chooses it: one guarded UPDATE keeps the row id (and
+     * with it the practice clip), never creates a second link and writes the
+     * backup's manual status and contextual content.
+     */
+    @Query(
+        "UPDATE occurrences SET lexemeId = :lexemeId, manuallyAssigned = :manuallyAssigned, " +
+            "contextualMeaning = :contextualMeaning, provenance = :provenance " +
+            "WHERE id = :occurrenceId AND lexemeId = :expectedLexemeId " +
+            "AND manuallyAssigned = :expectedManual AND legacySpanSlot = 0 " +
+            "AND utf16Start = :start AND utf16End = :end",
+    )
+    suspend fun adoptBackupOccurrenceAssignment(
+        occurrenceId: Long,
+        expectedLexemeId: Long,
+        expectedManual: Boolean,
+        start: Int,
+        end: Int,
+        lexemeId: Long,
+        manuallyAssigned: Boolean,
+        contextualMeaning: String?,
+        provenance: String?,
+    ): Int
+
 
     @Query(
         "SELECT l.externalUuid AS externalUuid FROM review_states s " +
@@ -445,11 +518,15 @@ interface MigrationImportDao : TrackLyricStateDao {
             lexemeIdentities = lexemes.associate {
                 it.externalUuid to MigrationLexemeIdentity(it.language, it.normalizedForm)
             },
+            lexemeReadings = lexemeReadings().associate { it.externalUuid to it.reading },
             recognitionDefaults = lexemes
                 .filter { it.recognitionDefault == 1 }
                 .associate { (it.language to it.normalizedForm) to it.externalUuid },
             occurrencePositions = occurrencesByPosition.mapValues { (_, rows) ->
                 rows.map { it.lexemeUuid }.toSet()
+            },
+            occurrenceManualAssignments = occurrencesByPosition.mapValues { (_, rows) ->
+                rows.all { it.manuallyAssigned }
             },
             occurrenceCollisionPositions = occurrencesByPosition
                 .filter { (_, rows) -> rows.size > 1 || rows.any { it.legacySpanSlot != 0L } }
@@ -867,6 +944,11 @@ interface MigrationImportDao : TrackLyricStateDao {
      * verified archive entry after it was copied out; a track without one keeps
      * its original (non-portable) locator and gets an explicit relink state.
      * [relinkReasons] supplies the learner-facing reason for that state.
+     *
+     * [occurrenceChoices] holds the learner's explicit decisions for previewed
+     * conflicting lyric positions, keyed by [OccurrencePosition.label]. Every
+     * conflicting position without an entry keeps the local link, so neither
+     * MERGE nor REPLACE silently replaces a manual choice.
      */
     @Transaction
     suspend fun applyImport(
@@ -876,6 +958,7 @@ interface MigrationImportDao : TrackLyricStateDao {
         relinkReasons: Map<String, String>,
         expectedActiveVersions: Map<String, String?> = emptyMap(),
         expectedVocabulary: LocalVocabularySnapshot? = null,
+        occurrenceChoices: Map<String, MigrationOccurrenceChoice> = emptyMap(),
     ): MigrationImportResult {
         val schemaVersion = snapshot.packageValue.manifest.schemaVersion
         val supportsVocabulary = schemaVersion >= MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION
@@ -1254,7 +1337,20 @@ interface MigrationImportDao : TrackLyricStateDao {
             "识别默认约束校验失败，导入已取消"
         }
 
-        val occurrenceEntities = snapshot.occurrences.map { occurrence ->
+        // A pre-existing same-range collision is a protected legacy position:
+        // the package may not slip a new ordinary row into it, because the free
+        // legacy slot would otherwise let an ordinary write borrow the legacy
+        // exception. The position stays as it is and was reported in the preview.
+        val restorableOccurrences = snapshot.occurrences.filter { occurrence ->
+            OccurrencePosition(
+                trackUuid = occurrence.trackUuid,
+                versionUuid = occurrence.versionUuid,
+                lineKey = occurrence.lineKey,
+                utf16Start = occurrence.utf16Start,
+                utf16End = occurrence.utf16End,
+            ) !in liveSnapshot.occurrenceCollisionPositions
+        }
+        val occurrenceEntities = restorableOccurrences.map { occurrence ->
             val lexemeId = lexemeIdFor(occurrence.lexemeUuid)
                 ?: error("出现位置引用的词条 ${occurrence.lexemeUuid} 无法解析，导入已取消")
             val trackId = trackIdFor(occurrence.trackUuid)
@@ -1282,15 +1378,7 @@ interface MigrationImportDao : TrackLyricStateDao {
         }
         val insertedOccurrenceIds = insertOccurrences(occurrenceEntities)
         if (mode == MigrationImportMode.REPLACE) {
-            snapshot.occurrences.forEachIndexed { index, occurrence ->
-                val position = OccurrencePosition(
-                    trackUuid = occurrence.trackUuid,
-                    versionUuid = occurrence.versionUuid,
-                    lineKey = occurrence.lineKey,
-                    utf16Start = occurrence.utf16Start,
-                    utf16End = occurrence.utf16End,
-                )
-                if (position in liveSnapshot.occurrenceCollisionPositions) return@forEachIndexed
+            restorableOccurrences.forEachIndexed { index, occurrence ->
                 val entity = occurrenceEntities[index]
                 val existingId = occurrenceIdForLexemeLineStart(
                     lexemeId = entity.lexemeId,
@@ -1307,6 +1395,11 @@ interface MigrationImportDao : TrackLyricStateDao {
                 }
             }
         }
+        val assignments = resolveOccurrenceAssignments(
+            snapshot = snapshot,
+            live = liveSnapshot,
+            choices = occurrenceChoices,
+        )
 
         for (state in snapshot.reviewStates) {
             val lexemeId = lexemeIdFor(state.lexemeUuid)
@@ -1379,7 +1472,73 @@ interface MigrationImportDao : TrackLyricStateDao {
             relinkTracks = snapshot.tracks.count {
                 audioLocators[it.externalUuid] == null && it.mediaSources.isNotEmpty()
             },
+            keptLocalAssignments = assignments.first,
+            adoptedBackupAssignments = assignments.second,
         )
+    }
+
+    /**
+     * Ticket 10: resolves every previewed conflicting lyric position. The
+     * portable position is resolved first; the local link is kept unless the
+     * learner explicitly chose the backup, in which case the surviving row is
+     * updated in place so one link, the chosen manual status and the practice
+     * clip's playable range survive. A position whose live state no longer
+     * matches the preview aborts the whole transaction.
+     */
+    private suspend fun resolveOccurrenceAssignments(
+        snapshot: MigrationImportSnapshot,
+        live: MigrationImportLibrarySnapshot,
+        choices: Map<String, MigrationOccurrenceChoice>,
+    ): Pair<Int, Int> {
+        var keptLocal = 0
+        var adoptedBackup = 0
+        for (assignment in MigrationImportMerge.occurrenceAssignments(snapshot, live)) {
+            val position = assignment.position
+            val choice = choices[position.label()] ?: assignment.defaultChoice
+            if (choice != MigrationOccurrenceChoice.USE_BACKUP) {
+                keptLocal++
+                continue
+            }
+            val backup = snapshot.occurrences.firstOrNull { occurrence ->
+                occurrence.trackUuid == position.trackUuid &&
+                    occurrence.versionUuid == position.versionUuid &&
+                    occurrence.lineKey == position.lineKey &&
+                    occurrence.utf16Start == position.utf16Start &&
+                    occurrence.utf16End == position.utf16End
+            } ?: error("歌词位置 ${position.label()} 在备份中不存在，导入已取消")
+            val trackId = trackIdFor(position.trackUuid)
+                ?: error("歌词位置引用的歌曲 ${position.trackUuid} 无法解析，导入已取消")
+            val lineId = lineIdForVersion(trackId, position.versionUuid, position.lineKey)
+                ?: error("歌词位置引用的歌词行 ${position.label()} 无法解析，导入已取消")
+            val rows = occurrenceRowsAtSpan(lineId, position.utf16Start, position.utf16End)
+            if (rows.size != 1 || rows.single().legacySpanSlot != 0L) {
+                error("歌词位置 ${position.label()} 已变化，导入已取消，请重新预览")
+            }
+            val row = rows.single()
+            if (row.lexemeUuid != assignment.localLexemeUuid ||
+                row.manuallyAssigned != assignment.localManuallyAssigned
+            ) {
+                error("歌词位置 ${position.label()} 的关联已变化，导入已取消，请重新预览")
+            }
+            val backupLexemeId = lexemeIdFor(assignment.backupLexemeUuid)
+                ?: error("歌词位置引用的词条 ${assignment.backupLexemeUuid} 无法解析，导入已取消")
+            val updated = adoptBackupOccurrenceAssignment(
+                occurrenceId = row.occurrenceId,
+                expectedLexemeId = row.lexemeId,
+                expectedManual = row.manuallyAssigned,
+                start = position.utf16Start,
+                end = position.utf16End,
+                lexemeId = backupLexemeId,
+                manuallyAssigned = backup.manuallyAssigned,
+                contextualMeaning = backup.contextualMeaning,
+                provenance = backup.provenance,
+            )
+            check(updated == 1) {
+                "歌词位置 ${position.label()} 的关联已变化，导入已取消，请重新预览"
+            }
+            adoptedBackup++
+        }
+        return keptLocal to adoptedBackup
     }
 
     /**
@@ -1602,10 +1761,13 @@ interface MigrationImportDao : TrackLyricStateDao {
 
     /**
      * Resolves every live clip by its exact version + line key, then its
-     * optional Occurrence by Lexeme UUID and occurrence start offset. Detached
-     * clips keep null live pointers and are never recreated as attached; a
-     * detached sourceVersionUuid may cite a deleted version without recreating
-     * it. A retry skips already-imported clip UUIDs.
+     * optional Occurrence by Lexeme UUID and occurrence start offset. A clip
+     * whose position survives under a different lexeme (a resolved assignment
+     * conflict) is remapped to that surviving occurrence before its contents
+     * are considered, so one link is kept and the playable range is unchanged.
+     * Detached clips keep null live pointers and are never recreated as
+     * attached; a detached sourceVersionUuid may cite a deleted version
+     * without recreating it. A retry skips already-imported clip UUIDs.
      */
     private suspend fun applyPracticeClips(
         clips: List<com.lyricautopsy.app.migration.ExportedPracticeClip>,
@@ -1642,7 +1804,7 @@ interface MigrationImportDao : TrackLyricStateDao {
                         lexemeId = lexemeId,
                         lineId = lineId,
                         start = start,
-                    ) ?: error(
+                    ) ?: survivingOccurrenceId(lineId, start) ?: error(
                         "练习片段 ${clip.externalUuid} 引用的出现位置 $liveLexeme@$start 无法解析，导入已取消",
                     )
                 } else {
@@ -1675,6 +1837,14 @@ interface MigrationImportDao : TrackLyricStateDao {
             )
         }
     }
+
+    /**
+     * The single occurrence that survives at a portable position, used only
+     * when the backup's live lexeme no longer names it. Ambiguity resolves to
+     * null so the caller fails loudly instead of guessing a link.
+     */
+    private suspend fun survivingOccurrenceId(lineId: Long, start: Int): Long? =
+        occurrenceIdsAtStart(lineId, start).singleOrNull()
 
     /** Dictionary descriptors are portable metadata; asset bytes never travel. */
     private suspend fun applyLanguagePack(pack: ExportedLanguagePack, mode: MigrationImportMode) {

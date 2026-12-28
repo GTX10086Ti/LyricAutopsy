@@ -33,7 +33,16 @@ data class MigrationImportUiState(
 interface MigrationImportUiController {
     val state: StateFlow<MigrationImportUiState>
     fun prepare(openStream: () -> InputStream)
-    fun confirm(mode: MigrationImportMode)
+
+    /**
+     * Writes only after an explicit confirm. [occurrenceChoices] carries the
+     * learner's decisions for previewed conflicting lyric positions; an empty
+     * map keeps every local link.
+     */
+    fun confirm(
+        mode: MigrationImportMode,
+        occurrenceChoices: Map<String, MigrationOccurrenceChoice> = emptyMap(),
+    )
     fun cancel()
     fun retry()
 }
@@ -56,7 +65,11 @@ class MigrationImportController @Inject constructor(
     private var job: Job? = null
     private var prepared: MigrationImportPrepared? = null
     private var lastPreview: (() -> InputStream)? = null
-    private var lastConfirm: Pair<MigrationImportPrepared, MigrationImportMode>? = null
+    private var lastConfirm: Triple<
+        MigrationImportPrepared,
+        MigrationImportMode,
+        Map<String, MigrationOccurrenceChoice>,
+    >? = null
 
     override fun prepare(openStream: () -> InputStream) {
         stopActive()
@@ -68,7 +81,10 @@ class MigrationImportController @Inject constructor(
             try {
                 when (val read = service.preview(openStream)) {
                     is MigrationImportRead.Ready -> {
-                        prepared = MigrationImportPrepared(read, openStream)
+                        prepared = MigrationImportPrepared(
+                            read = read,
+                            openStream = openStream,
+                        )
                         publish(
                             MigrationImportUiState(
                                 phase = MigrationImportPhase.READY,
@@ -97,15 +113,22 @@ class MigrationImportController @Inject constructor(
         }
     }
 
-    override fun confirm(mode: MigrationImportMode) {
+    override fun confirm(
+        mode: MigrationImportMode,
+        occurrenceChoices: Map<String, MigrationOccurrenceChoice>,
+    ) {
         val pending = prepared ?: return
         if (pending.read.preview.isBlocked) return
-        runConfirm(pending, mode)
+        runConfirm(pending, mode, occurrenceChoices)
     }
 
-    private fun runConfirm(pending: MigrationImportPrepared, mode: MigrationImportMode) {
+    private fun runConfirm(
+        pending: MigrationImportPrepared,
+        mode: MigrationImportMode,
+        occurrenceChoices: Map<String, MigrationOccurrenceChoice> = emptyMap(),
+    ) {
         stopActive()
-        lastConfirm = pending to mode
+        lastConfirm = Triple(pending, mode, occurrenceChoices)
         publish(
             MigrationImportUiState(
                 phase = MigrationImportPhase.WRITING,
@@ -114,7 +137,7 @@ class MigrationImportController @Inject constructor(
         )
         job = scope.launch {
             try {
-                val result = service.confirm(pending, mode)
+                val result = service.confirm(pending, mode, occurrenceChoices)
                 publish(
                     MigrationImportUiState(
                         phase = MigrationImportPhase.SUCCEEDED,
@@ -145,8 +168,8 @@ class MigrationImportController @Inject constructor(
     }
 
     override fun retry() {
-        lastConfirm?.let { (pending, mode) ->
-            runConfirm(pending, mode)
+        lastConfirm?.let { (pending, mode, choices) ->
+            runConfirm(pending, mode, choices)
             return
         }
         lastPreview?.let(::prepare)

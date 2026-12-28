@@ -60,7 +60,12 @@ object MigrationImportReader {
         val conflicts = duplicateConflicts +
             MigrationImportMerge.conflicts(snapshot, local)
         return MigrationImportRead.Ready(
-            preview = previewOf(verified, conflicts, audio),
+            preview = previewOf(
+                verified = verified,
+                conflicts = conflicts,
+                audio = audio,
+                occurrenceAssignments = MigrationImportMerge.occurrenceAssignments(snapshot, local),
+            ),
             snapshot = snapshot,
             expectedActiveVersions = snapshot.tracks.associate { track ->
                 track.externalUuid to local.activeVersionUuids[track.externalUuid]
@@ -361,6 +366,7 @@ object MigrationImportReader {
         verified: MigrationPackageVerification.Verified,
         conflicts: List<MigrationImportConflict>,
         audio: List<MigrationAudioImportItem>,
+        occurrenceAssignments: List<MigrationOccurrenceAssignment> = emptyList(),
     ): MigrationImportPreview = MigrationImportPreview(
         exportedAt = verified.packageValue.manifest.exportedAt,
         appVersionName = verified.packageValue.manifest.appVersionName,
@@ -372,5 +378,6 @@ object MigrationImportReader {
         audio = audio,
         verifiedSections = verified.sections,
         verifiedAudioEntries = verified.audioEntries,
+        occurrenceAssignments = occurrenceAssignments,
     )
 }

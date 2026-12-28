@@ -23,9 +23,16 @@ data class MigrationImportPrepared(
  */
 interface MigrationImportService {
     suspend fun preview(openStream: () -> InputStream): MigrationImportRead
+
+    /**
+     * Applies a confirmed preview. [occurrenceChoices] carries the learner's
+     * explicit decisions for previewed conflicting lyric positions, keyed by
+     * [OccurrencePosition.label]; an empty map keeps every local link.
+     */
     suspend fun confirm(
         prepared: MigrationImportPrepared,
         mode: MigrationImportMode,
+        occurrenceChoices: Map<String, MigrationOccurrenceChoice> = emptyMap(),
     ): MigrationImportResult
 }
 
@@ -63,6 +70,7 @@ class DefaultMigrationImportService @Inject constructor(
     override suspend fun confirm(
         prepared: MigrationImportPrepared,
         mode: MigrationImportMode,
+        occurrenceChoices: Map<String, MigrationOccurrenceChoice>,
     ): MigrationImportResult {
         val ready = prepared.read
         check(!ready.preview.isBlocked) { "迁移包存在冲突，不能导入" }
@@ -78,6 +86,7 @@ class DefaultMigrationImportService @Inject constructor(
                 relinkReasons,
                 ready.expectedActiveVersions,
                 ready.expectedVocabulary,
+                occurrenceChoices,
             )
         } catch (failure: Throwable) {
             // The Room transaction has rolled back. Discard only the audio

@@ -179,17 +179,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 10 — Resolve conflicting lyric assignments during restore
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 08
 - **What to build:** Restore an older song without silently replacing a manual choice or detaching the practice clip on that repetition.
 - **Reference:** Stories 33, 73–74 · Checks 40, 46
 
 ### Acceptance criteria
 
-- [ ] Resolve the portable lyric position before comparing assigned UUIDs. Preview both choices for the second repetition, default to the local manual link and leave all state untouched on cancel.
-- [ ] Restore once with the default and once explicitly selecting the backup. Remap the clip to the surviving occurrence before comparing its contents. Verify chosen manual status, one link, intact playback and unchanged first repetition.
-- [ ] Repeat both restores without duplicates. Report unresolved legacy collisions and prevent ordinary conflicts from acquiring the legacy exception.
-- [ ] On MuMu compare A 11 for the conflict preview, local default, explicit imported choice and result. Delete captures immediately after comparison.
+- [x] Resolve the portable lyric position before comparing assigned UUIDs. Preview both choices for the second repetition, default to the local manual link and leave all state untouched on cancel.
+- [x] Restore once with the default and once explicitly selecting the backup. Remap the clip to the surviving occurrence before comparing its contents. Verify chosen manual status, one link, intact playback and unchanged first repetition.
+- [x] Repeat both restores without duplicates. Report unresolved legacy collisions and prevent ordinary conflicts from acquiring the legacy exception.
+- [x] On MuMu compare A 11 for the conflict preview, local default, explicit imported choice and result. Delete captures immediately after comparison.
+
+**Verification** — Restore resolves the portable lyric position (Song UUID, version, line key, half-open UTF-16 range) before comparing assigned lexeme UUIDs: an ordinary difference is a non-blocking `OCCURRENCE_ASSIGNMENT_CONFLICT` previewed with both choices and the local manual link as default; only an explicit 采用备份 issues one guarded in-place UPDATE that keeps the surviving row id, writes the backup's manual status and context, and leaves the practice clip on that row with its playable range, while pre-existing legacy collisions stay `OCCURRENCE_RANGE_COLLISION` (reported and preserved, never offered as an ordinary choice, and the package may no longer insert an ordinary row into a legacy slot). The preview writes nothing, cancel leaves every row intact and a repeated restore is a no-op. `MigrationImportMergeContractTest`, `MigrationImportControllerTest`, new `MigrationConflictRestoreDeviceTest` and `MigrationImportUiDeviceTest` cover both the contract and the real-Room path; `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` (0 errors, 42 warnings) and `:app:testDebugUnitTest` (140 classes, 1493 tests, 0 failures) passed, and 36/36 connected tests passed on MuMu for the new and affected migration/restore/review classes (re-run by the parent after the emulator was cold-restarted). On MuMu A 11 the conflict preview, local default, explicit backup choice and the applied result were compared (SQL-checked reassignment and clip afterwards); the radio-row styling and the local reading label were corrected and recaptured, remaining differences are the existing 数据与备份 bottom sheet, Material 3 radio rows and the count-based clip summary; all captures, fixtures, UI dumps and the exported backup were deleted and the device size/density/font and app data were restored. The emulator reports Android 12 / API 32 at 900×1600 (compared at 720×1280).
 
 ---
 

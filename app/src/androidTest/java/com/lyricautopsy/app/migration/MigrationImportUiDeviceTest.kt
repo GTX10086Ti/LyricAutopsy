@@ -179,6 +179,89 @@ class MigrationImportUiDeviceTest {
         composeRule.onNodeWithTag("migration_import_replace").assertIsEnabled()
     }
 
+    /** T10 — the second repetition is previewed with both choices, local first. */
+    @Test
+    fun conflictingLyricAssignmentShowsBothChoicesAndPassesTheExplicitBackupChoice() {
+        val controller = FakeController()
+        composeRule.setContent {
+            MaterialTheme {
+                MigrationImportControls(
+                    controller = controller,
+                    onRequestDocument = { handOff ->
+                        handOff { ByteArrayInputStream(ByteArray(0)) }
+                    },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("migration_import_toggle").performClick()
+        val local = OccurrencePosition(
+            trackUuid = "track-a",
+            versionUuid = "version-a",
+            lineKey = "ja|生生|1",
+            utf16Start = 1,
+            utf16End = 2,
+        )
+        controller.emit(
+            MigrationImportUiState(
+                phase = MigrationImportPhase.READY,
+                preview = preview(
+                    conflicts = listOf(
+                        MigrationImportConflict(
+                            MigrationImportConflictKind.OCCURRENCE_ASSIGNMENT_CONFLICT,
+                            local.label(),
+                            MigrationOccurrenceAssignment(
+                                position = local,
+                                localLexemeUuid = "lexeme-sei",
+                                localLexemeLabel = "生（ja）",
+                                localManuallyAssigned = true,
+                                backupLexemeUuid = "lexeme-nama",
+                                backupLexemeLabel = "生（なま）",
+                                backupManuallyAssigned = false,
+                            ).describe(),
+                        ),
+                    ),
+                ).copy(
+                    occurrenceAssignments = listOf(
+                        MigrationOccurrenceAssignment(
+                            position = local,
+                            localLexemeUuid = "lexeme-sei",
+                            localLexemeLabel = "生（ja）",
+                            localManuallyAssigned = true,
+                            backupLexemeUuid = "lexeme-nama",
+                            backupLexemeLabel = "生（なま）",
+                            backupManuallyAssigned = false,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        composeRule.onNodeWithTag("migration_occurrence_assignment_summary").assertIsDisplayed()
+        composeRule.onNodeWithTag("migration_occurrence_assignment_0")
+            .assertTextContains("保留本机关联", substring = true)
+            .assertTextContains("改用备份关联", substring = true)
+        // The local link is the default and both write choices stay available.
+        composeRule.onNodeWithTag("migration_occurrence_keep_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("migration_occurrence_backup_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("migration_import_merge").assertIsEnabled()
+        composeRule.onNodeWithTag("migration_import_replace").assertIsEnabled()
+        composeRule.onNodeWithTag("migration_import_merge").performClick()
+        assertEquals(MigrationImportMode.MERGE, controller.confirmed)
+        assertEquals(emptyMap<String, MigrationOccurrenceChoice>(), controller.confirmedChoices)
+
+        composeRule.onNodeWithTag("migration_occurrence_backup_0").performClick()
+        composeRule.onNodeWithTag("migration_import_merge").performClick()
+        assertEquals(
+            mapOf(local.label() to MigrationOccurrenceChoice.USE_BACKUP),
+            controller.confirmedChoices,
+        )
+        composeRule.onNodeWithTag("migration_occurrence_keep_0").performClick()
+        composeRule.onNodeWithTag("migration_import_merge").performClick()
+        assertEquals(
+            mapOf(local.label() to MigrationOccurrenceChoice.KEEP_LOCAL),
+            controller.confirmedChoices,
+        )
+    }
+
     private fun preview(
         conflicts: List<MigrationImportConflict> = emptyList(),
     ) = MigrationImportPreview(
@@ -206,6 +289,7 @@ class MigrationImportUiDeviceTest {
         override val state: StateFlow<MigrationImportUiState> = flow
         var prepared: Boolean = false
         var confirmed: MigrationImportMode? = null
+        var confirmedChoices: Map<String, MigrationOccurrenceChoice> = emptyMap()
         var cancels: Int = 0
         var retries: Int = 0
 
@@ -217,8 +301,12 @@ class MigrationImportUiDeviceTest {
             prepared = true
         }
 
-        override fun confirm(mode: MigrationImportMode) {
+        override fun confirm(
+            mode: MigrationImportMode,
+            occurrenceChoices: Map<String, MigrationOccurrenceChoice>,
+        ) {
             confirmed = mode
+            confirmedChoices = occurrenceChoices
         }
 
         override fun cancel() {

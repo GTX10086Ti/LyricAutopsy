@@ -65,7 +65,11 @@ enum class MigrationImportConflictKind {
     PRACTICE_CLIP_LIVE_LINK_CHANGED,
     /** A legacy same-range occurrence collision exists at a position the package touches. */
     OCCURRENCE_RANGE_COLLISION,
-    /** The package assigns a different lexeme at a position already assigned locally. */
+    /**
+     * The package assigns a different lexeme at a position already assigned
+     * locally. Resolvable: the learner keeps the local link (default) or
+     * explicitly adopts the backup assignment.
+     */
     OCCURRENCE_ASSIGNMENT_CONFLICT,
     /** The package uses a schema version this build can read but cannot restore yet. */
     RESTORE_VERSION_NOT_SUPPORTED,
@@ -84,6 +88,39 @@ data class MigrationImportConflict(
     val detail: String,
     val blocking: Boolean = false,
 )
+
+/** What a learner decides for one lyric position whose assignment differs. */
+enum class MigrationOccurrenceChoice {
+    /** Keep the link this device already has; the default for every conflict. */
+    KEEP_LOCAL,
+    /** Explicitly adopt the backup's link at exactly this position. */
+    USE_BACKUP,
+}
+
+/**
+ * One portable lyric position where the backup and this library assign
+ * different lexemes. The position (Song, version, line key, half-open UTF-16
+ * range) is resolved first; the assigned UUIDs are compared only afterwards.
+ */
+data class MigrationOccurrenceAssignment(
+    val position: OccurrencePosition,
+    val localLexemeUuid: String,
+    val localLexemeLabel: String,
+    val localManuallyAssigned: Boolean,
+    val backupLexemeUuid: String,
+    val backupLexemeLabel: String,
+    val backupManuallyAssigned: Boolean,
+    /** Practice clips in the package whose live link sits at this position. */
+    val clipCount: Int = 0,
+    val defaultChoice: MigrationOccurrenceChoice = MigrationOccurrenceChoice.KEEP_LOCAL,
+) {
+    /** Both choices, local first, for the preview and the diagnostics list. */
+    fun describe(): String {
+        val localKind = if (localManuallyAssigned) "（手工关联）" else "（自动关联）"
+        return "歌词位置 ${position.label()}：本机关联 $localLexemeLabel$localKind，" +
+            "备份为 $backupLexemeLabel。默认保留本机关联，也可显式改用备份关联。"
+    }
+}
 
 /** Whether this track's audio is really in the archive or needs a relink. */
 enum class MigrationAudioImportState {
@@ -144,10 +181,14 @@ data class MigrationImportLibrarySnapshot(
     val practiceClipContents: Map<String, ExportedPracticeClip> = emptyMap(),
     /** Identity `(language, normalizedForm)` for each locally known lexeme UUID. */
     val lexemeIdentities: Map<String, MigrationLexemeIdentity> = emptyMap(),
+    /** Local written reading per lexeme UUID, used only to label a conflict choice. */
+    val lexemeReadings: Map<String, String?> = emptyMap(),
     /** Local recognition default UUID per `(language, normalizedForm)` group. */
     val recognitionDefaults: Map<Pair<String, String>, String> = emptyMap(),
     /** Lexeme UUIDs assigned at each local occurrence position. */
     val occurrencePositions: Map<OccurrencePosition, Set<String>> = emptyMap(),
+    /** True when every local row at that position carries a manual assignment. */
+    val occurrenceManualAssignments: Map<OccurrencePosition, Boolean> = emptyMap(),
     /** Positions holding more than one row or any protected legacy slot. */
     val occurrenceCollisionPositions: Set<OccurrencePosition> = emptySet(),
     /** Immutable content for each locally known lyric version UUID. */
@@ -175,6 +216,8 @@ data class MigrationImportPreview(
     val audio: List<MigrationAudioImportItem>,
     val verifiedSections: List<VerifiedSection>,
     val verifiedAudioEntries: List<VerifiedAudioEntry>,
+    /** Lyric positions whose assignment differs, each with both choices. */
+    val occurrenceAssignments: List<MigrationOccurrenceAssignment> = emptyList(),
 ) {
     val hasConflicts: Boolean get() = conflicts.isNotEmpty()
     val isBlocked: Boolean get() = conflicts.any { it.blocking }
@@ -210,6 +253,10 @@ data class MigrationImportResult(
     val insertedOccurrences: Int,
     val insertedEvents: Int,
     val relinkTracks: Int,
+    /** Conflicting lyric positions whose local link was kept (the default). */
+    val keptLocalAssignments: Int = 0,
+    /** Conflicting lyric positions whose backup link the learner explicitly chose. */
+    val adoptedBackupAssignments: Int = 0,
 ) {
     val totalTracks: Int get() = insertedTracks + keptTracks
 }

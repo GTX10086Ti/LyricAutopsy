@@ -10,22 +10,27 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -75,6 +80,10 @@ fun MigrationImportControls(
     val context = LocalContext.current
     var expanded by rememberSaveable { mutableStateOf(false) }
     var diagnosticsExpanded by remember { mutableStateOf(false) }
+    // Fresh decisions per preview; anything unset keeps the local link (default).
+    val occurrenceChoices = remember(state.preview) {
+        mutableStateMapOf<String, MigrationOccurrenceChoice>()
+    }
     val openDocument = rememberLauncherForActivityResult(OpenMigrationPackageDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         controller.prepare { context.contentResolver.openInputStream(Uri.parse(uri))!! }
@@ -151,6 +160,54 @@ fun MigrationImportControls(
                         .testTag("migration_import_conflict_$index"),
                 )
             }
+            if (preview.occurrenceAssignments.isNotEmpty()) {
+                Text(
+                    text = "歌词关联冲突 ${preview.occurrenceAssignments.size} 处：" +
+                        "同一句歌词的同一处与本机关联不同。默认保留本机，也可以明确采用备份。",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .testTag("migration_occurrence_assignment_summary"),
+                )
+                preview.occurrenceAssignments.forEachIndexed { index, assignment ->
+                    val label = assignment.position.label()
+                    val choice = occurrenceChoices[label] ?: assignment.defaultChoice
+                    Text(
+                        text = assignment.describe(),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .testTag("migration_occurrence_assignment_$index"),
+                    )
+                    if (assignment.clipCount > 0) {
+                        Text(
+                            text = "精听片段 ${assignment.clipCount} 条：合并后仍是一处歌词位置，" +
+                                "保留原区间。",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("migration_occurrence_clip_$index"),
+                        )
+                    }
+                    OccurrenceChoiceRow(
+                        selected = choice == MigrationOccurrenceChoice.KEEP_LOCAL,
+                        title = "保留本机（默认）",
+                        detail = assignment.localLexemeLabel +
+                            if (assignment.localManuallyAssigned) " · 已手动选择" else " · 本机关联",
+                        modifier = Modifier.testTag("migration_occurrence_keep_$index"),
+                        onClick = {
+                            occurrenceChoices[label] = MigrationOccurrenceChoice.KEEP_LOCAL
+                        },
+                    )
+                    OccurrenceChoiceRow(
+                        selected = choice == MigrationOccurrenceChoice.USE_BACKUP,
+                        title = "采用备份",
+                        detail = assignment.backupLexemeLabel + " · 旧备份",
+                        modifier = Modifier.testTag("migration_occurrence_backup_$index"),
+                        onClick = {
+                            occurrenceChoices[label] = MigrationOccurrenceChoice.USE_BACKUP
+                        },
+                    )
+                }
+            }
             if (preview.relinkCount > 0) {
                 Text(
                     text = "${preview.relinkCount} 首歌曲需要重新选择音频才能播放。",
@@ -181,12 +238,16 @@ fun MigrationImportControls(
 
             Row {
                 Button(
-                    onClick = { controller.confirm(MigrationImportMode.MERGE) },
+                    onClick = {
+                        controller.confirm(MigrationImportMode.MERGE, occurrenceChoices.toMap())
+                    },
                     enabled = !preview.isBlocked && state.phase == MigrationImportPhase.READY,
                     modifier = Modifier.testTag("migration_import_merge"),
                 ) { Text("合并导入") }
                 Button(
-                    onClick = { controller.confirm(MigrationImportMode.REPLACE) },
+                    onClick = {
+                        controller.confirm(MigrationImportMode.REPLACE, occurrenceChoices.toMap())
+                    },
                     enabled = !preview.isBlocked && state.phase == MigrationImportPhase.READY,
                     modifier = Modifier.padding(start = 8.dp).testTag("migration_import_replace"),
                 ) { Text("替换导入") }
@@ -233,13 +294,48 @@ fun MigrationImportControls(
             )
         }
         state.result?.let { result ->
+            val assignmentNote = if (result.keptLocalAssignments + result.adoptedBackupAssignments > 0) {
+                "歌词关联保留本机 ${result.keptLocalAssignments} 处、" +
+                    "采用备份 ${result.adoptedBackupAssignments} 处。"
+            } else {
+                ""
+            }
             Text(
                 text = "${result.mode.label}完成：新增歌曲 ${result.insertedTracks} 首，" +
-                    "保留 ${result.keptTracks} 首；需要重新关联 ${result.relinkTracks} 首。",
+                    "保留 ${result.keptTracks} 首；需要重新关联 ${result.relinkTracks} 首。" +
+                    assignmentNote,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier
                     .testTag("migration_import_success")
                     .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+    }
+}
+
+/** One of the two choices for a conflicting lyric position; local is the default. */
+@Composable
+private fun OccurrenceChoiceRow(
+    selected: Boolean,
+    title: String,
+    detail: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Column(modifier = Modifier.padding(start = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -283,9 +379,9 @@ private fun MigrationImportConflictKind.learnerSummary(blocking: Boolean): Strin
     MigrationImportConflictKind.PRACTICE_CLIP_LIVE_LINK_CHANGED ->
         "练习片段快照相同但本机关联词条不同，将保留本机关联。"
     MigrationImportConflictKind.OCCURRENCE_RANGE_COLLISION ->
-        "同一歌词位置在本机存在旧版重复记录，保留全部本机记录。"
+        "本机同一歌词位置存在旧版重复记录，会保留并报告，不会合并成普通关联。"
     MigrationImportConflictKind.OCCURRENCE_ASSIGNMENT_CONFLICT ->
-        "同一歌词位置在本机已关联其他词条，无法自动合并。"
+        "备份与本机给同一处歌词关联了不同词条；默认保留本机关联，也可以明确改用备份关联。"
     MigrationImportConflictKind.RESTORE_VERSION_NOT_SUPPORTED ->
         "此备份版本包含词汇与学习设置，当前版本尚不能还原；请取消导入并更新应用后重试。"
 }.let { summary ->

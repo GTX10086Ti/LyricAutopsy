@@ -145,13 +145,14 @@ object MigrationImportMerge {
         local: MigrationImportLibrarySnapshot,
     ): List<MigrationImportConflict> {
         val conflicts = mutableListOf<MigrationImportConflict>()
+        val assignments = occurrenceAssignments(snapshot, local)
         trackConflicts(snapshot, local, conflicts)
         lexemeConflicts(snapshot, local, conflicts)
-        occurrenceConflicts(snapshot, local, conflicts)
+        occurrenceConflicts(snapshot, local, assignments, conflicts)
         versionConflicts(snapshot, local, conflicts)
         reviewConflicts(snapshot, local, conflicts)
         grammarAndUserContentConflicts(snapshot, local, conflicts)
-        clipConflicts(snapshot, local, conflicts)
+        clipConflicts(snapshot, local, assignments, conflicts)
         return conflicts
     }
 
@@ -239,14 +240,17 @@ object MigrationImportMerge {
     /**
      * Occurrence positions are compared by Song, version, line key and UTF-16
      * range, never by lexeme UUID. Local legacy same-range collisions stay
-     * preserved and reported; a different assignment at an occupied position
-     * is never silently collapsed.
+     * preserved and reported; an ordinary position with a different assignment
+     * is offered as an explicit choice instead of being collapsed. Only a
+     * genuine legacy collision may claim the legacy exception.
      */
     private fun occurrenceConflicts(
         snapshot: MigrationImportSnapshot,
         local: MigrationImportLibrarySnapshot,
+        assignments: List<MigrationOccurrenceAssignment>,
         conflicts: MutableList<MigrationImportConflict>,
     ) {
+        val assignmentByPosition = assignments.associateBy { it.position }
         snapshot.occurrences.forEach { occurrence ->
             val position = OccurrencePosition(
                 trackUuid = occurrence.trackUuid,
@@ -270,16 +274,71 @@ object MigrationImportMerge {
                     },
                     blocking = !includesBackupLexeme,
                 )
-            } else if (localLexemes != null && occurrence.lexemeUuid !in localLexemes) {
+            } else {
+                val assignment = assignmentByPosition[position] ?: return@forEach
                 conflicts += MigrationImportConflict(
                     kind = MigrationImportConflictKind.OCCURRENCE_ASSIGNMENT_CONFLICT,
                     identity = position.label(),
-                    detail = "本机同一歌词位置已关联其他词条（${localLexemes.joinToString()}），" +
-                        "不能静默覆盖为 ${occurrence.lexemeUuid}：" + position.label(),
-                    blocking = true,
+                    detail = assignment.describe(),
                 )
             }
         }
+    }
+
+    /**
+     * Every ordinary position (one local row, no legacy slot) whose assigned
+     * lexeme differs from the backup. The local manual link is always the
+     * default; the backup link is written only when the learner chooses it.
+     */
+    fun occurrenceAssignments(
+        snapshot: MigrationImportSnapshot,
+        local: MigrationImportLibrarySnapshot,
+    ): List<MigrationOccurrenceAssignment> {
+        val lexemeLabels = snapshot.lexemes.associate { lexeme ->
+            lexeme.externalUuid to lexemeLabel(lexeme.displayForm, lexeme.reading)
+        }
+        return snapshot.occurrences
+            .mapNotNull { occurrence ->
+                val position = OccurrencePosition(
+                    trackUuid = occurrence.trackUuid,
+                    versionUuid = occurrence.versionUuid,
+                    lineKey = occurrence.lineKey,
+                    utf16Start = occurrence.utf16Start,
+                    utf16End = occurrence.utf16End,
+                )
+                if (position in local.occurrenceCollisionPositions) return@mapNotNull null
+                val localLexemes = local.occurrencePositions[position] ?: return@mapNotNull null
+                if (localLexemes.size != 1 || occurrence.lexemeUuid in localLexemes) {
+                    return@mapNotNull null
+                }
+                val localUuid = localLexemes.single()
+                MigrationOccurrenceAssignment(
+                    position = position,
+                    localLexemeUuid = localUuid,
+                    localLexemeLabel = local.lexemeIdentities[localUuid]?.let { identity ->
+                        lexemeLabel(identity.normalizedForm, local.lexemeReadings[localUuid])
+                    } ?: localUuid,
+                    localManuallyAssigned = local.occurrenceManualAssignments[position] == true,
+                    backupLexemeUuid = occurrence.lexemeUuid,
+                    backupLexemeLabel = lexemeLabels[occurrence.lexemeUuid]
+                        ?: occurrence.surface,
+                    backupManuallyAssigned = occurrence.manuallyAssigned,
+                    clipCount = snapshot.practiceClips.count { clip ->
+                        clip.liveOccurrenceStart == position.utf16Start &&
+                            clip.liveLineVersionUuid == position.versionUuid &&
+                            clip.lineKey == position.lineKey
+                    },
+                )
+            }
+            .sortedWith(
+                compareBy(
+                    { it.position.trackUuid },
+                    { it.position.versionUuid },
+                    { it.position.lineKey },
+                    { it.position.utf16Start },
+                    { it.position.utf16End },
+                ),
+            )
     }
 
     private fun versionConflicts(
@@ -402,12 +461,28 @@ object MigrationImportMerge {
         }
     }
 
+    /**
+     * A clip's live link is resolved through the surviving occurrence at its
+     * portable position before its contents are compared, so a conflicting
+     * assignment never looks like a changed clip. One link is kept either way;
+     * a genuinely edited range or snapshot stays a blocking content conflict.
+     */
     private fun clipConflicts(
         snapshot: MigrationImportSnapshot,
         local: MigrationImportLibrarySnapshot,
+        assignments: List<MigrationOccurrenceAssignment>,
         conflicts: MutableList<MigrationImportConflict>,
     ) {
+        val reconciled = assignments.mapTo(HashSet()) { assignment ->
+            Triple(
+                assignment.position.versionUuid,
+                assignment.position.lineKey,
+                assignment.position.utf16Start,
+            )
+        }
         snapshot.practiceClips.forEach { clip ->
+            val atConflictingPosition = clip.liveOccurrenceStart != null &&
+                Triple(clip.liveLineVersionUuid, clip.lineKey, clip.liveOccurrenceStart) in reconciled
             val existingContent = local.practiceClipContents[clip.externalUuid]
             if (existingContent != null) {
                 if (existingContent.withoutLiveLink() != clip.withoutLiveLink()) {
@@ -418,7 +493,7 @@ object MigrationImportMerge {
                             "（区间、文本或 live 引用不一致），不能覆盖本机片段",
                         blocking = true,
                     )
-                } else if (existingContent != clip) {
+                } else if (!atConflictingPosition && existingContent != clip) {
                     conflicts += MigrationImportConflict(
                         kind = MigrationImportConflictKind.PRACTICE_CLIP_LIVE_LINK_CHANGED,
                         identity = clip.externalUuid,
@@ -445,4 +520,8 @@ object MigrationImportMerge {
     /** Clip snapshot without the live occurrence link, reconciled separately. */
     private fun ExportedPracticeClip.withoutLiveLink(): ExportedPracticeClip =
         copy(liveLineVersionUuid = null, liveLexemeUuid = null, liveOccurrenceStart = null)
+
+    /** `生 · せい` when a reading is known, otherwise just the form. */
+    private fun lexemeLabel(form: String, reading: String?): String =
+        if (reading.isNullOrBlank()) form else "$form · $reading"
 }
