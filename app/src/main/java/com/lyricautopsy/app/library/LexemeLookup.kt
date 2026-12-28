@@ -67,6 +67,8 @@ internal fun LexemeLookup(
     initialOccurrenceId: Long? = null,
     /** Ticket 04: writes the learner-written recall cue of a created entry. */
     lexemeLibraryRepository: LexemeLibraryRepository? = null,
+    /** Ticket 09: safe deletion preview/commit for learner-created entries. */
+    lexemeDeletionRepository: com.lyricautopsy.app.lexicon.LexemeDeletionRepository? = null,
     /** Ticket 05 seam: tests observe selection copies; production uses the platform clipboard. */
     selectionClipboard: SelectionClipboard? = null,
     /** Ticket 06: opens the saved detail of a lexeme created from a dictionary sense. */
@@ -164,6 +166,8 @@ internal fun LexemeLookup(
     val focusedOccurrenceId = initialOccurrenceId
     var previewLine by remember { mutableStateOf<Long?>(null) }
     var showCorrectionEditor by rememberSaveable(id) { mutableStateOf(false) }
+    var showDeletion by rememberSaveable(id) { mutableStateOf(false) }
+    var detailMenuExpanded by remember(id) { mutableStateOf(false) }
     DisposableEffect(playback) {
         onDispose {
             val state = playback?.state?.value
@@ -254,7 +258,39 @@ internal fun LexemeLookup(
                 // occurrence rows with unkeyed header items could otherwise
                 // measure one item past a stale 3-item interval list).
                 item(key = "lexeme_header") {
-                    TextButton(onClick = close) { Text("返回") }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        TextButton(
+                            onClick = close,
+                            modifier = Modifier.testTag("lexeme_detail_back"),
+                        ) { Text("返回") }
+                        if (word.learnerCreated && lexemeDeletionRepository != null) {
+                            Box {
+                                TextButton(
+                                    onClick = { detailMenuExpanded = true },
+                                    modifier = Modifier
+                                        .testTag("lexeme_detail_more")
+                                        .semantics { contentDescription = "词条操作" },
+                                ) { Text("⋯") }
+                                DropdownMenu(
+                                    expanded = detailMenuExpanded,
+                                    onDismissRequest = { detailMenuExpanded = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("删除自建词条") },
+                                        onClick = {
+                                            detailMenuExpanded = false
+                                            showDeletion = true
+                                        },
+                                        modifier = Modifier.testTag("lexeme_detail_delete"),
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Text("词条详情", style = MaterialTheme.typography.titleMedium)
                     Text(
                         word.normalizedForm,
@@ -379,6 +415,18 @@ internal fun LexemeLookup(
                         }
                     }
                 }
+            }
+            if (showDeletion && lexemeDeletionRepository != null) {
+                LexemeDeletionDialog(
+                    lexemeId = id,
+                    source = lexemeDeletionRepository,
+                    lexemeLibraryRepository = lexemeLibraryRepository,
+                    onDismiss = { showDeletion = false },
+                    onDeleted = {
+                        showDeletion = false
+                        close()
+                    },
+                )
             }
             if (showCorrectionEditor && actions != null) {
                 Dialog(onDismissRequest = { showCorrectionEditor = false }) {

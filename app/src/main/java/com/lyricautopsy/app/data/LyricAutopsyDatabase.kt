@@ -156,4 +156,7 @@ abstract class LyricAutopsyDatabase : RoomDatabase() {
 
     /** Ticket 08: occurrence reassignment and recognition-default transfer. */
     abstract fun occurrenceReassignmentDao(): OccurrenceReassignmentDao
+
+    /** Ticket 09: impact preview and transactional learner-created lexeme deletion. */
+    abstract fun lexemeDeletionDao(): LexemeDeletionDao
 }

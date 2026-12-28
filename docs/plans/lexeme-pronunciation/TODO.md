@@ -161,17 +161,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 09 — Delete a learner-created lexeme safely
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 04, Ticket 08
 - **What to build:** Inspect every affected lyric before deleting an entry, then explicitly reassign or unlink its occurrences.
 - **Reference:** Stories 32, 34–36 · Checks 23, 39
 
 ### Acceptance criteria
 
-- [ ] Preview affected songs, active and inactive versions, personal data, history and audio. Cancel without changes. Invalidate the preview when its impact changes.
-- [ ] Choose an existing peer or create one from the reassignment flow. Require a successor for a deleted default with survivors. Verify selecting a successor alone moves no links.
-- [ ] Commit reassignment or 解除全部歌词关联并删除 together with deletion and default transfer. Test the sole match, rollback and restore. Preserve text, translation, timing, playable practice ranges, shared packs, other files and histories using seeded links.
-- [ ] On MuMu compare A 04 and 05 for impact counts, successor selection, destructive confirmation and the surviving detail. Delete captures immediately after comparison.
+- [x] Preview affected songs, active and inactive versions, personal data, history and audio. Cancel without changes. Invalidate the preview when its impact changes.
+- [x] Choose an existing peer or create one from the reassignment flow. Require a successor for a deleted default with survivors. Verify selecting a successor alone moves no links.
+- [x] Commit reassignment or 解除全部歌词关联并删除 together with deletion and default transfer. Test the sole match, rollback and restore. Preserve text, translation, timing, playable practice ranges, shared packs, other files and histories using seeded links.
+- [x] On MuMu compare A 04 and 05 for impact counts, successor selection, destructive confirmation and the surviving detail. Delete captures immediately after comparison.
+
+**Verification** — Added `LexemeDeletionPolicy`, `LexemeDeletionDao`/`RoomLexemeDeletionRepository` and the Storyboard A 04-style `LexemeDeletionDialog` reached from the learner-created detail overflow (`词条操作` → `删除自建词条`). The preview enumerates every affected song, active and inactive version, occurrence, practice clip, personal annotation, study preference, review history and audio link without writing; it requires a successor for a deleted default with survivors, keeps successor selection separate from link disposition (reassign all to an existing/new peer or 解除全部歌词关联并删除), rejects stale previews by comparing the full impact signature inside the commit transaction, transfers the default, deletes only the learner-created row, detaches clips while preserving text/timing/ranges, retains shared/pack files, and reclaims only unreferenced personal files after commit. `LexemeDeletionPolicyTest` (6 JVM), `LexemeDeletionRepositoryDeviceTest` (6 real-Room/managed-file tests: preview/cancel, stale invalidation, successor/no-moved-links, reassign-all preservation, rollback/retry, sole match plus reopen and v4 backup restore) and `LexemeDeletionUiDeviceTest` (3 Compose journeys: cancel/confirm, new-peer reassignment, stale reload) were added. `:app:compileDebugKotlin`, `:app:lintDebug`, `:app:testDebugUnitTest` (140 classes, 1491 tests, 0 failures), `:app:compileDebugAndroidTestKotlin` and 35/35 connected tests on MuMu API 35 passed. On MuMu (720×1280, 320 dpi, dark, font scale 1.0) A 04/A 05 were compared for impact counts, successor selection, destructive confirmation, post-delete search and surviving detail; the duplicated audio-source label was fixed and recaptured, remaining differences are the existing pre-V1.4 header/search/detail surfaces and later-ticket speaker controls, and all captures/fixtures were deleted.
 
 ---
 

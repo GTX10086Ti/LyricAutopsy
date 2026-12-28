@@ -753,6 +753,16 @@ fun LyricAutopsyApp(
         remember(database) {
             database?.let { RoomOccurrenceReassignmentRepository(it) }
         }
+    // Ticket 09: safe deletion of learner-created lexemes over Room + managed files.
+    val lexemeDeletionRepository: com.lyricautopsy.app.lexicon.LexemeDeletionRepository? =
+        remember(database, packEnvironment) {
+            database?.let { db ->
+                com.lyricautopsy.app.lexicon.RoomLexemeDeletionRepository(
+                    database = db,
+                    managedFileRoot = runCatching { packEnvironment.pronunciationRoot() }.getOrNull(),
+                )
+            }
+        }
     var lookupId by rememberSaveable { mutableStateOf<Long?>(null) }
     var lookupOccurrenceId by rememberSaveable { mutableStateOf<Long?>(null) }
     fun openSearchResult(result: SearchResult) {
@@ -1310,6 +1320,7 @@ fun LyricAutopsyApp(
                 userContentRepository = userContentRepository,
                 studyRepository = studyPreferenceRepository,
                 lexemeLibraryRepository = lexemeLibraryRepository,
+                lexemeDeletionRepository = lexemeDeletionRepository,
                 onOpenLexeme = { createdId ->
                     lookupId = createdId
                     lookupOccurrenceId = null
