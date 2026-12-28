@@ -25,13 +25,16 @@ import kotlinx.coroutines.withContext
  * dictionary table is planned with the existing V1.3 merge rules, each
  * component is selected independently, and text plus audio commit together with
  * the applied edition and post-merge dictionary revision.
+ *
+ * Ticket 16 adds management: per-language ordering, disabling, re-enabling and
+ * removal of audio packs and/or the language's entire imported dictionary.
  */
 class PronunciationPackRepository(
     private val database: LyricAutopsyDatabase,
     private val environment: PronunciationPackEnvironment,
     val limits: StandardPronunciationZipLimits = StandardPronunciationZipLimits.DEFAULT,
     private val failureHook: () -> Unit = {},
-) {
+) : PronunciationPackManagement {
     private val dao get() = database.pronunciationPackDao()
     private val dictionaryDao get() = database.vocabularyDictionaryDao()
     private val dictionaryRepository = RoomVocabularyDictionaryImportRepository(database)
@@ -664,51 +667,236 @@ class PronunciationPackRepository(
     }
 
     /**
-     * Ticket 15: finishes an interrupted update on startup or when the library
+     * Ticket 16: finishes an interrupted update on startup or when the library
      * opens. Staging is always unreferenced; a retired generation is reclaimed
      * only when no pack row and no recording path still points into it, so an
      * active, shared or user-owned file is never deleted.
      */
     suspend fun cleanupUnreferencedFiles() {
         mutex.withLock {
+            withContext(Dispatchers.IO) { cleanupLocked() }
+        }
+    }
+
+    /**
+     * Ticket 16: renumbers only [language]'s installed packs. The caller passes
+     * the complete ordered uuid list it was shown; a list that no longer matches
+     * the installed set is rejected before anything is written, so another
+     * language's order and every other pack field stay untouched.
+     */
+    override suspend fun reorderPacks(
+        language: String,
+        orderedPackUuids: List<String>,
+    ): PackManagementOutcome {
+        if (orderedPackUuids.isEmpty() ||
+            orderedPackUuids.distinct().size != orderedPackUuids.size
+        ) {
+            return PackManagementOutcome.Failed("发音包顺序无效，请重新打开发音库。")
+        }
+        return try {
+            database.withTransaction {
+                val live = dao.installedPacks(language)
+                if (live.map { it.packUuid }.toSet() != orderedPackUuids.toSet()) {
+                    return@withTransaction PackManagementOutcome.Failed(
+                        "发音包列表已发生变化，请重新打开发音库。",
+                    )
+                }
+                val entities = dao.packsForLanguage(language).associateBy { it.packUuid }
+                orderedPackUuids.forEachIndexed { index, packUuid ->
+                    val pack = entities[packUuid]
+                        ?: return@withTransaction PackManagementOutcome.Failed(
+                            "发音包列表已发生变化，请重新打开发音库。",
+                        )
+                    if (pack.priority != index) {
+                        dao.updatePack(pack.copy(priority = index))
+                    }
+                }
+                PackManagementOutcome.Updated
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (exception: RuntimeException) {
+            PackManagementOutcome.Failed(
+                "保存发音包顺序失败，未修改任何内容：" +
+                    (exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"),
+            )
+        }
+    }
+
+    /**
+     * Ticket 16: disabling suspends the pack's candidates and keeps its priority
+     * and every stored preference; enabling restores the same state.
+     */
+    override suspend fun setPackEnabled(
+        packUuid: String,
+        enabled: Boolean,
+    ): PackManagementOutcome = try {
+        database.withTransaction {
+            val pack = dao.findPack(packUuid)
+                ?: return@withTransaction PackManagementOutcome.Failed(
+                    "该发音包已不存在，请重新打开发音库。",
+                )
+            if (pack.enabled != enabled) dao.updatePack(pack.copy(enabled = enabled))
+            PackManagementOutcome.Updated
+        }
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (exception: RuntimeException) {
+        PackManagementOutcome.Failed(
+            "保存发音包状态失败，未修改任何内容：" +
+                (exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"),
+        )
+    }
+
+    /** Ticket 16: read-only snapshot behind every removal preview. */
+    override suspend fun removalInventory(language: String): PackRemovalInventory =
+        withContext(Dispatchers.IO) {
+            PackRemovalInventory(
+                language = language,
+                languageName = languageDisplayName(language),
+                dictionaryEntries = dictionaryDao.countEntriesForLanguage(language),
+                dictionaryTextBytes = dictionaryDao.dictionaryTextBytes(language),
+                dictionaryReceipts = dao.dictionaryReceipts(language).size,
+                dictionaryRevision = dictionaryDao.dictionaryRevision(language) ?: 0L,
+                personalRecordings = dao.personalRecordingsForLanguage(language),
+                packs = dao.installedPacks(language),
+            )
+        }
+
+    /**
+     * Ticket 16: removes exactly the previewed scopes in one transaction. Audio
+     * removal keeps the merged dictionary; dictionary removal keeps the audio
+     * and clears only that language's package receipts. A changed inventory is
+     * rejected as stale, and only files no row still references are reclaimed
+     * after the commit.
+     */
+    override suspend fun removeSelection(plan: PackRemovalPlan): PackRemovalOutcome {
+        plan.blocker?.let { return PackRemovalOutcome.Failed(it) }
+        return mutex.withLock {
             withContext(Dispatchers.IO) {
-                val root = environment.pronunciationRoot()
-                val staging = File(root, "staging")
-                staging.listFiles()?.forEach { entry ->
+                val outcome = try {
+                    database.withTransaction {
+                        if (isRemovalStale(plan)) {
+                            PackRemovalOutcome.Stale(
+                                "发音库或词典在预览后已发生变化，请重新打开移除预览。",
+                            )
+                        } else {
+                            applyRemoval(plan)
+                        }
+                    }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (exception: RuntimeException) {
+                    PackRemovalOutcome.Failed(
+                        "移除资源失败，未修改任何内容：" +
+                            (exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"),
+                    )
+                }
+                if (outcome is PackRemovalOutcome.Removed) {
+                    runCatching { cleanupLocked() }
+                }
+                outcome
+            }
+        }
+    }
+
+    private suspend fun applyRemoval(plan: PackRemovalPlan): PackRemovalOutcome {
+        val packUuids = plan.selectedPacks.map { it.packUuid }
+        val recordings = if (packUuids.isEmpty()) 0 else dao.countRecordingsForPacks(packUuids)
+        val removedPacks = if (packUuids.isEmpty()) 0 else dao.deletePacks(packUuids)
+        var removedEntries = 0
+        var clearedReceipts = 0
+        if (plan.namesDictionary) {
+            removedEntries = dictionaryDao.deleteEntriesForLanguage(plan.inventory.language)
+            // Failure injection point: the rows are gone, the revision and the
+            // receipts are not written yet. Throwing rolls back every deletion.
+            failureHook()
+            dictionaryDao.ensureLanguageState(plan.inventory.language)
+            dictionaryDao.bumpDictionaryRevision(plan.inventory.language)
+            clearedReceipts = dao.deleteDictionaryReceipts(plan.inventory.language)
+        } else {
+            failureHook()
+        }
+        return PackRemovalOutcome.Removed(
+            PackRemovalSummary(
+                language = plan.inventory.language,
+                removedPacks = removedPacks,
+                removedRecordings = recordings,
+                removedDictionaryEntries = removedEntries,
+                clearedDictionaryReceipts = clearedReceipts,
+                releasedBytes = plan.estimatedSavingsBytes,
+                personalRecordingsRetained = plan.inventory.personalRecordings,
+            ),
+        )
+    }
+
+    private suspend fun isRemovalStale(plan: PackRemovalPlan): Boolean {
+        if (plan.selectedPacks.isNotEmpty()) {
+            val live = dao.installedPacks(plan.inventory.language).associateBy { it.packUuid }
+            for (selected in plan.selectedPacks) {
+                val current = live[selected.packUuid] ?: return true
+                if (current.generation != selected.generation ||
+                    current.displayName != selected.displayName ||
+                    current.priority != selected.priority ||
+                    current.enabled != selected.enabled ||
+                    current.recordingCount != selected.recordingCount ||
+                    current.totalBytes != selected.totalBytes
+                ) {
+                    return true
+                }
+            }
+        }
+        if (plan.namesDictionary) {
+            if ((dictionaryDao.dictionaryRevision(plan.inventory.language) ?: 0L) !=
+                plan.inventory.dictionaryRevision
+            ) {
+                return true
+            }
+            if (dictionaryDao.countEntriesForLanguage(plan.inventory.language) !=
+                plan.inventory.dictionaryEntries
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private suspend fun cleanupLocked() {
+        val root = environment.pronunciationRoot()
+        val staging = File(root, "staging")
+        staging.listFiles()?.forEach { entry ->
+            runCatching { entry.deleteRecursively() }
+        }
+        val active = runCatching { dao.activeGenerations().toSet() }
+            .getOrDefault(emptySet())
+        val referenced = runCatching {
+            dao.referencedPaths().mapNotNull { generationDirectoryKey(it) }.toSet()
+        }.getOrDefault(emptySet())
+        val packsDir = File(root, "packs")
+        packsDir.listFiles()?.forEach { languageDir ->
+            if (languageDir.isDirectory) {
+                languageDir.listFiles()?.forEach { generationDir ->
+                    val keep = generationDir.isDirectory && (
+                        generationDir.name in active ||
+                            (languageDir.name to generationDir.name) in referenced
+                        )
+                    if (!keep) {
+                        runCatching { generationDir.deleteRecursively() }
+                    }
+                }
+                if (languageDir.listFiles()?.isEmpty() == true) {
+                    runCatching { languageDir.delete() }
+                }
+            }
+        }
+        val workRoot = runCatching { environment.cacheWorkRoot() }.getOrNull()
+        workRoot?.let { cacheRoot ->
+            File(cacheRoot, "archives").listFiles()?.forEach { archive ->
+                runCatching { archive.deleteRecursively() }
+            }
+            cacheRoot.listFiles()?.forEach { entry ->
+                if (entry.isDirectory && entry.name.startsWith("inspect-")) {
                     runCatching { entry.deleteRecursively() }
-                }
-                val active = runCatching { dao.activeGenerations().toSet() }
-                    .getOrDefault(emptySet())
-                val referenced = runCatching {
-                    dao.referencedPaths().mapNotNull { generationDirectoryKey(it) }.toSet()
-                }.getOrDefault(emptySet())
-                val packsDir = File(root, "packs")
-                packsDir.listFiles()?.forEach { languageDir ->
-                    if (languageDir.isDirectory) {
-                        languageDir.listFiles()?.forEach { generationDir ->
-                            val keep = generationDir.isDirectory && (
-                                generationDir.name in active ||
-                                    (languageDir.name to generationDir.name) in referenced
-                                )
-                            if (!keep) {
-                                runCatching { generationDir.deleteRecursively() }
-                            }
-                        }
-                        if (languageDir.listFiles()?.isEmpty() == true) {
-                            runCatching { languageDir.delete() }
-                        }
-                    }
-                }
-                val workRoot = runCatching { environment.cacheWorkRoot() }.getOrNull()
-                workRoot?.let { cacheRoot ->
-                    File(cacheRoot, "archives").listFiles()?.forEach { archive ->
-                        runCatching { archive.deleteRecursively() }
-                    }
-                    cacheRoot.listFiles()?.forEach { entry ->
-                        if (entry.isDirectory && entry.name.startsWith("inspect-")) {
-                            runCatching { entry.deleteRecursively() }
-                        }
-                    }
                 }
             }
         }

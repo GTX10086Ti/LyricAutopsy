@@ -19,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +34,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -58,6 +60,7 @@ import com.lyricautopsy.app.ui.StudyChoiceChip
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * Ticket 11 · 发音库 (Storyboard A 10).
@@ -66,6 +69,10 @@ import kotlinx.coroutines.flow.map
  * real local installed counts and a local import route. The app never downloads
  * or fetches anything; a verified destination opens an external browser only on
  * an explicit tap.
+ *
+ * Ticket 16 adds management: per-language priority, disabling and re-enabling,
+ * and a removal preview that names the whole imported dictionary and each
+ * selected pack before anything is deleted.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,6 +85,7 @@ fun PronunciationLibraryScreen(
     linkLauncher: ExternalLinkLauncher? = null,
     onImportPack: (PronunciationLanguage) -> Unit = {},
     focusLanguage: PronunciationLanguage? = null,
+    management: PronunciationPackManagement? = null,
 ) {
     val context = LocalContext.current
     val launcher = linkLauncher ?: remember(context) {
@@ -105,6 +113,84 @@ fun PronunciationLibraryScreen(
         japanesePacks
     } else {
         englishPacks
+    }
+    val selectedTag = state.selectedLanguage.tag
+    val scope = rememberCoroutineScope()
+    var managementMessage by remember { mutableStateOf<String?>(null) }
+    /** Non-null while the removal sheet is open; the value is the preselected packs. */
+    var removalRequest by remember { mutableStateOf<Set<String>?>(null) }
+    var removalInventory by remember { mutableStateOf<PackRemovalInventory?>(null) }
+    var removalDictionary by remember { mutableStateOf(false) }
+    var removalPackUuids by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var removalError by remember { mutableStateOf<String?>(null) }
+    var removalSaving by remember { mutableStateOf(false) }
+    val removalPlan = removalInventory?.let { inventory ->
+        planPackRemoval(inventory, dictionary = removalDictionary, packUuids = removalPackUuids)
+    }
+
+    LaunchedEffect(removalRequest, selectedTag, management) {
+        val preset = removalRequest ?: return@LaunchedEffect
+        val active = management ?: return@LaunchedEffect
+        val loaded = active.removalInventory(selectedTag)
+        removalInventory = loaded
+        removalDictionary = false
+        removalPackUuids = preset.filterTo(mutableSetOf()) { uuid ->
+            loaded.packs.any { it.packUuid == uuid }
+        }
+        removalError = null
+    }
+
+    fun movePack(packUuid: String, delta: Int) {
+        val active = management ?: return
+        val order = installedPacks.map { it.packUuid }.toMutableList()
+        val from = order.indexOf(packUuid)
+        if (from < 0) return
+        val to = from + delta
+        if (to !in order.indices) return
+        order.removeAt(from)
+        order.add(to, packUuid)
+        scope.launch {
+            when (val outcome = active.reorderPacks(selectedTag, order)) {
+                is PackManagementOutcome.Failed -> managementMessage = outcome.reason
+                PackManagementOutcome.Updated -> managementMessage = null
+            }
+        }
+    }
+
+    fun togglePack(packUuid: String, enabled: Boolean) {
+        val active = management ?: return
+        scope.launch {
+            when (val outcome = active.setPackEnabled(packUuid, enabled)) {
+                is PackManagementOutcome.Failed -> managementMessage = outcome.reason
+                PackManagementOutcome.Updated -> managementMessage = null
+            }
+        }
+    }
+
+    fun confirmRemoval() {
+        val active = management ?: return
+        val plan = removalPlan ?: return
+        if (removalSaving || plan.blocker != null) return
+        removalSaving = true
+        removalError = null
+        scope.launch {
+            when (val outcome = active.removeSelection(plan)) {
+                is PackRemovalOutcome.Removed -> {
+                    removalSaving = false
+                    removalRequest = null
+                    removalInventory = null
+                    managementMessage = outcome.summary.message
+                }
+                is PackRemovalOutcome.Stale -> {
+                    removalSaving = false
+                    removalError = outcome.reason
+                }
+                is PackRemovalOutcome.Failed -> {
+                    removalSaving = false
+                    removalError = outcome.reason
+                }
+            }
+        }
     }
 
     LaunchedEffect(japaneseInstalled) {
@@ -209,6 +295,7 @@ fun PronunciationLibraryScreen(
                             label = PronunciationLanguage.JAPANESE.displayName,
                             selected = state.selectedLanguage == PronunciationLanguage.JAPANESE,
                             onClick = {
+                                managementMessage = null
                                 state = state.selectLanguage(PronunciationLanguage.JAPANESE)
                             },
                             modifier = Modifier.testTag("pronunciation_language_ja"),
@@ -217,6 +304,7 @@ fun PronunciationLibraryScreen(
                             label = PronunciationLanguage.ENGLISH.displayName,
                             selected = state.selectedLanguage == PronunciationLanguage.ENGLISH,
                             onClick = {
+                                managementMessage = null
                                 state = state.selectLanguage(PronunciationLanguage.ENGLISH)
                             },
                             modifier = Modifier.testTag("pronunciation_language_en"),
@@ -277,6 +365,25 @@ fun PronunciationLibraryScreen(
                             }
                         }
                     }
+                    managementMessage?.let { message ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                                .testTag("installed_resources_notice")
+                                .semantics(mergeDescendants = true) {
+                                    liveRegion = LiveRegionMode.Polite
+                                },
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text(
+                                text = message,
+                                modifier = Modifier.padding(12.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
                     if (installedPacks.isNotEmpty()) {
                         SectionEyeline(
                             title = "已安装发音包",
@@ -289,10 +396,35 @@ fun PronunciationLibraryScreen(
                                 .testTag("installed_packs_list"),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            installedPacks.forEach { pack ->
-                                InstalledPackRow(pack = pack)
+                            installedPacks.forEachIndexed { index, pack ->
+                                InstalledPackRow(
+                                    pack = pack,
+                                    position = index + 1,
+                                    canMoveUp = index > 0,
+                                    canMoveDown = index < installedPacks.lastIndex,
+                                    managementAvailable = management != null,
+                                    onMoveUp = { movePack(pack.packUuid, -1) },
+                                    onMoveDown = { movePack(pack.packUuid, 1) },
+                                    onToggle = { togglePack(pack.packUuid, !pack.enabled) },
+                                    onRemove = { removalRequest = setOf(pack.packUuid) },
+                                )
                             }
                         }
+                    }
+                    if (management != null &&
+                        (installedPacks.isNotEmpty() || installed.dictionaryEntries > 0)
+                    ) {
+                        SectionEyeline(
+                            title = "管理已安装内容",
+                            titleTag = "installed_management_title",
+                        )
+                        ResourceRow(
+                            leading = "−",
+                            title = "移除已安装资源",
+                            subtitle = "按范围预览计数与预计节省空间；内置词典与学习记录保留",
+                            onClick = { removalRequest = emptySet() },
+                            modifier = Modifier.testTag("installed_resources_remove"),
+                        )
                     }
                     SectionEyeline(
                         title = "可选资源",
@@ -326,6 +458,31 @@ fun PronunciationLibraryScreen(
                 }
             }
         }
+    }
+
+    if (removalRequest != null && management != null) {
+        PackRemovalSheet(
+            plan = removalPlan,
+            saving = removalSaving,
+            error = removalError,
+            dictionaryChecked = removalDictionary,
+            onToggleDictionary = { removalDictionary = !removalDictionary },
+            onTogglePack = { packUuid ->
+                removalPackUuids = if (packUuid in removalPackUuids) {
+                    removalPackUuids - packUuid
+                } else {
+                    removalPackUuids + packUuid
+                }
+            },
+            onConfirm = { confirmRemoval() },
+            onCancel = {
+                if (!removalSaving) {
+                    removalRequest = null
+                    removalInventory = null
+                    removalError = null
+                }
+            },
+        )
     }
 
     if (downloadsOpen) {
@@ -433,30 +590,267 @@ private fun PronunciationResourceDao?.installedPacksFlow(
 }
 
 @Composable
-private fun InstalledPackRow(pack: InstalledPronunciationPackRow) {
+private fun InstalledPackRow(
+    pack: InstalledPronunciationPackRow,
+    position: Int,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    managementAvailable: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onToggle: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp, horizontal = 2.dp)
+            .testTag("installed_pack_row_${pack.packUuid}"),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = pack.displayName,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("installed_pack_name"),
+                    )
+                    Text(
+                        text = "优先 $position",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("installed_pack_priority_${pack.packUuid}"),
+                    )
+                    if (!pack.enabled) {
+                        Text(
+                            text = "已停用",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("installed_pack_disabled_${pack.packUuid}"),
+                        )
+                    }
+                }
+                Text(
+                    text = "${pack.recordingCount} 条 · ${formatByteSize(pack.totalBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("installed_pack_meta"),
+                )
+            }
+            if (managementAvailable) {
+                TextButton(
+                    onClick = onToggle,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("pack_toggle_${pack.packUuid}"),
+                ) { Text(if (pack.enabled) "停用" else "启用") }
+            }
+        }
+        if (managementAvailable) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onMoveUp,
+                    enabled = canMoveUp,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("pack_priority_up_${pack.packUuid}"),
+                ) { Text("↑ 上调") }
+                TextButton(
+                    onClick = onMoveDown,
+                    enabled = canMoveDown,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("pack_priority_down_${pack.packUuid}"),
+                ) { Text("↓ 下调") }
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = onRemove,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("pack_remove_${pack.packUuid}"),
+                ) { Text("移除") }
+            }
+        }
+    }
+}
+
+/**
+ * Ticket 16: the removal preview. Names the entire imported dictionary for the
+ * language and every selected pack, shows the affected counts and the estimated
+ * saving, and refuses an empty or stale selection before the learner confirms.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PackRemovalSheet(
+    plan: PackRemovalPlan?,
+    saving: Boolean,
+    error: String?,
+    dictionaryChecked: Boolean,
+    onToggleDictionary: () -> Unit,
+    onTogglePack: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onCancel,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        modifier = Modifier.testTag("pack_removal_sheet"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "移除已安装资源",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier
+                    .testTag("pack_removal_title")
+                    .semantics { heading() },
+            )
+            Text(
+                text = "只移除所选内容；内置词典、个人文件、学习记录与纠正保留。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("pack_removal_subtitle"),
+            )
+            if (plan == null) {
+                Text(
+                    text = "正在读取已安装内容…",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("pack_removal_loading"),
+                )
+                return@Column
+            }
+            val inventory = plan.inventory
+            RemovalChoiceRow(
+                checked = dictionaryChecked && inventory.dictionaryAvailable,
+                enabled = inventory.dictionaryAvailable,
+                title = "${inventory.languageName} · 整本导入词典",
+                subtitle = "${inventory.dictionaryEntries} 词 · 移除后无法只撤下单个词条的词典贡献",
+                tag = "pack_removal_dictionary",
+                onToggle = onToggleDictionary,
+            )
+            inventory.packs.forEach { pack ->
+                RemovalChoiceRow(
+                    checked = pack.packUuid in plan.packUuids,
+                    enabled = true,
+                    title = pack.displayName,
+                    subtitle = "${pack.recordingCount} 条 · ${formatByteSize(pack.totalBytes)}",
+                    tag = "pack_removal_pack_${pack.packUuid}",
+                    onToggle = { onTogglePack(pack.packUuid) },
+                )
+            }
+            Text(
+                text = "移除范围：" + plan.selectedNames.ifEmpty { listOf("未选择") }
+                    .joinToString("、"),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .testTag("pack_removal_scope")
+                    .semantics(mergeDescendants = true) {},
+            )
+            Text(
+                text = buildString {
+                    append("将移除：")
+                    if (plan.namesDictionary) append("词典 ${plan.dictionaryEntries} 词 · ")
+                    append("录音 ${plan.recordingsRemoved} 条")
+                    append(" · 预计释放 ${formatByteSize(plan.estimatedSavingsBytes)}")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .testTag("pack_removal_summary")
+                    .semantics(mergeDescendants = true) {},
+            )
+            plan.blocker?.let { blocker ->
+                Text(
+                    text = blocker,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("pack_removal_blocker"),
+                )
+            }
+            error?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("pack_removal_error"),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onCancel,
+                    enabled = !saving,
+                    modifier = Modifier.testTag("pack_removal_cancel"),
+                ) { Text("取消") }
+                Button(
+                    onClick = onConfirm,
+                    enabled = !saving && plan.blocker == null,
+                    modifier = Modifier.testTag("pack_removal_confirm"),
+                ) { Text(if (saving) "正在移除…" else "确认移除") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemovalChoiceRow(
+    checked: Boolean,
+    enabled: Boolean,
+    title: String,
+    subtitle: String,
+    tag: String,
+    onToggle: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp, horizontal = 2.dp)
-            .testTag("installed_pack_row_${pack.packUuid}")
-            .semantics(mergeDescendants = true) {},
+            .heightIn(min = 48.dp)
+            .clickable(enabled = enabled, onClick = onToggle)
+            .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+            enabled = enabled,
+        )
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
-                text = pack.displayName,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.testTag("installed_pack_name"),
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
             )
             Text(
-                text = "${pack.recordingCount} 条 · ${formatByteSize(pack.totalBytes)}",
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("installed_pack_meta"),
             )
         }
     }

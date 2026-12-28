@@ -76,6 +76,36 @@ interface VocabularyDictionaryDao {
     suspend fun countEntriesForLanguage(language: String): Int
 
     /**
+     * Ticket 16: stored UTF-8 bytes of this language's imported heads and senses.
+     * Used only to estimate the space an imported-dictionary removal releases.
+     */
+    @Query(
+        """
+        SELECT
+            COALESCE((
+                SELECT SUM(
+                    LENGTH(CAST(normalizedForm AS BLOB)) +
+                    LENGTH(CAST(displayForm AS BLOB)) +
+                    LENGTH(CAST(searchKey AS BLOB))
+                )
+                FROM vocabulary_entries WHERE language = :language
+            ), 0)
+            +
+            COALESCE((
+                SELECT SUM(
+                    LENGTH(CAST(normalizedForm AS BLOB)) +
+                    LENGTH(CAST(COALESCE(partOfSpeech, '') AS BLOB)) +
+                    LENGTH(CAST(COALESCE(meaning, '') AS BLOB)) +
+                    LENGTH(CAST(COALESCE(ipa, '') AS BLOB)) +
+                    LENGTH(CAST(COALESCE(reading, '') AS BLOB))
+                )
+                FROM vocabulary_senses WHERE language = :language
+            ), 0)
+        """,
+    )
+    suspend fun dictionaryTextBytes(language: String): Long
+
+    /**
      * Ticket 11: removes only that language's imported dictionary heads. The
      * foreign-key cascade deletes each head's `vocabulary_senses` rows and
      * nothing else; lexemes, occurrences, groups, memberships, personal

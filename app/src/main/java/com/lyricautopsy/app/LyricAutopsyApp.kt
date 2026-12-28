@@ -1467,6 +1467,7 @@ fun LyricAutopsyApp(
             focusLanguage = pronunciationLibraryFocusLanguage?.let { tag ->
                 PronunciationLanguage.entries.firstOrNull { it.tag == tag }
             },
+            management = packRepository,
         )
     }
 

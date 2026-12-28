@@ -287,17 +287,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 16 — Manage installed packs and dictionary removal
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 13
 - **What to build:** Prioritize or disable voices in one language and reclaim space without losing unrelated text or study data.
 - **Reference:** Stories 20–21, 69 · Checks 13, 31 (management)
 
 ### Acceptance criteria
 
-- [ ] Reorder overlapping packs within one language, disable and re-enable one, then reopen. Verify candidate availability, persisted priority and retained preferences with seeded recordings. Leave other languages unchanged.
-- [ ] Preview counts and estimated savings for pack-only, dictionary-only and joint removal. Name the entire imported language dictionary and each selected pack. Cancel safely and clear dictionary receipts only on actual dictionary removal.
-- [ ] Verify released storage and continued access to unrelated packs, built-in content, personal files, corrections, learning entries, assignments and history. Exercise removal with shared media references.
-- [ ] On MuMu compare A 10 for priority, enabled and disabled states, removal scope and resulting empty states. Delete captures immediately after comparison.
+- [x] Reorder overlapping packs within one language, disable and re-enable one, then reopen. Verify candidate availability, persisted priority and retained preferences with seeded recordings. Leave other languages unchanged.
+- [x] Preview counts and estimated savings for pack-only, dictionary-only and joint removal. Name the entire imported language dictionary and each selected pack. Cancel safely and clear dictionary receipts only on actual dictionary removal.
+- [x] Verify released storage and continued access to unrelated packs, built-in content, personal files, corrections, learning entries, assignments and history. Exercise removal with shared media references.
+- [x] On MuMu compare A 10 for priority, enabled and disabled states, removal scope and resulting empty states. Delete captures immediately after comparison.
+
+**Verification** — Installed packs are now managed per language: the library shows each pack with its 优先 order, enabled state and size, up/down reorders the whole language into persisted priorities, disabling or re-enabling touches only that pack, and the new read-only candidate seam (`eligiblePackCandidates` plus a `candidateRows` query) proves disabled, absent-generation and missing-file recordings drop out of the candidate list while the star link is untouched and its preference returns on re-enable; other languages stay unchanged. The removal sheet names the entire imported dictionary for the language plus every selected pack, previews recording and dictionary counts with estimated savings, blocks an empty selection and a stale plan, and commits pack deletion, optional whole-dictionary deletion, the revision bump and receipt clearing in one transaction, clearing receipts only when the dictionary is really removed and reclaiming only unreferenced generations so a shared media reference keeps its bytes. `PackManagementTest` (8), `PackManagementDeviceTest` (6) and `PackManagementScreenDeviceTest` (4) cover reorder/disable/reopen/candidates, pack-only, dictionary-only and joint removal with cancel, stale and injected-failure rollback, shared media and preserved learner data; `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` (0 errors, 42 warnings) and `:app:testDebugUnitTest` (144 classes, 1527 tests, 0 failures) passed, and 28/28 connected tests passed on MuMu (new classes plus the library/shell and replacement regressions, re-run by the parent). On MuMu A 10 the priority order, the disabled state, the removal scope naming with counts, a cancelled removal and the resulting empty state with the other language intact were compared; the text actions, 优先 labels and removal bottom sheet are intentional differences, and all captures, dumps, SQL scripts and device files were deleted with `wm size/density/font` restored.
 
 ---
 
