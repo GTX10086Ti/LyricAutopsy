@@ -50,7 +50,10 @@ import com.lyricautopsy.app.pronunciation.LexemePronunciationOwner
 import com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences
 import com.lyricautopsy.app.pronunciation.LexemePronunciationState
 import com.lyricautopsy.app.pronunciation.PreferenceMutationResult
+import com.lyricautopsy.app.pronunciation.PronunciationFlagRepository
+import com.lyricautopsy.app.pronunciation.PronunciationFlagState
 import com.lyricautopsy.app.pronunciation.PronunciationPlayResult
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
@@ -83,6 +86,8 @@ fun LexemeSpeakerControls(
     tagSuffix: Long,
     pronunciation: LexemePronunciation?,
     pronunciationPreferences: LexemePronunciationPreferences? = null,
+    /** Ticket 24: non-null enables the 发音存疑 row inside the chooser sheet. */
+    pronunciationFlagRepository: PronunciationFlagRepository? = null,
     /** When true, status copy mentions song playback handoff (reader cards). */
     songPlaybackHandoff: Boolean = false,
     speakerActive: Boolean = false,
@@ -100,6 +105,10 @@ fun LexemeSpeakerControls(
     var speakerStatus by remember(owner) { mutableStateOf<String?>(null) }
     var missingAudioOpen by remember(owner) { mutableStateOf(false) }
     var choiceSheetOpen by remember(owner) { mutableStateOf(false) }
+    var flagEditorOpen by remember(owner) { mutableStateOf(false) }
+    val flagState by remember(owner, pronunciationFlagRepository) {
+        pronunciationFlagRepository?.observeFlag(owner) ?: flowOf(PronunciationFlagState())
+    }.collectAsState(initial = PronunciationFlagState())
     var choiceRows by remember(owner) { mutableStateOf<List<LexemePronunciationChoice>>(emptyList()) }
     var pendingRows by remember(owner) { mutableStateOf<List<AmbiguousPackRecording>>(emptyList()) }
     var pendingDialogOpen by remember(owner) { mutableStateOf(false) }
@@ -295,6 +304,12 @@ fun LexemeSpeakerControls(
             preferencesEnabled = pronunciationPreferences != null,
             starSuspended = starSuspended,
             pendingCount = pendingRows.size,
+            flagEnabled = pronunciationFlagRepository != null,
+            flagged = flagState.flagged,
+            onOpenFlag = {
+                choiceSheetOpen = false
+                flagEditorOpen = true
+            },
             onOpenPending = { pendingDialogOpen = true },
             onPreview = { recordingUuid ->
                 speakerScope.launch {
@@ -335,6 +350,15 @@ fun LexemeSpeakerControls(
                 onOpenPronunciationManagement(owner, headword)
             },
             onDismiss = { choiceSheetOpen = false },
+        )
+    }
+    if (flagEditorOpen && pronunciationFlagRepository != null) {
+        PronunciationFlagDialog(
+            owner = owner,
+            headword = headword,
+            reading = effectiveReading,
+            repository = pronunciationFlagRepository,
+            onDismiss = { flagEditorOpen = false },
         )
     }
 }
@@ -438,6 +462,9 @@ internal fun LexemePronunciationChoiceSheet(
     preferencesEnabled: Boolean,
     starSuspended: Boolean = false,
     pendingCount: Int = 0,
+    flagEnabled: Boolean = false,
+    flagged: Boolean = false,
+    onOpenFlag: () -> Unit = {},
     onOpenPending: () -> Unit = {},
     onPreview: (String) -> Unit,
     onToggleStar: (LexemePronunciationChoice, starred: Boolean) -> Unit,
@@ -559,10 +586,10 @@ internal fun LexemePronunciationChoiceSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             TextButton(
-                onClick = { },
-                enabled = false,
+                onClick = onOpenFlag,
+                enabled = flagEnabled,
                 modifier = Modifier.testTag("lexeme_pronunciation_choice_flag"),
-            ) { Text("发音存疑") }
+            ) { Text(if (flagEnabled && flagged) "查看存疑备注" else "发音存疑") }
             TextButton(
                 onClick = onAddFiles,
                 modifier = Modifier.testTag("lexeme_pronunciation_choice_add_file"),

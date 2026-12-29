@@ -74,6 +74,8 @@ class MigrationPackageAssembler @Inject constructor(
         EmptyPracticeClipExportSource,
     private val vocabulary: MigrationVocabularyExportSource =
         EmptyMigrationVocabularyExportSource,
+    private val pronunciationTargets: MigrationPronunciationTargetExportSource =
+        EmptyMigrationPronunciationTargetExportSource,
 ) {
     /**
      * Reads every source once and returns the complete package.
@@ -152,10 +154,26 @@ class MigrationPackageAssembler @Inject constructor(
             ),
         )?.let { return MigrationPackageAssemblyResult.Rejected(it) }
 
-        // Reserved v4 pronunciation sections stay empty until their persistent
-        // features land; writing them now keeps the v4 contract stable.
+        // Ticket 24: pronunciationTargets exports flag/note annotations. The
+        // remaining five v4 optional sections (receipts, packs, recordings,
+        // links, pending requests and media) arrive in their own tickets and
+        // stay written as empty arrays for now.
+        val pronunciationTargetRows = pronunciationTargets.annotatedTargets()
+        MigrationPronunciationTargets.rejectionReason(
+            pronunciationTargetRows,
+            allowedLexemeUuids = null,
+        )?.let { return MigrationPackageAssemblyResult.Rejected(it) }
         val optionalSections = linkedMapOf<String, String>().apply {
-            MigrationSections.OPTIONAL_V4.forEach { put(it, "[]") }
+            MigrationSections.OPTIONAL_V4.forEach { section ->
+                put(
+                    section,
+                    if (section == MigrationSections.PRONUNCIATION_TARGETS) {
+                        MigrationPronunciationTargets.encodeSection(pronunciationTargetRows)
+                    } else {
+                        "[]"
+                    },
+                )
+            }
         }
         val parts = listOf(
             trackSections,

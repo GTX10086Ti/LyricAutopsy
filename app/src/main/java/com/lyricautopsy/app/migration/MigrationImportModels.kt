@@ -161,6 +161,8 @@ data class MigrationImportSnapshot(
     val vocabularyMemberships: List<ExportedVocabularyMembership> = emptyList(),
     val vocabularyEntries: List<ExportedVocabularyEntry> = emptyList(),
     val studyPreferences: List<ExportedStudyPreference> = emptyList(),
+    /** v4 Ticket 24 portable flag/note rows; absent section normalizes to empty. */
+    val pronunciationTargets: List<ExportedPronunciationTarget> = emptyList(),
 )
 
 /** A flat, read-only view of local identities, assembled by the data layer. */

@@ -64,10 +64,10 @@ object MigrationSections {
     const val STUDY_PREFERENCES = "studyPreferences"
 
     /**
-     * v4 (Ticket 03) reserved optional pronunciation sections. The writer emits
-     * them as empty arrays until their persistent features land; readers must
-     * tolerate their absence so older or partial v4 backups never erase newer
-     * local data during merge.
+     * v4 (Ticket 03) optional pronunciation sections. Ticket 24 writes
+     * [PRONUNCIATION_TARGETS] flag/note rows; the remaining five stay empty until
+     * their own features land. Readers tolerate their absence so older or partial
+     * v4 backups never erase newer local data during merge.
      */
     const val DICTIONARY_PACKAGE_RECEIPTS = "dictionaryPackageReceipts"
     const val PRONUNCIATION_PACKS = "pronunciationPacks"

@@ -8,7 +8,7 @@ import com.lyricautopsy.app.vocabulary.VocabularyHeadwordNormalizer
 /** Dictionary-only pronunciation targets created on first personal write. */
 const val PRONUNCIATION_DICTIONARY_BUILTIN = "BUILTIN"
 
-private fun canonicalTargetForm(owner: LexemePronunciationOwner): String =
+internal fun canonicalTargetForm(owner: LexemePronunciationOwner): String =
     SupportedLanguage.fromTag(owner.language)
         ?.let { language ->
             runCatching {

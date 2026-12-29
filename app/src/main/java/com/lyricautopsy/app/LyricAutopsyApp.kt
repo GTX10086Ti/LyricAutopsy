@@ -407,6 +407,15 @@ fun LyricAutopsyApp(
             )
         }
     }
+    val pronunciationFlagRepository = remember(database) {
+        database?.let { db ->
+            com.lyricautopsy.app.pronunciation.RoomPronunciationFlagRepository(
+                database = db,
+                pronunciationDao = db.pronunciationPackDao(),
+                lexemeDao = db.lexemeDao(),
+            )
+        }
+    }
     DisposableEffect(lexemePronunciation) {
         onDispose { lexemePronunciation?.release() }
     }
@@ -1466,6 +1475,7 @@ fun LyricAutopsyApp(
                     onQueryChanged = { searchNotice = null },
                     lexemePronunciation = lexemePronunciation,
                     lexemePronunciationPreferences = lexemePronunciationPreferences,
+                    pronunciationFlagRepository = pronunciationFlagRepository,
                     onOpenPersonalPronunciationImport = { owner, displayForm ->
                         openLexemePronunciationManagement(owner, displayForm, requestAddFiles = true)
                     },
@@ -1506,6 +1516,7 @@ fun LyricAutopsyApp(
                 },
                 lexemePronunciation = lexemePronunciation,
                 lexemePronunciationPreferences = lexemePronunciationPreferences,
+                pronunciationFlagRepository = pronunciationFlagRepository,
                 onOpenPronunciationManagement = { owner, displayForm ->
                     openLexemePronunciationManagement(owner, displayForm, requestAddFiles = false)
                 },
@@ -1543,6 +1554,7 @@ fun LyricAutopsyApp(
                 lookupId = createdId
             },
             lexemePronunciation = lexemePronunciation,
+            pronunciationFlagRepository = pronunciationFlagRepository,
             onOpenPronunciationLibrary = { language ->
                 pronunciationLibraryFocusLanguage = language
                 pronunciationLibraryOpen = true

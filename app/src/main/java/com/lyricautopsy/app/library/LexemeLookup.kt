@@ -50,6 +50,7 @@ import com.lyricautopsy.app.usercontent.resolveLexemeFields
 import com.lyricautopsy.app.pronunciation.LexemePronunciation
 import com.lyricautopsy.app.pronunciation.LexemePronunciationOwner
 import com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences
+import com.lyricautopsy.app.pronunciation.PronunciationFlagRepository
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -82,6 +83,7 @@ internal fun LexemeLookup(
     onOpenPronunciationManagement: ((LexemePronunciationOwner, String) -> Unit)? = null,
     lexemePronunciation: LexemePronunciation? = null,
     lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
+    pronunciationFlagRepository: PronunciationFlagRepository? = null,
     onOpenPersonalPronunciationImport: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     /** Ticket 22: refresh speakers after creation saves a personal file. */
     onPersonalAudioAttached: () -> Unit = {},
@@ -332,6 +334,7 @@ internal fun LexemeLookup(
                                 tagSuffix = id,
                                 pronunciation = lexemePronunciation,
                                 pronunciationPreferences = lexemePronunciationPreferences,
+                                pronunciationFlagRepository = pronunciationFlagRepository,
                                 onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
                                 onOpenPronunciationManagement = { owner, form ->
                                     onOpenPronunciationManagement?.invoke(owner, form)
@@ -380,6 +383,25 @@ internal fun LexemeLookup(
                         language = word.language,
                         resolved = resolved,
                     )
+                }
+                if (pronunciationFlagRepository != null) {
+                    item(key = "lexeme_pronunciation_flag") {
+                        val flagReading = resolved.pronunciation.value
+                            ?.takeIf { !resolved.pronunciation.isMissing }
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                        PronunciationFlagDetailRow(
+                            owner = lexemePronunciationOwner(
+                                lexemeId = id,
+                                language = word.language,
+                                normalizedForm = word.normalizedForm,
+                                reading = flagReading,
+                            ),
+                            headword = word.displayForm.ifBlank { word.normalizedForm },
+                            reading = flagReading,
+                            repository = pronunciationFlagRepository,
+                        )
+                    }
                 }
                 item(key = "lexeme_alternatives") {
                     val senseHeadword = word.displayForm.ifBlank { word.normalizedForm }
@@ -561,6 +583,7 @@ internal fun LexemeLookup(
     /** Ticket 06: opens the saved detail of the newly created lexeme. */
     onOpenLexeme: ((Long) -> Unit)? = null,
     lexemePronunciation: LexemePronunciation? = null,
+    pronunciationFlagRepository: PronunciationFlagRepository? = null,
     onOpenPronunciationLibrary: ((String) -> Unit)? = null,
     onOpenPronunciationManagement: ((LexemePronunciationOwner, String) -> Unit)? = null,
     onOpenPersonalPronunciationImport: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
@@ -635,6 +658,7 @@ internal fun LexemeLookup(
                                         normalizedForm,
                                     ),
                                     pronunciation = lexemePronunciation,
+                                    pronunciationFlagRepository = pronunciationFlagRepository,
                                     onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
                                     onOpenPronunciationManagement = { owner, form ->
                                         onOpenPronunciationManagement?.invoke(owner, form)
@@ -696,6 +720,25 @@ internal fun LexemeLookup(
                             language = language,
                             resolved = resolved,
                         )
+                    }
+                    if (pronunciationFlagRepository != null) {
+                        item {
+                            val flagReading = resolved.pronunciation.value
+                                ?.takeIf { !resolved.pronunciation.isMissing }
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() }
+                            PronunciationFlagDetailRow(
+                                owner = lexemePronunciationOwner(
+                                    lexemeId = 0L,
+                                    language = language,
+                                    normalizedForm = normalizedForm,
+                                    reading = flagReading,
+                                ),
+                                headword = displayForm,
+                                reading = flagReading,
+                                repository = pronunciationFlagRepository,
+                            )
+                        }
                     }
                     item {
                         LexemeAlternativesCard(

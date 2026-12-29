@@ -8,11 +8,31 @@ import androidx.room.Update
 import com.lyricautopsy.app.data.PronunciationLinkEntity
 import com.lyricautopsy.app.data.PronunciationRecordingEntity
 import com.lyricautopsy.app.data.PronunciationTargetEntity
+import com.lyricautopsy.app.pronunciation.FlaggedPronunciationEntry
 import com.lyricautopsy.app.pronunciation.ManagedPronunciationPack
 import com.lyricautopsy.app.pronunciation.PersonalPronunciationDetailRow
 import com.lyricautopsy.app.pronunciation.PersonalPronunciationRow
 import com.lyricautopsy.app.pronunciation.PronunciationCandidateRow
 import com.lyricautopsy.app.pronunciation.ShareablePersonalRecordingRow
+import kotlinx.coroutines.flow.Flow
+
+/** Lightweight flag/note row for per-owner Flow observation. */
+data class PronunciationFlagRow(
+    val flagged: Boolean,
+    val readingNote: String?,
+)
+
+/** Annotated target row joined with its owner's portable external UUID for backup export. */
+data class PronunciationTargetExportRow(
+    val lexemeId: Long?,
+    val dictionarySource: String?,
+    val language: String,
+    val normalizedForm: String,
+    val displayForm: String,
+    val flagged: Boolean,
+    val readingNote: String?,
+    val lexemeExternalUuid: String?,
+)
 
 /**
  * Ticket 12: read/write gateway for installed pronunciation packs and their
@@ -390,4 +410,89 @@ interface PronunciationPackDao {
         """,
     )
     suspend fun shareablePersonalRecordings(excludeTargetId: Long?): List<ShareablePersonalRecordingRow>
+
+    // ---- Ticket 24: independent pronunciation flags and reading notes ----
+
+    @Query(
+        "SELECT flagged, readingNote FROM pronunciation_targets " +
+            "WHERE lexemeId = :lexemeId LIMIT 1",
+    )
+    fun observeFlagRowForLexeme(lexemeId: Long): Flow<PronunciationFlagRow?>
+
+    @Query(
+        "SELECT flagged, readingNote FROM pronunciation_targets " +
+            "WHERE language = :language AND dictionarySource = :dictionarySource " +
+            "AND normalizedForm IN (:canonicalForm, :rawForm) LIMIT 1",
+    )
+    fun observeFlagRowForDictionary(
+        language: String,
+        dictionarySource: String,
+        canonicalForm: String,
+        rawForm: String,
+    ): Flow<PronunciationFlagRow?>
+
+    @Query(
+        """
+        SELECT t.id AS targetId, t.lexemeId AS lexemeId, t.dictionarySource AS dictionarySource,
+               t.language AS language, t.normalizedForm AS normalizedForm,
+               COALESCE(NULLIF(l.displayForm, ''), t.displayForm) AS displayForm,
+               COALESCE(
+                   NULLIF((SELECT v.value FROM user_overrides v
+                           WHERE l.id IS NOT NULL AND v.lexemeId = l.id AND v.field = 'READING'
+                           ORDER BY v.overrideId DESC LIMIT 1), ''),
+                   NULLIF(l.reading, ''),
+                   CASE WHEN l.id IS NULL OR l.language != 'ja' THEN l.ipa ELSE NULL END,
+                   NULLIF((SELECT s.reading FROM vocabulary_senses s
+                           WHERE s.language = t.language AND s.normalizedForm = t.normalizedForm
+                             AND s.reading IS NOT NULL AND TRIM(s.reading) <> ''
+                           ORDER BY s.senseOrder ASC LIMIT 1), ''),
+                   NULLIF((SELECT s.ipa FROM vocabulary_senses s
+                           WHERE s.language = t.language AND s.normalizedForm = t.normalizedForm
+                             AND s.ipa IS NOT NULL AND TRIM(s.ipa) <> ''
+                           ORDER BY s.senseOrder ASC LIMIT 1), '')
+               ) AS reading,
+               COALESCE(
+                   (SELECT v.value FROM user_overrides v
+                    WHERE l.id IS NOT NULL AND v.lexemeId = l.id AND v.field = 'MEANING'
+                    ORDER BY v.overrideId DESC LIMIT 1),
+                   NULLIF(TRIM(l.baseMeaning), ''),
+                   NULLIF((SELECT s.meaning FROM vocabulary_senses s
+                           WHERE s.language = t.language AND s.normalizedForm = t.normalizedForm
+                             AND s.meaning IS NOT NULL AND TRIM(s.meaning) <> ''
+                           ORDER BY s.senseOrder ASC LIMIT 1), '')
+               ) AS meaning,
+               t.flagged AS flagged, t.readingNote AS readingNote
+        FROM pronunciation_targets t
+        LEFT JOIN lexemes l ON l.id = t.lexemeId
+        WHERE t.flagged = 1
+        ORDER BY t.normalizedForm ASC, t.language ASC, t.id ASC
+        """,
+    )
+    fun observeFlaggedTargetRows(): Flow<List<FlaggedPronunciationEntry>>
+
+    @Query(
+        "UPDATE pronunciation_targets SET flagged = :flagged, readingNote = :readingNote " +
+            "WHERE id = :targetId",
+    )
+    suspend fun updateFlagAndNote(targetId: Long, flagged: Boolean, readingNote: String?): Int
+
+    @Query(
+        """
+        SELECT t.lexemeId AS lexemeId, t.dictionarySource AS dictionarySource,
+               t.language AS language, t.normalizedForm AS normalizedForm,
+               t.displayForm AS displayForm, t.flagged AS flagged, t.readingNote AS readingNote,
+               l.externalUuid AS lexemeExternalUuid
+        FROM pronunciation_targets t
+        LEFT JOIN lexemes l ON l.id = t.lexemeId
+        WHERE t.flagged = 1 OR t.readingNote IS NOT NULL
+        ORDER BY t.normalizedForm ASC, t.language ASC, t.id ASC
+        """,
+    )
+    suspend fun annotatedTargetsForExport(): List<PronunciationTargetExportRow>
+
+    @Query("SELECT * FROM pronunciation_targets WHERE id = :targetId LIMIT 1")
+    suspend fun targetById(targetId: Long): PronunciationTargetEntity?
+
+    @Query("SELECT * FROM pronunciation_targets ORDER BY id ASC")
+    suspend fun allTargets(): List<PronunciationTargetEntity>
 }

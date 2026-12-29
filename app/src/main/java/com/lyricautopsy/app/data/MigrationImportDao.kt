@@ -31,6 +31,8 @@ import com.lyricautopsy.app.migration.MigrationImportMode
 import com.lyricautopsy.app.migration.MigrationImportResult
 import com.lyricautopsy.app.migration.MigrationImportSnapshot
 import com.lyricautopsy.app.migration.MigrationPracticeClipExport
+import com.lyricautopsy.app.migration.MigrationPronunciationTargets
+import com.lyricautopsy.app.migration.MigrationSections
 import com.lyricautopsy.app.migration.MigrationVocabularyRestore
 import com.lyricautopsy.app.migration.StudyPreferenceRestoreAction
 import com.lyricautopsy.app.migration.VocabularyDictionaryRestoreAction
@@ -452,6 +454,35 @@ interface MigrationImportDao : TrackLyricStateDao {
 
     @Query("DELETE FROM lexeme_study_preferences WHERE lexemeId = :lexemeId")
     suspend fun deleteStudyPreferenceRow(lexemeId: Long): Int
+
+    @Query("SELECT * FROM pronunciation_targets")
+    suspend fun allPronunciationTargetRowsForImport(): List<PronunciationTargetEntity>
+
+    @Query("SELECT * FROM pronunciation_targets WHERE lexemeId = :lexemeId LIMIT 1")
+    suspend fun pronunciationTargetForLexemeForImport(lexemeId: Long): PronunciationTargetEntity?
+
+    @Query(
+        "SELECT * FROM pronunciation_targets WHERE language = :language " +
+            "AND normalizedForm = :normalizedForm AND dictionarySource = :dictionarySource LIMIT 1",
+    )
+    suspend fun pronunciationTargetForDictionaryForImport(
+        language: String,
+        normalizedForm: String,
+        dictionarySource: String,
+    ): PronunciationTargetEntity?
+
+    @Query(
+        "UPDATE pronunciation_targets SET flagged = :flagged, readingNote = :readingNote " +
+            "WHERE id = :targetId",
+    )
+    suspend fun updatePronunciationTargetFlagAndNoteForImport(
+        targetId: Long,
+        flagged: Boolean,
+        readingNote: String?,
+    ): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPronunciationTargetForImport(target: PronunciationTargetEntity): Long
 
     @Query(
         "INSERT OR REPLACE INTO lexeme_study_preferences (lexemeId, preference) " +
@@ -982,6 +1013,14 @@ interface MigrationImportDao : TrackLyricStateDao {
         MigrationImportMerge.blockingRejection(snapshot, liveSnapshot)?.let { reason ->
             error("迁移包与本机内容冲突，导入已取消：$reason")
         }
+        // Ticket 24: revalidate portable owners against live local lexemes
+        // before any write (preview may have been confirmed after changes).
+        MigrationPronunciationTargets.rejectionReason(
+            snapshot.pronunciationTargets,
+            allowedLexemeUuids = liveSnapshot.lexemeUuids + snapshot.lexemes.map { it.externalUuid },
+        )?.let { reason ->
+            error("迁移包发音标记与备注无效，导入已取消：$reason")
+        }
         val vocabularyPlan: VocabularyRestorePlan = if (supportsVocabulary) {
             val plan = MigrationVocabularyRestore.plan(snapshot, liveSnapshot.vocabulary, mode)
             if (expectedVocabulary != null) {
@@ -1460,6 +1499,7 @@ interface MigrationImportDao : TrackLyricStateDao {
         if (vocabularyPlan.hasChanges) {
             applyVocabularyPlan(vocabularyPlan)
         }
+        applyPronunciationTargetsForImport(snapshot, mode)
 
         return MigrationImportResult(
             mode = mode,
@@ -1547,6 +1587,66 @@ interface MigrationImportDao : TrackLyricStateDao {
      * only when the language dictionary actually changed, and represented
      * preferences are written after every package lexeme has been resolved.
      */
+    /**
+     * Ticket 24: restores only flag/note metadata onto exact owners. MERGE
+     * upserts backup-mentioned owners and never touches unmentioned local
+     * targets; REPLACE also resets flag/note on unmentioned local targets while
+     * keeping target rows (and therefore links/stars) intact. An absent section
+     * leaves all local flag/note state untouched in both modes.
+     */
+    private suspend fun applyPronunciationTargetsForImport(
+        snapshot: MigrationImportSnapshot,
+        mode: MigrationImportMode,
+    ) {
+        if (snapshot.packageValue.sections[MigrationSections.PRONUNCIATION_TARGETS] == null) return
+        val mentionedTargetIds = mutableSetOf<Long>()
+        for (row in snapshot.pronunciationTargets) {
+            val lexemeUuid = row.lexemeExternalUuid
+            val existing = if (lexemeUuid != null) {
+                val localLexemeId = lexemeIdFor(lexemeUuid)
+                    ?: error("发音标记引用的词条 $lexemeUuid 无法解析，导入已取消")
+                pronunciationTargetForLexemeForImport(localLexemeId)
+            } else {
+                pronunciationTargetForDictionaryForImport(
+                    language = row.language,
+                    normalizedForm = row.normalizedForm,
+                    dictionarySource = requireNotNull(row.dictionarySource),
+                )
+            }
+            if (existing != null) {
+                mentionedTargetIds += existing.id
+                if (existing.flagged != row.flagged || existing.readingNote != row.readingNote) {
+                    updatePronunciationTargetFlagAndNoteForImport(
+                        existing.id,
+                        row.flagged,
+                        row.readingNote,
+                    )
+                }
+            } else if (row.flagged || row.readingNote != null) {
+                val localLexemeId = if (lexemeUuid != null) lexemeIdFor(lexemeUuid) else null
+                val newId = insertPronunciationTargetForImport(
+                    PronunciationTargetEntity(
+                        lexemeId = localLexemeId,
+                        dictionarySource = if (localLexemeId == null) row.dictionarySource else null,
+                        language = row.language,
+                        normalizedForm = row.normalizedForm,
+                        displayForm = row.displayForm,
+                        flagged = row.flagged,
+                        readingNote = row.readingNote,
+                    ),
+                )
+                mentionedTargetIds += newId
+            }
+        }
+        if (mode == MigrationImportMode.REPLACE) {
+            for (local in allPronunciationTargetRowsForImport()) {
+                if (local.id !in mentionedTargetIds && (local.flagged || local.readingNote != null)) {
+                    updatePronunciationTargetFlagAndNoteForImport(local.id, false, null)
+                }
+            }
+        }
+    }
+
     private suspend fun applyVocabularyPlan(plan: VocabularyRestorePlan) {
         for (languagePlan in plan.languages) {
             val language = languagePlan.language

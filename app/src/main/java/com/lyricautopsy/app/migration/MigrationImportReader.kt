@@ -55,6 +55,12 @@ object MigrationImportReader {
         val snapshot = decoded.getOrThrow()
         val structural = structuralRejection(snapshot)
         if (structural != null) return MigrationImportRead.Rejected(structural)
+        // Ticket 24: broken owner references (neither package lexemes nor local
+        // lexemes) are rejected before preview can become a write.
+        MigrationPronunciationTargets.rejectionReason(
+            snapshot.pronunciationTargets,
+            allowedLexemeUuids = snapshot.lexemes.mapTo(HashSet()) { it.externalUuid } + local.lexemeUuids,
+        )?.let { return MigrationImportRead.Rejected(it) }
 
         val audio = audioPreview(snapshot, verified, packageValue.manifest.mediaPolicy)
         val conflicts = duplicateConflicts +
@@ -118,6 +124,10 @@ object MigrationImportReader {
         }
         manifest.dataSummary.validateAgainst(sections, schemaVersion)?.let { return it }
         for (section in optionalSections) {
+            // Ticket 24 restores pronunciationTargets. Media, links, receipts,
+            // packs, recordings and pending requests stay reserved until their
+            // own tickets land.
+            if (section == MigrationSections.PRONUNCIATION_TARGETS) continue
             val count = manifest.dataSummary.countFor(section) ?: 0
             if (count > 0) {
                 return "此备份包含当前版本尚不能还原的发音数据段 '$section'，请更新应用后再导入"
@@ -183,6 +193,9 @@ object MigrationImportReader {
             vocabularyMemberships = vocabulary.memberships,
             vocabularyEntries = vocabulary.entries,
             studyPreferences = vocabulary.studyPreferences,
+            pronunciationTargets = sections[MigrationSections.PRONUNCIATION_TARGETS]
+                ?.let(MigrationPronunciationTargets::decodeSection)
+                ?: emptyList(),
         )
     }
 

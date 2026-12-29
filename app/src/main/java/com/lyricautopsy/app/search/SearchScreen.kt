@@ -18,6 +18,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -52,12 +54,18 @@ import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import com.lyricautopsy.app.data.LibraryTrack
 import com.lyricautopsy.app.library.LexemeSpeakerControls
+import com.lyricautopsy.app.library.PronunciationFlagDialog
 import com.lyricautopsy.app.library.SongDisplayName
 import com.lyricautopsy.app.library.lexemePronunciationOwner
+import com.lyricautopsy.app.pronunciation.FlaggedPronunciationEntry
 import com.lyricautopsy.app.pronunciation.LexemePronunciation
+import com.lyricautopsy.app.pronunciation.LexemePronunciationOwner
 import com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences
+import com.lyricautopsy.app.pronunciation.PronunciationFlagRepository
+import com.lyricautopsy.app.pronunciation.filterFlaggedPronunciations
 import com.lyricautopsy.app.search.SearchResultKind.LYRIC_LINE
 import com.lyricautopsy.app.search.SearchResultKind.TRACK
 
@@ -86,6 +94,13 @@ private sealed interface SearchScreenState {
  * (T19) with its own retry action, so a broken query never looks like "no
  * matches" and never leaves the learner with a dead search field.
  */
+private data class FlagEditorTarget(
+    val owner: LexemePronunciationOwner,
+    val headword: String,
+    val reading: String?,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     repository: SearchRepository,
@@ -100,11 +115,22 @@ fun SearchScreen(
     onQueryChanged: () -> Unit = {},
     lexemePronunciation: LexemePronunciation? = null,
     lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
+    /** Ticket 24: non-null enables the 全部词条 / 发音存疑 filter control. */
+    pronunciationFlagRepository: PronunciationFlagRepository? = null,
     onOpenPersonalPronunciationImport: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationManagement: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var flagOnly by rememberSaveable { mutableStateOf(false) }
+    var flagEditRequest by remember { mutableStateOf<FlagEditorTarget?>(null) }
+    val flaggedEntries by remember(pronunciationFlagRepository) {
+        pronunciationFlagRepository?.observeFlaggedTargets()
+            ?: flowOf(emptyList<FlaggedPronunciationEntry>())
+    }.collectAsState(initial = emptyList())
+    val flaggedMatches = remember(flaggedEntries, query) {
+        filterFlaggedPronunciations(flaggedEntries, query)
+    }
     var retryToken by remember { mutableIntStateOf(0) }
     // Ticket 12: opening a result keeps this screen composed beneath the
     // detail overlay, so Back restores the same query and list position.
@@ -141,7 +167,11 @@ fun SearchScreen(
             stored.takeIf { it.query == query } ?: SearchScreenState.Loading
         SearchScreenState.Loading -> SearchScreenState.Loading
     }
-    val hasResults = current is SearchScreenState.Results && current.results.isNotEmpty()
+    val hasResults = if (flagOnly) {
+        flaggedMatches.isNotEmpty()
+    } else {
+        current is SearchScreenState.Results && current.results.isNotEmpty()
+    }
 
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
@@ -221,22 +251,51 @@ fun SearchScreen(
                 .focusRequester(focusRequester)
                 .testTag("search_query"),
         )
+        if (pronunciationFlagRepository != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("search_flag_filter_bar"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = !flagOnly,
+                    onClick = { flagOnly = false },
+                    label = { Text("全部词条") },
+                    modifier = Modifier.testTag("search_filter_all"),
+                )
+                FilterChip(
+                    selected = flagOnly,
+                    onClick = { flagOnly = true },
+                    label = { Text("发音存疑") },
+                    modifier = Modifier.testTag("search_filter_flagged"),
+                )
+            }
+        }
 
         when {
-            query.isBlank() -> Text(
+            flagOnly && flaggedMatches.isEmpty() -> Text(
+                text = if (flaggedEntries.isEmpty()) "暂时没有存疑词条" else "没有匹配的词条",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .testTag("search_flagged_empty")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            !flagOnly && query.isBlank() -> Text(
                 text = "输入关键词开始搜索。搜索范围包含用户笔记和标签。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("search_hint"),
             )
-            current is SearchScreenState.Loading -> Text(
+            !flagOnly && current is SearchScreenState.Loading -> Text(
                 text = "正在搜索…",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
                     .testTag("search_loading")
                     .semantics { liveRegion = LiveRegionMode.Polite },
             )
-            current is SearchScreenState.Failure -> Column(
+            !flagOnly && current is SearchScreenState.Failure -> Column(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
@@ -255,13 +314,17 @@ fun SearchScreen(
                 }
             }
             else -> {
-                val results = (current as SearchScreenState.Results).results.map { result ->
-                    val track = tracksById[result.trackId] ?: return@map result
-                    val title = SongDisplayName.title(track.title)
-                    when (result.kind) {
-                        TRACK -> result.copy(title = title, detail = SongDisplayName.artist(track.artist))
-                        LYRIC_LINE -> result.copy(detail = "$title · 歌词")
-                        else -> result
+                val results = if (flagOnly) {
+                    flaggedMatches.map { it.toFlaggedSearchResult() }
+                } else {
+                    (current as SearchScreenState.Results).results.map { result ->
+                        val track = tracksById[result.trackId] ?: return@map result
+                        val title = SongDisplayName.title(track.title)
+                        when (result.kind) {
+                            TRACK -> result.copy(title = title, detail = SongDisplayName.artist(track.artist))
+                            LYRIC_LINE -> result.copy(detail = "$title · 歌词")
+                            else -> result
+                        }
                     }
                 }
                 if (results.isEmpty()) {
@@ -283,12 +346,39 @@ fun SearchScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(items = results, key = { it.kind.name to it.cardId }) { result ->
+                            val matchingEntry = if (flagOnly) {
+                                flaggedMatches.firstOrNull {
+                                    if (result.lexemeId != null) it.lexemeId == result.lexemeId
+                                    else it.lexemeId == null && it.language == result.language &&
+                                        it.normalizedForm == result.normalizedForm
+                                }
+                            } else {
+                                null
+                            }
                             SearchResultCard(
                                 result = result,
                                 query = query,
                                 onOpen = { onOpenResult(result) },
                                 lexemePronunciation = lexemePronunciation,
                                 lexemePronunciationPreferences = lexemePronunciationPreferences,
+                                pronunciationFlagRepository = pronunciationFlagRepository,
+                                showSongContext = !flagOnly,
+                                onEditFlag = if (matchingEntry != null) {
+                                    {
+                                        flagEditRequest = FlagEditorTarget(
+                                            owner = lexemePronunciationOwner(
+                                                lexemeId = matchingEntry.lexemeId ?: 0L,
+                                                language = matchingEntry.language,
+                                                normalizedForm = matchingEntry.normalizedForm,
+                                                reading = matchingEntry.reading,
+                                            ),
+                                            headword = matchingEntry.displayForm,
+                                            reading = matchingEntry.reading,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
                                 onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
                                 onOpenPronunciationManagement = onOpenPronunciationManagement,
                                 onOpenPronunciationLibrary = onOpenPronunciationLibrary,
@@ -299,6 +389,16 @@ fun SearchScreen(
             }
         }
     }
+    val editTarget = flagEditRequest
+    if (editTarget != null && pronunciationFlagRepository != null) {
+        PronunciationFlagDialog(
+            owner = editTarget.owner,
+            headword = editTarget.headword,
+            reading = editTarget.reading,
+            repository = pronunciationFlagRepository,
+            onDismiss = { flagEditRequest = null },
+        )
+    }
 }
 
 @Composable
@@ -308,6 +408,9 @@ private fun SearchResultCard(
     onOpen: () -> Unit,
     lexemePronunciation: LexemePronunciation? = null,
     lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
+    pronunciationFlagRepository: PronunciationFlagRepository? = null,
+    showSongContext: Boolean = true,
+    onEditFlag: (() -> Unit)? = null,
     onOpenPersonalPronunciationImport: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationManagement: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
@@ -382,7 +485,7 @@ private fun SearchResultCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("search_result_detail_$cardId"),
                 )
-                if (isVocabulary) {
+                if (isVocabulary && showSongContext) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -402,6 +505,12 @@ private fun SearchResultCard(
                         )
                     }
                 }
+            }
+            if (onEditFlag != null) {
+                TextButton(
+                    onClick = onEditFlag,
+                    modifier = Modifier.testTag("search_result_flag_edit_$cardId"),
+                ) { Text("查看或编辑备注") }
             }
             if (isVocabulary && lexemePronunciation != null) {
                 val language = requireNotNull(result.language)
@@ -423,6 +532,7 @@ private fun SearchResultCard(
                     } else {
                         null
                     },
+                    pronunciationFlagRepository = pronunciationFlagRepository,
                     showStatusLine = false,
                     onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
                     onOpenPronunciationManagement = onOpenPronunciationManagement,

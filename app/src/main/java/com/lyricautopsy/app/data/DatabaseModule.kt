@@ -16,6 +16,7 @@ import com.lyricautopsy.app.migration.MigrationAudioExportSource
 import com.lyricautopsy.app.migration.MigrationGrammarExportSource
 import com.lyricautopsy.app.migration.MigrationLexemeExportSource
 import com.lyricautopsy.app.migration.MigrationPracticeClipExportSource
+import com.lyricautopsy.app.migration.MigrationPronunciationTargetExportSource
 import com.lyricautopsy.app.migration.MigrationReviewExportSource
 import com.lyricautopsy.app.migration.MigrationTrackExportSource
 import com.lyricautopsy.app.migration.MigrationUserContentExportSource
@@ -24,6 +25,7 @@ import com.lyricautopsy.app.migration.RoomMigrationAudioExportSource
 import com.lyricautopsy.app.migration.RoomMigrationGrammarExportSource
 import com.lyricautopsy.app.migration.RoomMigrationLexemeExportSource
 import com.lyricautopsy.app.migration.RoomMigrationPracticeClipExportSource
+import com.lyricautopsy.app.migration.RoomMigrationPronunciationTargetExportSource
 import com.lyricautopsy.app.migration.RoomMigrationReviewExportSource
 import com.lyricautopsy.app.migration.RoomMigrationTrackExportSource
 import com.lyricautopsy.app.migration.RoomMigrationUserContentExportSource
@@ -181,6 +183,13 @@ abstract class DatabaseModule {
         implementation: RoomMigrationVocabularyExportSource,
     ): MigrationVocabularyExportSource
 
+    /** Ticket 24: read-only flag/note snapshot for the v4 pronunciationTargets section. */
+    @Binds
+    @Singleton
+    abstract fun bindMigrationPronunciationTargetExportSource(
+        implementation: RoomMigrationPronunciationTargetExportSource,
+    ): MigrationPronunciationTargetExportSource
+
     @Binds
     @Singleton
     abstract fun bindSearchRepository(
@@ -246,6 +255,11 @@ abstract class DatabaseModule {
         @Singleton
         fun provideLexemeDao(database: LyricAutopsyDatabase): LexemeDao =
             database.lexemeDao()
+
+        @Provides
+        @Singleton
+        fun providePronunciationPackDao(database: LyricAutopsyDatabase): PronunciationPackDao =
+            database.pronunciationPackDao()
 
         @Provides
         @Singleton
