@@ -18,6 +18,30 @@ data class PersonalPronunciationRow(
     val preferred: Boolean,
 )
 
+/** Ticket 19: personal row with duration for the pronunciation chooser. */
+data class PersonalPronunciationDetailRow(
+    val recordingUuid: String,
+    val label: String,
+    val customLabel: String?,
+    val readingKey: String?,
+    val relativePath: String?,
+    val sortOrder: Int,
+    val preferred: Boolean,
+    val durationMs: Long,
+    val packDisplayName: String?,
+)
+
+fun PersonalPronunciationDetailRow.toPersonalRow(): PersonalPronunciationRow =
+    PersonalPronunciationRow(
+        recordingUuid = recordingUuid,
+        label = label,
+        customLabel = customLabel,
+        readingKey = readingKey,
+        relativePath = relativePath,
+        sortOrder = sortOrder,
+        preferred = preferred,
+    )
+
 /** The entry one speaker tap acts on; a spelling alone is never enough. */
 data class LexemePronunciationOwner(
     val lexemeId: Long,

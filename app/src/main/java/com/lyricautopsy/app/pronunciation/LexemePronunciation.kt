@@ -56,6 +56,20 @@ sealed interface LexemePronunciationState {
  */
 interface LexemePronunciationSource {
     suspend fun candidates(owner: LexemePronunciationOwner): List<LexemePronunciationCandidate>
+
+    /** Ticket 19: ordered playable rows with source and duration for **选择发音**. */
+    suspend fun choices(owner: LexemePronunciationOwner): List<LexemePronunciationChoice> =
+        candidates(owner).map { candidate ->
+            LexemePronunciationChoice(
+                recordingUuid = candidate.recordingUuid,
+                label = candidate.label,
+                sourceLabel = if (candidate.personal) "个人录音" else "发音包",
+                durationMs = 0L,
+                preferred = candidate.preferred,
+                personal = candidate.personal,
+                file = candidate.file,
+            )
+        }
 }
 
 /**
@@ -114,6 +128,14 @@ interface LexemePronunciation {
 
     suspend fun play(owner: LexemePronunciationOwner): PronunciationPlayResult
 
+    /** Ticket 19: preview one chosen recording without changing the star. */
+    suspend fun play(
+        owner: LexemePronunciationOwner,
+        recordingUuid: String,
+    ): PronunciationPlayResult
+
+    suspend fun choices(owner: LexemePronunciationOwner): List<LexemePronunciationChoice>
+
     /**
      * Ticket 18: the card for [owner] left the screen (scrolled away, hidden or
      * disposed). Pending and sounding speech for that entry ends at once.
@@ -170,8 +192,6 @@ class DefaultLexemePronunciation(
 
     override suspend fun play(owner: LexemePronunciationOwner): PronunciationPlayResult {
         val instance = beginRequest(owner)
-        // The lookup can finish out of order for two quick taps, so the answer is
-        // only usable while this instance is still the latest one.
         val candidate = candidates(owner).firstOrNull()
         if (!isLatest(instance)) return PronunciationPlayResult.Cancelled
         if (candidate == null) {
@@ -180,6 +200,23 @@ class DefaultLexemePronunciation(
         }
         return awaitReadiness(instance, owner, candidate)
     }
+
+    override suspend fun play(
+        owner: LexemePronunciationOwner,
+        recordingUuid: String,
+    ): PronunciationPlayResult {
+        val instance = beginRequest(owner)
+        val candidate = candidates(owner).find { it.recordingUuid == recordingUuid }
+        if (!isLatest(instance)) return PronunciationPlayResult.Cancelled
+        if (candidate == null) {
+            settle(instance)
+            return PronunciationPlayResult.None
+        }
+        return awaitReadiness(instance, owner, candidate)
+    }
+
+    override suspend fun choices(owner: LexemePronunciationOwner): List<LexemePronunciationChoice> =
+        runCatching { source.choices(owner) }.getOrDefault(emptyList())
 
     override fun onCardHidden(owner: LexemePronunciationOwner) {
         val hidden = pending?.owner == owner || active?.owner == owner
@@ -361,10 +398,54 @@ class RoomLexemePronunciationSource(
         val root = environment.pronunciationRoot()
         resolveLexemePronunciationCandidates(
             reading = owner.reading,
-            personal = dao.personalAttachments(owner.lexemeId),
-            packRows = dao.candidateRows(owner.language, owner.normalizedForm),
+            personal = personalRows(owner.lexemeId),
+            packRows = dao.candidateRowsForLexeme(
+                owner.language,
+                owner.normalizedForm,
+                owner.lexemeId,
+            ),
             resolveFile = { relativePath -> File(root, relativePath) },
             playable = { file -> file.isFile && file.length() > 0L },
         )
     }
+
+    override suspend fun choices(owner: LexemePronunciationOwner): List<LexemePronunciationChoice> =
+        withContext(Dispatchers.IO) {
+            val root = environment.pronunciationRoot()
+            val personalDetails = dao.personalAttachmentDetails(owner.lexemeId)
+                .associateBy { it.recordingUuid }
+            val packRows = dao.candidateRowsForLexeme(
+                owner.language,
+                owner.normalizedForm,
+                owner.lexemeId,
+            ).associateBy { it.recordingUuid }
+            val packNames = packRows.values
+                .mapNotNull { it.packUuid }
+                .distinct()
+                .associateWith { packUuid -> dao.findPack(packUuid)?.displayName }
+            candidates(owner).map { candidate ->
+                val sourceLabel = when {
+                    candidate.personal -> "个人录音"
+                    else -> {
+                        val packUuid = packRows[candidate.recordingUuid]?.packUuid
+                        packNames[packUuid] ?: "发音包"
+                    }
+                }
+                val durationMs = personalDetails[candidate.recordingUuid]?.durationMs
+                    ?: packRows[candidate.recordingUuid]?.durationMs
+                    ?: 0L
+                LexemePronunciationChoice(
+                    recordingUuid = candidate.recordingUuid,
+                    label = candidate.label,
+                    sourceLabel = sourceLabel,
+                    durationMs = durationMs,
+                    preferred = candidate.preferred,
+                    personal = candidate.personal,
+                    file = candidate.file,
+                )
+            }
+        }
+
+    private suspend fun personalRows(lexemeId: Long): List<PersonalPronunciationRow> =
+        dao.personalAttachmentDetails(lexemeId).map { it.toPersonalRow() }
 }

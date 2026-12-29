@@ -157,9 +157,19 @@ import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
 import com.lyricautopsy.app.pronunciation.LexemePronunciation
+import com.lyricautopsy.app.pronunciation.LexemePronunciationChoice
 import com.lyricautopsy.app.pronunciation.LexemePronunciationOwner
+import com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences
 import com.lyricautopsy.app.pronunciation.LexemePronunciationState
+import com.lyricautopsy.app.pronunciation.PreferenceMutationResult
 import com.lyricautopsy.app.pronunciation.PronunciationPlayResult
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import com.lyricautopsy.app.usercontent.LexemeUserContent
 import com.lyricautopsy.app.usercontent.FieldOrigin
 import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
@@ -483,6 +493,8 @@ fun TrackDetailScreen(
      * the private file source and the platform player.
      */
     lexemePronunciation: LexemePronunciation? = null,
+    /** Ticket 19: persist an explicit star; null keeps chooser actions disabled. */
+    lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
     /** Ticket 17: 暂无发音 route to a personal recording import. */
     onOpenPersonalPronunciationImport: (String) -> Unit = {},
     /** Ticket 17: 暂无发音 route to the pronunciation library. */
@@ -1958,6 +1970,7 @@ fun TrackDetailScreen(
                         grammarPack = grammarPack,
                         grammarState = grammarState,
                         pronunciation = lexemePronunciation,
+                        pronunciationPreferences = lexemePronunciationPreferences,
                         // The line the reader is on keeps its card's speaker marked.
                         activeLineId = contexts
                             ?.getOrNull(
@@ -2779,6 +2792,7 @@ private fun LexemeBrowserSection(
     practiceTrackId: Long = 0L,
     /** Ticket 17: null keeps every card without a speaker (previews, older tests). */
     pronunciation: LexemePronunciation? = null,
+    pronunciationPreferences: LexemePronunciationPreferences? = null,
     /** Ticket 17: the line the reader currently shows, used only for the active speaker. */
     activeLineId: Long? = null,
     onOpenPersonalPronunciationImport: (String) -> Unit = {},
@@ -2895,6 +2909,7 @@ private fun LexemeBrowserSection(
                                 },
                                 practiceTrackId = practiceTrackId,
                                 pronunciation = pronunciation,
+                                pronunciationPreferences = pronunciationPreferences,
                                 speakerActive = activeLineId != null &&
                                     lexeme.occurrences.any { it.lyricLineId == activeLineId },
                                 onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
@@ -2926,6 +2941,7 @@ private fun LexemeBrowserSection(
                         },
                         practiceTrackId = practiceTrackId,
                         pronunciation = pronunciation,
+                        pronunciationPreferences = pronunciationPreferences,
                         speakerActive = activeLineId != null &&
                             lexeme.occurrences.any { it.lyricLineId == activeLineId },
                         onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
@@ -3382,6 +3398,7 @@ private fun LexemeContextCard(
     practiceHost: PracticeHost? = null,
     practiceTrackId: Long = 0L,
     pronunciation: LexemePronunciation? = null,
+    pronunciationPreferences: LexemePronunciationPreferences? = null,
     speakerActive: Boolean = false,
     onOpenPersonalPronunciationImport: (String) -> Unit = {},
     onOpenPronunciationLibrary: (String) -> Unit = {},
@@ -3451,7 +3468,15 @@ private fun LexemeContextCard(
     }
     var speakerStatus by remember(pronunciationOwner) { mutableStateOf<String?>(null) }
     var missingAudioOpen by remember(pronunciationOwner) { mutableStateOf(false) }
+    var choiceSheetOpen by remember(pronunciationOwner) { mutableStateOf(false) }
+    var choiceRows by remember(pronunciationOwner) { mutableStateOf<List<LexemePronunciationChoice>>(emptyList()) }
     val speakerScope = rememberCoroutineScope()
+    suspend fun refreshPronunciationAvailability() {
+        playableCount = pronunciation?.candidates(pronunciationOwner)?.size
+        if (choiceSheetOpen) {
+            choiceRows = pronunciation?.choices(pronunciationOwner).orEmpty()
+        }
+    }
     // Ticket 18: leaving the screen (scrolled away, hidden or disposed) ends
     // speech for this entry, so a pending request can never sound from a card
     // the learner can no longer see.
@@ -3468,8 +3493,17 @@ private fun LexemeContextCard(
         ?.owner == pronunciationOwner
     LaunchedEffect(pronunciationOwner, pronunciation) {
         // Reading availability is silent: it starts no audio and writes nothing.
-        playableCount = pronunciation?.candidates(pronunciationOwner)?.size
+        refreshPronunciationAvailability()
     }
+    LaunchedEffect(choiceSheetOpen, pronunciationOwner, pronunciation) {
+        if (choiceSheetOpen && pronunciation != null) {
+            choiceRows = pronunciation.choices(pronunciationOwner)
+        }
+    }
+    val showChooser = (playableCount ?: 0) >= 2
+    val speakingUuid = (pronunciationState as? LexemePronunciationState.Speaking)
+        ?.takeIf { it.owner == pronunciationOwner }
+        ?.recordingUuid
     StudySectionCard {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -3515,25 +3549,22 @@ private fun LexemeContextCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (pronunciation != null) {
-                        LexemeSpeakerControl(
+                        LexemeSpeakerPair(
                             headword = lexeme.normalizedForm,
                             reading = effectiveReading,
                             missing = playableCount == 0,
+                            showChooser = showChooser,
                             active = speakerActive,
                             preparing = preparing,
                             speaking = speaking,
                             tagSuffix = tagSuffix,
-                            onClick = {
+                            onSpeakerClick = {
                                 if (playableCount == 0) {
                                     missingAudioOpen = true
                                 } else {
                                     speakerScope.launch {
-                                        when (
-                                            val result = pronunciation.play(pronunciationOwner)
-                                        ) {
+                                        when (val result = pronunciation.play(pronunciationOwner)) {
                                             is PronunciationPlayResult.None -> {
-                                                // The file vanished since the card was
-                                                // composed: state it instead of playing.
                                                 playableCount = 0
                                                 speakerStatus = null
                                                 missingAudioOpen = true
@@ -3545,14 +3576,12 @@ private fun LexemeContextCard(
                                             is PronunciationPlayResult.Played -> {
                                                 speakerStatus = null
                                             }
-                                            // Ticket 18: a newer tap, a deliberate
-                                            // playback or an interruption replaced
-                                            // this request; it never sounded.
                                             PronunciationPlayResult.Cancelled -> Unit
                                         }
                                     }
                                 }
                             },
+                            onChooserClick = { choiceSheetOpen = true },
                         )
                     }
                 }
@@ -3661,6 +3690,54 @@ private fun LexemeContextCard(
             onDismiss = { missingAudioOpen = false },
         )
     }
+    if (choiceSheetOpen && pronunciation != null) {
+        LexemePronunciationChoiceSheet(
+            headword = lexeme.normalizedForm,
+            reading = effectiveReading,
+            choices = choiceRows,
+            speakingRecordingUuid = speakingUuid,
+            preferencesEnabled = pronunciationPreferences != null,
+            onPreview = { recordingUuid ->
+                speakerScope.launch {
+                    when (val result = pronunciation.play(pronunciationOwner, recordingUuid)) {
+                        is PronunciationPlayResult.Failed -> speakerStatus = result.reason
+                        is PronunciationPlayResult.Played -> speakerStatus = null
+                        is PronunciationPlayResult.None -> {
+                            choiceSheetOpen = false
+                            missingAudioOpen = true
+                        }
+                        PronunciationPlayResult.Cancelled -> Unit
+                    }
+                }
+            },
+            onToggleStar = { choice, starred ->
+                if (pronunciationPreferences == null) return@LexemePronunciationChoiceSheet
+                speakerScope.launch {
+                    val result = if (starred) {
+                        pronunciationPreferences.setPreferred(
+                            pronunciationOwner,
+                            choice.recordingUuid,
+                        )
+                    } else {
+                        pronunciationPreferences.clearPreferred(
+                            pronunciationOwner,
+                            choice.recordingUuid,
+                        )
+                    }
+                    if (result is PreferenceMutationResult.Failed) {
+                        speakerStatus = result.reason
+                    } else {
+                        refreshPronunciationAvailability()
+                    }
+                }
+            },
+            onManagePronunciation = {
+                choiceSheetOpen = false
+                onOpenPronunciationLibrary(lexemeLanguage)
+            },
+            onDismiss = { choiceSheetOpen = false },
+        )
+    }
 }
 
 /**
@@ -3672,6 +3749,51 @@ private fun LexemeContextCard(
  * playing and the label says so; once the recording took the audio it says it
  * is sounding. Nothing here starts audio by itself.
  */
+@Composable
+private fun LexemeSpeakerPair(
+    headword: String,
+    reading: String?,
+    missing: Boolean,
+    showChooser: Boolean,
+    active: Boolean,
+    preparing: Boolean,
+    speaking: Boolean,
+    tagSuffix: Long,
+    onSpeakerClick: () -> Unit,
+    onChooserClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
+        LexemeSpeakerControl(
+            headword = headword,
+            reading = reading,
+            missing = missing,
+            active = active,
+            preparing = preparing,
+            speaking = speaking,
+            tagSuffix = tagSuffix,
+            onClick = onSpeakerClick,
+        )
+        if (showChooser && !missing) {
+            IconButton(
+                onClick = onChooserClick,
+                modifier = Modifier
+                    .testTag("lexeme_pronunciation_choose_$tagSuffix")
+                    .semantics {
+                        contentDescription = "选择发音"
+                    },
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ArrowDropDown,
+                    contentDescription = null,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun LexemeSpeakerControl(
     headword: String,
@@ -3723,6 +3845,143 @@ private fun LexemeSpeakerControl(
  * routes (personal import and the pronunciation library) and starts no audio,
  * so missing media never turns into a network request or a playback change.
  */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LexemePronunciationChoiceSheet(
+    headword: String,
+    reading: String?,
+    choices: List<LexemePronunciationChoice>,
+    speakingRecordingUuid: String?,
+    preferencesEnabled: Boolean,
+    onPreview: (String) -> Unit,
+    onToggleStar: (LexemePronunciationChoice, starred: Boolean) -> Unit,
+    onManagePronunciation: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val subtitle = buildString {
+        append(headword)
+        reading?.let { append(" · ").append(it) }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .testTag("lexeme_pronunciation_choice_sheet"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "选择发音",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.testTag("lexeme_pronunciation_choice_title"),
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            choices.forEach { choice ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("lexeme_pronunciation_choice_row_${choice.recordingUuid}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = choice.label, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = "${choice.sourceLabel} · ${formatPronunciationDuration(choice.durationMs)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (speakingRecordingUuid == choice.recordingUuid) {
+                            Text(
+                                text = "试听中",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag(
+                                    "lexeme_pronunciation_choice_previewing_${choice.recordingUuid}",
+                                ),
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { onPreview(choice.recordingUuid) },
+                        modifier = Modifier.testTag(
+                            "lexeme_pronunciation_choice_preview_${choice.recordingUuid}",
+                        ),
+                    ) {
+                        Text("试听")
+                    }
+                    IconButton(
+                        onClick = {
+                            if (preferencesEnabled) {
+                                onToggleStar(choice, !choice.preferred)
+                            }
+                        },
+                        enabled = preferencesEnabled,
+                        modifier = Modifier.testTag(
+                            "lexeme_pronunciation_choice_star_${choice.recordingUuid}",
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = if (choice.preferred) {
+                                "取消默认发音"
+                            } else {
+                                "设为默认发音"
+                            },
+                            tint = if (choice.preferred) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            },
+                        )
+                    }
+                }
+            }
+            Text(
+                text = "点播放试听，点星标设为默认。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(
+                onClick = { },
+                enabled = false,
+                modifier = Modifier.testTag("lexeme_pronunciation_choice_flag"),
+            ) { Text("发音存疑") }
+            TextButton(
+                onClick = { },
+                enabled = false,
+                modifier = Modifier.testTag("lexeme_pronunciation_choice_add_file"),
+            ) { Text("添加发音文件") }
+            TextButton(
+                onClick = onManagePronunciation,
+                modifier = Modifier.testTag("lexeme_pronunciation_choice_manage"),
+            ) { Text("管理发音") }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("lexeme_pronunciation_choice_close"),
+            ) { Text("关闭") }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+private fun formatPronunciationDuration(durationMs: Long): String {
+    if (durationMs <= 0L) return "时长未知"
+    val seconds = durationMs / 1000.0
+    return if (seconds < 10.0) {
+        String.format("%.1f 秒", seconds)
+    } else {
+        "${(durationMs + 500L) / 1000L} 秒"
+    }
+}
+
 @Composable
 private fun MissingPronunciationDialog(
     headword: String,

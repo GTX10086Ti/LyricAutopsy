@@ -73,6 +73,8 @@ internal fun LexemeLookup(
     selectionClipboard: SelectionClipboard? = null,
     /** Ticket 06: opens the saved detail of a lexeme created from a dictionary sense. */
     onOpenLexeme: ((Long) -> Unit)? = null,
+    /** Ticket 19: pronunciation library management from detail at every recording count. */
+    onOpenPronunciationLibrary: ((String) -> Unit)? = null,
     close: () -> Unit,
 ) {
     val record by remember(id, dao) { dao.observeHeadword(id) }.collectAsState(null)
@@ -333,6 +335,17 @@ internal fun LexemeLookup(
                         language = word.language,
                         resolved = resolved,
                     )
+                }
+                if (onOpenPronunciationLibrary != null) {
+                    item(key = "lexeme_pronunciation_manage") {
+                        Text("发音", style = MaterialTheme.typography.titleSmall)
+                        TextButton(
+                            onClick = { onOpenPronunciationLibrary(word.language) },
+                            modifier = Modifier.testTag("lexeme_detail_manage_pronunciation"),
+                        ) {
+                            Text("管理发音")
+                        }
+                    }
                 }
                 item(key = "lexeme_alternatives") {
                     val senseHeadword = word.displayForm.ifBlank { word.normalizedForm }

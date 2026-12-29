@@ -127,6 +127,7 @@ import com.lyricautopsy.app.pronunciation.PronunciationPackImportScreen
 import com.lyricautopsy.app.pronunciation.PronunciationPackPicker
 import com.lyricautopsy.app.pronunciation.PronunciationPackRepository
 import com.lyricautopsy.app.pronunciation.PronunciationResourceCatalog
+import com.lyricautopsy.app.pronunciation.RoomLexemePronunciationPreferences
 import com.lyricautopsy.app.pronunciation.RoomLexemePronunciationSource
 import com.lyricautopsy.app.review.REVIEW_EVENT_WRITE_ERROR_TEST_TAG
 import com.lyricautopsy.app.review.ReviewEventWriter
@@ -328,6 +329,15 @@ fun LyricAutopsyApp(
                 source = RoomLexemePronunciationSource(db.pronunciationPackDao(), packEnvironment),
                 player = MediaPlayerLexemePronunciationPlayer(applicationContext),
                 playback = playbackController,
+            )
+        }
+    }
+    val lexemePronunciationPreferences = remember(database) {
+        database?.let { db ->
+            RoomLexemePronunciationPreferences(
+                database = db,
+                pronunciationDao = db.pronunciationPackDao(),
+                lexemeDao = db.lexemeDao(),
             )
         }
     }
@@ -1091,6 +1101,7 @@ fun LyricAutopsyApp(
                             // recording; 暂无发音 routes to the same 发音库 surface
                             // until personal import lands there.
                             lexemePronunciation = lexemePronunciation,
+                            lexemePronunciationPreferences = lexemePronunciationPreferences,
                             onOpenPersonalPronunciationImport = { language ->
                                 pronunciationLibraryFocusLanguage = language
                                 pronunciationLibraryOpen = true
@@ -1369,6 +1380,10 @@ fun LyricAutopsyApp(
                 onOpenLexeme = { createdId ->
                     lookupId = createdId
                     lookupOccurrenceId = null
+                },
+                onOpenPronunciationLibrary = { language ->
+                    pronunciationLibraryFocusLanguage = language
+                    pronunciationLibraryOpen = true
                 },
                 close = {
                     lookupId = null

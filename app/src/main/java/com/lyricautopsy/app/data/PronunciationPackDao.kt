@@ -5,7 +5,11 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import com.lyricautopsy.app.data.PronunciationLinkEntity
+import com.lyricautopsy.app.data.PronunciationRecordingEntity
+import com.lyricautopsy.app.data.PronunciationTargetEntity
 import com.lyricautopsy.app.pronunciation.ManagedPronunciationPack
+import com.lyricautopsy.app.pronunciation.PersonalPronunciationDetailRow
 import com.lyricautopsy.app.pronunciation.PersonalPronunciationRow
 import com.lyricautopsy.app.pronunciation.PronunciationCandidateRow
 
@@ -183,4 +187,104 @@ interface PronunciationPackDao {
         """,
     )
     suspend fun personalAttachments(lexemeId: Long): List<PersonalPronunciationRow>
+
+  @Query("SELECT id FROM pronunciation_targets WHERE lexemeId = :lexemeId LIMIT 1")
+    suspend fun targetIdForLexeme(lexemeId: Long): Long?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertTarget(target: PronunciationTargetEntity): Long
+
+    @Query(
+        "SELECT * FROM pronunciation_links WHERE targetId = :targetId " +
+            "AND recordingUuid = :recordingUuid LIMIT 1",
+    )
+    suspend fun linkForTarget(
+        targetId: Long,
+        recordingUuid: String,
+    ): PronunciationLinkEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLink(link: PronunciationLinkEntity)
+
+    @Query(
+        "UPDATE pronunciation_links SET preferred = NULL " +
+            "WHERE targetId = :targetId AND preferred = 1",
+    )
+    suspend fun clearAllPreferred(targetId: Long)
+
+    @Query(
+        "UPDATE pronunciation_links SET preferred = 1 " +
+            "WHERE targetId = :targetId AND recordingUuid = :recordingUuid",
+    )
+    suspend fun setPreferredOnLink(targetId: Long, recordingUuid: String)
+
+    @Query(
+        "UPDATE pronunciation_links SET preferred = NULL " +
+            "WHERE targetId = :targetId AND recordingUuid = :recordingUuid",
+    )
+    suspend fun clearPreferredOnLink(targetId: Long, recordingUuid: String)
+
+    @Query(
+        "DELETE FROM pronunciation_links WHERE targetId = :targetId " +
+            "AND recordingUuid = :recordingUuid",
+    )
+    suspend fun deleteLink(targetId: Long, recordingUuid: String)
+
+    /** Ticket 19: drop prior pack stars before assigning a new AUTO_STAR. */
+    @Query("DELETE FROM pronunciation_links WHERE targetId = :targetId AND kind = 'AUTO_STAR'")
+    suspend fun deleteAutoStarLinks(targetId: Long)
+
+    @Query(
+        "SELECT COUNT(*) FROM pronunciation_links WHERE targetId = :targetId " +
+            "AND kind = 'AUTO_STAR' AND preferred IS NULL",
+    )
+    suspend fun countOrphanAutoStars(targetId: Long): Int
+
+    @Query("SELECT * FROM pronunciation_recordings WHERE recordingUuid = :recordingUuid LIMIT 1")
+    suspend fun recordingByUuid(recordingUuid: String): PronunciationRecordingEntity?
+
+    /**
+     * Ticket 19: pack candidates for one lexeme card. [preferred] is scoped to
+     * this lexeme's target so same-headword peers cannot leak stars.
+     */
+    @Query(
+        """
+        SELECT r.recordingUuid AS recordingUuid, r.packUuid AS packUuid, p.language AS language,
+               p.enabled AS enabled, p.generation AS generation, p.priority AS priority,
+               r.sourceOrder AS sourceOrder, r.label AS label, r.normalizedForm AS normalizedForm,
+               r.readingKey AS readingKey, r.relativePath AS relativePath, r.durationMs AS durationMs,
+               EXISTS(
+                   SELECT 1 FROM pronunciation_links AS l
+                   INNER JOIN pronunciation_targets AS t ON t.id = l.targetId
+                   WHERE l.recordingUuid = r.recordingUuid
+                     AND l.preferred = 1
+                     AND t.lexemeId = :lexemeId
+               ) AS preferred
+        FROM pronunciation_recordings AS r
+        INNER JOIN pronunciation_packs AS p ON p.packUuid = r.packUuid
+        WHERE p.language = :language AND r.normalizedForm = :normalizedForm
+        """,
+    )
+    suspend fun candidateRowsForLexeme(
+        language: String,
+        normalizedForm: String,
+        lexemeId: Long,
+    ): List<PronunciationCandidateRow>
+
+    @Query(
+        """
+        SELECT r.recordingUuid AS recordingUuid, r.label AS label,
+               l.customLabel AS customLabel, r.readingKey AS readingKey,
+               r.relativePath AS relativePath, l.sortOrder AS sortOrder,
+               COALESCE(l.preferred, 0) AS preferred, r.durationMs AS durationMs,
+               p.displayName AS packDisplayName
+        FROM pronunciation_links AS l
+        INNER JOIN pronunciation_targets AS t ON t.id = l.targetId
+        INNER JOIN pronunciation_recordings AS r ON r.recordingUuid = l.recordingUuid
+        LEFT JOIN pronunciation_packs AS p ON p.packUuid = r.packUuid
+        WHERE t.lexemeId = :lexemeId AND r.packUuid IS NULL
+        ORDER BY l.sortOrder ASC, r.recordingUuid ASC
+        """,
+    )
+    suspend fun personalAttachmentDetails(lexemeId: Long): List<PersonalPronunciationDetailRow>
 }

@@ -1,0 +1,108 @@
+package com.lyricautopsy.app.pronunciation
+
+import androidx.room.withTransaction
+import com.lyricautopsy.app.data.LexemeDao
+import com.lyricautopsy.app.data.PronunciationLinkEntity
+import com.lyricautopsy.app.data.PronunciationPackDao
+import com.lyricautopsy.app.data.PronunciationTargetEntity
+import com.lyricautopsy.app.data.LyricAutopsyDatabase
+
+/**
+ * Ticket 19: one explicit star per lexeme target. Pack stars use [AUTO_STAR]
+ * links; personal attachments only flip [preferred]. Unstarring an automatic
+ * match deletes its link so normal ordering resumes.
+ */
+class RoomLexemePronunciationPreferences(
+    private val database: LyricAutopsyDatabase,
+    private val pronunciationDao: PronunciationPackDao,
+    private val lexemeDao: LexemeDao,
+) : LexemePronunciationPreferences {
+    override suspend fun setPreferred(
+        owner: LexemePronunciationOwner,
+        recordingUuid: String,
+    ): PreferenceMutationResult = mutate(owner, recordingUuid, star = true)
+
+    override suspend fun clearPreferred(
+        owner: LexemePronunciationOwner,
+        recordingUuid: String,
+    ): PreferenceMutationResult = mutate(owner, recordingUuid, star = false)
+
+    private suspend fun mutate(
+        owner: LexemePronunciationOwner,
+        recordingUuid: String,
+        star: Boolean,
+    ): PreferenceMutationResult = runCatching {
+        database.withTransaction {
+            val lexeme = lexemeDao.lexemeById(owner.lexemeId)
+                ?: return@withTransaction PreferenceMutationResult.Failed("词条不存在")
+            if (
+                lexeme.language != owner.language ||
+                lexeme.normalizedForm != owner.normalizedForm
+            ) {
+                return@withTransaction PreferenceMutationResult.Failed("词条身份不匹配")
+            }
+            pronunciationDao.recordingByUuid(recordingUuid)
+                ?: return@withTransaction PreferenceMutationResult.Failed("录音不存在")
+            val targetId = ensureLexemeTarget(lexeme.lexemeId, owner)
+            val existing = pronunciationDao.linkForTarget(targetId, recordingUuid)
+            if (!star) {
+                when (existing?.kind) {
+                    KIND_AUTO_STAR -> pronunciationDao.deleteLink(targetId, recordingUuid)
+                    null -> Unit
+                    else -> pronunciationDao.clearPreferredOnLink(targetId, recordingUuid)
+                }
+                return@withTransaction PreferenceMutationResult.Updated
+            }
+            pronunciationDao.deleteAutoStarLinks(targetId)
+            pronunciationDao.clearAllPreferred(targetId)
+            when (existing?.kind) {
+                KIND_PERSONAL, KIND_CONFIRMED -> {
+                    pronunciationDao.setPreferredOnLink(targetId, recordingUuid)
+                }
+                KIND_AUTO_STAR -> {
+                    pronunciationDao.setPreferredOnLink(targetId, recordingUuid)
+                }
+                null -> {
+                    pronunciationDao.insertLink(
+                        PronunciationLinkEntity(
+                            targetId = targetId,
+                            recordingUuid = recordingUuid,
+                            kind = KIND_AUTO_STAR,
+                            customLabel = null,
+                            sortOrder = 0,
+                            preferred = 1,
+                        ),
+                    )
+                }
+                else -> {
+                    pronunciationDao.setPreferredOnLink(targetId, recordingUuid)
+                }
+            }
+            PreferenceMutationResult.Updated
+        }
+    }.getOrElse { PreferenceMutationResult.Failed(it.message ?: "无法更新默认发音") }
+
+    private suspend fun ensureLexemeTarget(
+        lexemeId: Long,
+        owner: LexemePronunciationOwner,
+    ): Long {
+        pronunciationDao.targetIdForLexeme(lexemeId)?.let { return it }
+        return pronunciationDao.insertTarget(
+            PronunciationTargetEntity(
+                lexemeId = lexemeId,
+                dictionarySource = null,
+                language = owner.language,
+                normalizedForm = owner.normalizedForm,
+                displayForm = owner.normalizedForm,
+                flagged = false,
+                readingNote = null,
+            ),
+        )
+    }
+
+    companion object {
+        const val KIND_PERSONAL = "PERSONAL"
+        const val KIND_CONFIRMED = "CONFIRMED"
+        const val KIND_AUTO_STAR = "AUTO_STAR"
+    }
+}

@@ -342,17 +342,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 19 — Preview and star recordings from a song card
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 17
 - **What to build:** Choose one preferred recording for an entry while retaining a single written reading and independent one-off previews.
 - **Reference:** Stories 10–16, 22 · Checks 20, 24, 45 (chooser)
 
 ### Acceptance criteria
 
-- [ ] Show the adjacent chooser only for at least two distinct playable recordings. With one, play directly. With zero, show the missing-audio action. Keep 管理发音 reachable through details at every count.
-- [ ] Open 选择发音 as a bottom sheet with label, source, duration, preview and explicit star. Keep the A positions for flagging, adding and managing files as those flows land. Preview an alternative once without changing the star.
-- [ ] Star, restart, play, unstar and verify normal ordering resumes. Use two seeded readings and two same-headword owners. Confirm no autoplay, written reading change, extra review card or preference leakage.
-- [ ] On MuMu compare A 01 and 02 for zero, one and multiple files, the open sheet, preview indicator, selected star and return to the card. Delete captures immediately after comparison.
+- [x] Show the adjacent chooser only for at least two distinct playable recordings. With one, play directly. With zero, show the missing-audio action. Keep 管理发音 reachable through details at every count.
+- [x] Open 选择发音 as a bottom sheet with label, source, duration, preview and explicit star. Keep the A positions for flagging, adding and managing files as those flows land. Preview an alternative once without changing the star.
+- [x] Star, restart, play, unstar and verify normal ordering resumes. Use two seeded readings and two same-headword owners. Confirm no autoplay, written reading change, extra review card or preference leakage.
+- [x] On MuMu compare A 01 and 02 for zero, one and multiple files, the open sheet, preview indicator, selected star and return to the card. Delete captures immediately after comparison.
+
+**Verification** — Song cards now show an adjacent 选择发音 control only when at least two distinct playable recordings exist; one file plays directly and zero files still open 暂无发音. The 选择发音 bottom sheet lists label, source, duration, 试听 and an explicit star, keeps disabled 发音存疑 / 添加发音文件 positions plus 管理发音, and preview never writes the star. Starring writes at most one `AUTO_STAR` (`preferred=1`) per lexeme target, switching stars deletes the previous automatic link, unstarring restores pack order, and same-headword peers keep independent stars and written readings. `RoomLexemePronunciationPreferences`, `LexemePronunciationChoiceDeviceTest` and `LexemePronunciationTicket19ShellDeviceTest` cover chooser visibility, preview-without-star, file-backed reopen then play/unstar, two readings (`せい`/`しょう`), review-state count and detail 管理发音. `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` (0 errors, 42 warnings) and `:app:testDebugUnitTest` (147 classes, 1559 tests, 0 failures) passed, and 27/27 connected tests passed on MuMu for the new classes plus SongCard/Handoff regressions (re-run by the parent). On MuMu (API 35, 720×1280, 320 dpi, dark and light, font scale 1.0) A 01 and A 02 were compared for zero/one/multiple files, the open sheet, 试听中, the selected star and return to the card; remaining differences are the text speaker/试听 controls, Material sheet actions and later-ticket disabled flag/add rows. Backup v4 still omits star metadata until Ticket 28. All captures, seed SQL/WAV fixtures and temporary device files were deleted with `wm size/density/font` and night mode restored.
 
 ---
 
