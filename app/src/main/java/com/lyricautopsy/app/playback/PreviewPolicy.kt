@@ -303,6 +303,60 @@ class PreviewPolicy {
         return commands
     }
 
+    /**
+     * Ticket 18: a ready foreground headword recording takes the audio.
+     *
+     * An active or paused line, its loop plan and any queued speaking gap are
+     * ended and the preview player is released; a boundary audition is a
+     * practice request and goes the same way. The full song is parked at the
+     * position it must resume from, and the state becomes [PlaybackState.MainPaused]
+     * so the notification keeps an explicit play action and nothing restarts by
+     * itself after the recording ends.
+     *
+     * A main-player failure is left alone: nothing is audible, so there is no
+     * position to park and the learner's retry stays available.
+     */
+    fun parkForPronunciation(main: MainPlaybackInfo?): List<PlaybackCommand> {
+        val previous = state
+        if (previous is PlaybackState.Error && previous.stage == PlaybackStage.MAIN) {
+            return previous.cancelQueuedGap()
+        }
+        val commands = previous.cancelQueuedGap().toMutableList()
+        // A gap timer already handed to the scheduler must stay inert.
+        gapGeneration += 1
+        if (previous is PlaybackState.Previewing) {
+            commands += PlaybackCommand.FinishPreview
+        }
+        val saved = snapshot
+        snapshot = null
+        val liveMain = main?.takeIf { it.trackId > 0L }
+        val trackId = when {
+            liveMain != null -> liveMain.trackId
+            previous is PlaybackState.PlayingMain -> previous.trackId
+            previous is PlaybackState.MainPaused -> previous.trackId
+            previous is PlaybackState.MainPausedForPreview -> previous.trackId
+            previous is PlaybackState.Previewing && saved != null -> saved.trackId
+            else -> 0L
+        }
+        val positionMs = when {
+            liveMain != null -> liveMain.positionMs
+            previous is PlaybackState.PlayingMain -> previous.positionMs
+            previous is PlaybackState.MainPaused -> previous.positionMs
+            previous is PlaybackState.MainPausedForPreview -> previous.resumePositionMs
+            previous is PlaybackState.Previewing && saved != null -> saved.positionMs
+            else -> 0L
+        }
+        if (liveMain != null && liveMain.isPlaying) {
+            commands += PlaybackCommand.PauseMain(liveMain.positionMs)
+        }
+        state = if (trackId > 0L) {
+            PlaybackState.MainPaused(trackId = trackId, positionMs = positionMs)
+        } else {
+            PlaybackState.Idle
+        }
+        return commands
+    }
+
     private fun gapDurationMs(preview: PlaybackState.Previewing): Long = when (preview.gapMs) {
         1_000L, 2_000L -> preview.gapMs
         -1L -> {

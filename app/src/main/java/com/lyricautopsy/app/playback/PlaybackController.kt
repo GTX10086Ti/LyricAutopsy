@@ -151,4 +151,23 @@ interface PlaybackController {
 
     /** Ticket 08: the last foreground/background state reported by the reader. */
     fun isReaderOffScreen(): Boolean = false
+
+    /**
+     * Ticket 18: the latest visible headword recording is actually ready, so
+     * foreground speech takes the audio. Parks the full song at the position it
+     * must resume from, ends an active or paused line with its queued practice
+     * gap and releases the preview player. Nothing resumes the song afterwards:
+     * only an explicit play/resume does.
+     */
+    fun parkForPronunciation() = Unit
+
+    /**
+     * Ticket 18: called on the main thread just before playback the learner
+     * started through the app, the notification or the headphones. A foreground
+     * headword recording cancels itself here, before the song reaches the
+     * output, so the two can never overlap.
+     */
+    fun addPlaybackInterruptionListener(listener: (PlaybackInterruption) -> Unit) = Unit
+
+    fun removePlaybackInterruptionListener(listener: (PlaybackInterruption) -> Unit) = Unit
 }

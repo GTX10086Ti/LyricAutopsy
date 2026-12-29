@@ -151,12 +151,14 @@ import com.lyricautopsy.app.playback.buildBackgroundLineQueue
 import com.lyricautopsy.app.playback.NowPlayingMetadata
 import com.lyricautopsy.app.playback.PracticeAuditionCoordinator
 import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.playback.PlaybackInterruption
 import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
 import com.lyricautopsy.app.pronunciation.LexemePronunciation
 import com.lyricautopsy.app.pronunciation.LexemePronunciationOwner
+import com.lyricautopsy.app.pronunciation.LexemePronunciationState
 import com.lyricautopsy.app.pronunciation.PronunciationPlayResult
 import com.lyricautopsy.app.usercontent.LexemeUserContent
 import com.lyricautopsy.app.usercontent.FieldOrigin
@@ -1698,13 +1700,21 @@ fun TrackDetailScreen(
         }
     }
     // Ticket 17: a headword recording is foreground-only, so leaving the reader
-    // ends it. Coordinate with the song and focus in Ticket 18.
+    // ends it. Ticket 18: a ready recording parks the song, so a boundary
+    // audition queued on this screen belongs to the playback it replaced.
     DisposableEffect(lexemePronunciation) {
         onDispose { lexemePronunciation?.stop() }
     }
+    DisposableEffect(playback, lexemePronunciation) {
+        val handoffListener: (PlaybackInterruption) -> Unit = { reason ->
+            if (reason == PlaybackInterruption.PRONUNCIATION_HANDOFF) cancelBoundaryAudition()
+        }
+        playback?.addPlaybackInterruptionListener(handoffListener)
+        onDispose { playback?.removePlaybackInterruptionListener(handoffListener) }
+    }
     val currentBackgroundAvailable = rememberUpdatedState(backgroundPlaybackAvailable)
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, playback, contexts) {
+    DisposableEffect(lifecycleOwner, playback, contexts, lexemePronunciation) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
                 // Ticket 08: foreground controls return explicitly; no audio
@@ -1716,6 +1726,10 @@ fun TrackDetailScreen(
                 selectPlayingCurrentLine(contexts)
             }
             if (event == Lifecycle.Event.ON_STOP) {
+                // Ticket 18: headword speech is foreground-only, so backgrounding
+                // the app or locking the screen ends it. The existing song policy
+                // below still applies untouched.
+                lexemePronunciation?.cancel()
                 // Ticket 08: withdraw off-screen session controls before the
                 // unavailable fallback parks the song or stops the line.
                 playback?.setReaderOffScreen(true)
@@ -3438,6 +3452,20 @@ private fun LexemeContextCard(
     var speakerStatus by remember(pronunciationOwner) { mutableStateOf<String?>(null) }
     var missingAudioOpen by remember(pronunciationOwner) { mutableStateOf(false) }
     val speakerScope = rememberCoroutineScope()
+    // Ticket 18: leaving the screen (scrolled away, hidden or disposed) ends
+    // speech for this entry, so a pending request can never sound from a card
+    // the learner can no longer see.
+    DisposableEffect(pronunciationOwner, pronunciation) {
+        onDispose { pronunciation?.onCardHidden(pronunciationOwner) }
+    }
+    val pronunciationState by (
+        pronunciation?.state
+            ?: remember { MutableStateFlow<LexemePronunciationState>(LexemePronunciationState.Idle) }
+        ).collectAsState()
+    val preparing = (pronunciationState as? LexemePronunciationState.Preparing)
+        ?.owner == pronunciationOwner
+    val speaking = (pronunciationState as? LexemePronunciationState.Speaking)
+        ?.owner == pronunciationOwner
     LaunchedEffect(pronunciationOwner, pronunciation) {
         // Reading availability is silent: it starts no audio and writes nothing.
         playableCount = pronunciation?.candidates(pronunciationOwner)?.size
@@ -3492,6 +3520,8 @@ private fun LexemeContextCard(
                             reading = effectiveReading,
                             missing = playableCount == 0,
                             active = speakerActive,
+                            preparing = preparing,
+                            speaking = speaking,
                             tagSuffix = tagSuffix,
                             onClick = {
                                 if (playableCount == 0) {
@@ -3515,6 +3545,10 @@ private fun LexemeContextCard(
                                             is PronunciationPlayResult.Played -> {
                                                 speakerStatus = null
                                             }
+                                            // Ticket 18: a newer tap, a deliberate
+                                            // playback or an interruption replaced
+                                            // this request; it never sounded.
+                                            PronunciationPlayResult.Cancelled -> Unit
                                         }
                                     }
                                 }
@@ -3555,6 +3589,24 @@ private fun LexemeContextCard(
                         modifier = Modifier
                             .testTag("lexeme_speaker_status_$tagSuffix")
                             .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+                // Ticket 18: readiness and takeover are stated on the card, so a
+                // learner sees that the song keeps playing while preparing and is
+                // parked once the recording sounds.
+                if (preparing) {
+                    Text(
+                        text = "正在准备发音（整曲继续播放）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lexeme_speaker_preparing_$tagSuffix"),
+                    )
+                } else if (speaking) {
+                    Text(
+                        text = "正在朗读发音（整曲已暂停，可手动恢复）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lexeme_speaker_speaking_$tagSuffix"),
                     )
                 }
                 if (onOpenLexemeDetail != null) {
@@ -3615,6 +3667,10 @@ private fun LexemeContextCard(
  * Ticket 17: the compact card's speaker. It is deliberately a separate control
  * from the card header so a tap can never toggle the card, and its label names
  * the entry (headword and written reading) instead of only saying "play".
+ *
+ * Ticket 18: while the decoder is preparing the recording the song keeps
+ * playing and the label says so; once the recording took the audio it says it
+ * is sounding. Nothing here starts audio by itself.
  */
 @Composable
 private fun LexemeSpeakerControl(
@@ -3622,10 +3678,17 @@ private fun LexemeSpeakerControl(
     reading: String?,
     missing: Boolean,
     active: Boolean,
+    preparing: Boolean,
+    speaking: Boolean,
     tagSuffix: Long,
     onClick: () -> Unit,
 ) {
-    val label = if (missing) "暂无发音" else "朗读"
+    val label = when {
+        missing -> "暂无发音"
+        preparing -> "准备中"
+        speaking -> "朗读中"
+        else -> "朗读"
+    }
     val description = buildString {
         if (missing) append("暂无发音「$headword」") else append("朗读词头「$headword」")
         reading?.let { append(" 读音 $it") }
@@ -3636,13 +3699,17 @@ private fun LexemeSpeakerControl(
             .testTag("lexeme_speaker_$tagSuffix")
             .semantics {
                 contentDescription = description
-                if (active) stateDescription = "当前句词条"
+                when {
+                    preparing -> stateDescription = "正在准备发音"
+                    speaking -> stateDescription = "正在朗读"
+                    active -> stateDescription = "当前句词条"
+                }
             },
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            color = if (active) {
+            color = if (active || preparing || speaking) {
                 MaterialTheme.colorScheme.primary
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant

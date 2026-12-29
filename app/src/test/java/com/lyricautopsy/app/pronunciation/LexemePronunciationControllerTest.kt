@@ -10,6 +10,10 @@ import org.junit.Test
  * Ticket 17: one tap on a song card's speaker plays the matching local
  * recording once and asks the library again every time, so a file removed
  * between two taps is never played from a stale answer.
+ *
+ * Ticket 18 moved readiness into the decoder ([LexemePronunciationPlayer]),
+ * so these cases use a synchronously ready double; the delayed, out-of-order
+ * and interrupted cases live in [LexemePronunciationHandoffTest].
  */
 class LexemePronunciationControllerTest {
     private val owner = LexemePronunciationOwner(
@@ -31,6 +35,10 @@ class LexemePronunciationControllerTest {
         assertEquals(listOf("r-1.mp3"), player.played.map { it.name })
         assertEquals(PronunciationPlayResult.Played("r-1", "r-1 录音"), result)
         assertEquals(listOf(owner), source.owners)
+        assertEquals(
+            LexemePronunciationState.Speaking(owner, "r-1", "r-1 录音"),
+            pronunciation.state.value,
+        )
     }
 
     @Test
@@ -54,6 +62,7 @@ class LexemePronunciationControllerTest {
 
         assertEquals(PronunciationPlayResult.None, result)
         assertTrue(player.played.isEmpty())
+        assertEquals(LexemePronunciationState.Idle, pronunciation.state.value)
     }
 
     @Test
@@ -67,17 +76,19 @@ class LexemePronunciationControllerTest {
 
         assertEquals(PronunciationPlayResult.None, result)
         assertEquals(1, player.played.size)
+        assertTrue(player.stopped)
     }
 
     @Test
     fun playerFailureIsReported() = runBlocking {
         source.result = listOf(candidate("r-1"))
-        player.succeeds = false
+        player.starts = false
 
         val result = pronunciation.play(owner)
 
         assertTrue(result is PronunciationPlayResult.Failed)
-        assertEquals(1, player.played.size)
+        assertEquals(1, player.preparedCount)
+        assertEquals(0, player.played.size)
     }
 
     @Test
@@ -110,15 +121,34 @@ class LexemePronunciationControllerTest {
         }
     }
 
+    /** Ready immediately, exactly like a tiny local file on a warm decoder. */
     private class RecordingPlayer : LexemePronunciationPlayer {
-        var succeeds = true
+        var starts = true
+        var preparedCount = 0
+        var stopped = false
         val played = mutableListOf<File>()
+        private var listener: LexemePronunciationPlayerListener? = null
+        private var preparedFile: File? = null
 
-        override fun play(file: File): Boolean {
-            played += file
-            return succeeds
+        override fun prepare(file: File, listener: LexemePronunciationPlayerListener) {
+            preparedCount += 1
+            this.listener = listener
+            preparedFile = file
+            listener.onReady()
         }
 
-        override fun stop() = Unit
+        override fun arm(): Boolean = true
+
+        override fun start(): Boolean {
+            if (!starts) return false
+            played += preparedFile ?: return false
+            return true
+        }
+
+        override fun stop() {
+            stopped = true
+            listener = null
+            preparedFile = null
+        }
     }
 }

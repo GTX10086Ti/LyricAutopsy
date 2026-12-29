@@ -77,6 +77,21 @@ enum class PlaybackStage {
 }
 
 /**
+ * Ticket 18: why the playback layer interrupted something else.
+ *
+ * [USER_PLAYBACK] means the learner started, resumed or changed the song or a
+ * line through the app, the notification or the headphones; a foreground
+ * headword recording must be silent before that audio starts.
+ *
+ * [PRONUNCIATION_HANDOFF] means a ready headword recording took the audio, so
+ * screen-owned interruptions (a pending boundary audition) must be dropped.
+ */
+enum class PlaybackInterruption {
+    USER_PLAYBACK,
+    PRONUNCIATION_HANDOFF,
+}
+
+/**
  * Playback state exposed to the UI. It is a description of the player, never a
  * learning-data store: entering [Error] must not clear line selection,
  * language or any other learning state.

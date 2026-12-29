@@ -597,15 +597,33 @@ class SongCardPronunciationDeviceTest {
         recognitionDefault = recognitionDefault,
     )
 
+    /**
+     * Ticket 18: the decoder seam. This double is ready immediately, exactly
+     * like a tiny managed file on a warm decoder; the prepared file is what
+     * [start] actually sounds, so a tap that never reaches playback is visible.
+     */
     private class RecordingPlayer : LexemePronunciationPlayer {
         val played = mutableListOf<File>()
+        private var listener: LexemePronunciationPlayerListener? = null
+        private var preparedFile: File? = null
 
-        override fun play(file: File): Boolean {
-            played += file
+        override fun prepare(file: File, listener: LexemePronunciationPlayerListener) {
+            this.listener = listener
+            preparedFile = file
+            listener.onReady()
+        }
+
+        override fun arm(): Boolean = true
+
+        override fun start(): Boolean {
+            played += preparedFile ?: return false
             return true
         }
 
-        override fun stop() = Unit
+        override fun stop() {
+            listener = null
+            preparedFile = null
+        }
     }
 
     private class RecordingPlaybackController : PlaybackController {

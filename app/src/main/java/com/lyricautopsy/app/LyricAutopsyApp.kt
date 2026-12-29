@@ -320,16 +320,19 @@ fun LyricAutopsyApp(
     // Ticket 17: song cards hear the headword from the same installed library.
     // The source re-reads the recording rows and the private file on every tap,
     // and the player decodes one local file; nothing here reaches the network.
-    val lexemePronunciation = remember(database, packEnvironment) {
+    // Ticket 18: the same instance hands the song over to the recording and
+    // watches the song's own playback so speech never overlaps it.
+    val lexemePronunciation = remember(database, packEnvironment, playbackController) {
         database?.let { db ->
             DefaultLexemePronunciation(
                 source = RoomLexemePronunciationSource(db.pronunciationPackDao(), packEnvironment),
-                player = MediaPlayerLexemePronunciationPlayer(),
+                player = MediaPlayerLexemePronunciationPlayer(applicationContext),
+                playback = playbackController,
             )
         }
     }
     DisposableEffect(lexemePronunciation) {
-        onDispose { lexemePronunciation?.stop() }
+        onDispose { lexemePronunciation?.release() }
     }
     LaunchedEffect(packRepository) {
         if (packRepository != null) {
@@ -396,8 +399,14 @@ fun LyricAutopsyApp(
     }
     val foregroundLifecycleOwner = LocalLifecycleOwner.current
     var hasResumedOnce by remember { mutableStateOf(false) }
-    DisposableEffect(foregroundLifecycleOwner, trackImportRepository) {
+    DisposableEffect(foregroundLifecycleOwner, trackImportRepository, lexemePronunciation) {
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                // Ticket 18: headword speech is foreground-only, so backgrounding
+                // the app or locking the screen ends it. The existing song policy
+                // below is untouched.
+                lexemePronunciation?.cancel()
+            }
             if (event == Lifecycle.Event.ON_RESUME) {
                 if (!hasResumedOnce) {
                     hasResumedOnce = true

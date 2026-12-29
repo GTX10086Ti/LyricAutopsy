@@ -31,6 +31,7 @@ class DefaultPlaybackCoordinator(
     private var mainUri: String? = null
     private var nowPlayingMetadata: NowPlayingMetadata? = null
     private val activeEngineListeners = mutableListOf<() -> Unit>()
+    private val interruptionListeners = mutableListOf<(PlaybackInterruption) -> Unit>()
     private var volume: Float = 1f
     @Volatile
     private var readerOffScreen = false
@@ -97,6 +98,9 @@ class DefaultPlaybackCoordinator(
     }
 
     override fun playTrack(trackId: Long, uri: String) {
+        // Ticket 18: the learner asked for the song, so any foreground headword
+        // recording is cancelled before this audio reaches the output.
+        notifyInterruption(PlaybackInterruption.USER_PLAYBACK)
         // An explicit "play full song" cancels any preview intent.
         if (policy.state is PlaybackState.Previewing) {
             applyCommands(policy.stopPreview())
@@ -133,6 +137,8 @@ class DefaultPlaybackCoordinator(
     override fun retryMain(uri: String) {
         if (policy.state is PlaybackState.Previewing) return
         val trackId = mainTrackId ?: policy.snapshot?.trackId ?: return
+        // Ticket 18: a retry is a deliberate play, so speech goes silent first.
+        notifyInterruption(PlaybackInterruption.USER_PLAYBACK)
         val engine = ensureMainEngine()
         // A failed ExoPlayer is IDLE, so only a fresh prepare() can recover it;
         // seeking + playing alone would leave it silent while the UI claims to
@@ -179,6 +185,13 @@ class DefaultPlaybackCoordinator(
     }
 
     override fun previewLine(request: PreviewRequest) {
+        // Ticket 18: a learner-requested line (from the app, the notification or
+        // the headphones) cancels foreground speech before it can overlap. An
+        // automatic boundary audition is a transition, not a playback request,
+        // so it leaves a pronunciation that is still being prepared pending.
+        if (request.purpose != PlaybackPurpose.AUDITION) {
+            notifyInterruption(PlaybackInterruption.USER_PLAYBACK)
+        }
         if (request.endMs <= request.startMs) {
             // An invalid range is not a playable request, so it must never be
             // retried as if it were the previous line.
@@ -218,6 +231,8 @@ class DefaultPlaybackCoordinator(
 
     override fun resumePreview() {
         // Ticket 02: continues the same paused pass without seeking or replaying.
+        // Ticket 18: resuming is a deliberate play, so speech is cancelled first.
+        notifyInterruption(PlaybackInterruption.USER_PLAYBACK)
         applyCommands(policy.resumePreview())
     }
 
@@ -276,6 +291,34 @@ class DefaultPlaybackCoordinator(
 
     override fun removeActiveEngineListener(listener: () -> Unit) {
         activeEngineListeners -= listener
+    }
+
+    override fun parkForPronunciation() {
+        // Ticket 18: read the live main player before the policy decides, so the
+        // parked position is the one the learner actually heard. A failed main
+        // engine is idle and is not prepared, so it reports no live position.
+        val liveMain = mainEngine
+            ?.takeIf { mainPrepared }
+            ?.let { MainPlaybackInfo(mainTrackId ?: 0L, it.positionMs(), it.isPlaying()) }
+        applyCommands(policy.parkForPronunciation(liveMain))
+        // Screen-owned interruptions (a pending boundary audition) belong to the
+        // playback the recording just replaced.
+        notifyInterruption(PlaybackInterruption.PRONUNCIATION_HANDOFF)
+    }
+
+    override fun addPlaybackInterruptionListener(listener: (PlaybackInterruption) -> Unit) {
+        if (listener !in interruptionListeners) interruptionListeners += listener
+    }
+
+    override fun removePlaybackInterruptionListener(listener: (PlaybackInterruption) -> Unit) {
+        interruptionListeners -= listener
+    }
+
+    private fun notifyInterruption(reason: PlaybackInterruption) {
+        if (interruptionListeners.isEmpty()) return
+        // Copy: a listener may cancel speech, which never changes this list, but
+        // keeping the iteration stable avoids surprises from dispose callbacks.
+        interruptionListeners.toList().forEach { it(reason) }
     }
 
     override fun resumeMain() {

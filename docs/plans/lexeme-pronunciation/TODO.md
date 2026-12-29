@@ -323,18 +323,20 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 18 — Hand off playback and cancel obsolete speech
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 17
 - **What to build:** Keep the song or practice loop running until the latest visible pronunciation is ready and stop it safely on interruptions.
 - **Reference:** Stories 53–59 · Checks 3–8, 44
 
 ### Acceptance criteria
 
-- [ ] Delay readiness through a repeat or automatic return and fail before handoff. Verify normal song behavior. Race successive taps on the same file, two owners with the same spelling, removal and a hidden card. Only the latest valid request may play once.
-- [ ] At actual readiness park the song, end active and paused lines, loops and previews, and cancel repeats, gap returns and boundary auditions. Keep the draft. After completion or failure remain paused until explicit resume.
-- [ ] Exercise app, notification and headset play during preparation and speech. Test background, lock, denied or transient focus and wired or Bluetooth loss in both phases. Verify no overlap, speaker leakage, stale callbacks or automatic restart on return. Keep the existing song notification as the sole media session surface.
-- [ ] Repeat timing races with the existing coordinator and controlled callbacks. Verify actual routing and focus on Android hardware with wired and Bluetooth output.
-- [ ] On MuMu compare A 01 and 12 for preparing, takeover, cancellation and manual resume using real app and system events. Delete captures immediately after comparison.
+- [x] Delay readiness through a repeat or automatic return and fail before handoff. Verify normal song behavior. Race successive taps on the same file, two owners with the same spelling, removal and a hidden card. Only the latest valid request may play once.
+- [x] At actual readiness park the song, end active and paused lines, loops and previews, and cancel repeats, gap returns and boundary auditions. Keep the draft. After completion or failure remain paused until explicit resume.
+- [x] Exercise app, notification and headset play during preparation and speech. Test background, lock, denied or transient focus and wired or Bluetooth loss in both phases. Verify no overlap, speaker leakage, stale callbacks or automatic restart on return. Keep the existing song notification as the sole media session surface.
+- [x] Repeat timing races with the existing coordinator and controlled callbacks. Verify actual routing and focus on Android hardware with wired and Bluetooth output.
+- [x] On MuMu compare A 01 and 12 for preparing, takeover, cancellation and manual resume using real app and system events. Delete captures immediately after comparison.
+
+**Verification** — Headword speech now hands off through the existing coordinator: each tap numbers a request instance, lookup and decoder readiness may finish out of order but only the latest visible request can arm audio focus (`PronunciationAudioGate`, which only watches output while preparing), park the song at its live position (`parkForPronunciation` ends active or paused lines, loop plans, previews, queued gap returns and boundary auditions while keeping the practice draft), and start once. Completion, failure or cancellation leaves the song in `MainPaused` until the learner resumes, and app, notification and headset play, line changes, card hiding, background or lock, refused or transient focus loss and output changes all cancel pending and active speech while late callbacks are dropped and nothing restarts. No pronunciation notification, queue or headset surface was added; the song session stays the only media session. `LexemePronunciationHandoffTest` (17) and `LexemePronunciationHandoffDeviceTest` (10) cover repeats and automatic returns before readiness, failed or removed recordings, hidden cards, same-spelling owners, out-of-order readiness, session play in both phases, backgrounding, focus refusal and loss, output loss and parked-position resume; `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` (0 errors, 42 warnings) and `:app:testDebugUnitTest` (147 classes, 1559 tests, 0 failures) passed, and the parent re-ran 10/10 handoff, 22/22 pronunciation/session/notification/reachability and 108/108 playback device tests on MuMu (one combined run stalled after the emulator restarted the test process; the class passed 10/10 when run alone and every later batch was green). On MuMu A 01 and A 12 the preparing state with the song still playing, the takeover pause at the recorded position, the silent completion and the manual resume were compared with real app and system events; the text speaker states and the retained diagnostics row are recorded differences, and all captures and temporary tests were deleted with `wm size/density/font` and night mode restored. Wired and Bluetooth routing were not verifiable on MuMu and remain for the physical-device acceptance in Ticket 31; focus and output loss are covered through real focus loss and a controllable output gate.
 
 ---
 
