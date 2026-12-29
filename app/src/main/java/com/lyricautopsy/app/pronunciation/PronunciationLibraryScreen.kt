@@ -86,6 +86,7 @@ fun PronunciationLibraryScreen(
     onImportPack: (PronunciationLanguage) -> Unit = {},
     focusLanguage: PronunciationLanguage? = null,
     management: PronunciationPackManagement? = null,
+    onPackAvailabilityChanged: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val launcher = linkLauncher ?: remember(context) {
@@ -162,7 +163,10 @@ fun PronunciationLibraryScreen(
         scope.launch {
             when (val outcome = active.setPackEnabled(packUuid, enabled)) {
                 is PackManagementOutcome.Failed -> managementMessage = outcome.reason
-                PackManagementOutcome.Updated -> managementMessage = null
+                PackManagementOutcome.Updated -> {
+                    managementMessage = null
+                    onPackAvailabilityChanged()
+                }
             }
         }
     }

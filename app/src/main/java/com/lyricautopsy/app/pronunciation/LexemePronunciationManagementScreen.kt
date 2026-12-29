@@ -67,9 +67,12 @@ fun LexemePronunciationManagementScreen(
     var speakingUuid by remember { mutableStateOf<String?>(null) }
     var shareDialogOpen by remember { mutableStateOf(false) }
     var shareCandidates by remember { mutableStateOf<List<ShareablePersonalRecordingRow>>(emptyList()) }
+    var pendingRows by remember(owner) { mutableStateOf<List<AmbiguousPackRecording>>(emptyList()) }
+    var pendingBusy by remember { mutableStateOf(false) }
 
     suspend fun reload(notifyAvailability: Boolean = false) {
         state = repository.loadManagementState(owner, displayForm, effectiveReading)
+        pendingRows = pronunciation?.ambiguousPackRecordings(owner).orEmpty()
         if (notifyAvailability) {
             onPersonalAttachmentsChanged()
         }
@@ -205,6 +208,57 @@ fun LexemePronunciationManagementScreen(
                     modifier = Modifier.testTag("lexeme_pronunciation_manage_status"),
                 )
             }
+            if (pendingRows.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("lexeme_pronunciation_manage_pending_section"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "待确认发音",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = "读音存在多个可能或尚未标注。确认后仅归入本词条，不改变默认发音。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    pendingRows.forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(text = row.label, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    text = "${row.sourceLabel} · " +
+                                        "${formatPronunciationDuration(row.durationMs)} · 待确认",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    val prefs = preferences ?: return@TextButton
+                                    if (pendingBusy) return@TextButton
+                                    pendingBusy = true
+                                    scope.launch {
+                                        prefs.confirmPackRecording(owner, row.recordingUuid, displayForm)
+                                        reload(notifyAvailability = true)
+                                        pendingBusy = false
+                                    }
+                                },
+                                enabled = preferences != null && !pendingBusy,
+                                modifier = Modifier.testTag(
+                                    "lexeme_pronunciation_manage_confirm_${row.recordingUuid}",
+                                ),
+                            ) { Text("确认归属") }
+                        }
+                    }
+                }
+            }
             val attachments = state?.attachments.orEmpty()
             if (attachments.isEmpty()) {
                 Text(
@@ -220,7 +274,7 @@ fun LexemePronunciationManagementScreen(
                     index = index,
                     lastIndex = attachments.lastIndex,
                     speaking = speakingUuid == row.recordingUuid,
-                    starEnabled = preferences != null && owner.lexemeId != 0L,
+                    starEnabled = preferences != null,
                     onPreview = {
                         if (pronunciation == null || !row.playable) return@ManagedPersonalAttachmentCard
                         scope.launch {

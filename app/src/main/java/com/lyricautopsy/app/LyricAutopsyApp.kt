@@ -388,7 +388,11 @@ fun LyricAutopsyApp(
     val lexemePronunciation = remember(database, packEnvironment, playbackController) {
         database?.let { db ->
             DefaultLexemePronunciation(
-                source = RoomLexemePronunciationSource(db.pronunciationPackDao(), packEnvironment),
+                source = RoomLexemePronunciationSource(
+                    db.pronunciationPackDao(),
+                    packEnvironment,
+                    db.lexemeDao(),
+                ),
                 player = MediaPlayerLexemePronunciationPlayer(applicationContext),
                 playback = playbackController,
             )
@@ -966,6 +970,17 @@ fun LyricAutopsyApp(
         dictionaryLookupForm = null
         dictionaryLookupDisplay = null
         searchOpen = false
+    }
+    // Ticket 23: system back closes 发音库 / import over search and notifies
+    // visible speakers about pack availability changes.
+    BackHandler(enabled = pronunciationLibraryOpen) {
+        pronunciationLibraryOpen = false
+        pronunciationPackImportOpen = false
+        notifyPronunciationAttachmentsChanged()
+    }
+    BackHandler(enabled = pronunciationPackImportOpen) {
+        pronunciationPackImportOpen = false
+        notifyPronunciationAttachmentsChanged()
     }
     // System back leaves the detail screen instead of finishing the activity.
     BackHandler(enabled = detailOpen && !searchOpen) { closeDetail() }
@@ -1660,7 +1675,9 @@ fun LyricAutopsyApp(
             onBack = {
                 pronunciationLibraryOpen = false
                 pronunciationPackImportOpen = false
+                notifyPronunciationAttachmentsChanged()
             },
+            onPackAvailabilityChanged = { notifyPronunciationAttachmentsChanged() },
             onLocalImport = { language ->
                 pronunciationLibraryOpen = false
                 pronunciationPackImportOpen = false
@@ -1691,8 +1708,12 @@ fun LyricAutopsyApp(
             picker = pronunciationPackPicker,
             onInstalled = { language ->
                 pronunciationLibraryFocusLanguage = language.tag
+                notifyPronunciationAttachmentsChanged()
             },
-            onBack = { pronunciationPackImportOpen = false },
+            onBack = {
+                pronunciationPackImportOpen = false
+                notifyPronunciationAttachmentsChanged()
+            },
         )
     }
 

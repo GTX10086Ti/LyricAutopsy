@@ -90,6 +90,8 @@ fun resolveLexemePronunciationCandidates(
     packRows: List<PronunciationCandidateRow>,
     resolveFile: (String) -> File,
     playable: (File) -> Boolean,
+    confirmedPackRows: List<PronunciationCandidateRow> = emptyList(),
+    knownReadings: List<String?> = emptyList(),
 ): List<LexemePronunciationCandidate> {
     val personalMatches = personal
         .sortedWith(compareBy({ it.sortOrder }, { it.recordingUuid }))
@@ -110,7 +112,8 @@ fun resolveLexemePronunciationCandidates(
                 order = index,
             )
         }
-    val packMatches = matchingPackRows(packRows, reading)
+    val combinedPackRows = matchingPackRows(packRows, reading, knownReadings) + confirmedPackRows
+    val packMatches = eligiblePackCandidates(combinedPackRows)
         .mapIndexedNotNull { index, row ->
             val relativePath = row.relativePath?.takeIf { it.isNotBlank() }
                 ?: return@mapIndexedNotNull null
@@ -132,30 +135,69 @@ fun resolveLexemePronunciationCandidates(
         .sortedWith(
             compareByDescending<Ranked> { it.candidate.preferred }
                 .thenBy { it.group }
-                .thenBy { it.order },
+                .thenBy { it.order }
+                .thenBy { it.candidate.recordingUuid },
         )
         .map { it.candidate }
         .distinctBy { it.recordingUuid }
 }
 
 /**
- * Ticket 17: pack rows of the same language and headword whose reading may
- * sound this entry. A written reading must match exactly; without one, the
- * labelled voices have to agree on a single reading before anything plays.
+ * Ticket 23: unlabelled pack recordings that cannot yet match automatically.
+ * They are retained in their pack and offered for explicit confirmation on one
+ * target only; confirmed rows never reappear here.
+ */
+fun pendingConfirmationPackRows(
+    reading: String?,
+    packRows: List<PronunciationCandidateRow>,
+    knownReadings: List<String?>,
+    confirmedRecordingUuids: Set<String>,
+    resolveFile: (String) -> File,
+    playable: (File) -> Boolean,
+): List<PronunciationCandidateRow> {
+    val entryKey = pronunciationReadingKey(reading)
+    val knownKeys = knownReadingKeys(reading, knownReadings)
+    val automaticUnlabelled = entryKey != null &&
+        knownKeys.size == 1 &&
+        entryKey in knownKeys
+    return eligiblePackCandidates(packRows).filter { row ->
+        pronunciationReadingKey(row.readingKey) == null &&
+            !automaticUnlabelled &&
+            row.recordingUuid !in confirmedRecordingUuids &&
+            row.relativePath?.isNotBlank() == true &&
+            playable(resolveFile(row.relativePath))
+    }
+}
+
+/**
+ * Ticket 23: pack rows whose reading matches the entry's written reading, plus
+ * unlabelled rows when exactly one known reading exists and matches the entry.
+ * Labelled voices for an entry without a reading still need one distinct reading.
  */
 private fun matchingPackRows(
     rows: List<PronunciationCandidateRow>,
     reading: String?,
+    knownReadings: List<String?>,
 ): List<PronunciationCandidateRow> {
     val eligible = eligiblePackCandidates(rows)
     val entryKey = pronunciationReadingKey(reading)
+    val knownKeys = knownReadingKeys(reading, knownReadings)
+    val unlabelledAutomatic = entryKey != null &&
+        knownKeys.size == 1 &&
+        entryKey in knownKeys
     if (entryKey != null) {
-        return eligible.filter { pronunciationReadingKey(it.readingKey) == entryKey }
+        return eligible.filter { row ->
+            val key = pronunciationReadingKey(row.readingKey)
+            if (key != null) key == entryKey else unlabelledAutomatic
+        }
     }
     val labelled = eligible.filter { pronunciationReadingKey(it.readingKey) != null }
     val distinctReadings = labelled.mapNotNull { pronunciationReadingKey(it.readingKey) }.distinct()
     return if (distinctReadings.size == 1) labelled else emptyList()
 }
+
+private fun knownReadingKeys(reading: String?, knownReadings: List<String?>): Set<String> =
+    (knownReadings + listOf(reading)).mapNotNull { pronunciationReadingKey(it) }.toSet()
 
 private data class Ranked(
     val candidate: LexemePronunciationCandidate,

@@ -2,6 +2,7 @@ package com.lyricautopsy.app.pronunciation
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -216,6 +217,242 @@ class LexemePronunciationCandidatesTest {
         normalizedForm = "残る",
         readingKey = readingKey,
         relativePath = "packs/ja/gen-1/$uuid.mp3",
+        durationMs = 800L,
+        preferred = preferred,
+    )
+}
+
+/** Ticket 23: ambiguous readings, unlabelled evidence and suspension. */
+class LexemePronunciationAmbiguousCandidatesTest {
+    @Test
+    fun trimmedNfcReadingMatchesWhileDisplayLabelIsPreserved() {
+        val matches = resolve(
+            reading = "  がく  ",
+            packRows = listOf(
+                packRow(
+                    uuid = "nfc",
+                    label = "女声・がく（甲）",
+                    readingKey = " か\u3099く ",
+                ),
+            ),
+        )
+        assertEquals(listOf("nfc"), matches.map { it.recordingUuid })
+        assertEquals("女声・がく（甲）", matches.single().label)
+    }
+
+    @Test
+    fun explicitlyConfirmedAlternativePackReadingIsEligibleOnlyWhenPassed() {
+        val pack = packRow(uuid = "ashita-pack", readingKey = "あした", label = "标准 あした")
+        assertTrue(resolve(reading = "あす", packRows = listOf(pack)).isEmpty())
+
+        val withConfirmation = resolveLexemePronunciationCandidates(
+            reading = "あす",
+            personal = emptyList(),
+            packRows = listOf(pack),
+            confirmedPackRows = listOf(pack),
+            knownReadings = listOf("あす", "あした"),
+            resolveFile = { File("/managed", it) },
+            playable = { true },
+        )
+        assertEquals(listOf("ashita-pack"), withConfirmation.map { it.recordingUuid })
+        assertFalse(withConfirmation.single().personal)
+        assertFalse(withConfirmation.single().preferred)
+    }
+
+    @Test
+    fun unlabelledSingleKnownReadingMatchesEntrySharingItIncludingTwoPeers() {
+        val unlabelled = packRow(uuid = "unlabelled", readingKey = null, label = "未标注录音")
+        val onePeer = resolveLexemePronunciationCandidates(
+            reading = "あす",
+            personal = emptyList(),
+            packRows = listOf(unlabelled),
+            knownReadings = listOf("あす"),
+            resolveFile = { File("/managed", it) },
+            playable = { true },
+        )
+        assertEquals(listOf("unlabelled"), onePeer.map { it.recordingUuid })
+
+        val twoPeersSameReading = resolveLexemePronunciationCandidates(
+            reading = " あ\u3059 ".trim(),
+            personal = emptyList(),
+            packRows = listOf(unlabelled),
+            knownReadings = listOf("あす", " あす "),
+            resolveFile = { File("/managed", it) },
+            playable = { true },
+        )
+        assertEquals(1, twoPeersSameReading.size)
+    }
+
+    @Test
+    fun unlabelledCompetingOffPageReadingsArePendingNotAutomatic() {
+        val unlabelled = packRow(uuid = "unlabelled", readingKey = null)
+        val pendingInput = listOf("あす", "あした")
+        val aMatches = resolveLexemePronunciationCandidates(
+            reading = "あす",
+            personal = emptyList(),
+            packRows = listOf(unlabelled),
+            knownReadings = pendingInput,
+            resolveFile = { File("/managed", it) },
+            playable = { true },
+        )
+        assertTrue(aMatches.isEmpty())
+        val pending = pendingConfirmationPackRows(
+            reading = "あす",
+            packRows = listOf(unlabelled),
+            knownReadings = pendingInput,
+            confirmedRecordingUuids = emptySet(),
+            resolveFile = { File("/managed", it) },
+            playable = { true },
+        )
+        assertEquals(listOf("unlabelled"), pending.map { it.recordingUuid })
+    }
+
+    @Test
+    fun unlabelledWithoutEstablishedReadingOrEntryReadingNeedsConfirmation() {
+        val unlabelled = packRow(uuid = "unlabelled", readingKey = null)
+        val noReading = pendingConfirmationPackRows(
+            reading = null,
+            packRows = listOf(unlabelled),
+            knownReadings = emptyList(),
+            confirmedRecordingUuids = emptySet(),
+            resolveFile = { File("/managed", it) },
+            playable = { true },
+        )
+        assertEquals(listOf("unlabelled"), noReading.map { it.recordingUuid })
+
+        // Entry without reading even when a peer established one: confirmation, not auto.
+        val peerOnly = resolveLexemePronunciationCandidates(
+            reading = null,
+            personal = emptyList(),
+            packRows = listOf(unlabelled),
+            knownReadings = listOf("あす"),
+            resolveFile = { File("/managed", it) },
+            playable = { true },
+        )
+        assertTrue(peerOnly.isEmpty())
+    }
+
+    @Test
+    fun pendingListExcludesAlreadyConfirmedDisabledAndConflictingLabelledRows() {
+        val rows = listOf(
+            packRow(uuid = "unlabelled-a", readingKey = null, priority = 1, sourceOrder = 0),
+            packRow(uuid = "unlabelled-b", readingKey = null, priority = 0, sourceOrder = 5),
+            packRow(uuid = "unlabelled-confirmed", readingKey = null),
+            packRow(uuid = "labelled-other", readingKey = "あした"),
+            packRow(uuid = "unlabelled-disabled", readingKey = null, enabled = false),
+        ) + packRow(uuid = "unlabelled-a", readingKey = null)
+        val pending = pendingConfirmationPackRows(
+            reading = "あす",
+            packRows = rows,
+            knownReadings = listOf("あす", "あした"),
+            confirmedRecordingUuids = setOf("unlabelled-confirmed"),
+            resolveFile = { File("/managed", it) },
+            playable = { it.name != "unlabelled-b.mp3" },
+        )
+        // unlabelled-b is not playable? use distinct names to prove uuid order instead
+        val bEnabled = pendingConfirmationPackRows(
+            reading = "あす",
+            packRows = rows,
+            knownReadings = listOf("あす", "あした"),
+            confirmedRecordingUuids = setOf("unlabelled-confirmed"),
+            resolveFile = { File("/managed", it) },
+            playable = { true },
+        )
+        assertEquals(listOf("unlabelled-b", "unlabelled-a"), bEnabled.map { it.recordingUuid })
+        assertTrue(pending.none { it.recordingUuid == "unlabelled-confirmed" })
+    }
+
+    @Test
+    fun confirmedAndAutomaticAndPersonalDeduplicateWithStableOrderIndependentOfInputOrder() {
+        val sharedPack = packRow(
+            uuid = "pack-a",
+            readingKey = "のこる",
+            priority = 0,
+            sourceOrder = 0,
+        )
+        val personalShared = PersonalPronunciationRow(
+            recordingUuid = "pack-a",
+            label = "个人共享",
+            customLabel = "自定义标签",
+            readingKey = "あした",
+            relativePath = "personal/shared.mp3",
+            sortOrder = 0,
+            preferred = false,
+        )
+        val outOfOrderPacks = listOf(
+            packRow(uuid = "pack-c", priority = 0, sourceOrder = 1),
+            packRow(uuid = "pack-b", priority = 0, sourceOrder = 1),
+            packRow(uuid = "pack-z", priority = 1, sourceOrder = 0),
+            packRow(uuid = "star-disabled", preferred = true, enabled = false),
+        )
+        val forward = resolveLexemePronunciationCandidates(
+            reading = "のこる",
+            personal = listOf(personalShared, personal("p2", order = 2)),
+            packRows = listOf(sharedPack) + outOfOrderPacks,
+            confirmedPackRows = listOf(sharedPack, packRow("pack-b", priority = 0, sourceOrder = 1)),
+            resolveFile = { File("/managed", it) },
+            playable = { true },
+        )
+        val reversed = resolveLexemePronunciationCandidates(
+            reading = "のこる",
+            personal = listOf(personal("p2", order = 2), personalShared),
+            packRows = (listOf(sharedPack) + outOfOrderPacks).reversed(),
+            confirmedPackRows = listOf(packRow("pack-b", priority = 0, sourceOrder = 1), sharedPack).reversed(),
+            resolveFile = { File("/managed", it) },
+            playable = { true },
+        )
+        assertEquals(forward.map { it.recordingUuid }, reversed.map { it.recordingUuid })
+        assertEquals(
+            listOf("pack-a", "p2", "pack-b", "pack-c", "pack-z"),
+            forward.map { it.recordingUuid },
+        )
+        assertEquals("自定义标签", forward.first().label)
+        assertTrue(forward.first().personal)
+        assertTrue(forward.none { it.preferred })
+    }
+
+    private fun resolve(
+        reading: String?,
+        personal: List<PersonalPronunciationRow> = emptyList(),
+        packRows: List<PronunciationCandidateRow>,
+    ) = resolveLexemePronunciationCandidates(
+        reading = reading,
+        personal = personal,
+        packRows = packRows,
+        resolveFile = { File("/managed", it) },
+        playable = { true },
+    )
+
+    private fun personal(uuid: String, order: Int) = PersonalPronunciationRow(
+        recordingUuid = uuid,
+        label = "$uuid label",
+        customLabel = null,
+        readingKey = "のこる",
+        relativePath = "personal/$uuid.mp3",
+        sortOrder = order,
+        preferred = false,
+    )
+
+    private fun packRow(
+        uuid: String,
+        readingKey: String? = "のこる",
+        label: String = "$uuid label",
+        priority: Int = 0,
+        sourceOrder: Int = 0,
+        enabled: Boolean = true,
+        preferred: Boolean = false,
+    ) = PronunciationCandidateRow(
+        recordingUuid = uuid,
+        packUuid = "pack-$uuid",
+        language = "ja",
+        enabled = enabled,
+        generation = "gen-1",
+        priority = priority,
+        sourceOrder = sourceOrder,
+        label = label,
+        normalizedForm = "明日",
+        readingKey = readingKey,
+        relativePath = "packs/$uuid.mp3",
         durationMs = 800L,
         preferred = preferred,
     )

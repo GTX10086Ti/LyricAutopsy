@@ -2,9 +2,19 @@ package com.lyricautopsy.app.pronunciation
 
 import com.lyricautopsy.app.data.PronunciationPackDao
 import com.lyricautopsy.app.data.PronunciationTargetEntity
+import com.lyricautopsy.app.model.SupportedLanguage
+import com.lyricautopsy.app.vocabulary.VocabularyHeadwordNormalizer
 
 /** Dictionary-only pronunciation targets created on first personal write. */
 const val PRONUNCIATION_DICTIONARY_BUILTIN = "BUILTIN"
+
+private fun canonicalTargetForm(owner: LexemePronunciationOwner): String =
+    SupportedLanguage.fromTag(owner.language)
+        ?.let { language ->
+            runCatching {
+                VocabularyHeadwordNormalizer.normalize(language, owner.normalizedForm)
+            }.getOrDefault(owner.normalizedForm)
+        } ?: owner.normalizedForm
 
 suspend fun PronunciationPackDao.targetIdForOwner(owner: LexemePronunciationOwner): Long? =
     if (owner.lexemeId != 0L) {
@@ -12,9 +22,17 @@ suspend fun PronunciationPackDao.targetIdForOwner(owner: LexemePronunciationOwne
     } else {
         targetIdForDictionary(
             owner.language,
-            owner.normalizedForm,
+            canonicalTargetForm(owner),
             PRONUNCIATION_DICTIONARY_BUILTIN,
-        )
+        ) ?: owner.normalizedForm
+            .takeIf { it != canonicalTargetForm(owner) }
+            ?.let { legacyForm ->
+                targetIdForDictionary(
+                    owner.language,
+                    legacyForm,
+                    PRONUNCIATION_DICTIONARY_BUILTIN,
+                )
+            }
     }
 
 suspend fun PronunciationPackDao.personalRowsForOwner(
@@ -41,7 +59,7 @@ suspend fun PronunciationPackDao.ensureTargetForOwner(
                 null
             },
             language = owner.language,
-            normalizedForm = owner.normalizedForm,
+            normalizedForm = canonicalTargetForm(owner),
             displayForm = displayForm,
             flagged = false,
             readingNote = null,

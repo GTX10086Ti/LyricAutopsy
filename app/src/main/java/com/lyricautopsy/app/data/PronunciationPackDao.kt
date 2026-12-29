@@ -192,6 +192,9 @@ interface PronunciationPackDao {
     @Query("SELECT id FROM pronunciation_targets WHERE lexemeId = :lexemeId LIMIT 1")
     suspend fun targetIdForLexeme(lexemeId: Long): Long?
 
+    @Query("SELECT COUNT(*) FROM pronunciation_targets")
+    suspend fun targetCount(): Int
+
     @Query(
         "SELECT id FROM pronunciation_targets WHERE language = :language " +
             "AND normalizedForm = :normalizedForm AND dictionarySource = :dictionarySource LIMIT 1",
@@ -302,7 +305,10 @@ interface PronunciationPackDao {
                    INNER JOIN pronunciation_targets AS t ON t.id = l.targetId
                    WHERE l.recordingUuid = r.recordingUuid
                      AND l.preferred = 1
-                     AND t.lexemeId = :lexemeId
+                     AND (
+                         (:targetId IS NOT NULL AND l.targetId = :targetId)
+                         OR (:targetId IS NULL AND :lexemeId != 0 AND t.lexemeId = :lexemeId)
+                     )
                ) AS preferred
         FROM pronunciation_recordings AS r
         INNER JOIN pronunciation_packs AS p ON p.packUuid = r.packUuid
@@ -313,7 +319,39 @@ interface PronunciationPackDao {
         language: String,
         normalizedForm: String,
         lexemeId: Long,
+        targetId: Long? = null,
     ): List<PronunciationCandidateRow>
+
+    /**
+     * Ticket 23: pack recordings explicitly confirmed for one target. They are
+     * eligible only for that target and only while their pack stays available.
+     */
+    @Query(
+        """
+        SELECT r.recordingUuid AS recordingUuid, r.packUuid AS packUuid, p.language AS language,
+               p.enabled AS enabled, p.generation AS generation, p.priority AS priority,
+               r.sourceOrder AS sourceOrder, r.label AS label, r.normalizedForm AS normalizedForm,
+               r.readingKey AS readingKey, r.relativePath AS relativePath, r.durationMs AS durationMs,
+               COALESCE(l.preferred, 0) AS preferred
+        FROM pronunciation_links AS l
+        INNER JOIN pronunciation_recordings AS r ON r.recordingUuid = l.recordingUuid
+        INNER JOIN pronunciation_packs AS p ON p.packUuid = r.packUuid
+        WHERE l.targetId = :targetId AND l.kind = 'CONFIRMED' AND r.packUuid IS NOT NULL
+        """,
+    )
+    suspend fun confirmedPackRowsForTarget(targetId: Long): List<PronunciationCandidateRow>
+
+    @Query(
+        "SELECT recordingUuid FROM pronunciation_links " +
+            "WHERE targetId = :targetId AND kind = 'CONFIRMED'",
+    )
+    suspend fun confirmedRecordingUuidsForTarget(targetId: Long): List<String>
+
+    @Query(
+        "SELECT * FROM pronunciation_links WHERE targetId = :targetId " +
+            "AND preferred = 1 LIMIT 1",
+    )
+    suspend fun preferredLinkForTarget(targetId: Long): PronunciationLinkEntity?
 
     @Query(
         """

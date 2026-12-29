@@ -114,15 +114,17 @@ class LexemePronunciationTicket19ShellDeviceTest {
         waitForSpeaker("生B")
         composeRule.onNodeWithTag("lexeme_pronunciation_choose_${id("生B")}").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("lexeme_open_detail_${id("生B")}").performClick()
+        composeRule.onNodeWithTag("lexeme_open_detail_${id("生B")}").performScrollTo().performClick()
         composeRule.waitUntil(TIMEOUT_MS) {
             composeRule.onAllNodesWithTag("lexeme_detail_manage_pronunciation")
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("lexeme_detail_manage_pronunciation").assertIsDisplayed()
-        composeRule.onNodeWithTag("lexeme_detail_back").performClick()
+        composeRule.onNodeWithTag("lexeme_detail_manage_pronunciation")
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("lexeme_detail_back").performScrollTo().performClick()
 
-        composeRule.onNodeWithTag("lexeme_pronunciation_choose_${id("生B")}").performClick()
+        composeRule.onNodeWithTag("lexeme_pronunciation_choose_${id("生B")}")
+            .performScrollTo().performClick()
         composeRule.onNodeWithTag("lexeme_pronunciation_choice_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("lexeme_pronunciation_choice_manage").assertIsDisplayed()
         composeRule.onNodeWithTag("lexeme_pronunciation_choice_close").performClick()

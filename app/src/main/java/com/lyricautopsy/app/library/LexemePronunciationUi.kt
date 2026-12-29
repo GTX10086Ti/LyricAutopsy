@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Star
@@ -39,8 +42,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.lyricautopsy.app.pronunciation.AmbiguousPackRecording
 import com.lyricautopsy.app.pronunciation.LexemePronunciation
 import com.lyricautopsy.app.pronunciation.LexemePronunciationChoice
+import com.lyricautopsy.app.pronunciation.PendingPronunciationListDialog
 import com.lyricautopsy.app.pronunciation.LexemePronunciationOwner
 import com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences
 import com.lyricautopsy.app.pronunciation.LexemePronunciationState
@@ -96,11 +101,31 @@ fun LexemeSpeakerControls(
     var missingAudioOpen by remember(owner) { mutableStateOf(false) }
     var choiceSheetOpen by remember(owner) { mutableStateOf(false) }
     var choiceRows by remember(owner) { mutableStateOf<List<LexemePronunciationChoice>>(emptyList()) }
+    var pendingRows by remember(owner) { mutableStateOf<List<AmbiguousPackRecording>>(emptyList()) }
+    var pendingDialogOpen by remember(owner) { mutableStateOf(false) }
+    var confirmingPending by remember(owner) { mutableStateOf(false) }
+    var starSuspended by remember(owner) { mutableStateOf(false) }
     val speakerScope = rememberCoroutineScope()
     suspend fun refreshPronunciationAvailability() {
-        playableCount = pronunciation.candidates(owner).size
+        val candidates = pronunciation.candidates(owner)
+        playableCount = candidates.size
         if (choiceSheetOpen) {
             choiceRows = pronunciation.choices(owner)
+        }
+        val storedStar = pronunciationPreferences?.preferredRecordingUuid(owner)
+        starSuspended = storedStar != null && candidates.none { it.recordingUuid == storedStar }
+        pendingRows = pronunciation.ambiguousPackRecordings(owner)
+    }
+    fun confirmPendingRecording(recording: AmbiguousPackRecording) {
+        val prefs = pronunciationPreferences ?: return
+        if (confirmingPending) return
+        confirmingPending = true
+        speakerScope.launch {
+            val result = prefs.confirmPackRecording(owner, recording.recordingUuid, headword)
+            if (result is PreferenceMutationResult.Failed) speakerStatus = result.reason
+            refreshPronunciationAvailability()
+            confirmingPending = false
+            if (pendingRows.isEmpty()) pendingDialogOpen = false
         }
     }
     DisposableEffect(owner) {
@@ -116,6 +141,15 @@ fun LexemeSpeakerControls(
     }
     LaunchedEffect(choiceSheetOpen, owner) {
         if (choiceSheetOpen) {
+            launch {
+                val candidates = pronunciation.candidates(owner)
+                val storedStar = pronunciationPreferences?.preferredRecordingUuid(owner)
+                starSuspended = storedStar != null &&
+                    candidates.none { it.recordingUuid == storedStar }
+            }
+            launch {
+                pendingRows = pronunciation.ambiguousPackRecordings(owner)
+            }
             choiceRows = pronunciation.choices(owner)
         }
     }
@@ -157,6 +191,22 @@ fun LexemeSpeakerControls(
             },
             onChooserClick = { choiceSheetOpen = true },
         )
+        if (starSuspended) {
+            Text(
+                text = "默认发音暂不可用，暂用其他发音",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("lexeme_pronunciation_star_suspended_$tagSuffix"),
+            )
+        }
+        if (pendingRows.isNotEmpty() && playableCount == 1) {
+            TextButton(
+                onClick = { pendingDialogOpen = true },
+                modifier = Modifier.testTag("lexeme_pronunciation_pending_inline_$tagSuffix"),
+            ) {
+                Text("待确认发音（${pendingRows.size}）")
+            }
+        }
         if (showStatusLine) {
             speakerStatus?.let { message ->
                 Text(
@@ -203,9 +253,24 @@ fun LexemeSpeakerControls(
             }
         }
     }
+    if (pendingDialogOpen) {
+        PendingPronunciationListDialog(
+            headword = headword,
+            rows = pendingRows,
+            confirming = confirmingPending,
+            confirmEnabled = pronunciationPreferences != null,
+            onConfirm = ::confirmPendingRecording,
+            onDismiss = { pendingDialogOpen = false },
+        )
+    }
     if (missingAudioOpen) {
         MissingPronunciationDialog(
             headword = headword,
+            pendingCount = pendingRows.size,
+            onReviewPending = {
+                missingAudioOpen = false
+                pendingDialogOpen = true
+            },
             onImportPersonal = {
                 missingAudioOpen = false
                 onOpenPersonalPronunciationImport(owner, headword)
@@ -227,7 +292,10 @@ fun LexemeSpeakerControls(
             reading = effectiveReading,
             choices = choiceRows,
             speakingRecordingUuid = speakingUuid,
-            preferencesEnabled = pronunciationPreferences != null && owner.lexemeId != 0L,
+            preferencesEnabled = pronunciationPreferences != null,
+            starSuspended = starSuspended,
+            pendingCount = pendingRows.size,
+            onOpenPending = { pendingDialogOpen = true },
             onPreview = { recordingUuid ->
                 speakerScope.launch {
                     when (val result = pronunciation.play(owner, recordingUuid)) {
@@ -242,7 +310,7 @@ fun LexemeSpeakerControls(
                 }
             },
             onToggleStar = { choice, starred ->
-                if (pronunciationPreferences == null || owner.lexemeId == 0L) {
+                if (pronunciationPreferences == null) {
                     return@LexemePronunciationChoiceSheet
                 }
                 speakerScope.launch {
@@ -368,6 +436,9 @@ internal fun LexemePronunciationChoiceSheet(
     choices: List<LexemePronunciationChoice>,
     speakingRecordingUuid: String?,
     preferencesEnabled: Boolean,
+    starSuspended: Boolean = false,
+    pendingCount: Int = 0,
+    onOpenPending: () -> Unit = {},
     onPreview: (String) -> Unit,
     onToggleStar: (LexemePronunciationChoice, starred: Boolean) -> Unit,
     onAddFiles: () -> Unit,
@@ -399,65 +470,87 @@ internal fun LexemePronunciationChoiceSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            choices.forEach { choice ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("lexeme_pronunciation_choice_row_${choice.recordingUuid}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = choice.label, style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            text = "${choice.sourceLabel} · ${formatPronunciationDuration(choice.durationMs)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (speakingRecordingUuid == choice.recordingUuid) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 250.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                choices.forEach { choice ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("lexeme_pronunciation_choice_row_${choice.recordingUuid}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = choice.label, style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                text = "试听中",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.testTag(
-                                    "lexeme_pronunciation_choice_previewing_${choice.recordingUuid}",
-                                ),
+                                text = "${choice.sourceLabel} · ${formatPronunciationDuration(choice.durationMs)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (speakingRecordingUuid == choice.recordingUuid) {
+                                Text(
+                                    text = "试听中",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.testTag(
+                                        "lexeme_pronunciation_choice_previewing_${choice.recordingUuid}",
+                                    ),
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = { onPreview(choice.recordingUuid) },
+                            modifier = Modifier.testTag(
+                                "lexeme_pronunciation_choice_preview_${choice.recordingUuid}",
+                            ),
+                        ) {
+                            Text("试听")
+                        }
+                        IconButton(
+                            onClick = {
+                                if (preferencesEnabled) {
+                                    onToggleStar(choice, !choice.preferred)
+                                }
+                            },
+                            enabled = preferencesEnabled,
+                            modifier = Modifier.testTag(
+                                "lexeme_pronunciation_choice_star_${choice.recordingUuid}",
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = if (choice.preferred) {
+                                    "取消默认发音"
+                                } else {
+                                    "设为默认发音"
+                                },
+                                tint = if (choice.preferred) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                },
                             )
                         }
                     }
+                }
+                if (starSuspended) {
+                    Text(
+                        text = "默认发音暂不可用，当前按顺序回退；恢复后自动找回原星标。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lexeme_pronunciation_choice_star_suspended"),
+                    )
+                }
+                if (pendingCount > 0) {
                     TextButton(
-                        onClick = { onPreview(choice.recordingUuid) },
-                        modifier = Modifier.testTag(
-                            "lexeme_pronunciation_choice_preview_${choice.recordingUuid}",
-                        ),
-                    ) {
-                        Text("试听")
-                    }
-                    IconButton(
-                        onClick = {
-                            if (preferencesEnabled) {
-                                onToggleStar(choice, !choice.preferred)
-                            }
-                        },
-                        enabled = preferencesEnabled,
-                        modifier = Modifier.testTag(
-                            "lexeme_pronunciation_choice_star_${choice.recordingUuid}",
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Star,
-                            contentDescription = if (choice.preferred) {
-                                "取消默认发音"
-                            } else {
-                                "设为默认发音"
-                            },
-                            tint = if (choice.preferred) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                            },
-                        )
-                    }
+                        onClick = onOpenPending,
+                        modifier = Modifier.testTag("lexeme_pronunciation_open_pending"),
+                    ) { Text("待确认发音（$pendingCount）") }
                 }
             }
             Text(
@@ -504,6 +597,8 @@ internal fun MissingPronunciationDialog(
     onOpenManagement: () -> Unit,
     onOpenLibrary: () -> Unit,
     onDismiss: () -> Unit,
+    pendingCount: Int = 0,
+    onReviewPending: () -> Unit = {},
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Card(modifier = Modifier.testTag("lexeme_missing_pronunciation_sheet")) {
@@ -521,6 +616,12 @@ internal fun MissingPronunciationDialog(
                         "或在发音库中安装、启用发音包。",
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (pendingCount > 0) {
+                    TextButton(
+                        onClick = onReviewPending,
+                        modifier = Modifier.testTag("lexeme_missing_pronunciation_pending"),
+                    ) { Text("待确认发音（$pendingCount）") }
+                }
                 TextButton(
                     onClick = onImportPersonal,
                     modifier = Modifier.testTag("lexeme_missing_pronunciation_import"),
