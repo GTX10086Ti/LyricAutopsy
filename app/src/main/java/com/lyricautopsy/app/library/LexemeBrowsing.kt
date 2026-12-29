@@ -74,8 +74,10 @@ enum class GrammarHintState(val label: String) {
  * Folds the flat track projection into one entry per lexeme.
  *
  * Order is the lexeme's first appearance in the song (the projection is already
- * line-then-offset ordered), so the grouped list is deterministic and the
- * shuffle below only has to permute a stable input.
+ * line-then-offset ordered), so the grouped list is deterministic. Ticket 17
+ * removed the session shuffle: layout A browses the cards in reading order, a
+ * repeated lexeme stays one entry and two distinct identities with the same
+ * spelling stay two entries.
  *
  * Meanings are split by provenance: T06 stores the dictionary gloss on both
  * [LineLexeme.baseMeaning] and the occurrence's `contextualMeaning` with
@@ -128,34 +130,3 @@ fun groupTrackLexemes(rows: List<LineLexeme>): List<BrowsedLexeme> =
             recallCue = head.recallCue,
         )
     }
-
-/**
- * Deterministic shuffle: the same [seed] always yields exactly the same order.
- *
- * The order is a **session** property — one seed per detail-page session, drawn
- * once when the song is opened and saved so a process recreation restores the
- * same order. "Session" means one detail-page instance: leaving the lexeme mode
- * and coming back shows the same sequence, but re-entering the song from the
- * library may draw a new seed and therefore a new order. Deriving the key from
- * `(seed, lexemeId)` instead of `shuffled()` keeps this a pure function: no
- * ambient randomness, no database access, and it is fully testable off-device.
- *
- * Ties are broken by `lexemeId`, so the result is a total order and never
- * depends on the input order.
- */
-fun stableShuffle(lexemes: List<BrowsedLexeme>, seed: Long): List<BrowsedLexeme> =
-    lexemes.sortedWith(
-        compareBy<BrowsedLexeme> { shuffleKey(seed, it.lexemeId) }.thenBy { it.lexemeId },
-    )
-
-/**
- * SplitMix64 finalizer over `seed xor (lexemeId * odd constant)`: a cheap,
- * well-distributed 64-bit mix that turns an arithmetic seed change into a
- * different permutation instead of a rotation.
- */
-private fun shuffleKey(seed: Long, lexemeId: Long): Long {
-    var mixed = seed xor (lexemeId * -7046029254386353131L) // 0x9E3779B97F4A7C15
-    mixed = (mixed xor (mixed ushr 30)) * -4658895280553007687L // 0xBF58476D1CE4E5B9
-    mixed = (mixed xor (mixed ushr 27)) * -7723592293110705685L // 0x94D049BB133111EB
-    return mixed xor (mixed ushr 31)
-}

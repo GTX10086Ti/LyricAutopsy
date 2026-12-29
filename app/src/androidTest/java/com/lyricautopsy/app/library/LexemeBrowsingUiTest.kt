@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -51,7 +52,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * T08 UI contract: single-song lexeme mode — stable session shuffle, in-place
+ * T08 UI contract: single-song lexeme mode — first-appearance card order, in-place
  * expansion with the original line/Surface/meaning/grammar state, line playback
  * and return-to-lyrics. That the screen is read-only is covered by the Room test
  * in `LexemeBrowsingReadOnlyTest`.
@@ -92,19 +93,21 @@ class LexemeBrowsingUiTest {
     }
 
     /**
-     * AC1: the shuffled order is a session property, not a per-recomposition one.
-     *
-     * This asserts only that two reads of the same session agree; the exact
-     * permutation a seed produces is the pure-function truth owned by
-     * [LexemeBrowsingTest], so it is not re-derived from the same algorithm here.
+     * Ticket 17 · layout A: the cards follow the song's own order. `memory`
+     * (line 1 offset 6) is the first entry, `linger` keeps its first line and
+     * `here` closes the list, so two reads agree and no seed can reorder them.
      */
     @Test
-    fun sessionShuffleOrderIsStableAcrossModeSwitches() {
-        setDetailContent(seed = 1L)
+    fun cardsFollowTheSongsFirstAppearanceOrder() {
+        setDetailContent()
 
         openLexemeMode()
         val firstOrder = renderedCardTags()
-        assertTrue(firstOrder.isNotEmpty())
+
+        assertEquals(
+            listOf("lexeme_card_101", "lexeme_card_100", "lexeme_card_102"),
+            firstOrder.take(3),
+        )
 
         composeRule.onNodeWithTag("mode_lyrics").performClick()
         openLexemeMode()
@@ -113,7 +116,7 @@ class LexemeBrowsingUiTest {
     }
 
     @Test
-    fun lexemeListStartsBelowTheModeSwitchAndPlaybackToolsRemainReachableAfterIt() {
+    fun lexemeListStartsBelowTheModeSwitchAndThePinnedTransport() {
         val rows = longListFixture()
         setDetailContent(lexemeRows = rows)
         openLexemeMode()
@@ -121,19 +124,16 @@ class LexemeBrowsingUiTest {
         composeRule.onNodeWithTag("lexeme_browser_summary").assertIsDisplayed()
         val firstCardTag = renderedCardTags().first()
         composeRule.onNodeWithTag(firstCardTag).assertIsDisplayed()
-        composeRule.onNodeWithTag("track_playback_bar").assertIsNotDisplayed()
-
-        composeRule.onNodeWithTag("lexeme_browser")
-            .performScrollToNode(hasTestTag("track_playback_bar"))
+        // Ticket 17 · layout A: the transport stays above the card list, so it is
+        // on screen without scrolling the list at all.
         composeRule.onNodeWithTag("track_playback_bar").assertIsDisplayed()
     }
 
     @Test
     fun lexemeDeepLinkScrollsToAndExpandsTheRequestedCardInAFullList() {
         val rows = longListFixture()
-        val lastLexemeId = stableShuffle(groupTrackLexemes(rows), seed = 1L).last().lexemeId
+        val lastLexemeId = groupTrackLexemes(rows).last().lexemeId
         setDetailContent(
-            seed = 1L,
             initialLexemeId = lastLexemeId,
             lexemeRows = rows,
         )
@@ -297,6 +297,9 @@ class LexemeBrowsingUiTest {
         setDetailContent()
         expandCard(103L)
 
+        // Ticket 17: the transport is pinned above the list, so the card's own
+        // action is scrolled into view before it is used.
+        composeRule.onNodeWithTag("lexeme_play_line").performScrollTo()
         composeRule.onNodeWithTag("lexeme_play_line").performClick()
         composeRule.waitForIdle()
 
@@ -329,6 +332,7 @@ class LexemeBrowsingUiTest {
         composeRule.waitForIdle()
 
         expandCard(103L)
+        composeRule.onNodeWithTag("lexeme_play_line").performScrollTo()
         composeRule.onNodeWithTag("lexeme_play_line").performClick()
         composeRule.waitForIdle()
 
@@ -421,7 +425,6 @@ class LexemeBrowsingUiTest {
 
     private fun setDetailContent(
         withPlayback: Boolean = true,
-        seed: Long = 1L,
         initialLexemeId: Long? = null,
         lexemeRows: List<LineLexeme> = LEXEMES,
         lines: List<LyricLineEntity> = LINES,
@@ -441,7 +444,6 @@ class LexemeBrowsingUiTest {
                 mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
                 playback = if (withPlayback) controller else null,
                 lexemeDataSource = FakeLexemeDataSource(lexemeRows),
-                sessionShuffleSeed = seed,
                 onLookup = onLookup,
             )
         }
@@ -533,13 +535,23 @@ class LexemeBrowsingUiTest {
         override fun observeMediaSource(trackId: Long): Flow<MediaSourceEntity?> = source
     }
 
+    /**
+     * Mirrors the Room projection: `observeTrackLexemes` orders by line and text
+     * offset, and the card list is exactly that first-appearance order.
+     */
     private class FakeLexemeDataSource(
         private val rows: List<LineLexeme>,
     ) : LexemeDataSource {
-        override fun observeLineLexemes(lyricLineId: Long): Flow<List<LineLexeme>> =
-            flowOf(rows.filter { it.lyricLineId == lyricLineId })
+        private val ordered = rows.sortedWith(
+            compareBy<LineLexeme> { it.lineOrder }
+                .thenBy { it.utf16Start }
+                .thenBy { it.occurrenceId },
+        )
 
-        override fun observeTrackLexemes(trackId: Long): Flow<List<LineLexeme>> = flowOf(rows)
+        override fun observeLineLexemes(lyricLineId: Long): Flow<List<LineLexeme>> =
+            flowOf(ordered.filter { it.lyricLineId == lyricLineId })
+
+        override fun observeTrackLexemes(trackId: Long): Flow<List<LineLexeme>> = flowOf(ordered)
     }
 
     private class FakeLyricLineDataSource(

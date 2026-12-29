@@ -3,14 +3,13 @@ package com.lyricautopsy.app.library
 import com.lyricautopsy.app.data.LexemeProvenance
 import com.lyricautopsy.app.data.LineLexeme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Single-song browsing model: grouping keeps one row per learning unit, and the
- * shuffle is a pure function of `(seed, lexemeId)` so a session order is stable.
+ * Single-song browsing model: grouping keeps one row per learning unit in the
+ * song's own first-appearance order, so the card list is deterministic.
  */
 class LexemeBrowsingTest {
     @Test
@@ -136,32 +135,8 @@ class LexemeBrowsingTest {
     }
 
     @Test
-    fun stableShuffleIsIdenticalForTheSameSeed() {
-        val lexemes = sixLexemes()
-
-        val first = stableShuffle(lexemes, seed = 1L).map { it.lexemeId }
-        val second = stableShuffle(lexemes, seed = 1L).map { it.lexemeId }
-
-        assertEquals(first, second)
-        // A permutation, not a filter: nothing is dropped or duplicated.
-        assertEquals(lexemes.map { it.lexemeId }.sorted(), first.sorted())
-    }
-
-    @Test
-    fun stableShuffleChangesTheOrderWhenTheSeedChanges() {
-        val lexemes = sixLexemes()
-
-        val seedOne = stableShuffle(lexemes, seed = 1L).map { it.lexemeId }
-        val seedTwo = stableShuffle(lexemes, seed = 2L).map { it.lexemeId }
-
-        // A reshuffle must actually reorder; equal seeds are covered above.
-        assertNotEquals(seedOne, seedTwo)
-    }
-
-    @Test
     fun emptyInputGivesEmptyOutput() {
         assertTrue(groupTrackLexemes(emptyList()).isEmpty())
-        assertTrue(stableShuffle(emptyList(), seed = 7L).isEmpty())
     }
 
     private fun sixLexemes(): List<BrowsedLexeme> = (1L..6L).map { lexemeId ->

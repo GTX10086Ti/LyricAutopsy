@@ -214,6 +214,8 @@ class Ticket24DetailRelinkDeviceTest {
             composeRule.onAllNodes(hasTestTag("track_media_temporary_warning"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
+        // Ticket 17 · layout A: the warning stays in the scrolling body below the
+        // pinned transport, so it is reached the way a learner reaches it.
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("track_media_temporary_warning"))
         composeRule.onNodeWithTag("track_media_temporary_warning", useUnmergedTree = true)

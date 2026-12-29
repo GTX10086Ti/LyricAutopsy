@@ -75,7 +75,6 @@ class GrammarPackProvenanceUiTest {
                     lyricLineDataSource = FakeLyricLineDataSource,
                     onBack = {},
                     lexemeDataSource = FakeLexemeDataSource,
-                    sessionShuffleSeed = 1L,
                     grammarPackFlow = flowOf<GrammarPackEntity?>(grammarPack),
                 )
             }

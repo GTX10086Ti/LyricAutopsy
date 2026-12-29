@@ -132,7 +132,6 @@ class LexemeBrowsingReadOnlyTest {
                     playback = controller,
                     lexemeDataSource = lexemeDao,
                     // Browsing only: the extraction trigger is absent on purpose.
-                    sessionShuffleSeed = 1L,
                 )
             }
         }
@@ -209,7 +208,6 @@ class LexemeBrowsingReadOnlyTest {
                     onBack = {},
                     lexemeDataSource = lexemeDao,
                     lexemeExtraction = extraction,
-                    sessionShuffleSeed = 1L,
                 )
             }
         }
@@ -257,6 +255,10 @@ class LexemeBrowsingReadOnlyTest {
     private fun openLexemeMode() {
         composeRule.onNodeWithTag("lyric_study_body")
             .assertIsDisplayed()
+        // Ticket 17 · layout A: the transport is pinned above the list, so the
+        // mode switch below it may need a scroll first.
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("track_detail_mode_switch"))
         composeRule.onNodeWithTag("mode_lexemes").performClick()
     }
 

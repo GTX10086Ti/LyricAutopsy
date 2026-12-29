@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellati
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -154,6 +155,9 @@ import com.lyricautopsy.app.playback.PlaybackPurpose
 import com.lyricautopsy.app.playback.PlaybackStage
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.playback.PreviewRequest
+import com.lyricautopsy.app.pronunciation.LexemePronunciation
+import com.lyricautopsy.app.pronunciation.LexemePronunciationOwner
+import com.lyricautopsy.app.pronunciation.PronunciationPlayResult
 import com.lyricautopsy.app.usercontent.LexemeUserContent
 import com.lyricautopsy.app.usercontent.FieldOrigin
 import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
@@ -191,7 +195,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.random.Random
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -295,8 +298,9 @@ data class TrackDetailIdentity(
  * default, unchanged since T04) and the single-song lexeme browser. Lexeme
  * browsing is strictly read-only — it never writes Review State/Event rows, so
  * the global SRS due dates are untouched by opening, expanding or previewing a
- * word. [sessionShuffleSeed] is the session's shuffle seed; it is injectable for
- * tests and otherwise random once per opened song.
+ * word. Ticket 17 orders the cards by first appearance in the song, which is the
+ * projection's own line-then-offset order, so a repeated word never moves and
+ * two entries with the same spelling keep their own card.
  *
  * T09 adds the learner's own content to an expanded lexeme card: note, tags,
  * hidden flag, familiarity and a meaning correction. All of it goes through
@@ -325,7 +329,6 @@ fun TrackDetailScreen(
     occurrenceReassignmentRepository: OccurrenceReassignmentRepository? = null,
     /** Test seam for the SAF result; production leaves this null and opens the document picker. */
     userContentTransferImportSource: (() -> String?)? = null,
-    sessionShuffleSeed: Long = Random.Default.nextLong(),
     /**
      * T13 test seam: when non-null, "导出语法请求" hands the generated JSON to
      * this lambda instead of starting the SAF Create Document flow, so a test
@@ -472,6 +475,16 @@ fun TrackDetailScreen(
     studyEligibilityRepository: StudyEligibilityRepository? = null,
     /** Ticket 15 seam: tests inject a store; production uses the app SharedPreferences store. */
     studyMarkerPreferencesStore: StudyMarkerPreferenceStore? = null,
+    /**
+     * Ticket 17: local headword playback for the lexeme cards. Null keeps
+     * previews and older tests on cards without a speaker; production injects
+     * the private file source and the platform player.
+     */
+    lexemePronunciation: LexemePronunciation? = null,
+    /** Ticket 17: 暂无发音 route to a personal recording import. */
+    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    /** Ticket 17: 暂无发音 route to the pronunciation library. */
+    onOpenPronunciationLibrary: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     statusContent: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -645,15 +658,12 @@ fun TrackDetailScreen(
             initialLineApplied = true
         }
     }
-    // Mode, shuffle seed and the expanded card are session state: the seed is
-    // drawn once per opened song and saved, so a process recreation restores the
-    // same order instead of re-shuffling under the learner. A lexeme deep link
-    // starts directly in the card view instead of the default lyric view.
+    // Mode and the expanded card are session state; cards follow the song's own
+    // first-appearance order, so a process recreation cannot reorder them.
     val lexemeModeState = rememberSaveable(deepLinkKey) {
         mutableStateOf(if (track.initialLexemeId != null) MODE_LEXEMES else MODE_LYRICS)
     }
     var lexemeMode by lexemeModeState
-    val sessionSeed by rememberSaveable(track.trackId) { mutableStateOf(sessionShuffleSeed) }
     val expandedLexemeIdState = remember(deepLinkKey) {
         mutableStateOf(track.initialLexemeId ?: NO_EXPANDED_LEXEME)
     }
@@ -1578,10 +1588,12 @@ fun TrackDetailScreen(
     val versionTrackLexemes = remember(trackLexemes, displayedVersion) {
         trackLexemes?.filter { it.belongsToVersion(displayedVersion) }
     }
-    // Group + shuffle once per emitted projection (and per seed), not on every
-    // recomposition or mode toggle.
-    val orderedLexemes = remember(versionTrackLexemes, sessionSeed) {
-        versionTrackLexemes?.let { stableShuffle(groupTrackLexemes(it), sessionSeed) }
+    // Ticket 17: group once per emitted projection; the groups keep the
+    // projection's line-then-offset order, i.e. the first appearance of each
+    // entry in this song. A repeated word stays one card with all its
+    // occurrences, and two identical spellings stay two cards.
+    val orderedLexemes = remember(versionTrackLexemes) {
+        versionTrackLexemes?.let { groupTrackLexemes(it) }
     }
     // Ticket 15: full-list underline spans come from the same active-version
     // projection, grouped by line identity (repeats keep separate spans).
@@ -1684,6 +1696,11 @@ fun TrackDetailScreen(
             // The example reader borrows the parked player from the originating reader.
             if (focusedOccurrence == null) playback?.release()
         }
+    }
+    // Ticket 17: a headword recording is foreground-only, so leaving the reader
+    // ends it. Coordinate with the song and focus in Ticket 18.
+    DisposableEffect(lexemePronunciation) {
+        onDispose { lexemePronunciation?.stop() }
     }
     val currentBackgroundAvailable = rememberUpdatedState(backgroundPlaybackAvailable)
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1892,6 +1909,25 @@ fun TrackDetailScreen(
                         onOpenScope = openLearningScope,
                     )
                 }
+                // Ticket 17 · layout A: the transport stays above the card list,
+                // so playback never scrolls away while listening to a headword.
+                // At large text it converges too, keeping cards reachable.
+                TrackPlaybackBar(
+                    track = track,
+                    decision = healthDecision,
+                    hasMediaSource = mediaSource != null,
+                    audioUri = audioUri,
+                    playback = playback,
+                    state = playbackState,
+                    followPlayback = followPlayback,
+                    positionMs = playbackPositionMs,
+                    durationMs = playbackDurationMs,
+                    seekEnabled = canSeekCurrentTrack,
+                    onToggleFollow = ::togglePlaybackFollowing,
+                    onSeek = ::seekPlayback,
+                    onRelinkAudio = onRelinkAudio,
+                    compact = LocalDensity.current.fontScale >= 1.3f,
+                )
                 val rows = versionTrackLexemes
                 LexemeBrowserSection(
                         modifier = Modifier.weight(1f),
@@ -1907,6 +1943,16 @@ fun TrackDetailScreen(
                         importedFieldsLookup = importedFieldsLookup,
                         grammarPack = grammarPack,
                         grammarState = grammarState,
+                        pronunciation = lexemePronunciation,
+                        // The line the reader is on keeps its card's speaker marked.
+                        activeLineId = contexts
+                            ?.getOrNull(
+                                selectedIndex.coerceIn(0, contexts.lastIndex.coerceAtLeast(0)),
+                            )
+                            ?.current
+                            ?.lyricLineId,
+                        onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                        onOpenPronunciationLibrary = onOpenPronunciationLibrary,
                         onOpenLexemeDetail = lookupHandler?.let { handler ->
                             { lexemeId -> handler(LexemeLookupTarget(lexemeId)) }
                         },
@@ -1984,21 +2030,6 @@ fun TrackDetailScreen(
                         },
                         footerContent = {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                TrackPlaybackBar(
-                                    track = track,
-                                    decision = healthDecision,
-                                    hasMediaSource = mediaSource != null,
-                                    audioUri = audioUri,
-                                    playback = playback,
-                                    state = playbackState,
-                                    followPlayback = followPlayback,
-                                    positionMs = playbackPositionMs,
-                                    durationMs = playbackDurationMs,
-                                    seekEnabled = canSeekCurrentTrack,
-                                    onToggleFollow = ::togglePlaybackFollowing,
-                                    onSeek = ::seekPlayback,
-                                    onRelinkAudio = onRelinkAudio,
-                                )
                                 if (packMissing != null) {
                                     Text(
                                         text = "${packMissing.language.displayName}歌词暂不提取词条：" +
@@ -2238,6 +2269,17 @@ private fun ColumnScope.TrackDetailLyricsMode(
     var pendingAudition by pendingAuditionState
     var followPlayback by followPlaybackState
             val lineContexts = lines.orEmpty()
+            // Ticket 17 · layout A: the fixed transport and the pinned current
+            // line converge at enlarged text or when the reader itself is short,
+            // so the list keeps a usable viewport. A full-height reader at 1.0×
+            // keeps the complete storyboard-A presentation.
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+            val compactFixed = LocalDensity.current.fontScale >= 1.3f ||
+                maxHeight < 640.dp
             LyricLineBrowser(
                 onLookup = onLookup,
                 focusedOccurrence = focusedOccurrence,
@@ -2245,22 +2287,11 @@ private fun ColumnScope.TrackDetailLyricsMode(
                 showStudyMarkers = studyMode && markersEnabled,
                 markedLexemeIds = markedLexemeIds,
                 lineLexemesByLine = lineLexemesByLine,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contexts = lines,
-                lexemeDataSource = lexemeDataSource,
-                // A shrinking line list can leave the saved index past the end.
-                selectedIndex = selectedIndex.coerceIn(
-                    0,
-                    (lineContexts.lastIndex).coerceAtLeast(0),
-                ),
-                revealSelectedContextOnOpen = revealSelectedContextOnLyricsOpen,
-                onSelectedContextRevealed = { revealSelectedContextOnLyricsOpen = false },
-                translationUi = translationUi,
-                onToggleTranslation = onToggleTranslation,
-                onToggleShowTranslations = onToggleShowTranslations,
-                headerContent = {
+                modifier = Modifier.fillMaxSize(),
+                compactFixed = compactFixed,
+                // Ticket 17 · layout A: waveform and transport stay above the
+                // current lyric, its translation and the line list.
+                topContent = {
                     TrackPlaybackBar(
                         track = track,
                         decision = healthDecision,
@@ -2275,6 +2306,29 @@ private fun ColumnScope.TrackDetailLyricsMode(
                         onToggleFollow = onToggleFollow,
                         onSeek = onSeek,
                         onRelinkAudio = onRelinkAudio,
+                        showDiagnostics = false,
+                        compact = compactFixed,
+                    )
+                },
+                contexts = lines,
+                lexemeDataSource = lexemeDataSource,
+                // A shrinking line list can leave the saved index past the end.
+                selectedIndex = selectedIndex.coerceIn(
+                    0,
+                    (lineContexts.lastIndex).coerceAtLeast(0),
+                ),
+                revealSelectedContextOnOpen = revealSelectedContextOnLyricsOpen,
+                onSelectedContextRevealed = { revealSelectedContextOnLyricsOpen = false },
+                translationUi = translationUi,
+                onToggleTranslation = onToggleTranslation,
+                onToggleShowTranslations = onToggleShowTranslations,
+                headerContent = {
+                    // Ticket 17: the transport's diagnostics live in the body so
+                    // the pinned controls stay short above the current lyric.
+                    TrackPlaybackDiagnostics(
+                        decision = healthDecision,
+                        hasMediaSource = mediaSource != null,
+                        state = playbackState,
                     )
                     TrackDetailModeSwitch(
                         lexemeMode = false,
@@ -2610,6 +2664,7 @@ private fun ColumnScope.TrackDetailLyricsMode(
                     }
                 },
             )
+            }
 }
 
 @Composable
@@ -2668,12 +2723,15 @@ internal data class LexemeCardActions(
 )
 
 /**
- * Single-song lexeme mode: a stable shuffled list of this song's learning units.
+ * Single-song lexeme mode: this song's learning units in first-appearance order.
  *
  * The list itself never writes a review verdict, so global SRS due dates cannot
  * move because a learner looked at a word; Review State/Event is owned by the
  * review tickets. What T09 adds is the learner's own note/tag/hidden/familiarity/
  * correction layer, which is stored beside the source data, not inside it.
+ *
+ * Ticket 17 adds the local speaker of every compact card. A tap plays one
+ * recording; it never toggles the card, opens details or writes study data.
  */
 @Composable
 private fun LexemeBrowserSection(
@@ -2705,43 +2763,22 @@ private fun LexemeBrowserSection(
     footerContent: @Composable () -> Unit = {},
     practiceHost: PracticeHost? = null,
     practiceTrackId: Long = 0L,
+    /** Ticket 17: null keeps every card without a speaker (previews, older tests). */
+    pronunciation: LexemePronunciation? = null,
+    /** Ticket 17: the line the reader currently shows, used only for the active speaker. */
+    activeLineId: Long? = null,
+    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     val expandedIndex = lexemes.indexOfFirst { it.lexemeId == expandedLexemeId }
+    // Ticket 17: at enlarged text the hint line yields so the cards keep room.
+    val compactHeader = LocalDensity.current.fontScale >= 1.3f
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // The summary states both numbers: what is on screen and what the song
-        // owns, so a filtered (hidden) card never looks like a deleted lexeme.
-        Text(
-            text = when {
-                userContentRepository == null ->
-                    // No user layer: nothing can be hidden, one number is enough.
-                    if (expandedIndex >= 0) {
-                        "乱序 · 第 ${expandedIndex + 1} / ${lexemes.size} 个词条"
-                    } else {
-                        "乱序 · 共 ${lexemes.size} 个词条"
-                    }
-                expandedIndex >= 0 ->
-                    "乱序 · 第 ${expandedIndex + 1} / ${lexemes.size} 个词条" +
-                        "（可见 ${lexemes.size} / 共 $totalLexemeCount）"
-                else -> "乱序 · 可见 ${lexemes.size} / 共 $totalLexemeCount 个词条"
-            },
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.testTag("lexeme_browser_summary"),
-        )
-        Text(
-            // Hidden cards are reversible, so the state must be visible even when
-            // the hidden lexeme itself is filtered out of the list.
-            text = if (userContentRepository == null) {
-                "本次会话顺序固定；单曲浏览只读，不会改动全局复习计划。"
-            } else {
-                "本次会话顺序固定；笔记、标签与纠正只保存在本机，不会改动全局复习计划。"
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("lexeme_browser_readonly_hint"),
-        )
+        // The hidden toggle stays fixed: it is a control, not information, and it
+        // must stay reachable whatever the list is scrolled to.
         if (hiddenLexemeCount > 0) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2768,6 +2805,47 @@ private fun LexemeBrowserSection(
                 .testTag("lexeme_browser"),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // Ticket 17: the summary and its hints scroll with the cards, so the
+            // list itself always keeps its height under a pinned transport.
+            item(key = "lexeme-browser-header") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // The summary states both numbers: what is on screen and what
+                    // the song owns, so a filtered (hidden) card never looks like
+                    // a deleted lexeme. The order is the song's first appearance.
+                    Text(
+                        text = when {
+                            userContentRepository == null ->
+                                // No user layer: nothing can be hidden, one number.
+                                if (expandedIndex >= 0) {
+                                    "按首次出现 · 第 ${expandedIndex + 1} / ${lexemes.size} 个词条"
+                                } else {
+                                    "按首次出现 · 共 ${lexemes.size} 个词条"
+                                }
+                            expandedIndex >= 0 ->
+                                "按首次出现 · 第 ${expandedIndex + 1} / ${lexemes.size} 个词条" +
+                                    "（可见 ${lexemes.size} / 共 $totalLexemeCount）"
+                            else -> "按首次出现 · 可见 ${lexemes.size} / 共 $totalLexemeCount 个词条"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.testTag("lexeme_browser_summary"),
+                    )
+                    if (!compactHeader) {
+                        Text(
+                            // Hidden cards are reversible, so the state must be
+                            // visible even when the hidden lexeme is filtered out.
+                            text = if (userContentRepository == null) {
+                                "本次会话顺序固定；单曲浏览只读，不会改动全局复习计划。"
+                            } else {
+                                "本次会话顺序固定；笔记、标签与纠正只保存在本机，" +
+                                    "不会改动全局复习计划。"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("lexeme_browser_readonly_hint"),
+                        )
+                    }
+                }
+            }
             if (lexemes.isEmpty()) {
                 item(key = "lexemes-empty") {
                     StudyEmptyState(
@@ -2802,6 +2880,11 @@ private fun LexemeBrowserSection(
                                     lexeme.lexemeId == expandedLexemeId
                                 },
                                 practiceTrackId = practiceTrackId,
+                                pronunciation = pronunciation,
+                                speakerActive = activeLineId != null &&
+                                    lexeme.occurrences.any { it.lyricLineId == activeLineId },
+                                onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                                onOpenPronunciationLibrary = onOpenPronunciationLibrary,
                             )
                         }
                     }
@@ -2828,6 +2911,11 @@ private fun LexemeBrowserSection(
                             lexeme.lexemeId == expandedLexemeId
                         },
                         practiceTrackId = practiceTrackId,
+                        pronunciation = pronunciation,
+                        speakerActive = activeLineId != null &&
+                            lexeme.occurrences.any { it.lyricLineId == activeLineId },
+                        onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                        onOpenPronunciationLibrary = onOpenPronunciationLibrary,
                     )
                 }
             }
@@ -3252,6 +3340,11 @@ private fun GrammarPackExportControls(
  * own buttons, and keeping the toggle off them means pressing "试听原句" can
  * never collapse the card it belongs to.
  *
+ * Ticket 17 adds a speaker that is its own control: a tap plays one local
+ * recording of this exact entry, and never opens, expands or collapses the card.
+ * With nothing playable the same control says 暂无发音 and opens the personal
+ * import and pronunciation library routes instead of starting any audio.
+ *
  * Expansion is state-driven ([expanded]) rather than an animated container, so
  * the expanded content is present in the semantics tree immediately.
  */
@@ -3274,6 +3367,10 @@ private fun LexemeContextCard(
     onReassignOccurrence: ((LineLexeme) -> Unit)? = null,
     practiceHost: PracticeHost? = null,
     practiceTrackId: Long = 0L,
+    pronunciation: LexemePronunciation? = null,
+    speakerActive: Boolean = false,
+    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     // Keyed by the stable lexeme id, not the surface form: homographs across
     // languages or scripts can share a normalized form, so the id is the only
@@ -3314,6 +3411,36 @@ private fun LexemeContextCard(
         FieldOrigin.USER_CORRECTION -> "（我的纠正）"
         FieldOrigin.IMPORTED -> "（导入词典）"
         else -> ""
+    }
+    // Ticket 17: the speaker acts on the entry's identity and its effective
+    // written reading, never on the spelling alone. Availability below is only
+    // what the card shows; a tap asks the library again.
+    val effectiveReading = resolvedFields.pronunciation.value
+        ?.takeIf { !resolvedFields.pronunciation.isMissing }
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+    val pronunciationOwner = remember(
+        lexeme.lexemeId,
+        lexemeLanguage,
+        lexeme.normalizedForm,
+        effectiveReading,
+    ) {
+        LexemePronunciationOwner(
+            lexemeId = lexeme.lexemeId,
+            language = lexemeLanguage,
+            normalizedForm = lexeme.normalizedForm,
+            reading = effectiveReading,
+        )
+    }
+    var playableCount by remember(pronunciationOwner, pronunciation) {
+        mutableStateOf<Int?>(null)
+    }
+    var speakerStatus by remember(pronunciationOwner) { mutableStateOf<String?>(null) }
+    var missingAudioOpen by remember(pronunciationOwner) { mutableStateOf(false) }
+    val speakerScope = rememberCoroutineScope()
+    LaunchedEffect(pronunciationOwner, pronunciation) {
+        // Reading availability is silent: it starts no audio and writes nothing.
+        playableCount = pronunciation?.candidates(pronunciationOwner)?.size
     }
     StudySectionCard {
         Column(
@@ -3359,6 +3486,41 @@ private fun LexemeContextCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (pronunciation != null) {
+                        LexemeSpeakerControl(
+                            headword = lexeme.normalizedForm,
+                            reading = effectiveReading,
+                            missing = playableCount == 0,
+                            active = speakerActive,
+                            tagSuffix = tagSuffix,
+                            onClick = {
+                                if (playableCount == 0) {
+                                    missingAudioOpen = true
+                                } else {
+                                    speakerScope.launch {
+                                        when (
+                                            val result = pronunciation.play(pronunciationOwner)
+                                        ) {
+                                            is PronunciationPlayResult.None -> {
+                                                // The file vanished since the card was
+                                                // composed: state it instead of playing.
+                                                playableCount = 0
+                                                speakerStatus = null
+                                                missingAudioOpen = true
+                                            }
+                                            is PronunciationPlayResult.Failed -> {
+                                                playableCount = 0
+                                                speakerStatus = result.reason
+                                            }
+                                            is PronunciationPlayResult.Played -> {
+                                                speakerStatus = null
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
                 Text(
                     text = "${
@@ -3385,6 +3547,16 @@ private fun LexemeContextCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                speakerStatus?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .testTag("lexeme_speaker_status_$tagSuffix")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
                 if (onOpenLexemeDetail != null) {
                     TextButton(
                         onClick = { onOpenLexemeDetail(lexeme.lexemeId) },
@@ -3420,6 +3592,105 @@ private fun LexemeContextCard(
                     practiceHost = practiceHost,
                     practiceTrackId = practiceTrackId,
                 )
+            }
+        }
+    }
+    if (missingAudioOpen && pronunciation != null) {
+        MissingPronunciationDialog(
+            headword = lexeme.normalizedForm,
+            onImportPersonal = {
+                missingAudioOpen = false
+                onOpenPersonalPronunciationImport(lexemeLanguage)
+            },
+            onOpenLibrary = {
+                missingAudioOpen = false
+                onOpenPronunciationLibrary(lexemeLanguage)
+            },
+            onDismiss = { missingAudioOpen = false },
+        )
+    }
+}
+
+/**
+ * Ticket 17: the compact card's speaker. It is deliberately a separate control
+ * from the card header so a tap can never toggle the card, and its label names
+ * the entry (headword and written reading) instead of only saying "play".
+ */
+@Composable
+private fun LexemeSpeakerControl(
+    headword: String,
+    reading: String?,
+    missing: Boolean,
+    active: Boolean,
+    tagSuffix: Long,
+    onClick: () -> Unit,
+) {
+    val label = if (missing) "暂无发音" else "朗读"
+    val description = buildString {
+        if (missing) append("暂无发音「$headword」") else append("朗读词头「$headword」")
+        reading?.let { append(" 读音 $it") }
+    }
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier
+            .testTag("lexeme_speaker_$tagSuffix")
+            .semantics {
+                contentDescription = description
+                if (active) stateDescription = "当前句词条"
+            },
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (active) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+    }
+}
+
+/**
+ * Ticket 17: nothing playable for this entry. The dialog offers the two honest
+ * routes (personal import and the pronunciation library) and starts no audio,
+ * so missing media never turns into a network request or a playback change.
+ */
+@Composable
+private fun MissingPronunciationDialog(
+    headword: String,
+    onImportPersonal: () -> Unit,
+    onOpenLibrary: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Card(modifier = Modifier.testTag("lexeme_missing_pronunciation_sheet")) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "暂无发音",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.testTag("lexeme_missing_pronunciation_title"),
+                )
+                Text(
+                    text = "「$headword」当前没有可播放的本地录音。可以导入个人录音，" +
+                        "或在发音库中安装、启用发音包。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                TextButton(
+                    onClick = onImportPersonal,
+                    modifier = Modifier.testTag("lexeme_missing_pronunciation_import"),
+                ) { Text("导入个人录音") }
+                TextButton(
+                    onClick = onOpenLibrary,
+                    modifier = Modifier.testTag("lexeme_missing_pronunciation_manage"),
+                ) { Text("管理发音") }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("lexeme_missing_pronunciation_close"),
+                ) { Text("关闭") }
             }
         }
     }
@@ -4308,6 +4579,14 @@ private fun TrackPlaybackBar(
     onToggleFollow: () -> Unit,
     onSeek: (Long) -> Unit,
     onRelinkAudio: (() -> Unit)? = null,
+    /** Ticket 17: the reader keeps these texts in its body to stay compact. */
+    showDiagnostics: Boolean = true,
+    /**
+     * Ticket 17 · layout A at large text or a short viewport: the transport keeps
+     * the same controls and tags but drops to two tight rows so the pinned
+     * current lyric and the line list keep a usable viewport.
+     */
+    compact: Boolean = false,
 ) {
     val blocked = decision.isUnavailable
     val parked = state as? PlaybackState.MainPausedForPreview
@@ -4322,8 +4601,8 @@ private fun TrackPlaybackBar(
             .testTag("track_playback_bar"),
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 4.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -4342,97 +4621,138 @@ private fun TrackPlaybackBar(
                         }
                     },
                     enabled = playback != null && audioUri != null && !blocked,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier
+                        .heightIn(min = if (compact) 40.dp else 48.dp)
                         .testTag("main_play_pause")
                         .semantics { contentDescription = mainLabel },
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(if (mainLabel == "暂停整曲") "Ⅱ" else "▶")
-                        Text(mainLabel)
+                        if (!compact) Text(mainLabel)
                     }
                 }
                 Text(
                     text = if (audioUri == null || blocked) "音频不可用" else mainStateLabel(state),
                     style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
+                        .weight(1f)
                         .testTag("main_play_state")
                         .semantics { liveRegion = LiveRegionMode.Polite },
                 )
                 androidx.compose.material3.TextButton(
                     onClick = onToggleFollow,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier
+                        .heightIn(min = if (compact) 40.dp else 48.dp)
                         .testTag("follow_playback")
                         .semantics { this[androidx.compose.ui.semantics.SemanticsProperties.ToggleableState] =
                             if (followPlayback) androidx.compose.ui.state.ToggleableState.On
                             else androidx.compose.ui.state.ToggleableState.Off },
-                ) { Text(if (followPlayback) "跟随播放：开" else "跟随播放：关") }
+                ) {
+                    Text(
+                        text = if (compact) {
+                            if (followPlayback) "跟随：开" else "跟随：关"
+                        } else {
+                            if (followPlayback) "跟随播放：开" else "跟随播放：关"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(formatPlaybackTime(positionMs), modifier = Modifier.testTag("playback_elapsed"))
-                Text(formatPlaybackTime(durationMs), modifier = Modifier.testTag("playback_duration"))
-            }
-            Slider(
-                value = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat(),
-                onValueChange = { onSeek(it.toLong()) },
-                enabled = seekEnabled && durationMs > 0L,
-                valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("playback_seek")
-                    .semantics { contentDescription = "播放进度" },
-            )
-            Text(
-                text = "音频状态：${if (!hasMediaSource) "未关联音频" else mediaHealthLabel(decision)}",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("track_media_health"),
-            )
-            if (decision.isTemporary) {
                 Text(
-                    text = decision.warning ?: MEDIA_TEMPORARY_WARNING,
+                    text = formatPlaybackTime(positionMs),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.testTag("playback_elapsed"),
+                )
+                Slider(
+                    value = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat(),
+                    onValueChange = { onSeek(it.toLong()) },
+                    enabled = seekEnabled && durationMs > 0L,
+                    valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
                     modifier = Modifier
-                        .testTag("track_media_temporary_warning")
-                        .semantics { liveRegion = LiveRegionMode.Polite },
+                        .weight(1f)
+                        .then(if (compact) Modifier.height(28.dp) else Modifier)
+                        .testTag("playback_seek")
+                        .semantics { contentDescription = "播放进度" },
+                )
+                Text(
+                    text = formatPlaybackTime(durationMs),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("playback_duration"),
+                )
+            }
+            if (showDiagnostics) {
+                TrackPlaybackDiagnostics(
+                    decision = decision,
+                    hasMediaSource = hasMediaSource,
+                    state = state,
                 )
             }
             if (blocked || audioUri == null) {
+                // Ticket 17 · layout A: this state stays compact. The transport is
+                // pinned above the current lyric and the card list, and a tall
+                // unavailable panel would leave no reading space at all. The
+                // recovery action moves onto the reason's own row.
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("audio_unavailable_card"),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Text(
-                        text = MEDIA_UNAVAILABLE_TITLE,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .testTag("main_play_unavailable")
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                    Text(
-                        text = MEDIA_UNAVAILABLE_MESSAGE,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.testTag("main_play_unavailable_detail"),
-                    )
-                    Text(
-                        text = "原因：${decision.unavailableReason}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag("main_play_unavailable_reason"),
-                    )
-                    if (onRelinkAudio != null) {
-                        OutlinedButton(
-                            onClick = onRelinkAudio,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = MEDIA_UNAVAILABLE_TITLE,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.error,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("track_relink_audio"),
-                        ) { Text("重新关联音频") }
+                                .testTag("main_play_unavailable")
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                        Text(
+                            text = MEDIA_UNAVAILABLE_MESSAGE,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("main_play_unavailable_detail"),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "原因：${decision.unavailableReason}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("main_play_unavailable_reason"),
+                        )
+                        if (onRelinkAudio != null) {
+                            TextButton(
+                                onClick = onRelinkAudio,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("track_relink_audio"),
+                            ) { Text("重新关联音频") }
+                        }
                     }
                 }
             }
@@ -4468,15 +4788,47 @@ private fun TrackPlaybackBar(
                     Text("重试本句")
                 }
             }
-            Text(
-                text = previewStatusLabel(state),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier
-                    .testTag("preview_status")
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            )
         }
     }
+}
+
+/**
+ * Ticket 17 · layout A: the transport's text diagnostics. The reader keeps them
+ * in the scrolling body below the pinned controls so the transport stays short;
+ * other call sites render them inside the bar itself.
+ */
+@Composable
+private fun TrackPlaybackDiagnostics(
+    decision: MediaHealthDecision,
+    hasMediaSource: Boolean,
+    state: PlaybackState,
+) {
+    Text(
+        text = "音频状态：${if (!hasMediaSource) "未关联音频" else mediaHealthLabel(decision)}",
+        style = MaterialTheme.typography.bodySmall,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.testTag("track_media_health"),
+    )
+    if (decision.isTemporary) {
+        Text(
+            text = decision.warning ?: MEDIA_TEMPORARY_WARNING,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier
+                .testTag("track_media_temporary_warning")
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+    Text(
+        text = previewStatusLabel(state),
+        style = MaterialTheme.typography.bodySmall,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .testTag("preview_status")
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    )
 }
 
 @Composable
@@ -4484,6 +4836,18 @@ private fun LyricLineBrowser(
     onLookup: ((LexemeLookupTarget) -> Unit)?,
     focusedOccurrence: Long?,
     modifier: Modifier = Modifier,
+    /**
+     * Ticket 17 · layout A: the waveform and transport, rendered above the
+     * pinned current lyric, its translation and the line list so they stay in
+     * view. Empty keeps a caller's list-only header.
+     */
+    topContent: @Composable () -> Unit = {},
+    /**
+     * Ticket 17 · layout A at large text or a short viewport: the pinned
+     * current-line card converges to a one-line summary with an expand entry,
+     * so the line list keeps a viewport a row can actually use.
+     */
+    compactFixed: Boolean = false,
     /** Ticket 15: projection-backed underline rendering (off keeps pre-marker behavior). */
     studyMode: Boolean = false,
     showStudyMarkers: Boolean = false,
@@ -4601,6 +4965,18 @@ private fun LyricLineBrowser(
     // The keyboard lifts the whole reading area, so the floating control keeps
     // the same bottom-right place above it instead of drifting over the text.
     Column(modifier = modifier.fillMaxSize().then(practiceImePadding)) {
+        // Ticket 17: the transport is pinned above everything the learner reads.
+        // It is height-capped with its own scroll so the current lyric and the
+        // line list always keep room, even at large text on a narrow screen.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 300.dp)
+                .verticalScroll(rememberScrollState())
+                .testTag("pinned_transport"),
+        ) {
+            topContent()
+        }
         when {
             contexts == null -> {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -4627,38 +5003,66 @@ private fun LyricLineBrowser(
                 val currentLine = current.current
                 val lineIndex = selectedIndex.coerceIn(0, contexts.lastIndex)
                 val practiceOnCurrent = practiceLineId == currentLine.lyricLineId
-                LyricContextCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 168.dp)
-                        .verticalScroll(rememberScrollState()),
-                    onLookup = onLookup,
-                    focusedOccurrence = focusedOccurrence,
-                    context = current,
-                    lineIndex = lineIndex,
-                    lineCount = contexts.size,
-                    onPrevious = {
-                        if (lineIndex > 0) onSelectIndex(lineIndex - 1)
-                    },
-                    onNext = {
-                        if (lineIndex < contexts.lastIndex) onSelectIndex(lineIndex + 1)
-                    },
-                    startTimeText = formatLyricTime(
-                        LyricTimingLayers.from(currentLine).normalized.startTimeMs,
-                    ),
-                    lineLexemes = lineLexemes,
-                    studyMode = studyMode,
-                    showStudyMarkers = showStudyMarkers,
-                    markedLexemeIds = markedLexemeIds,
-                    translationUi = translationUi,
-                    onToggleTranslation = onToggleTranslation,
-                    practiceExpanded = practiceOnCurrent,
-                    practiceAvailable = canPlayAudio &&
-                        (isPracticeRange(currentLine) || (trackDurationMs ?: 0L) >= 50L) &&
-                        ((trackDurationMs ?: 0L) < 1L || (trackDurationMs ?: 0L) >= 50L),
-                    onOpenPractice = { onOpenPractice(currentLine) },
-                    onClosePractice = onClosePractice,
+                // Ticket 17: at large text the pinned card starts collapsed and
+                // expands on request, so the list below keeps a usable height.
+                var compactCardExpanded by rememberSaveable(currentLine.lyricLineId) {
+                    mutableStateOf(false)
+                }
+                val startTimeText = formatLyricTime(
+                    LyricTimingLayers.from(currentLine).normalized.startTimeMs,
                 )
+                if (compactFixed && !compactCardExpanded) {
+                    CompactLyricContextCard(
+                        context = current,
+                        lineIndex = lineIndex,
+                        lineCount = contexts.size,
+                        startTimeText = startTimeText,
+                        translationUi = translationUi,
+                        onPrevious = {
+                            if (lineIndex > 0) onSelectIndex(lineIndex - 1)
+                        },
+                        onNext = {
+                            if (lineIndex < contexts.lastIndex) onSelectIndex(lineIndex + 1)
+                        },
+                        onExpand = { compactCardExpanded = true },
+                    )
+                } else {
+                    LyricContextCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = if (compactFixed) 220.dp else 168.dp)
+                            .verticalScroll(rememberScrollState()),
+                        onLookup = onLookup,
+                        focusedOccurrence = focusedOccurrence,
+                        context = current,
+                        lineIndex = lineIndex,
+                        lineCount = contexts.size,
+                        onPrevious = {
+                            if (lineIndex > 0) onSelectIndex(lineIndex - 1)
+                        },
+                        onNext = {
+                            if (lineIndex < contexts.lastIndex) onSelectIndex(lineIndex + 1)
+                        },
+                        startTimeText = startTimeText,
+                        lineLexemes = lineLexemes,
+                        studyMode = studyMode,
+                        showStudyMarkers = showStudyMarkers,
+                        markedLexemeIds = markedLexemeIds,
+                        translationUi = translationUi,
+                        onToggleTranslation = onToggleTranslation,
+                        practiceExpanded = practiceOnCurrent,
+                        practiceAvailable = canPlayAudio &&
+                            (isPracticeRange(currentLine) || (trackDurationMs ?: 0L) >= 50L) &&
+                            ((trackDurationMs ?: 0L) < 1L || (trackDurationMs ?: 0L) >= 50L),
+                        onOpenPractice = { onOpenPractice(currentLine) },
+                        onClosePractice = onClosePractice,
+                        onCollapse = if (compactFixed) {
+                            { compactCardExpanded = false }
+                        } else {
+                            null
+                        },
+                    )
+                }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn(
                         state = listState,
@@ -4860,6 +5264,8 @@ private fun LyricContextCard(
     practiceAvailable: Boolean = false,
     onOpenPractice: () -> Unit = {},
     onClosePractice: () -> Unit = {},
+    /** Ticket 17: non-null only when the expanded card can fold back to a summary. */
+    onCollapse: (() -> Unit)? = null,
 ) {
     Card(
         modifier = modifier
@@ -4871,6 +5277,21 @@ private fun LyricContextCard(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (onCollapse != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        onClick = onCollapse,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .testTag("lyric_context_collapse"),
+                    ) { Text("收起当前句", style = MaterialTheme.typography.labelSmall) }
+                }
+            }
             LyricContextLine(
                 label = "上一句",
                 text = context.previous?.normalizedText ?: "（无上一句）",
@@ -4930,6 +5351,100 @@ private fun LyricContextCard(
                 text = context.next?.normalizedText ?: "（无下一句）",
                 tagPrefix = "next",
             )
+        }
+    }
+}
+
+/**
+ * Ticket 17 · layout A at large text: the pinned current line as one summary row
+ * with its own expand entry. It keeps the same tags as the full card, so the
+ * line, its clock, the neighbour actions and 精听 remain reachable, while the
+ * scrolling list below keeps a viewport a row can actually use.
+ */
+@Composable
+private fun CompactLyricContextCard(
+    context: LyricLineContext,
+    lineIndex: Int,
+    lineCount: Int,
+    startTimeText: String,
+    translationUi: TranslationUiState,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onExpand: () -> Unit,
+) {
+    val line = context.current
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("lyric_context_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "▶ 当前句",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("current_line_marker"),
+                )
+                Text(
+                    text = startTimeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.testTag("current_line_time"),
+                )
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = onPrevious,
+                    enabled = lineIndex > 0,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .testTag("line_previous")
+                        .semantics { contentDescription = "上一句" },
+                ) { Text("‹") }
+                TextButton(
+                    onClick = onNext,
+                    enabled = lineIndex < lineCount - 1,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .testTag("line_next")
+                        .semantics { contentDescription = "下一句" },
+                ) { Text("›") }
+                TextButton(
+                    onClick = onExpand,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .testTag("lyric_context_expand")
+                        .semantics { contentDescription = "展开当前句全文" },
+                ) { Text("展开", style = MaterialTheme.typography.labelSmall) }
+            }
+            Text(
+                text = line.normalizedText.ifBlank { "（空行）" },
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("current_lyric_text"),
+            )
+            val translation = line.translationText?.takeIf { it.isNotBlank() }
+            if (translation != null && translationUi.shows(line.lyricLineId)) {
+                Text(
+                    text = translation,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("current_line_translation"),
+                )
+            }
         }
     }
 }

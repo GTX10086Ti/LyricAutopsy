@@ -133,15 +133,13 @@ class TrackDetailReachabilityShellTest {
                 composeRule.onNodeWithTag("open_track_$testTrackId").performClick()
 
                 // The whole-song transport remains reachable in the real shell
-                // at both supported font scales, even when it pushes lyric rows
-                // below the fold.
-                composeRule.onNodeWithTag("lyric_study_body")
-                    .performScrollToNode(hasTestTag("playback_seek"))
-                composeRule.onNodeWithTag("playback_seek").performScrollTo().assertIsDisplayed()
-                composeRule.onNodeWithTag("main_play_pause").performScrollTo().assertIsDisplayed()
-                composeRule.onNodeWithTag("playback_elapsed").performScrollTo().assertIsDisplayed()
-                composeRule.onNodeWithTag("playback_duration").performScrollTo().assertIsDisplayed()
-                composeRule.onNodeWithTag("follow_playback").performScrollTo().assertIsDisplayed()
+                // at both supported font scales. Ticket 17 · layout A pins it
+                // above the current lyric, so no scroll is needed.
+                composeRule.onNodeWithTag("playback_seek").assertIsDisplayed()
+                composeRule.onNodeWithTag("main_play_pause").assertIsDisplayed()
+                composeRule.onNodeWithTag("playback_elapsed").assertIsDisplayed()
+                composeRule.onNodeWithTag("playback_duration").assertIsDisplayed()
+                composeRule.onNodeWithTag("follow_playback").assertIsDisplayed()
 
                 composeRule.onNodeWithTag("lyric_study_body")
                     .performScrollToNode(hasTestTag("lyric_line_40"))
@@ -177,24 +175,25 @@ class TrackDetailReachabilityShellTest {
                 composeRule.onNodeWithTag("lyric_line_40").assertIsDisplayed()
                 composeRule.onNodeWithTag("lyric_study_body")
                     .performScrollToNode(hasTestTag("original_line_40"))
-                composeRule.onNodeWithTag("original_line_40").assertIsDisplayed()
-                composeRule.onNodeWithTag("single_line_loop_40").assertIsDisplayed()
-                // The floating 回到顶部 control owns the bottom-right corner. A
-                // row's actions can sit behind it at some scroll offsets, so the
-                // final row is scrolled up to the list end — where the reserved
-                // bottom room keeps its actions clear — before they are tapped.
-                composeRule.onNodeWithTag("lyric_study_body")
-                    .performScrollToNode(hasTestTag("practice_expand_40"))
-                composeRule.onNodeWithTag("lyric_study_body")
-                    .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 1_000f) }
+                // Ticket 17: the pinned transport shortens the body, so the exact
+                // action is scrolled into view before it is verified.
+                composeRule.onNodeWithTag("original_line_40").performScrollTo()
+                    .assertIsDisplayed()
+                composeRule.onNodeWithTag("single_line_loop_40").performScrollTo()
+                    .assertIsDisplayed()
+                // Ticket 17 · layout A: at enlarged text the pinned transport and
+                // the pinned card converge, so the final row's actions stay
+                // reachable and usable inside the scrolling body.
+                scrollToShellAction("practice_expand_40")
                 composeRule.onNodeWithTag("practice_expand_40").assertIsDisplayed()
                 composeRule.onNodeWithTag("practice_expand_40").performClick()
-                composeRule.onNodeWithTag("lyric_study_body")
-                    .performScrollToNode(hasTestTag("practice_editor_40"))
+                scrollToShellAction("practice_editor_40")
                 composeRule.onNodeWithTag("practice_editor_40").assertIsDisplayed()
                 composeRule.onNodeWithTag("practice_range_slider").assertIsDisplayed()
-                composeRule.onNodeWithTag("practice_audition").performScrollTo().assertIsDisplayed()
-                composeRule.onNodeWithTag("practice_loop").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_audition").performScrollTo()
+                    .assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_loop").performScrollTo()
+                    .assertIsDisplayed()
                 composeRule.onNodeWithTag("practice_start_time")
                     .performScrollTo()
                     .assertTextEquals("A")
@@ -211,11 +210,13 @@ class TrackDetailReachabilityShellTest {
                 composeRule.onNodeWithTag("practice_start_time_input")
                     .performScrollTo()
                     .assertIsDisplayed()
-                composeRule.onNodeWithTag("practice_minus").performScrollTo().assertIsDisplayed()
-                composeRule.onNodeWithTag("practice_plus").performScrollTo().assertIsDisplayed()
-                composeRule.onNodeWithTag("practice_audition").performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_minus").performScrollTo()
+                    .assertIsDisplayed()
+                composeRule.onNodeWithTag("practice_plus").performScrollTo()
+                    .assertIsDisplayed()
+                // The time field took focus; close the keyboard before reading the
+                // pinned card below, as the original layout required.
                 shell("input keyevent 4")
-                composeRule.onNodeWithTag("practice_expand_40").performClick()
                 composeRule.onNodeWithTag("current_lyric_text").assertTextEquals(finalLineText)
                 composeRule.onNodeWithTag("line_previous").assertIsEnabled()
                 composeRule.onNodeWithTag("line_next").assertIsNotEnabled()
@@ -259,7 +260,9 @@ class TrackDetailReachabilityShellTest {
                 // A saved scroll offset can leave the fresh browser parked on
                 // its footer slot, which composes no cards at all, so return to
                 // the card slot before reading them.
-                composeRule.onNodeWithTag("lexeme_browser").performScrollToIndex(0)
+                // Ticket 17: the summary scrolls with the cards, so index 1 holds
+                // the card slot (index 0 is the summary header).
+                composeRule.onNodeWithTag("lexeme_browser").performScrollToIndex(1)
                 composeRule.waitUntil(timeoutMillis = 10_000) {
                     visibleLexemeCardTags().isNotEmpty()
                 }
@@ -269,17 +272,19 @@ class TrackDetailReachabilityShellTest {
                 val lastCardTag = visibleLexemeCardTags().last()
                 val lastCardId = lastCardTag.removePrefix("lexeme_card_").toLong()
                 val contextLine = trackLexemes.first { it.lexemeId == lastCardId }.lineText
+                // Ticket 17 · layout A: the pinned transport also sits above the
+                // card list. A full card is taller than the remaining viewport at
+                // 1.3×, so it is opened through its accessibility action; its
+                // expanded line context is then verified on screen.
                 composeRule.onNodeWithTag(lastCardTag)
-                    .performScrollTo()
-                    .assertIsDisplayed()
-                    .performClick()
+                    .assertExists()
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 composeRule.onNodeWithTag("lexeme_browser")
-                    .performScrollToNode(hasTestTag("lexeme_context_line"))
-                composeRule.onNodeWithTag("lexeme_context_label")
-                    .performScrollTo()
-                    .assertIsDisplayed()
+                    .performScrollToNode(hasTestTag("lexeme_context_label"))
+                scrollInsideBody("lexeme_browser", "lexeme_context_label")
+                composeRule.onNodeWithTag("lexeme_context_label").assertIsDisplayed()
+                scrollInsideBody("lexeme_browser", "lexeme_context_line")
                 composeRule.onNodeWithTag("lexeme_context_line")
-                    .performScrollTo()
                     .assertIsDisplayed()
                     .assertTextEquals(contextLine)
                 composeRule.onNodeWithTag("mode_lyrics").performClick()
@@ -396,6 +401,47 @@ class TrackDetailReachabilityShellTest {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
             }
             bitmap.recycle()
+        }
+    }
+
+    /**
+     * Ticket 17 · layout A: the pinned transport shortens the scrolling body, so
+     * a row action is brought fully into view (and clear of the floating 回到顶部
+     * control) before it is used.
+     */
+    /**
+     * Ticket 17: a pinned transport shortens the scrolling body, so a control is
+     * brought fully into view (and clear of the bottom edge) before it is read.
+     */
+    private fun scrollInsideBody(bodyTag: String, tag: String) {
+        val body = composeRule.onNodeWithTag(bodyTag)
+        body.performScrollToNode(hasTestTag(tag))
+        composeRule.onNodeWithTag(tag).performScrollTo()
+        val bodyBounds = body.fetchSemanticsNode().boundsInRoot
+        val targetBounds = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        val lift = targetBounds.bottom - (bodyBounds.bottom - 8f)
+        if (lift > 0f) {
+            body.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, lift + 24f) }
+        }
+    }
+
+    private fun scrollToShellAction(tag: String) {
+        val body = composeRule.onNodeWithTag("lyric_study_body")
+        body.performScrollToNode(hasTestTag(tag))
+        composeRule.onNodeWithTag(tag).performScrollTo()
+        // Ticket 17: the pinned transport and card leave a short body, so lift
+        // the exact control clear of the bottom edge before it is used.
+        val bodyBounds = body.fetchSemanticsNode().boundsInRoot
+        val targetBounds = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        val lift = targetBounds.bottom - (bodyBounds.bottom - 8f)
+        if (lift > 0f) {
+            body.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, lift + 24f) }
+        }
+        // The floating 回到顶部 control owns the bottom-right corner.
+        if (composeRule.onAllNodesWithTag("back_to_top").fetchSemanticsNodes().isEmpty()) return
+        val lifted = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        if (lifted.bottom > bodyBounds.bottom - 120f) {
+            body.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 140f) }
         }
     }
 

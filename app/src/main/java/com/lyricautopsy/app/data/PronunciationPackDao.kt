@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import com.lyricautopsy.app.pronunciation.ManagedPronunciationPack
+import com.lyricautopsy.app.pronunciation.PersonalPronunciationRow
 import com.lyricautopsy.app.pronunciation.PronunciationCandidateRow
 
 /**
@@ -162,4 +163,24 @@ interface PronunciationPackDao {
         language: String,
         normalizedForm: String,
     ): List<PronunciationCandidateRow>
+
+    /**
+     * Ticket 17: the personal recordings explicitly attached to one lexeme's
+     * pronunciation target, in the learner's order. Pack-owned rows are excluded
+     * here because they are matched by reading instead of by owner.
+     */
+    @Query(
+        """
+        SELECT r.recordingUuid AS recordingUuid, r.label AS label,
+               l.customLabel AS customLabel, r.readingKey AS readingKey,
+               r.relativePath AS relativePath, l.sortOrder AS sortOrder,
+               COALESCE(l.preferred, 0) AS preferred
+        FROM pronunciation_links AS l
+        INNER JOIN pronunciation_targets AS t ON t.id = l.targetId
+        INNER JOIN pronunciation_recordings AS r ON r.recordingUuid = l.recordingUuid
+        WHERE t.lexemeId = :lexemeId AND r.packUuid IS NULL
+        ORDER BY l.sortOrder ASC, r.recordingUuid ASC
+        """,
+    )
+    suspend fun personalAttachments(lexemeId: Long): List<PersonalPronunciationRow>
 }

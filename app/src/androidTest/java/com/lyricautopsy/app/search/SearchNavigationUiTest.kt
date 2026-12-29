@@ -62,7 +62,6 @@ class SearchNavigationUiTest {
                     lexemeDataSource = FakeLexemeDataSource(rows()),
                     onBack = {},
                     activeVersionUuid = ACTIVE_VERSION,
-                    sessionShuffleSeed = 42L,
                 )
             }
         }

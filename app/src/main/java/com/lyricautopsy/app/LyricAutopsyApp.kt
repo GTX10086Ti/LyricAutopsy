@@ -117,7 +117,9 @@ import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackSessionEntryPoint
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.pronunciation.AndroidPronunciationPackEnvironment
+import com.lyricautopsy.app.pronunciation.DefaultLexemePronunciation
 import com.lyricautopsy.app.pronunciation.ExternalLinkLauncher
+import com.lyricautopsy.app.pronunciation.MediaPlayerLexemePronunciationPlayer
 import com.lyricautopsy.app.pronunciation.PronunciationLanguage
 import com.lyricautopsy.app.pronunciation.PronunciationLibraryScreen
 import com.lyricautopsy.app.pronunciation.PronunciationPackEnvironment
@@ -125,6 +127,7 @@ import com.lyricautopsy.app.pronunciation.PronunciationPackImportScreen
 import com.lyricautopsy.app.pronunciation.PronunciationPackPicker
 import com.lyricautopsy.app.pronunciation.PronunciationPackRepository
 import com.lyricautopsy.app.pronunciation.PronunciationResourceCatalog
+import com.lyricautopsy.app.pronunciation.RoomLexemePronunciationSource
 import com.lyricautopsy.app.review.REVIEW_EVENT_WRITE_ERROR_TEST_TAG
 import com.lyricautopsy.app.review.ReviewEventWriter
 import com.lyricautopsy.app.review.ReviewFinalResult
@@ -313,6 +316,20 @@ fun LyricAutopsyApp(
     }
     val packRepository = remember(database, packEnvironment) {
         database?.let { db -> PronunciationPackRepository(db, packEnvironment) }
+    }
+    // Ticket 17: song cards hear the headword from the same installed library.
+    // The source re-reads the recording rows and the private file on every tap,
+    // and the player decodes one local file; nothing here reaches the network.
+    val lexemePronunciation = remember(database, packEnvironment) {
+        database?.let { db ->
+            DefaultLexemePronunciation(
+                source = RoomLexemePronunciationSource(db.pronunciationPackDao(), packEnvironment),
+                player = MediaPlayerLexemePronunciationPlayer(),
+            )
+        }
+    }
+    DisposableEffect(lexemePronunciation) {
+        onDispose { lexemePronunciation?.stop() }
     }
     LaunchedEffect(packRepository) {
         if (packRepository != null) {
@@ -1061,6 +1078,18 @@ fun LyricAutopsyApp(
                             importedFieldsLookup = importedFieldsLookup,
                             scopeRepository = learningScopeRepository,
                             studyEligibilityRepository = studyEligibilityRepository,
+                            // Ticket 17: a card speaker plays the installed local
+                            // recording; 暂无发音 routes to the same 发音库 surface
+                            // until personal import lands there.
+                            lexemePronunciation = lexemePronunciation,
+                            onOpenPersonalPronunciationImport = { language ->
+                                pronunciationLibraryFocusLanguage = language
+                                pronunciationLibraryOpen = true
+                            },
+                            onOpenPronunciationLibrary = { language ->
+                                pronunciationLibraryFocusLanguage = language
+                                pronunciationLibraryOpen = true
+                            },
                             onOpenLyricManagement = {
                                 if (lyricVersionManagementSource == null) {
                                     unavailableMessage = "无法打开歌词管理：歌词数据层不可用。"

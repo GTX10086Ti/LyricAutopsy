@@ -305,17 +305,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 17 — Hear the headword from the layout A song reader
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 01, Ticket 12
 - **What to build:** Play のこる from a 残る card under the lyric 残って while keeping the waveform, transport and current line in view.
 - **Reference:** Stories 1–5, 9–10, 22 · Checks 2, 9, 12, 45 (first playback)
 
 ### Acceptance criteria
 
-- [ ] Follow A in the existing reader. Keep waveform, playback and practice controls above the current lyric, optional translation and list. Order cards by first appearance, retain all repetition targets and split distinct identities even for equal spelling.
-- [ ] Show headword, effective reading, short gloss and separately labelled speaker on the compact card. Play the matching local recording once from collapsed and expanded states without toggling either. Opening and expanding are silent.
-- [ ] Recheck file availability on tap. With zero playable files show 暂无发音 and routes to personal import and library management. Verify missing audio never initiates a network request, pauses playback or changes study data. Use fixtures for later management actions.
-- [ ] On MuMu compare A 01 for pinned content, repeated entries, compact and expanded cards, active speaker, missing translation and missing audio. Delete captures immediately after comparison.
+- [x] Follow A in the existing reader. Keep waveform, playback and practice controls above the current lyric, optional translation and list. Order cards by first appearance, retain all repetition targets and split distinct identities even for equal spelling.
+- [x] Show headword, effective reading, short gloss and separately labelled speaker on the compact card. Play the matching local recording once from collapsed and expanded states without toggling either. Opening and expanding are silent.
+- [x] Recheck file availability on tap. With zero playable files show 暂无发音 and routes to personal import and library management. Verify missing audio never initiates a network request, pauses playback or changes study data. Use fixtures for later management actions.
+- [x] On MuMu compare A 01 for pinned content, repeated entries, compact and expanded cards, active speaker, missing translation and missing audio. Delete captures immediately after comparison.
+
+**Verification** — The reader now follows layout A: the transport sits above the pinned current line, its optional translation and the lexeme list in both 逐句 and 词条 modes, the transport is a compact two-row control with diagnostics moved into the scrolling body, and 音频不可用 is a two-row block so the lyrics stay usable. At 1.3× font or a reader under 640 dp the transport compresses to two rows and the pinned card collapses to a one-line summary with an explicit expand/collapse, keeping the list and its practice actions reachable. Lexeme cards follow first appearance, keep all repetition targets on one card and split same-spelling identities; the compact card shows headword, effective reading, gloss and a separate labelled speaker that plays the matching local recording once from collapsed or expanded state without toggling, while opening and expanding stay silent. `LexemePronunciationCandidates` resolves the eligible recording (star, then learner-ordered personal files, then enabled packs by priority, with reading match and file rechecks), `LexemePronunciation` re-queries the library on every tap, and a missing recording shows 暂无发音 with personal-import and library-management routes without pausing playback, changing study data or any network use. `LexemePronunciationCandidatesTest` (11), `LexemePronunciationControllerTest` (6) and `SongCardPronunciationDeviceTest` (8) cover the candidate rules, per-tap rechecks and the reader journeys; `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` (0 errors, 42 warnings) and `:app:testDebugUnitTest` (146 classes, 1542 tests, 0 failures) passed, and 160/160 connected tests passed on MuMu for the new class plus the reader, lexeme, reachability and playback suites (re-run by the parent, including the 1.3× reachability case). On MuMu A 01 the pinned transport above the current line, the current-line card, compact and expanded lexeme cards, the active speaker, a missing translation, the missing-audio block and the 暂无发音 sheet with both routes were compared at 1.0× and the collapsed layout was confirmed usable at 1.3×; the waveform slider, text speaker button and retained study rows are recorded differences, and all captures and temporary tests were deleted with `wm size/density/font` and night mode restored.
 
 ---
 

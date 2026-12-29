@@ -127,8 +127,6 @@ class AnkiCsvExportUiTest {
         }
         composeRule.onNodeWithTag("mode_lexemes").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("lexeme_browser")
-            .performScrollToNode(hasTestTag("track_playback_bar"))
     }
 
     private class FakeLyricLineDataSource : LyricLineDataSource {

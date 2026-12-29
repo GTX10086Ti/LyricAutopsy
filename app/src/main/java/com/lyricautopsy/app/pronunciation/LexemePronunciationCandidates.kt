@@ -1,0 +1,135 @@
+package com.lyricautopsy.app.pronunciation
+
+import java.io.File
+import java.text.Normalizer
+
+/**
+ * Ticket 17: a personal recording linked to one lexeme's pronunciation target.
+ * Personal files are owned by the target, so they stay eligible even when the
+ * recording's own reading differs from the written reading.
+ */
+data class PersonalPronunciationRow(
+    val recordingUuid: String,
+    val label: String,
+    val customLabel: String?,
+    val readingKey: String?,
+    val relativePath: String?,
+    val sortOrder: Int,
+    val preferred: Boolean,
+)
+
+/** The entry one speaker tap acts on; a spelling alone is never enough. */
+data class LexemePronunciationOwner(
+    val lexemeId: Long,
+    val language: String,
+    val normalizedForm: String,
+    val reading: String?,
+)
+
+/** One local recording that may be played for an [LexemePronunciationOwner]. */
+data class LexemePronunciationCandidate(
+    val recordingUuid: String,
+    val label: String,
+    val file: File,
+    val personal: Boolean,
+    val preferred: Boolean,
+)
+
+/** Reading keys are trimmed and NFC-normalized; blank is missing. */
+fun pronunciationReadingKey(value: String?): String? =
+    value?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { Normalizer.normalize(it, Normalizer.Form.NFC) }
+
+/**
+ * Ticket 17: the ordered, actually playable recordings of one entry.
+ *
+ * Personal attachments belong to the owner and are always eligible while their
+ * file is playable. Installed packs must agree on language, normalized headword
+ * (already filtered by the query) and reading; an entry without a reading only
+ * accepts labelled voices that agree on one distinct reading, and an unlabelled
+ * pack file needs the explicit confirmation of a later ticket. Each recording
+ * counts once. Ordering is the eligible star, then personal files in learner
+ * order, then packs by language priority, source order and stable identity.
+ */
+fun resolveLexemePronunciationCandidates(
+    reading: String?,
+    personal: List<PersonalPronunciationRow>,
+    packRows: List<PronunciationCandidateRow>,
+    resolveFile: (String) -> File,
+    playable: (File) -> Boolean,
+): List<LexemePronunciationCandidate> {
+    val personalMatches = personal
+        .sortedWith(compareBy({ it.sortOrder }, { it.recordingUuid }))
+        .mapIndexedNotNull { index, row ->
+            val relativePath = row.relativePath?.takeIf { it.isNotBlank() }
+                ?: return@mapIndexedNotNull null
+            val file = resolveFile(relativePath)
+            if (!playable(file)) return@mapIndexedNotNull null
+            Ranked(
+                candidate = LexemePronunciationCandidate(
+                    recordingUuid = row.recordingUuid,
+                    label = row.customLabel?.takeIf { it.isNotBlank() } ?: row.label,
+                    file = file,
+                    personal = true,
+                    preferred = row.preferred,
+                ),
+                group = PERSONAL_GROUP,
+                order = index,
+            )
+        }
+    val packMatches = matchingPackRows(packRows, reading)
+        .mapIndexedNotNull { index, row ->
+            val relativePath = row.relativePath?.takeIf { it.isNotBlank() }
+                ?: return@mapIndexedNotNull null
+            val file = resolveFile(relativePath)
+            if (!playable(file)) return@mapIndexedNotNull null
+            Ranked(
+                candidate = LexemePronunciationCandidate(
+                    recordingUuid = row.recordingUuid,
+                    label = row.label,
+                    file = file,
+                    personal = false,
+                    preferred = row.preferred,
+                ),
+                group = PACK_GROUP,
+                order = index,
+            )
+        }
+    return (personalMatches + packMatches)
+        .sortedWith(
+            compareByDescending<Ranked> { it.candidate.preferred }
+                .thenBy { it.group }
+                .thenBy { it.order },
+        )
+        .map { it.candidate }
+        .distinctBy { it.recordingUuid }
+}
+
+/**
+ * Ticket 17: pack rows of the same language and headword whose reading may
+ * sound this entry. A written reading must match exactly; without one, the
+ * labelled voices have to agree on a single reading before anything plays.
+ */
+private fun matchingPackRows(
+    rows: List<PronunciationCandidateRow>,
+    reading: String?,
+): List<PronunciationCandidateRow> {
+    val eligible = eligiblePackCandidates(rows)
+    val entryKey = pronunciationReadingKey(reading)
+    if (entryKey != null) {
+        return eligible.filter { pronunciationReadingKey(it.readingKey) == entryKey }
+    }
+    val labelled = eligible.filter { pronunciationReadingKey(it.readingKey) != null }
+    val distinctReadings = labelled.mapNotNull { pronunciationReadingKey(it.readingKey) }.distinct()
+    return if (distinctReadings.size == 1) labelled else emptyList()
+}
+
+private data class Ranked(
+    val candidate: LexemePronunciationCandidate,
+    val group: Int,
+    val order: Int,
+)
+
+private const val PERSONAL_GROUP = 0
+private const val PACK_GROUP = 1

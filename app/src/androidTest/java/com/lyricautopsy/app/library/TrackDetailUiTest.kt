@@ -243,9 +243,12 @@ class TrackDetailUiTest {
         composeRule.onNodeWithTag("lyric_study_body")
             .performScrollToNode(hasTestTag("lyric_line_30"))
         composeRule.onNodeWithTag("lyric_line_30").assertIsDisplayed()
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag("track_playback_bar"))
+        // Ticket 17 · layout A: the transport is pinned above the current lyric,
+        // so it stays visible without scrolling the line list.
         composeRule.onNodeWithTag("track_playback_bar").assertIsDisplayed()
+        // The mode switch stays inside the scrolling body and is still reachable.
+        composeRule.onNodeWithTag("lyric_study_body")
+            .performScrollToNode(hasTestTag("track_detail_mode_switch"))
         composeRule.onNodeWithTag("mode_lyrics").assertIsDisplayed()
         composeRule.onNodeWithTag("track_detail_song_title").assertIsDisplayed()
     }

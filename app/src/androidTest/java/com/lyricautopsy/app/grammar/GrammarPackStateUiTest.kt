@@ -155,7 +155,6 @@ class GrammarPackStateUiTest {
                     lyricLineDataSource = FakeLyricLineDataSource,
                     onBack = {},
                     lexemeDataSource = FakeLexemeDataSource,
-                    sessionShuffleSeed = 1L,
                     grammarPackFlow = flowOf(grammarPack),
                     grammarStateFlow = flowOf(state),
                 )

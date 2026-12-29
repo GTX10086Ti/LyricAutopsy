@@ -211,15 +211,15 @@ class TrackDetailPlaybackUiTest {
         setLexemeDetailContent(audition)
 
         // Card A: expand 精听 and nudge the end to queue an audition.
-        composeRule.onNodeWithTag("lexeme11_practice_expand").performClick()
-        composeRule.onNodeWithTag("lexeme11_practice_end_time").performClick()
-        composeRule.onNodeWithTag("lexeme11_practice_plus").performClick()
+        composeRule.onNodeWithTag("lexeme11_practice_expand").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lexeme11_practice_end_time").performScrollTo().performClick()
+        composeRule.onNodeWithTag("lexeme11_practice_plus").performScrollTo().performClick()
         assertTrue(audition.hasPending())
         val staleToken = audition.pendingToken()!!
         controller.resetCalls()
 
         // The same context starts 原句 from its header action.
-        composeRule.onNodeWithTag("lexeme_play_line").performClick()
+        composeRule.onNodeWithTag("lexeme_play_line").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         // The queued audition is invalidated before the new request goes out.
@@ -335,7 +335,7 @@ class TrackDetailPlaybackUiTest {
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:03.950")
         composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:04.000")
-        composeRule.onNodeWithTag("practice_audition").performClick()
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().performClick()
         assertEquals(3_950L, controller.previewCalls.last().startMs)
         assertEquals(4_000L, controller.previewCalls.last().endMs)
     }
@@ -348,19 +348,19 @@ class TrackDetailPlaybackUiTest {
         scrollToLyricAction("practice_expand_1")
         composeRule.onNodeWithTag("practice_expand_1").performClick()
 
-        composeRule.onNodeWithTag("practice_start_time_input").performClick()
+        composeRule.onNodeWithTag("practice_start_time_input").performScrollTo().performClick()
         composeRule.onNodeWithTag("practice_start_time_input").performTextClearance()
         composeRule.onNodeWithTag("practice_start_time_input").performTextInput("bad")
         composeRule.onNodeWithTag("practice_start_time_input").performImeAction()
-        composeRule.onNodeWithTag("practice_time_error").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_time_error").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithTag("practice_mark_b").performClick()
+        composeRule.onNodeWithTag("practice_mark_b").performScrollTo().performClick()
         composeRule.onNodeWithTag("practice_end_time_input").assertTextContains("00:02.500")
         composeRule.onNodeWithTag("practice_start_time_input").assertTextEquals("bad")
         composeRule.onNodeWithTag("practice_time_error").assertIsDisplayed()
 
         controller.position = 1_500L
-        composeRule.onNodeWithTag("practice_mark_a").performClick()
+        composeRule.onNodeWithTag("practice_mark_a").performScrollTo().performClick()
         composeRule.onNodeWithTag("practice_start_time_input").assertTextContains("00:01.500")
         composeRule.onNodeWithTag("practice_time_error").assertDoesNotExist()
     }
@@ -730,7 +730,7 @@ class TrackDetailPlaybackUiTest {
         // The first practice request pauses the playing song once.
         scrollToLyricAction("practice_expand_1")
         composeRule.onNodeWithTag("practice_expand_1").performClick()
-        composeRule.onNodeWithTag("practice_audition").performClick()
+        composeRule.onNodeWithTag("practice_audition").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(PlaybackPurpose.PRACTICE, controller.previewCalls.last().purpose)
 
@@ -2039,9 +2039,11 @@ class TrackDetailPlaybackUiTest {
         assertEquals(1_234L, endpointMs("practice_start_time"))
 
         // A completed edit may have queued its own audition; this test is about
-        // reset preserving the range, not about that sound.
-        val previewCallsBeforeReset = controller.previewCalls.size
+        // reset preserving the range, not about that sound. The count is taken
+        // once the settings dialog is open so a pending edit audition that lands
+        // while the keyboard closes is not attributed to the reset.
         openEditorSettings()
+        val previewCallsBeforeReset = controller.previewCalls.size
         composeRule.onNodeWithTag("practice_settings_reset").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(1_000L, restartedStore.preferences.value.dragStepMs)
@@ -2987,10 +2989,10 @@ class TrackDetailPlaybackUiTest {
         )
 
         composeRule.onNodeWithTag("lexeme_expanded").assertIsDisplayed()
-        composeRule.onNodeWithTag("lexeme11_practice_expand").performClick()
+        composeRule.onNodeWithTag("lexeme11_practice_expand").performScrollTo().performClick()
         composeRule.waitForIdle()
         controller.resetCalls()
-        composeRule.onNodeWithTag("lexeme11_practice_word_1").performClick()
+        composeRule.onNodeWithTag("lexeme11_practice_word_1").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         val call = controller.previewCalls.last()
@@ -3040,10 +3042,10 @@ class TrackDetailPlaybackUiTest {
             activeVersionUuid = stored.versionUuid,
         )
 
-        composeRule.onNodeWithTag("lexeme11_practice_expand").performClick()
+        composeRule.onNodeWithTag("lexeme11_practice_expand").performScrollTo().performClick()
         composeRule.waitForIdle()
         controller.resetCalls()
-        composeRule.onNodeWithTag("lexeme11_practice_word_1").performClick()
+        composeRule.onNodeWithTag("lexeme11_practice_word_1").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(12_900L, controller.previewCalls.last().startMs)
         assertEquals(13_250L, controller.previewCalls.last().endMs)
@@ -3103,7 +3105,6 @@ class TrackDetailPlaybackUiTest {
                     mediaSourceDataSource = FakeMediaSourceDataSource(mediaSource),
                     playback = controller,
                     lexemeDataSource = FakeLexemeDataSource(lexemes),
-                    sessionShuffleSeed = 1L,
                     practicePreferencesStore = practicePrefsStore,
                     practiceClipDao = clipDao,
                     practiceWaveformLoader = defaultWaveformLoader,
@@ -3386,7 +3387,7 @@ class TrackDetailPlaybackUiTest {
         composeRule.onNodeWithTag("practice_word_candidate_choose_0").assertTextEquals("已选")
 
         // A manual edit after the choice still moves only the focused endpoint.
-        composeRule.onNodeWithTag("practice_end_time").performClick()
+        composeRule.onNodeWithTag("practice_end_time").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("practice_plus").performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
@@ -4013,7 +4014,6 @@ class TrackDetailPlaybackUiTest {
                     lexemeDataSource = FakeLexemeDataSource(
                         listOf(lexemeRow(11L, 111L, 2), lexemeRow(12L, 121L, 3)),
                     ),
-                    sessionShuffleSeed = 1L,
                     practicePreferencesStore = practicePrefsStore,
                     practiceWaveformLoader = defaultWaveformLoader,
                     boundaryAuditionScheduler = audition,
@@ -4151,16 +4151,38 @@ class TrackDetailPlaybackUiTest {
     }
 
     private fun scrollToLyricAction(tag: String) {
-        composeRule.onNodeWithTag("lyric_study_body")
-            .performScrollToNode(hasTestTag(tag))
-        // The floating 回到顶部 control sits on the bottom-right corner. After a
-        // node is brought just into view it can still rest under that button,
-        // so nudge the list until the action row is clear.
+        // Ticket 17 · layout A: the transport is pinned above the current lyric,
+        // so its own controls are already visible and are not part of the body.
+        if (tag in PINNED_TRANSPORT_TAGS) return
+        val body = composeRule.onNodeWithTag("lyric_study_body")
+        body.performScrollToNode(hasTestTag(tag))
+        // The floating 回到顶部 control sits on the bottom-right corner and can
+        // still cover a row that just came into view from below. Only then nudge
+        // the list; scrolling up must not push the target out of the top edge.
         if (composeRule.onAllNodesWithTag("back_to_top").fetchSemanticsNodes().isNotEmpty()) {
-            composeRule.onNodeWithTag("lyric_study_body")
-                .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 180f) }
+            val bodyBounds = body.fetchSemanticsNode().boundsInRoot
+            val targetBounds = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+            if (targetBounds.bottom > bodyBounds.bottom - 140f) {
+                body.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 180f) }
+            }
         }
+        // A row can be taller than the shorter list viewport, so bring the exact
+        // control fully into view after any nudge.
+        runCatching { composeRule.onNodeWithTag(tag).performScrollTo() }
     }
+
+    /** Test tags rendered by the pinned transport rather than by the line list. */
+    private val PINNED_TRANSPORT_TAGS = setOf(
+        "main_play_pause",
+        "main_play_state",
+        "follow_playback",
+        "playback_elapsed",
+        "playback_duration",
+        "playback_seek",
+        "playback_error",
+        "main_retry",
+        "preview_retry",
+    )
 
     private fun identity() = TrackDetailIdentity(
         trackId = 7L,

@@ -344,7 +344,6 @@ class UserContentCardUiTest {
                     lexemeDataSource = FakeLexemeDataSource(lexemes),
                     userContentRepository = repository,
                     userContentTransferImportSource = importSource,
-                    sessionShuffleSeed = 1L,
                 )
             }
         }
