@@ -850,8 +850,16 @@ fun LyricAutopsyApp(
     }
     // Ticket 04: explicit creation and recall-cue writes over the same database.
     val lexemeLibraryRepository: com.lyricautopsy.app.library.LexemeLibraryRepository? =
-        remember(database) {
-            database?.let { com.lyricautopsy.app.library.RoomLexemeLibraryRepository(it) }
+        remember(database, packEnvironment, applicationContext) {
+            database?.let { db ->
+                com.lyricautopsy.app.library.RoomLexemeLibraryRepository(
+                    database = db,
+                    personalAudio = com.lyricautopsy.app.library.LexemeCreationPersonalAudio(
+                        context = applicationContext,
+                        environment = packEnvironment,
+                    ),
+                )
+            }
         }
     // Ticket 08: occurrence reassignment and separate future-recognition default.
     val occurrenceReassignmentRepository: OccurrenceReassignmentRepository? =
@@ -1215,6 +1223,7 @@ fun LyricAutopsyApp(
                             lexemeExtraction = lexemeExtractionService,
                             userContentRepository = userContentRepository,
                             lexemeLibraryRepository = lexemeLibraryRepository,
+                            onPersonalAudioAttached = ::notifyPronunciationAttachmentsChanged,
                             occurrenceReassignmentRepository = occurrenceReassignmentRepository,
                             grammarPackFlow = grammarPackFlow,
                             grammarStateFlow = grammarStateFlow,
@@ -1417,6 +1426,7 @@ fun LyricAutopsyApp(
                             pronunciationLibraryFocusLanguage = language
                             pronunciationLibraryOpen = true
                         },
+                        onPersonalAudioAttached = ::notifyPronunciationAttachmentsChanged,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxSize(),
@@ -1487,6 +1497,7 @@ fun LyricAutopsyApp(
                 onOpenPersonalPronunciationImport = { owner, displayForm ->
                     openLexemePronunciationManagement(owner, displayForm, requestAddFiles = true)
                 },
+                onPersonalAudioAttached = ::notifyPronunciationAttachmentsChanged,
                 close = {
                     lookupId = null
                     lookupOccurrenceId = null
@@ -1527,6 +1538,7 @@ fun LyricAutopsyApp(
             onOpenPersonalPronunciationImport = { owner, displayForm ->
                 openLexemePronunciationManagement(owner, displayForm, requestAddFiles = true)
             },
+            onPersonalAudioAttached = ::notifyPronunciationAttachmentsChanged,
         )
     }
 
@@ -1605,6 +1617,7 @@ fun LyricAutopsyApp(
                 lookupOccurrenceId = null
                 lookupId = id
             },
+            onPersonalAudioAttached = ::notifyPronunciationAttachmentsChanged,
         )
     }
 
@@ -1811,6 +1824,7 @@ private fun DestinationScreen(
     onOpenPersonalPronunciationImport: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationManagement: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
+    onPersonalAudioAttached: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -1863,6 +1877,7 @@ private fun DestinationScreen(
                 onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
                 onOpenPronunciationManagement = onOpenPronunciationManagement,
                 onOpenPronunciationLibrary = onOpenPronunciationLibrary,
+                onPersonalAudioAttached = onPersonalAudioAttached,
             )
         }
     }

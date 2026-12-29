@@ -337,6 +337,11 @@ fun TrackDetailScreen(
     userContentRepository: UserContentRepository? = null,
     /** Ticket 04: writes the recall cue of a learner-created entry; null hides the action. */
     lexemeLibraryRepository: LexemeLibraryRepository? = null,
+    /** Ticket 22: refresh speakers after selection creation saves personal audio. */
+    onPersonalAudioAttached: () -> Unit = {},
+    /** Test seam for the creation form's SAF audio pick; production leaves null. */
+    personalAudioPickerResults: (() -> List<com.lyricautopsy.app.audioimport.AudioSelectionResult>)? = null,
+    personalAudioPreviewer: com.lyricautopsy.app.pronunciation.PersonalAudioPreviewer? = null,
     /** Ticket 08: previews/applies one occurrence's reassignment; null hides the action. */
     occurrenceReassignmentRepository: OccurrenceReassignmentRepository? = null,
     /** Test seam for the SAF result; production leaves this null and opens the document picker. */
@@ -2160,6 +2165,10 @@ fun TrackDetailScreen(
             repository = lexemeLibraryRepository,
             onCancel = { selectionPrefillState.value = null },
             onCreated = { selectionPrefillState.value = null },
+            onPersonalAudioAttached = onPersonalAudioAttached,
+            pickPersonalAudioResults = personalAudioPickerResults,
+            audioPreviewer = personalAudioPreviewer,
+            playback = playback,
         )
     }
     if (showClipSave && practiceClipDao != null) {

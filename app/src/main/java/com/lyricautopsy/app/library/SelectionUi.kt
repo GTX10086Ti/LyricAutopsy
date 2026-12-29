@@ -103,6 +103,11 @@ internal fun SelectionNewLexemeDialog(
     repository: LexemeLibraryRepository?,
     onCancel: () -> Unit,
     onCreated: (LexemeCreationOutcome.Created) -> Unit,
+    resolveUriDisplayName: ((String) -> String)? = null,
+    onPersonalAudioAttached: () -> Unit = {},
+    pickPersonalAudioResults: (() -> List<com.lyricautopsy.app.audioimport.AudioSelectionResult>)? = null,
+    audioPreviewer: com.lyricautopsy.app.pronunciation.PersonalAudioPreviewer? = null,
+    playback: com.lyricautopsy.app.playback.PlaybackController? = null,
 ) {
     NewLexemeDialog(
         initialLanguage = prefill.language,
@@ -110,6 +115,11 @@ internal fun SelectionNewLexemeDialog(
         repository = repository,
         onCancel = onCancel,
         onCreated = onCreated,
+        resolveUriDisplayName = resolveUriDisplayName,
+        onPersonalAudioAttached = onPersonalAudioAttached,
+        pickPersonalAudioResults = pickPersonalAudioResults,
+        audioPreviewer = audioPreviewer,
+        playback = playback,
     )
 }
 

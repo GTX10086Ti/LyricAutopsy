@@ -1,7 +1,10 @@
 package com.lyricautopsy.app
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +20,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,19 +29,29 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.lyricautopsy.app.audioimport.AudioSelectionResult
 import com.lyricautopsy.app.library.LexemeCreationOutcome
 import com.lyricautopsy.app.library.LexemeCreationPolicy
 import com.lyricautopsy.app.library.LexemeLibraryRepository
 import com.lyricautopsy.app.library.NewLexemeDraft
+import com.lyricautopsy.app.library.NewLexemePersonalAudio
 import com.lyricautopsy.app.library.NewLexemePrefill
 import com.lyricautopsy.app.library.NewLexemeValidation
 import com.lyricautopsy.app.model.SupportedLanguage
+import com.lyricautopsy.app.playback.PlaybackController
+import com.lyricautopsy.app.pronunciation.AndroidPronunciationPackEnvironment
+import com.lyricautopsy.app.pronunciation.OpenPersonalAudioDocuments
+import com.lyricautopsy.app.pronunciation.PersonalAudioPreviewer
+import com.lyricautopsy.app.pronunciation.PersonalAudioUriPreview
 import com.lyricautopsy.app.ui.PrimaryStudyButton
 import kotlinx.coroutines.launch
 
@@ -58,7 +73,16 @@ internal fun NewLexemeForm(
     modifier: Modifier = Modifier,
     /** Ticket 05: literal-selection prefill; null keeps management creation blank. */
     prefill: NewLexemePrefill? = null,
+    resolveUriDisplayName: ((String) -> String)? = null,
+    onPersonalAudioAttached: () -> Unit = {},
+    /** Test seam for the SAF result; production leaves null and opens the document picker. */
+    pickPersonalAudioResults: (() -> List<AudioSelectionResult>)? = null,
+    audioPreviewer: PersonalAudioPreviewer? = null,
+    playback: PlaybackController? = null,
 ) {
+    val context = LocalContext.current
+    val displayNameResolver = resolveUriDisplayName
+        ?: remember(context) { { uri: String -> AndroidPronunciationPackEnvironment(context).resolveDisplayName(uri) } }
     val prefilledLanguage = prefill?.language?.let { SupportedLanguage.fromTag(it)?.tag }
         ?: SupportedLanguage.fromTag(initialLanguage)?.tag
         ?: ""
@@ -129,10 +153,61 @@ internal fun NewLexemeForm(
     var validation by remember { mutableStateOf(NewLexemeValidation()) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var pendingAudioUri by rememberSaveable(
+        prefillLanguage,
+        prefillHeadword,
+        prefillReading,
+        prefillMeaning,
+        prefillPartOfSpeech,
+        prefillRecallCue,
+    ) { mutableStateOf<String?>(null) }
+    var pendingAudioLabel by rememberSaveable(
+        prefillLanguage,
+        prefillHeadword,
+        prefillReading,
+        prefillMeaning,
+        prefillPartOfSpeech,
+        prefillRecallCue,
+    ) { mutableStateOf<String?>(null) }
+    var personalAudioStatus by remember { mutableStateOf<String?>(null) }
+    var personalAudioPreviewing by remember { mutableStateOf(false) }
+    val uriPreview: PersonalAudioPreviewer = remember(context, audioPreviewer, playback) {
+        audioPreviewer ?: PersonalAudioUriPreview(context, playback)
+    }
+    val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
+
+    fun stopPreview() {
+        uriPreview.stop()
+        personalAudioPreviewing = false
+    }
+
+    fun handlePickedAudio(results: List<AudioSelectionResult>) {
+        val pick = results.firstOrNull() ?: return
+        stopPreview()
+        pendingAudioUri = pick.uriString
+        pendingAudioLabel = displayNameResolver(pick.uriString)
+        personalAudioStatus = null
+        saveError = null
+    }
+
+    val audioPicker = rememberLauncherForActivityResult(OpenPersonalAudioDocuments()) { results ->
+        handlePickedAudio(results)
+    }
+
+    DisposableEffect(uriPreview) {
+        onDispose { uriPreview.stop() }
+    }
+
+    LaunchedEffect(saveError, personalAudioStatus) {
+        if (saveError != null || personalAudioStatus != null) {
+            scrollState.scrollTo(scrollState.maxValue)
+        }
+    }
 
     fun submit() {
         if (saving) return
+        stopPreview()
         val draft = NewLexemeDraft(
             language = language,
             headword = headword,
@@ -156,10 +231,20 @@ internal fun NewLexemeForm(
             return
         }
         saving = true
+        val personalAudio = pendingAudioUri?.let { uri ->
+            NewLexemePersonalAudio(
+                uriString = uri,
+                displayName = pendingAudioLabel ?: displayNameResolver(uri),
+            )
+        }
         scope.launch {
-            when (val outcome = target.create(draft)) {
+            when (val outcome = target.create(draft, personalAudio)) {
                 is LexemeCreationOutcome.Created -> {
+                    stopPreview()
                     saving = false
+                    if (outcome.personalAudioAttached) {
+                        onPersonalAudioAttached()
+                    }
                     onCreated(outcome)
                 }
                 is LexemeCreationOutcome.Invalid -> {
@@ -179,7 +264,7 @@ internal fun NewLexemeForm(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -194,7 +279,10 @@ internal fun NewLexemeForm(
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(
-                    onClick = onCancel,
+                    onClick = {
+                        stopPreview()
+                        onCancel()
+                    },
                     enabled = !saving,
                     modifier = Modifier.testTag("new_lexeme_cancel"),
                 ) { Text("取消") }
@@ -320,6 +408,87 @@ internal fun NewLexemeForm(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable(enabled = !saving) {
+                        val injected = pickPersonalAudioResults
+                        if (injected != null) handlePickedAudio(injected()) else audioPicker.launch(Unit)
+                    }
+                    .testTag("new_lexeme_pick_audio")
+                    .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (pendingAudioLabel != null) {
+                            "已选 · ${pendingAudioLabel.orEmpty()}"
+                        } else {
+                            "选择发音文件"
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "样例文件 · 可选",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (pendingAudioUri != null) {
+                    TextButton(
+                        onClick = {
+                            if (personalAudioPreviewing) {
+                                stopPreview()
+                            } else {
+                                val uri = pendingAudioUri ?: return@TextButton
+                                stopPreview()
+                                uriPreview.preview(
+                                    uriString = uri,
+                                    onSpeaking = { personalAudioPreviewing = true },
+                                    onFinished = { personalAudioPreviewing = false },
+                                    onFailed = { reason ->
+                                        personalAudioPreviewing = false
+                                        personalAudioStatus = reason
+                                    },
+                                )
+                            }
+                        },
+                        enabled = !saving,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("new_lexeme_preview_audio"),
+                    ) {
+                        Text(
+                            text = if (personalAudioPreviewing) "停止试听" else "试听",
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            stopPreview()
+                            pendingAudioUri = null
+                            pendingAudioLabel = null
+                            personalAudioStatus = null
+                            saveError = null
+                        },
+                        enabled = !saving,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("new_lexeme_clear_audio"),
+                    ) { Text("移除", maxLines = 1, softWrap = false) }
+                }
+            }
+            personalAudioStatus?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("new_lexeme_audio_status"),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
                     .toggleable(
                         value = includeInStudyScope,
                         enabled = !saving,
@@ -379,18 +548,30 @@ internal fun NewLexemeDialog(
     repository: LexemeLibraryRepository?,
     onCancel: () -> Unit,
     onCreated: (LexemeCreationOutcome.Created) -> Unit,
+    resolveUriDisplayName: ((String) -> String)? = null,
+    onPersonalAudioAttached: () -> Unit = {},
+    pickPersonalAudioResults: (() -> List<AudioSelectionResult>)? = null,
+    audioPreviewer: PersonalAudioPreviewer? = null,
+    playback: PlaybackController? = null,
 ) {
     Dialog(
-        onDismissRequest = onCancel,
+        onDismissRequest = {
+            onCancel()
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(Modifier.fillMaxSize()) {
+        Surface(Modifier.fillMaxSize().padding(bottom = 24.dp)) {
             NewLexemeForm(
                 initialLanguage = initialLanguage,
                 prefill = prefill,
                 repository = repository,
                 onCancel = onCancel,
                 onCreated = onCreated,
+                resolveUriDisplayName = resolveUriDisplayName,
+                onPersonalAudioAttached = onPersonalAudioAttached,
+                pickPersonalAudioResults = pickPersonalAudioResults,
+                audioPreviewer = audioPreviewer,
+                playback = playback,
                 modifier = Modifier.fillMaxSize(),
             )
         }

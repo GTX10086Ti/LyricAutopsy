@@ -113,6 +113,7 @@ fun ReviewHomeScreen(
     onOpenPersonalPronunciationImport: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationManagement: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
+    onPersonalAudioAttached: () -> Unit = {},
 ) {
     var scopeLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     // The instant the "due" count is computed at. Held per home visit rather than
@@ -464,6 +465,7 @@ fun ReviewHomeScreen(
                     onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
                     onOpenPronunciationManagement = onOpenPronunciationManagement,
                     onOpenPronunciationLibrary = onOpenPronunciationLibrary,
+                    onPersonalAudioAttached = onPersonalAudioAttached,
                 )
             } else {
                 // A detail stage missing the rating or the bound lexeme is not

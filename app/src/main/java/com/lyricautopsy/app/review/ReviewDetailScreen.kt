@@ -112,6 +112,7 @@ fun ReviewDetailScreen(
     lexemeRecordFlow: Flow<com.lyricautopsy.app.data.LexemeEntity?> = flowOf(null),
     /** Ticket 04: writes the learner-written recall cue of a created entry. */
     lexemeLibraryRepository: com.lyricautopsy.app.library.LexemeLibraryRepository? = null,
+    onPersonalAudioAttached: () -> Unit = {},
     /** Ticket 05 seam: tests observe selection copies; production uses the platform clipboard. */
     selectionClipboard: com.lyricautopsy.app.library.SelectionClipboard? = null,
     mediaSourceDataSource: TrackMediaSourceDataSource? = null,
@@ -269,6 +270,7 @@ fun ReviewDetailScreen(
             onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
             onOpenPronunciationManagement = onOpenPronunciationManagement,
             onOpenPronunciationLibrary = onOpenPronunciationLibrary,
+            onPersonalAudioAttached = onPersonalAudioAttached,
         )
 
         // Still true after the answer is shown: opening detail or re-rating

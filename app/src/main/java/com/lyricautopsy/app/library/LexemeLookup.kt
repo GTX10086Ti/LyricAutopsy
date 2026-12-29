@@ -83,6 +83,8 @@ internal fun LexemeLookup(
     lexemePronunciation: LexemePronunciation? = null,
     lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
     onOpenPersonalPronunciationImport: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
+    /** Ticket 22: refresh speakers after creation saves a personal file. */
+    onPersonalAudioAttached: () -> Unit = {},
     close: () -> Unit,
 ) {
     val record by remember(id, dao) { dao.observeHeadword(id) }.collectAsState(null)
@@ -518,6 +520,8 @@ internal fun LexemeLookup(
                 repository = lexemeLibraryRepository,
                 onCancel = { selectionPrefillState.value = null },
                 onCreated = { selectionPrefillState.value = null },
+                onPersonalAudioAttached = onPersonalAudioAttached,
+                playback = playback,
             )
         }
         val pendingSensePrefill = sensePrefillState.value
@@ -560,6 +564,7 @@ internal fun LexemeLookup(
     onOpenPronunciationLibrary: ((String) -> Unit)? = null,
     onOpenPronunciationManagement: ((LexemePronunciationOwner, String) -> Unit)? = null,
     onOpenPersonalPronunciationImport: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
+    onPersonalAudioAttached: () -> Unit = {},
 ) {
     val groups by remember(language, normalizedForm, dao) {
         dao.observeHeadwordGroups(language, normalizedForm)
@@ -727,6 +732,7 @@ internal fun LexemeLookup(
                         createdNotice = lexemeCreationNotice(created)
                         onOpenLexeme?.invoke(created.lexemeId)
                     },
+                    onPersonalAudioAttached = onPersonalAudioAttached,
                 )
             }
         }

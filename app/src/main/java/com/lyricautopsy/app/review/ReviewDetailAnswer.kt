@@ -130,6 +130,7 @@ internal fun ReviewDetailAnswer(
     onOpenPersonalPronunciationImport: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationManagement: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
+    onPersonalAudioAttached: () -> Unit = {},
 ) {
     val contexts by remember(contextsFlow, languageTag) {
         contextsFlow.map { rows -> orderReviewContexts(rows, languageTag) }
@@ -448,6 +449,7 @@ internal fun ReviewDetailAnswer(
             repository = lexemeLibraryRepository,
             onCancel = { selectionPrefillState.value = null },
             onCreated = { selectionPrefillState.value = null },
+            onPersonalAudioAttached = onPersonalAudioAttached,
         )
     }
     }

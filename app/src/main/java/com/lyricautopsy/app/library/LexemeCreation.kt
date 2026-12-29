@@ -9,8 +9,11 @@ import com.lyricautopsy.app.model.SupportedLanguage
 import com.lyricautopsy.app.study.StudyPreference
 import com.lyricautopsy.app.usercontent.ImportedLexemeFields
 import com.lyricautopsy.app.vocabulary.VocabularyHeadwordNormalizer
+import com.lyricautopsy.app.pronunciation.PersonalAudioImportItem
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Ticket 04 · Database guide §"Recognition and edits" 1–3 · Spec "Selection
@@ -161,6 +164,8 @@ sealed interface LexemeCreationOutcome {
         val externalUuid: String,
         val preference: StudyPreference,
         val recognitionDefault: Int?,
+        /** Ticket 22: a private personal file was bound with this save. */
+        val personalAudioAttached: Boolean = false,
     ) : LexemeCreationOutcome
 
     /** Nothing was written; the form shows the inline errors. */
@@ -262,7 +267,10 @@ object LexemeCreationPolicy {
  * modified.
  */
 interface LexemeLibraryRepository {
-    suspend fun create(draft: NewLexemeDraft): LexemeCreationOutcome
+    suspend fun create(
+        draft: NewLexemeDraft,
+        personalAudio: NewLexemePersonalAudio? = null,
+    ): LexemeCreationOutcome
 
     suspend fun setRecallCue(lexemeId: Long, cue: String?): RecallCueOutcome
 }
@@ -277,14 +285,28 @@ class RoomLexemeLibraryRepository(
     private val database: LyricAutopsyDatabase,
     private val now: () -> Long = { System.currentTimeMillis() },
     private val newExternalUuid: () -> String = { UUID.randomUUID().toString() },
+    private val personalAudio: LexemeCreationPersonalAudio? = null,
 ) : LexemeLibraryRepository {
     private val lexemeDao: LexemeDao get() = database.lexemeDao()
     private val studyScopeDao: StudyScopeDao get() = database.studyScopeDao()
+    private val pronunciationDao get() = database.pronunciationPackDao()
 
-    override suspend fun create(draft: NewLexemeDraft): LexemeCreationOutcome {
+    override suspend fun create(
+        draft: NewLexemeDraft,
+        personalAudio: NewLexemePersonalAudio?,
+    ): LexemeCreationOutcome {
         val validation = LexemeCreationPolicy.validate(draft)
         if (!validation.isValid) return LexemeCreationOutcome.Invalid(validation)
         val values = LexemeCreationPolicy.confirmedValues(draft)
+        val staged = personalAudio?.let { request ->
+            val attach = this.personalAudio
+                ?: return LexemeCreationOutcome.Failed("个人发音导入不可用，请取消附加后保存词条。")
+            when (val item = withContext(Dispatchers.IO) { attach.stage(request.uriString, request.displayName) }) {
+                is PersonalAudioImportItem.Rejected ->
+                    return LexemeCreationOutcome.Failed(item.rejection.reason)
+                is PersonalAudioImportItem.Accepted -> item.file
+            }
+        }
         return try {
             database.withTransaction {
                 val peers = lexemeDao.lexemesForHeadword(values.language, values.normalizedForm)
@@ -299,17 +321,31 @@ class RoomLexemeLibraryRepository(
                 check(lexemeId > 0L) { "无法保存新词条" }
                 val preference = LexemeCreationPolicy.studyPreferenceFor(draft.includeInStudyScope)
                 studyScopeDao.upsertPreference(lexemeId, preference.storageKey)
+                if (staged != null) {
+                    this.personalAudio!!.bindFirstPersonalRecording(
+                        dao = pronunciationDao,
+                        lexemeId = lexemeId,
+                        language = values.language,
+                        normalizedForm = values.normalizedForm,
+                        reading = values.reading,
+                        displayForm = values.displayForm,
+                        staged = staged,
+                    )
+                }
                 lexemeDao.checkRecognitionDefaultInvariant()
                 LexemeCreationOutcome.Created(
                     lexemeId = lexemeId,
                     externalUuid = entity.externalUuid,
                     preference = preference,
                     recognitionDefault = marker,
+                    personalAudioAttached = staged != null,
                 )
             }
         } catch (cancellation: CancellationException) {
+            staged?.let { this.personalAudio?.reclaim(it.relativePath) }
             throw cancellation
         } catch (exception: RuntimeException) {
+            staged?.let { this.personalAudio?.reclaim(it.relativePath) }
             LexemeCreationOutcome.Failed(
                 "保存词条失败，未写入任何更改：${
                     exception.message?.takeIf { it.isNotBlank() } ?: "未知错误"

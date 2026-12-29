@@ -72,6 +72,7 @@ internal fun VocabularyManagementScreen(
     lexemeLibraryRepository: LexemeLibraryRepository? = null,
     /** Ticket 04: opens the saved detail of a newly created lexeme. */
     onOpenLexeme: ((Long) -> Unit)? = null,
+    onPersonalAudioAttached: () -> Unit = {},
 ) {
     var language by rememberSaveable { mutableStateOf(initialLanguage) }
     var importOpen by rememberSaveable { mutableStateOf(startWithImport) }
@@ -99,6 +100,7 @@ internal fun VocabularyManagementScreen(
                 NewLexemeForm(
                     initialLanguage = language,
                     repository = creationRepository,
+                    onPersonalAudioAttached = onPersonalAudioAttached,
                     onCancel = { newLexemeOpen = false },
                     onCreated = { created ->
                         newLexemeOpen = false
