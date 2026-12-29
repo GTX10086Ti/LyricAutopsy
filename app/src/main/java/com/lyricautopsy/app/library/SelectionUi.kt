@@ -12,7 +12,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +59,10 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.lyricautopsy.app.NewLexemeDialog
+import com.lyricautopsy.app.model.SupportedLanguage
+import com.lyricautopsy.app.pronunciation.PendingPronunciationDraft
+import com.lyricautopsy.app.pronunciation.PendingPronunciationRepository
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -86,11 +93,24 @@ fun interface SelectionCreateHost {
 @Stable
 class SelectionCoordinator {
     var activeOwner: Any? by mutableStateOf(null)
+    /** Single shared 已加入待补充发音 confirmation per screen (never duplicated per text surface). */
+    var pendingPronunciationSaved: Boolean by mutableStateOf(false)
 }
 
 val LocalSelectionCoordinator = compositionLocalOf<SelectionCoordinator?> { null }
 val LocalSelectionCreateHost = compositionLocalOf<SelectionCreateHost?> { null }
 val LocalSelectionClipboard = compositionLocalOf<SelectionClipboard?> { null }
+val LocalPendingPronunciationRepository = compositionLocalOf<PendingPronunciationRepository?> { null }
+val LocalOpenPronunciationTasks = compositionLocalOf<(() -> Unit)?> { null }
+val LocalSelectionTrackExternalUuid = compositionLocalOf<String?> { null }
+
+/** Optional source snapshot attached to a pending request from a lyric line. */
+data class SelectionSourceSnapshot(
+    val trackExternalUuid: String? = null,
+    val versionUuid: String? = null,
+    val lineKey: String? = null,
+    val contextText: String? = null,
+)
 
 /**
  * Full-screen Ticket 04 form used when 新建词条 is opened from a selection. The
@@ -166,6 +186,7 @@ internal fun SelectableSurfaceText(
     /** Accessible click target for a consuming tap, with the same tag tests already use. */
     tapTag: String? = null,
     tapLabel: String? = null,
+    pendingSource: SelectionSourceSnapshot? = null,
 ) {
     val plainText = text.text
     val context = LocalContext.current
@@ -173,6 +194,9 @@ internal fun SelectableSurfaceText(
     val clipboard = LocalSelectionClipboard.current ?: fallbackClipboard
     val createHost = LocalSelectionCreateHost.current
     val coordinator = LocalSelectionCoordinator.current
+    val pendingRepository = LocalPendingPronunciationRepository.current
+    val openTasks = LocalOpenPronunciationTasks.current
+    val scope = rememberCoroutineScope()
     val owner = remember { Any() }
     val density = LocalDensity.current
     val selectionState = remember(plainText) { SurfaceSelectionState() }
@@ -217,7 +241,11 @@ internal fun SelectableSurfaceText(
     }
     BackHandler(enabled = snapshot != null) { selectionState.clear() }
 
-    val actions = selectionActions(snapshot, allowCreate = createHost != null)
+    val actions = selectionActions(
+        snapshot = snapshot,
+        allowCreate = createHost != null,
+        allowPending = pendingRepository != null,
+    )
     val layout = layoutResult
     val selectionColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
     val handleColor = MaterialTheme.colorScheme.primary
@@ -402,19 +430,99 @@ internal fun SelectableSurfaceText(
                     actions = actions,
                     anchor = barAnchor,
                     onAction = { action ->
-                        if (action == SelectionActionKind.CREATE_LEXEME) {
-                            val prefill = selectionPrefill(snapshot, languageTag)
-                            if (prefill != null && createHost != null) {
-                                selectionState.clear()
-                                createHost.requestCreate(prefill)
+                        when (action) {
+                            SelectionActionKind.CREATE_LEXEME -> {
+                                val prefill = selectionPrefill(snapshot, languageTag)
+                                if (prefill != null && createHost != null) {
+                                    selectionState.clear()
+                                    createHost.requestCreate(prefill)
+                                }
                             }
-                        } else {
-                            val value = selectionCopyValue(snapshot, action)
-                            if (value != null) clipboard.copy(value)
+                            SelectionActionKind.ADD_PENDING -> {
+                                val repo = pendingRepository
+                                val language = SupportedLanguage.fromTag(snapshot.languageTag)?.tag
+                                if (repo != null && language != null) {
+                                    val literal = snapshot.selectedText
+                                    val suggestedLexemeId = snapshot.matched?.lexemeId
+                                    scope.launch {
+                                        runCatching {
+                                            repo.save(
+                                                PendingPronunciationDraft(
+                                                    language = language,
+                                                    selectedText = literal,
+                                                    lexemeId = suggestedLexemeId,
+                                                    trackExternalUuid = pendingSource?.trackExternalUuid,
+                                                    versionUuid = pendingSource?.versionUuid,
+                                                    lineKey = pendingSource?.lineKey,
+                                                    contextText = pendingSource?.contextText,
+                                                ),
+                                            )
+                                        }.onSuccess {
+                                            selectionState.clear()
+                                            coordinator?.pendingPronunciationSaved = true
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                val value = selectionCopyValue(snapshot, action)
+                                if (value != null) clipboard.copy(value)
+                            }
                         }
                     },
                     onCancel = { selectionState.clear() },
                 )
+            }
+        }
+    }
+}
+
+
+/** Renders the single per-screen save confirmation banner for 待补充发音 inline in the reader column. */
+@Composable
+internal fun PendingPronunciationSaveFeedbackBanner(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    onOpenTasks: (() -> Unit)?,
+) {
+    if (visible) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            shape = RoundedCornerShape(14.dp),
+            tonalElevation = 5.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "已加入待补充发音",
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("pending_save_feedback"),
+                )
+                if (onOpenTasks != null) {
+                    TextButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenTasks()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.testTag("pending_save_view"),
+                    ) { Text("查看") }
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.testTag("pending_save_feedback_dismiss"),
+                ) { Text("关闭") }
             }
         }
     }
@@ -436,6 +544,7 @@ internal fun SelectableSurfaceText(
     onConsumingTap: (() -> Unit)? = null,
     tapTag: String? = null,
     tapLabel: String? = null,
+    pendingSource: SelectionSourceSnapshot? = null,
 ) = SelectableSurfaceText(
     text = AnnotatedString(text),
     languageTag = languageTag,
@@ -450,6 +559,7 @@ internal fun SelectableSurfaceText(
     onConsumingTap = onConsumingTap,
     tapTag = tapTag,
     tapLabel = tapLabel,
+    pendingSource = pendingSource,
 )
 
 private data class SelectionBarAnchor(
@@ -614,6 +724,7 @@ internal fun selectionActionTestTag(action: SelectionActionKind): String = when 
     SelectionActionKind.COPY_SELECTION -> "selection_action_copy"
     SelectionActionKind.COPY_HEADWORD -> "selection_action_copy_headword"
     SelectionActionKind.COPY_READING -> "selection_action_copy_reading"
+    SelectionActionKind.ADD_PENDING -> "selection_action_add_pending"
     SelectionActionKind.CREATE_LEXEME -> "selection_action_create"
 }
 

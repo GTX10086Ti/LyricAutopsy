@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
@@ -122,6 +123,13 @@ import com.lyricautopsy.app.playback.BackgroundPlaybackAvailability
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.playback.PlaybackSessionEntryPoint
 import com.lyricautopsy.app.playback.PlaybackState
+import com.lyricautopsy.app.library.AndroidSelectionClipboard
+import com.lyricautopsy.app.library.LocalSelectionClipboard
+import com.lyricautopsy.app.pronunciation.PendingPronunciationRepository
+import com.lyricautopsy.app.pronunciation.PronunciationTasksScreen
+import com.lyricautopsy.app.pronunciation.PRONUNCIATION_TASKS_TAB_ISSUES
+import com.lyricautopsy.app.pronunciation.PRONUNCIATION_TASKS_TAB_PENDING
+import com.lyricautopsy.app.pronunciation.RoomPendingPronunciationRepository
 import com.lyricautopsy.app.pronunciation.AndroidPronunciationPackEnvironment
 import com.lyricautopsy.app.pronunciation.DefaultLexemePronunciation
 import com.lyricautopsy.app.pronunciation.ExternalLinkLauncher
@@ -222,6 +230,8 @@ fun LyricAutopsyApp(
     trackLibraryDataSource: TrackLibraryDataSource? = null,
     /** Test seam for the same local Grammar Pack request handed to SAF. */
     grammarPackSink: ((String) -> Unit)? = null,
+    /** Ticket 26: test sink capturing pending CSV export text instead of opening SAF. */
+    pendingCsvExportSink: ((String) -> Unit)? = null,
     /** Ticket 09: one clip store for song detail and revealed review answers. */
     practiceClipDao: PracticeClipDao? = null,
     /** Ticket 03: last successful picker route per file kind (app-private prefs). */
@@ -319,6 +329,8 @@ fun LyricAutopsyApp(
     var vocabularyManagementStartWithImport by rememberSaveable { mutableStateOf(false) }
     var vocabularyManagementInitialLanguage by rememberSaveable { mutableStateOf("en") }
     var pronunciationLibraryOpen by rememberSaveable { mutableStateOf(false) }
+    var pronunciationTasksOpen by rememberSaveable { mutableStateOf(false) }
+    var pronunciationTasksInitialTab by rememberSaveable { mutableStateOf(PRONUNCIATION_TASKS_TAB_ISSUES) }
     var pronunciationPackImportOpen by rememberSaveable { mutableStateOf(false) }
     var pronunciationLibraryFocusLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     var pronunciationManagementLexemeId by rememberSaveable { mutableLongStateOf(-1L) }
@@ -415,6 +427,9 @@ fun LyricAutopsyApp(
                 lexemeDao = db.lexemeDao(),
             )
         }
+    }
+    val pendingPronunciationRepository: PendingPronunciationRepository? = remember(database) {
+        database?.let { db -> RoomPendingPronunciationRepository(db) }
     }
     DisposableEffect(lexemePronunciation) {
         onDispose { lexemePronunciation?.release() }
@@ -1073,6 +1088,11 @@ fun LyricAutopsyApp(
                                     pronunciationPackImportOpen = false
                                     pronunciationLibraryOpen = true
                                 },
+                                onOpenPronunciationTasks = {
+                                    topBarMenuExpanded = false
+                                    pronunciationTasksInitialTab = PRONUNCIATION_TASKS_TAB_ISSUES
+                                    pronunciationTasksOpen = true
+                                },
                             )
                         }
                     },
@@ -1256,6 +1276,11 @@ fun LyricAutopsyApp(
                             onDeleteGrammarPack = onDeleteGrammarPack,
                             interopExportSource = interopExportSource,
                             grammarPackSink = grammarPackSink,
+                            pendingPronunciationRepository = pendingPronunciationRepository,
+                            onOpenPronunciationTasks = {
+                                pronunciationTasksInitialTab = PRONUNCIATION_TASKS_TAB_PENDING
+                                pronunciationTasksOpen = true
+                            },
                             statusContent = {
                                 StatusNotice(reviewEventError, REVIEW_EVENT_WRITE_ERROR_TEST_TAG)
                                 unavailableMessage?.let { message ->
@@ -1741,6 +1766,28 @@ fun LyricAutopsyApp(
         )
     }
 
+    if (pronunciationTasksOpen && pendingPronunciationRepository != null) {
+        val clipboardOverride = LocalSelectionClipboard.current
+        val context = LocalContext.current
+        // Plain full-size overlay inside the activity composition (no separate Dialog window)
+        // keeps system-bar insets and pixel bounds exact over the reader and bottom navigation.
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(30f),
+        ) {
+            PronunciationTasksScreen(
+                pendingRepository = pendingPronunciationRepository,
+                flagRepository = pronunciationFlagRepository,
+                selectionClipboard = clipboardOverride
+                    ?: remember(context) { AndroidSelectionClipboard(context) },
+                csvExportSink = pendingCsvExportSink,
+                initialTab = pronunciationTasksInitialTab,
+                onBack = { pronunciationTasksOpen = false },
+            )
+        }
+    }
+
     LaunchedEffect(dataSheetOpen, diagnosticsExpanded, trackLibraryDataSource) {
         val source = trackLibraryDataSource
         if (!dataSheetOpen || !diagnosticsExpanded || source == null) {
@@ -1765,6 +1812,7 @@ private fun BoxTopBarOverflow(
     onOpenData: () -> Unit,
     onOpenVocabulary: () -> Unit,
     onOpenPronunciationLibrary: () -> Unit,
+    onOpenPronunciationTasks: () -> Unit,
 ) {
     androidx.compose.foundation.layout.Box {
         IconButton(
@@ -1781,6 +1829,11 @@ private fun BoxTopBarOverflow(
                 text = { Text("发音库") },
                 onClick = onOpenPronunciationLibrary,
                 modifier = Modifier.testTag("open_pronunciation_library"),
+            )
+            DropdownMenuItem(
+                text = { Text("发音清单") },
+                onClick = onOpenPronunciationTasks,
+                modifier = Modifier.testTag("open_pronunciation_tasks"),
             )
             DropdownMenuItem(
                 text = { Text("数据与备份") },

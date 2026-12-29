@@ -25,6 +25,7 @@ enum class SelectionActionKind(val label: String) {
     COPY_SELECTION("复制"),
     COPY_HEADWORD("复制词头"),
     COPY_READING("复制读音"),
+    ADD_PENDING("待补充发音"),
     CREATE_LEXEME("新建词条"),
 }
 
@@ -90,6 +91,7 @@ fun matchRecognizedSelection(
 fun selectionActions(
     snapshot: SelectionSnapshot?,
     allowCreate: Boolean,
+    allowPending: Boolean = false,
 ): List<SelectionActionKind> {
     if (snapshot == null || !snapshot.hasSelection) return emptyList()
     val match = snapshot.matched
@@ -99,6 +101,7 @@ fun selectionActions(
             if (match.headword.isNotBlank()) add(SelectionActionKind.COPY_HEADWORD)
             if (!match.reading.isNullOrBlank()) add(SelectionActionKind.COPY_READING)
         }
+        if (allowPending) add(SelectionActionKind.ADD_PENDING)
         if (allowCreate) add(SelectionActionKind.CREATE_LEXEME)
     }
 }
@@ -116,6 +119,7 @@ fun selectionCopyValue(
             snapshot.matched?.headword?.trim()?.takeIf { it.isNotEmpty() }
         SelectionActionKind.COPY_READING ->
             snapshot.matched?.reading?.trim()?.takeIf { it.isNotEmpty() }
+        SelectionActionKind.ADD_PENDING -> null
         SelectionActionKind.CREATE_LEXEME -> null
     }
 }

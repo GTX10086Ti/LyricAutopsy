@@ -163,6 +163,8 @@ data class MigrationImportSnapshot(
     val studyPreferences: List<ExportedStudyPreference> = emptyList(),
     /** v4 Ticket 24 portable flag/note rows; absent section normalizes to empty. */
     val pronunciationTargets: List<ExportedPronunciationTarget> = emptyList(),
+    /** v4 Ticket 26 portable pending pronunciation requests; absent section normalizes to empty. */
+    val pendingPronunciations: List<PortablePendingPronunciation> = emptyList(),
 )
 
 /** A flat, read-only view of local identities, assembled by the data layer. */

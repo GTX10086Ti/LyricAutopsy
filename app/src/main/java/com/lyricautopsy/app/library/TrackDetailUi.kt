@@ -161,6 +161,7 @@ import com.lyricautopsy.app.pronunciation.LexemePronunciationChoice
 import com.lyricautopsy.app.pronunciation.LexemePronunciationOwner
 import com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences
 import com.lyricautopsy.app.pronunciation.LexemePronunciationState
+import com.lyricautopsy.app.pronunciation.PendingPronunciationRepository
 import com.lyricautopsy.app.pronunciation.PreferenceMutationResult
 import com.lyricautopsy.app.pronunciation.PronunciationPlayResult
 import androidx.compose.material.icons.Icons
@@ -420,6 +421,10 @@ fun TrackDetailScreen(
     externalPromptClipboard: ExternalPromptClipboard? = null,
     /** Ticket 05 seam: tests observe selection copies; production uses the platform clipboard. */
     selectionClipboard: SelectionClipboard? = null,
+    /** Ticket 26 seam: non-null adds 待补充发音 to the selection bar without creating a lexeme. */
+    pendingPronunciationRepository: PendingPronunciationRepository? = null,
+    /** Ticket 26: opens 发音清单 (待补充发音 tab) from the save confirmation. */
+    onOpenPronunciationTasks: (() -> Unit)? = null,
     /** Ticket 15 seam: tests supply a local JSON fixture; null opens the SAF picker. */
     externalDocumentSource: ExternalAnnotationDocumentSource? = null,
     /**
@@ -1916,7 +1921,15 @@ fun TrackDetailScreen(
             LocalSelectionClipboard provides selectionClipboard,
             LocalSelectionCreateHost provides selectionCreateHost,
             LocalSelectionCoordinator provides selectionCoordinator,
+            LocalPendingPronunciationRepository provides pendingPronunciationRepository,
+            LocalOpenPronunciationTasks provides onOpenPronunciationTasks,
+            LocalSelectionTrackExternalUuid provides track.externalUuid,
         ) {
+        PendingPronunciationSaveFeedbackBanner(
+            visible = selectionCoordinator.pendingPronunciationSaved,
+            onDismiss = { selectionCoordinator.pendingPronunciationSaved = false },
+            onOpenTasks = onOpenPronunciationTasks,
+        )
         if (lexemeMode) {
             Column(
                 modifier = Modifier
@@ -5475,6 +5488,16 @@ private fun TranslationBelowOriginal(
  * The list is keyed by lexeme, not by occurrence: a word repeated in the line is
  * one learning unit with several highlights, counted once.
  */
+private fun lyricPendingSource(
+    line: LyricLineEntity,
+    trackExternalUuid: String?,
+): SelectionSourceSnapshot = SelectionSourceSnapshot(
+    trackExternalUuid = trackExternalUuid,
+    versionUuid = line.versionUuid.takeIf { it.isNotBlank() },
+    lineKey = line.lineKey.takeIf { it.isNotBlank() },
+    contextText = line.normalizedText.ifBlank { line.rawText },
+)
+
 @Composable
 private fun CurrentLineBlock(
     onLookup: ((LexemeLookupTarget) -> Unit)?,
@@ -5592,15 +5615,16 @@ private fun CurrentLineBlock(
                     modifier = Modifier.weight(1f).then(lineTextModifier),
                 )
             } else {
-                SelectableSurfaceText(
-                    text = highlighted,
-                    languageTag = line.language,
-                    recognized = recognizedSpans,
-                    modifier = Modifier.weight(1f),
-                    textModifier = lineTextModifier,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
+            SelectableSurfaceText(
+                text = highlighted,
+                languageTag = line.language,
+                recognized = recognizedSpans,
+                modifier = Modifier.weight(1f),
+                textModifier = lineTextModifier,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                pendingSource = lyricPendingSource(line, LocalSelectionTrackExternalUuid.current),
+            )
             }
             TranslationRevealAffordance(
                 lineNumber = line.lineOrder,
@@ -5802,6 +5826,7 @@ private fun LyricLineRow(
                             textModifier = lineTextModifier,
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            pendingSource = lyricPendingSource(line, LocalSelectionTrackExternalUuid.current),
                         )
                     }
                     Text(
@@ -5984,6 +6009,7 @@ private fun LyricLineRow(
                                 .weight(1f)
                                 .heightIn(min = 48.dp),
                             textModifier = lineTextModifier,
+                            pendingSource = lyricPendingSource(line, LocalSelectionTrackExternalUuid.current),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,

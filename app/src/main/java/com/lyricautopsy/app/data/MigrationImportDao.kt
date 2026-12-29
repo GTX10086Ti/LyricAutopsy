@@ -31,6 +31,7 @@ import com.lyricautopsy.app.migration.MigrationImportMode
 import com.lyricautopsy.app.migration.MigrationImportResult
 import com.lyricautopsy.app.migration.MigrationImportSnapshot
 import com.lyricautopsy.app.migration.MigrationPracticeClipExport
+import com.lyricautopsy.app.migration.MigrationPendingPronunciations
 import com.lyricautopsy.app.migration.MigrationPronunciationTargets
 import com.lyricautopsy.app.migration.MigrationSections
 import com.lyricautopsy.app.migration.MigrationVocabularyRestore
@@ -483,6 +484,21 @@ interface MigrationImportDao : TrackLyricStateDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertPronunciationTargetForImport(target: PronunciationTargetEntity): Long
+
+    @Query("SELECT * FROM pending_pronunciations WHERE requestUuid = :requestUuid LIMIT 1")
+    suspend fun pendingPronunciationForImport(requestUuid: String): PendingPronunciationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPendingPronunciationForImport(pending: PendingPronunciationEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPendingPronunciationForImport(pending: PendingPronunciationEntity)
+
+    @Query("SELECT requestUuid FROM pending_pronunciations")
+    suspend fun allPendingPronunciationUuidsForImport(): List<String>
+
+    @Query("DELETE FROM pending_pronunciations WHERE requestUuid IN (:requestUuids)")
+    suspend fun deletePendingPronunciationsByUuidsForImport(requestUuids: List<String>): Int
 
     @Query(
         "INSERT OR REPLACE INTO lexeme_study_preferences (lexemeId, preference) " +
@@ -1021,6 +1037,10 @@ interface MigrationImportDao : TrackLyricStateDao {
         )?.let { reason ->
             error("迁移包发音标记与备注无效，导入已取消：$reason")
         }
+        MigrationPendingPronunciations.rejectionReason(snapshot.pendingPronunciations)
+            ?.let { reason ->
+                error("迁移包待补充发音无效，导入已取消：$reason")
+            }
         val vocabularyPlan: VocabularyRestorePlan = if (supportsVocabulary) {
             val plan = MigrationVocabularyRestore.plan(snapshot, liveSnapshot.vocabulary, mode)
             if (expectedVocabulary != null) {
@@ -1500,6 +1520,7 @@ interface MigrationImportDao : TrackLyricStateDao {
             applyVocabularyPlan(vocabularyPlan)
         }
         applyPronunciationTargetsForImport(snapshot, mode)
+        applyPendingPronunciationsForImport(snapshot, mode)
 
         return MigrationImportResult(
             mode = mode,
@@ -1643,6 +1664,52 @@ interface MigrationImportDao : TrackLyricStateDao {
                 if (local.id !in mentionedTargetIds && (local.flagged || local.readingNote != null)) {
                     updatePronunciationTargetFlagAndNoteForImport(local.id, false, null)
                 }
+            }
+        }
+    }
+
+    /**
+     * Ticket 26: restores pending requests by their own `requestUuid`.
+     * - Absent section touches nothing in either mode.
+     * - MERGE inserts only unseen `requestUuid`s and never modifies or deletes
+     *   an existing local row (repeat restore is idempotent and local newer
+     *   requests survive). Unmentioned local rows are never removed on MERGE.
+     * - REPLACE replaces the represented section: backup rows are upserted by
+     *   `requestUuid` and local rows unmentioned in the backup are deleted.
+     * - Optional `lexemeExternalUuid` resolves to local `lexemeId` only when
+     *   that lexeme exists; otherwise `NULL` is stored and no lexeme is created.
+     *   `trackExternalUuid` is never checked against `tracks`.
+     */
+    private suspend fun applyPendingPronunciationsForImport(
+        snapshot: MigrationImportSnapshot,
+        mode: MigrationImportMode,
+    ) {
+        if (snapshot.packageValue.sections[MigrationSections.PENDING_PRONUNCIATIONS] == null) return
+        val mentioned = HashSet<String>()
+        for (row in snapshot.pendingPronunciations) {
+            mentioned += row.requestUuid
+            val resolvedLexemeId = row.lexemeExternalUuid?.let { uuid -> lexemeIdFor(uuid) }
+            val entity = PendingPronunciationEntity(
+                requestUuid = row.requestUuid,
+                language = row.language,
+                selectedText = row.selectedText,
+                lexemeId = resolvedLexemeId,
+                trackExternalUuid = row.trackExternalUuid,
+                versionUuid = row.versionUuid,
+                lineKey = row.lineKey,
+                contextText = row.contextText,
+                createdAt = row.createdAt,
+            )
+            if (mode == MigrationImportMode.REPLACE) {
+                upsertPendingPronunciationForImport(entity)
+            } else if (pendingPronunciationForImport(row.requestUuid) == null) {
+                insertPendingPronunciationForImport(entity)
+            }
+        }
+        if (mode == MigrationImportMode.REPLACE) {
+            val unmentioned = allPendingPronunciationUuidsForImport().filterNot { it in mentioned }
+            for (chunk in unmentioned.chunked(500)) {
+                deletePendingPronunciationsByUuidsForImport(chunk)
             }
         }
     }

@@ -540,4 +540,73 @@ interface PronunciationPackDao {
 
     @Query("DELETE FROM pronunciation_targets WHERE id = :targetId")
     suspend fun deleteTargetById(targetId: Long): Int
+
+    // ---- Ticket 26: independent pending pronunciation requests ----
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPending(item: PendingPronunciationEntity)
+
+    @Query("SELECT * FROM pending_pronunciations ORDER BY createdAt ASC, requestUuid ASC")
+    suspend fun allPending(): List<PendingPronunciationEntity>
+
+    @Query("SELECT * FROM pending_pronunciations ORDER BY createdAt ASC, requestUuid ASC")
+    fun observePending(): Flow<List<PendingPronunciationEntity>>
+
+    @Query(
+        "SELECT p.requestUuid AS requestUuid, p.language AS language, " +
+            "p.selectedText AS selectedText, p.lexemeId AS lexemeId, " +
+            "p.trackExternalUuid AS trackExternalUuid, p.versionUuid AS versionUuid, " +
+            "p.lineKey AS lineKey, p.contextText AS contextText, " +
+            "p.createdAt AS createdAt, t.title AS trackTitle " +
+            "FROM pending_pronunciations p " +
+            "LEFT JOIN tracks t ON t.externalUuid = p.trackExternalUuid " +
+            "ORDER BY p.createdAt ASC, p.requestUuid ASC",
+    )
+    fun observePendingRows(): Flow<List<PendingPronunciationRow>>
+
+    @Query("SELECT * FROM pending_pronunciations WHERE requestUuid = :requestUuid LIMIT 1")
+    suspend fun pendingByRequestUuid(requestUuid: String): PendingPronunciationEntity?
+
+    @Query("DELETE FROM pending_pronunciations WHERE requestUuid = :requestUuid")
+    suspend fun deletePendingByUuid(requestUuid: String): Int
+
+    @Query(
+        "SELECT p.requestUuid AS requestUuid, p.language AS language, " +
+            "p.selectedText AS selectedText, p.lexemeId AS lexemeId, " +
+            "p.trackExternalUuid AS trackExternalUuid, p.versionUuid AS versionUuid, " +
+            "p.lineKey AS lineKey, p.contextText AS contextText, " +
+            "p.createdAt AS createdAt, l.externalUuid AS lexemeExternalUuid " +
+            "FROM pending_pronunciations p " +
+            "LEFT JOIN lexemes l ON l.id = p.lexemeId " +
+            "ORDER BY p.createdAt ASC, p.requestUuid ASC",
+    )
+    suspend fun pendingExportRows(): List<PendingPronunciationExportRow>
 }
+
+/** Pending request joined with live song title (null title + non-null UUID = source deleted). */
+data class PendingPronunciationRow(
+    val requestUuid: String,
+    val language: String,
+    val selectedText: String,
+    val lexemeId: Long?,
+    val trackExternalUuid: String?,
+    val versionUuid: String?,
+    val lineKey: String?,
+    val contextText: String?,
+    val createdAt: Long,
+    val trackTitle: String?,
+)
+
+/** Pending request with its suggested lexeme's portable UUID for backup export. */
+data class PendingPronunciationExportRow(
+    val requestUuid: String,
+    val language: String,
+    val selectedText: String,
+    val lexemeId: Long?,
+    val trackExternalUuid: String?,
+    val versionUuid: String?,
+    val lineKey: String?,
+    val contextText: String?,
+    val createdAt: Long,
+    val lexemeExternalUuid: String?,
+)

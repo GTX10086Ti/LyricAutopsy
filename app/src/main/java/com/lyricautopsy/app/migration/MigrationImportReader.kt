@@ -61,6 +61,11 @@ object MigrationImportReader {
             snapshot.pronunciationTargets,
             allowedLexemeUuids = snapshot.lexemes.mapTo(HashSet()) { it.externalUuid } + local.lexemeUuids,
         )?.let { return MigrationImportRead.Rejected(it) }
+        // Ticket 26: pending requests carry optional source/suggested-lexeme
+        // references. A deleted source song or missing suggested lexeme is valid
+        // (target suggestion resolves to NULL); only structure/identity fails.
+        MigrationPendingPronunciations.rejectionReason(snapshot.pendingPronunciations)
+            ?.let { return MigrationImportRead.Rejected(it) }
 
         val audio = audioPreview(snapshot, verified, packageValue.manifest.mediaPolicy)
         val conflicts = duplicateConflicts +
@@ -124,10 +129,11 @@ object MigrationImportReader {
         }
         manifest.dataSummary.validateAgainst(sections, schemaVersion)?.let { return it }
         for (section in optionalSections) {
-            // Ticket 24 restores pronunciationTargets. Media, links, receipts,
-            // packs, recordings and pending requests stay reserved until their
-            // own tickets land.
-            if (section == MigrationSections.PRONUNCIATION_TARGETS) continue
+            // Tickets 24 & 26 restore pronunciationTargets and pendingPronunciations.
+            // Links, receipts, packs and recordings stay reserved until their own tickets land.
+            if (section == MigrationSections.PRONUNCIATION_TARGETS ||
+                section == MigrationSections.PENDING_PRONUNCIATIONS
+            ) continue
             val count = manifest.dataSummary.countFor(section) ?: 0
             if (count > 0) {
                 return "此备份包含当前版本尚不能还原的发音数据段 '$section'，请更新应用后再导入"
@@ -195,6 +201,9 @@ object MigrationImportReader {
             studyPreferences = vocabulary.studyPreferences,
             pronunciationTargets = sections[MigrationSections.PRONUNCIATION_TARGETS]
                 ?.let(MigrationPronunciationTargets::decodeSection)
+                ?: emptyList(),
+            pendingPronunciations = sections[MigrationSections.PENDING_PRONUNCIATIONS]
+                ?.let(MigrationPendingPronunciations::decodeSection)
                 ?: emptyList(),
         )
     }

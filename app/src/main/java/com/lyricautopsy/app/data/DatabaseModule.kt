@@ -16,6 +16,7 @@ import com.lyricautopsy.app.migration.MigrationAudioExportSource
 import com.lyricautopsy.app.migration.MigrationGrammarExportSource
 import com.lyricautopsy.app.migration.MigrationLexemeExportSource
 import com.lyricautopsy.app.migration.MigrationPracticeClipExportSource
+import com.lyricautopsy.app.migration.MigrationPendingPronunciationExportSource
 import com.lyricautopsy.app.migration.MigrationPronunciationTargetExportSource
 import com.lyricautopsy.app.migration.MigrationReviewExportSource
 import com.lyricautopsy.app.migration.MigrationTrackExportSource
@@ -25,6 +26,7 @@ import com.lyricautopsy.app.migration.RoomMigrationAudioExportSource
 import com.lyricautopsy.app.migration.RoomMigrationGrammarExportSource
 import com.lyricautopsy.app.migration.RoomMigrationLexemeExportSource
 import com.lyricautopsy.app.migration.RoomMigrationPracticeClipExportSource
+import com.lyricautopsy.app.migration.RoomMigrationPendingPronunciationExportSource
 import com.lyricautopsy.app.migration.RoomMigrationPronunciationTargetExportSource
 import com.lyricautopsy.app.migration.RoomMigrationReviewExportSource
 import com.lyricautopsy.app.migration.RoomMigrationTrackExportSource
@@ -189,6 +191,13 @@ abstract class DatabaseModule {
     abstract fun bindMigrationPronunciationTargetExportSource(
         implementation: RoomMigrationPronunciationTargetExportSource,
     ): MigrationPronunciationTargetExportSource
+
+    /** Ticket 26: read-only snapshot for the v4 pendingPronunciations section. */
+    @Binds
+    @Singleton
+    abstract fun bindMigrationPendingPronunciationExportSource(
+        implementation: RoomMigrationPendingPronunciationExportSource,
+    ): MigrationPendingPronunciationExportSource
 
     @Binds
     @Singleton

@@ -76,6 +76,8 @@ class MigrationPackageAssembler @Inject constructor(
         EmptyMigrationVocabularyExportSource,
     private val pronunciationTargets: MigrationPronunciationTargetExportSource =
         EmptyMigrationPronunciationTargetExportSource,
+    private val pendingPronunciations: MigrationPendingPronunciationExportSource =
+        EmptyMigrationPendingPronunciationExportSource,
 ) {
     /**
      * Reads every source once and returns the complete package.
@@ -154,23 +156,28 @@ class MigrationPackageAssembler @Inject constructor(
             ),
         )?.let { return MigrationPackageAssemblyResult.Rejected(it) }
 
-        // Ticket 24: pronunciationTargets exports flag/note annotations. The
-        // remaining five v4 optional sections (receipts, packs, recordings,
-        // links, pending requests and media) arrive in their own tickets and
-        // stay written as empty arrays for now.
+        // Tickets 24 & 26: pronunciationTargets exports flag/note annotations
+        // and pendingPronunciations exports literal pending requests. Receipts,
+        // packs, recordings and links stay written as empty arrays until their
+        // own tickets land (media travels outside data sections).
         val pronunciationTargetRows = pronunciationTargets.annotatedTargets()
         MigrationPronunciationTargets.rejectionReason(
             pronunciationTargetRows,
             allowedLexemeUuids = null,
         )?.let { return MigrationPackageAssemblyResult.Rejected(it) }
+        val pendingPronunciationRows = pendingPronunciations.pendingRequests()
+        MigrationPendingPronunciations.rejectionReason(pendingPronunciationRows)
+            ?.let { return MigrationPackageAssemblyResult.Rejected(it) }
         val optionalSections = linkedMapOf<String, String>().apply {
             MigrationSections.OPTIONAL_V4.forEach { section ->
                 put(
                     section,
-                    if (section == MigrationSections.PRONUNCIATION_TARGETS) {
-                        MigrationPronunciationTargets.encodeSection(pronunciationTargetRows)
-                    } else {
-                        "[]"
+                    when (section) {
+                        MigrationSections.PRONUNCIATION_TARGETS ->
+                            MigrationPronunciationTargets.encodeSection(pronunciationTargetRows)
+                        MigrationSections.PENDING_PRONUNCIATIONS ->
+                            MigrationPendingPronunciations.encodeSection(pendingPronunciationRows)
+                        else -> "[]"
                     },
                 )
             }
