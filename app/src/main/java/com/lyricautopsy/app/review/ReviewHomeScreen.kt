@@ -108,6 +108,10 @@ fun ReviewHomeScreen(
     lexemeDao: com.lyricautopsy.app.data.LexemeDao? = null,
     /** Ticket 04: writes the learner-written recall cue of a created entry. */
     lexemeLibraryRepository: com.lyricautopsy.app.library.LexemeLibraryRepository? = null,
+    lexemePronunciation: com.lyricautopsy.app.pronunciation.LexemePronunciation? = null,
+    lexemePronunciationPreferences: com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences? = null,
+    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     var scopeLanguage by rememberSaveable { mutableStateOf<String?>(null) }
     // The instant the "due" count is computed at. Held per home visit rather than
@@ -454,6 +458,10 @@ fun ReviewHomeScreen(
                     onOpenGrammarPack = onOpenReviewGrammarPack,
                     notices = notices,
                     onOpenScope = openSessionScope,
+                    lexemePronunciation = lexemePronunciation,
+                    lexemePronunciationPreferences = lexemePronunciationPreferences,
+                    onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                    onOpenPronunciationLibrary = onOpenPronunciationLibrary,
                 )
             } else {
                 // A detail stage missing the rating or the bound lexeme is not

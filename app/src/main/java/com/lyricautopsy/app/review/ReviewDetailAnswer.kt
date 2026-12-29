@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +56,10 @@ import com.lyricautopsy.app.library.PracticeContextCard
 import com.lyricautopsy.app.library.PracticePreferencesStore
 import com.lyricautopsy.app.library.practiceLineOf
 import com.lyricautopsy.app.library.rememberPracticePreferencesStore
+import com.lyricautopsy.app.library.LexemeSpeakerControls
+import com.lyricautopsy.app.library.lexemePronunciationOwner
+import com.lyricautopsy.app.pronunciation.LexemePronunciation
+import com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences
 import com.lyricautopsy.app.library.buildHighlightedLine
 import com.lyricautopsy.app.playback.BoundaryAuditionScheduler
 import com.lyricautopsy.app.playback.PracticeAuditionCoordinator
@@ -120,6 +125,10 @@ internal fun ReviewDetailAnswer(
     selectionClipboard: SelectionClipboard? = null,
     onBackToLyrics: (ReviewLexemeContext) -> Unit = {},
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
+    lexemePronunciation: LexemePronunciation? = null,
+    lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
+    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     val contexts by remember(contextsFlow, languageTag) {
         contextsFlow.map { rows -> orderReviewContexts(rows, languageTag) }
@@ -343,19 +352,44 @@ internal fun ReviewDetailAnswer(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        SelectableSurfaceText(
-            text = resolvedPronunciationLabel(
-                language = languageTag,
-                builtInIpa = if (hasRecord) lexemeRecord?.ipa else head?.ipa,
-                builtInReading = if (hasRecord) lexemeRecord?.reading else head?.reading,
-                override = userContent?.pronunciationOverride(languageTag),
-                imported = importedFields,
-                learnerCreated = learnerCreated,
-            ),
-            languageTag = languageTag,
-            textModifier = Modifier.testTag("review_detail_pronunciation"),
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SelectableSurfaceText(
+                text = resolvedPronunciationLabel(
+                    language = languageTag,
+                    builtInIpa = if (hasRecord) lexemeRecord?.ipa else head?.ipa,
+                    builtInReading = if (hasRecord) lexemeRecord?.reading else head?.reading,
+                    override = userContent?.pronunciationOverride(languageTag),
+                    imported = importedFields,
+                    learnerCreated = learnerCreated,
+                ),
+                languageTag = languageTag,
+                textModifier = Modifier
+                    .weight(1f)
+                    .testTag("review_detail_pronunciation"),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (lexemePronunciation != null && answerHeadword != null) {
+                LexemeSpeakerControls(
+                    headword = answerHeadword,
+                    owner = lexemePronunciationOwner(
+                        lexemeId = lexemeId,
+                        language = languageTag,
+                        normalizedForm = answerHeadword,
+                        reading = answerReading,
+                    ),
+                    tagSuffix = lexemeId,
+                    pronunciation = lexemePronunciation,
+                    pronunciationPreferences = lexemePronunciationPreferences,
+                    showStatusLine = false,
+                    onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                    onOpenPronunciationLibrary = onOpenPronunciationLibrary,
+                )
+            }
+        }
 
         contexts.forEach { context ->
             val chosenAudio = audio[context.trackId] as? ReviewTrackAudio.Available

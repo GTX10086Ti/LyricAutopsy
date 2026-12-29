@@ -53,7 +53,11 @@ import java.util.Locale
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.Flow
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.library.LexemeSpeakerControls
 import com.lyricautopsy.app.library.SongDisplayName
+import com.lyricautopsy.app.library.lexemePronunciationOwner
+import com.lyricautopsy.app.pronunciation.LexemePronunciation
+import com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences
 import com.lyricautopsy.app.search.SearchResultKind.LYRIC_LINE
 import com.lyricautopsy.app.search.SearchResultKind.TRACK
 
@@ -94,6 +98,10 @@ fun SearchScreen(
     notice: String? = null,
     /** Called on every user edit of the query, including clearing it. */
     onQueryChanged: () -> Unit = {},
+    lexemePronunciation: LexemePronunciation? = null,
+    lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
+    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var retryToken by remember { mutableIntStateOf(0) }
@@ -278,6 +286,10 @@ fun SearchScreen(
                                 result = result,
                                 query = query,
                                 onOpen = { onOpenResult(result) },
+                                lexemePronunciation = lexemePronunciation,
+                                lexemePronunciationPreferences = lexemePronunciationPreferences,
+                                onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                                onOpenPronunciationLibrary = onOpenPronunciationLibrary,
                             )
                         }
                     }
@@ -292,6 +304,10 @@ private fun SearchResultCard(
     result: SearchResult,
     query: String,
     onOpen: () -> Unit,
+    lexemePronunciation: LexemePronunciation? = null,
+    lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
+    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     val kindTag = result.kind.name.lowercase(Locale.ROOT)
     val cardId = result.cardId
@@ -359,6 +375,32 @@ private fun SearchResultCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("search_result_detail_$cardId"),
             )
+            if (isVocabulary && lexemePronunciation != null) {
+                val language = requireNotNull(result.language)
+                val normalized = requireNotNull(result.normalizedForm)
+                val headword = result.displayForm?.takeIf { it.isNotBlank() } ?: normalized
+                val owner = lexemePronunciationOwner(
+                    lexemeId = result.lexemeId ?: 0L,
+                    language = language,
+                    normalizedForm = normalized,
+                    reading = result.reading,
+                )
+                LexemeSpeakerControls(
+                    headword = headword,
+                    owner = owner,
+                    tagSuffix = result.pronunciationTagSuffix,
+                    pronunciation = lexemePronunciation,
+                    pronunciationPreferences = if (result.lexemeId != null) {
+                        lexemePronunciationPreferences
+                    } else {
+                        null
+                    },
+                    showStatusLine = false,
+                    onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                    onOpenPronunciationLibrary = onOpenPronunciationLibrary,
+                    modifier = Modifier.testTag("search_result_speaker_$cardId"),
+                )
+            }
             if (isVocabulary) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

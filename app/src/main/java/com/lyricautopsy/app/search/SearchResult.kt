@@ -1,5 +1,7 @@
 package com.lyricautopsy.app.search
 
+import com.lyricautopsy.app.library.dictionaryPronunciationTagSuffix
+
 /**
  * Searchable content types. The labels are the Chinese badges shown on every
  * result card; Grammar Pack hints are deliberately absent until T13/T14 create
@@ -36,6 +38,8 @@ data class SearchResult(
     val displayForm: String? = null,
     /** Ticket 12: distinct Songs with an active occurrence; 0 means 无歌曲. */
     val songCount: Int = 0,
+    /** Ticket 20: effective written reading for pronunciation resolution. */
+    val reading: String? = null,
 ) {
     /** Stable tag suffix for a result card; lexemes win over their context line. */
     val resultId: Long get() = lexemeId ?: lyricLineId ?: trackId
@@ -68,6 +72,13 @@ data class SearchResult(
         } else {
             0
         }
+
+    /** Ticket 20: test-tag suffix shared with song-card speakers. */
+    val pronunciationTagSuffix: Long
+        get() = lexemeId ?: dictionaryPronunciationTagSuffix(
+            language ?: "",
+            normalizedForm ?: cardId,
+        )
 
     val hasActiveLyricContext: Boolean
         get() = kind == SearchResultKind.LEXEME && activeSongCount > 0

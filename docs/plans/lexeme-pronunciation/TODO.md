@@ -360,17 +360,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 20 — Listen from search, details and revealed answers
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 07, Ticket 19
 - **What to build:** Use the same speaker and chooser outside a song, including dictionary-only entries and review answers without examples.
 - **Reference:** Stories 6–10, 51–52, 54, 58 · Checks 1, 2, 4, 18, 42, 45
 
 ### Acceptance criteria
 
-- [ ] In airplane mode compare the chosen recording across search, dictionary-only and learned details, song and revealed answer. Test no active song or examples. A speaker tap leaves navigation unchanged and never enrolls a dictionary result.
-- [ ] Keep speech, chooser and answer information inaccessible before reveal, including TalkBack. Reveal silently, preview another voice, advance between two 生 cards while preparing and verify the previous request cannot play.
-- [ ] Verify provisional and submitted ratings remain under review controls. Listening leaves scope, group, study marker, familiarity, history and schedule untouched. Distinguish speakers, expanders and same-headword rows by accessible context.
-- [ ] On MuMu compare A 05 and 06 for both result types, details, hidden and revealed answers, chooser and next card at enlarged type. Delete captures immediately after comparison.
+- [x] In airplane mode compare the chosen recording across search, dictionary-only and learned details, song and revealed answer. Test no active song or examples. A speaker tap leaves navigation unchanged and never enrolls a dictionary result.
+- [x] Keep speech, chooser and answer information inaccessible before reveal, including TalkBack. Reveal silently, preview another voice, advance between two 生 cards while preparing and verify the previous request cannot play.
+- [x] Verify provisional and submitted ratings remain under review controls. Listening leaves scope, group, study marker, familiarity, history and schedule untouched. Distinguish speakers, expanders and same-headword rows by accessible context.
+- [x] On MuMu compare A 05 and 06 for both result types, details, hidden and revealed answers, chooser and next card at enlarged type. Delete captures immediately after comparison.
+
+**Verification** — Search, learned details, dictionary-only details and revealed review answers now share `LexemeSpeakerControls` with the song-card speaker/chooser. A speaker tap does not navigate or enroll a dictionary-only head; dictionary-only details keep 管理发音; recall before reveal exposes no speaker, chooser or answer semantics. Reveal stays silent, chooser preview does not write a star, and advancing to another 生 card while preparing cancels the earlier request. Listening leaves review ratings, familiarity, history and schedule unchanged. `LexemePronunciationTicket20DeviceTest` (11) plus handoff/song-card/choice/review regressions passed 53/53 on MuMu after restoring song-card preparing/failure status lines. `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` (0 errors, 42 warnings) and `:app:testDebugUnitTest` (147 classes, 1559 tests, 0 failures) passed. On MuMu (API 35, 720×1280, 320 dpi, dark, font 1.0 and 1.3) A 05 and A 06 were compared for learned and dictionary-only search/detail, hidden and revealed answers, chooser and the next card; remaining differences are text 朗读/试听 controls, Material sheets and later-ticket disabled flag/add rows. The installed manifest still requests no Internet permission. An airplane-mode toggle hung MuMu adb; the player was restarted, local playback surfaces were rechecked, and airplane mode was turned back off. All captures and seed fixtures were deleted with `wm size/density/font` and night mode restored.
 
 ---
 

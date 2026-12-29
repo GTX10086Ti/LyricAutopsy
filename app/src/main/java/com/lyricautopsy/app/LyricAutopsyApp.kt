@@ -1335,6 +1335,16 @@ fun LyricAutopsyApp(
                         scopeRepository = learningScopeRepository,
                         reviewLexemeDao = lookupDao,
                         reviewLexemeLibraryRepository = lexemeLibraryRepository,
+                        lexemePronunciation = lexemePronunciation,
+                        lexemePronunciationPreferences = lexemePronunciationPreferences,
+                        onOpenPersonalPronunciationImport = { language ->
+                            pronunciationLibraryFocusLanguage = language
+                            pronunciationLibraryOpen = true
+                        },
+                        onOpenPronunciationLibrary = { language ->
+                            pronunciationLibraryFocusLanguage = language
+                            pronunciationLibraryOpen = true
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxSize(),
@@ -1357,6 +1367,16 @@ fun LyricAutopsyApp(
                     library = trackImportRepository.library,
                     notice = searchNotice,
                     onQueryChanged = { searchNotice = null },
+                    lexemePronunciation = lexemePronunciation,
+                    lexemePronunciationPreferences = lexemePronunciationPreferences,
+                    onOpenPersonalPronunciationImport = { language ->
+                        pronunciationLibraryFocusLanguage = language
+                        pronunciationLibraryOpen = true
+                    },
+                    onOpenPronunciationLibrary = { language ->
+                        pronunciationLibraryFocusLanguage = language
+                        pronunciationLibraryOpen = true
+                    },
                     modifier = Modifier
                         .fillMaxSize(),
                 )
@@ -1382,6 +1402,12 @@ fun LyricAutopsyApp(
                     lookupOccurrenceId = null
                 },
                 onOpenPronunciationLibrary = { language ->
+                    pronunciationLibraryFocusLanguage = language
+                    pronunciationLibraryOpen = true
+                },
+                lexemePronunciation = lexemePronunciation,
+                lexemePronunciationPreferences = lexemePronunciationPreferences,
+                onOpenPersonalPronunciationImport = { language ->
                     pronunciationLibraryFocusLanguage = language
                     pronunciationLibraryOpen = true
                 },
@@ -1413,6 +1439,15 @@ fun LyricAutopsyApp(
                 dictionaryLookupDisplay = null
                 lookupOccurrenceId = null
                 lookupId = createdId
+            },
+            lexemePronunciation = lexemePronunciation,
+            onOpenPronunciationLibrary = { language ->
+                pronunciationLibraryFocusLanguage = language
+                pronunciationLibraryOpen = true
+            },
+            onOpenPersonalPronunciationImport = { language ->
+                pronunciationLibraryFocusLanguage = language
+                pronunciationLibraryOpen = true
             },
         )
     }
@@ -1658,6 +1693,10 @@ private fun DestinationScreen(
     reviewLexemeDao: com.lyricautopsy.app.data.LexemeDao? = null,
     /** Ticket 04: writes the learner-written recall cue of a created entry. */
     reviewLexemeLibraryRepository: com.lyricautopsy.app.library.LexemeLibraryRepository? = null,
+    lexemePronunciation: com.lyricautopsy.app.pronunciation.LexemePronunciation? = null,
+    lexemePronunciationPreferences: com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences? = null,
+    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPronunciationLibrary: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -1705,6 +1744,10 @@ private fun DestinationScreen(
                 scopeRepository = scopeRepository,
                 lexemeDao = reviewLexemeDao,
                 lexemeLibraryRepository = reviewLexemeLibraryRepository,
+                lexemePronunciation = lexemePronunciation,
+                lexemePronunciationPreferences = lexemePronunciationPreferences,
+                onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                onOpenPronunciationLibrary = onOpenPronunciationLibrary,
             )
         }
     }

@@ -250,6 +250,7 @@ private fun vocabularyResultFromLexeme(hit: LexemeHit): SearchResult {
         normalizedForm = hit.lemma,
         displayForm = hit.displayForm,
         songCount = if (hit.trackId > 0L) hit.songCount.coerceAtLeast(1) else 0,
+        reading = reading,
     )
 }
 
@@ -272,6 +273,7 @@ private fun vocabularyResultFromDictionaryLexeme(hit: DictionaryHit): SearchResu
         normalizedForm = hit.normalizedForm,
         displayForm = hit.displayForm,
         songCount = if (hit.trackId > 0L) hit.songCount.coerceAtLeast(1) else 0,
+        reading = reading,
     )
 }
 
@@ -290,6 +292,7 @@ private fun dictionaryOnlyResult(hit: DictionaryHit): SearchResult {
         normalizedForm = hit.normalizedForm,
         displayForm = hit.displayForm,
         songCount = 0,
+        reading = reading,
     )
 }
 

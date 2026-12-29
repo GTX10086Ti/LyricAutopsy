@@ -25,6 +25,8 @@ import com.lyricautopsy.app.library.PracticePreferencesStore
 import com.lyricautopsy.app.playback.PlaybackController
 import com.lyricautopsy.app.usercontent.ImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.UserContentRepository
+import com.lyricautopsy.app.pronunciation.LexemePronunciation
+import com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -133,6 +135,10 @@ fun ReviewDetailScreen(
     notices: List<ReviewNotice> = emptyList(),
     /** Ticket 16: opens the scope editor without touching the frozen session. */
     onOpenScope: (() -> Unit)? = null,
+    lexemePronunciation: LexemePronunciation? = null,
+    lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
+    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     val card = remember(queue, entries, lexemeId) {
         recallCardOf(queue = queue, entries = entries, lexemeId = lexemeId)
@@ -257,6 +263,10 @@ fun ReviewDetailScreen(
             boundaryAuditionScheduler = boundaryAuditionScheduler,
             onBackToLyrics = onBackToLyrics,
             onOpenGrammarPack = onOpenGrammarPack,
+            lexemePronunciation = lexemePronunciation,
+            lexemePronunciationPreferences = lexemePronunciationPreferences,
+            onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+            onOpenPronunciationLibrary = onOpenPronunciationLibrary,
         )
 
         // Still true after the answer is shown: opening detail or re-rating

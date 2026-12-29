@@ -47,6 +47,8 @@ import com.lyricautopsy.app.usercontent.RoomImportedFieldsLookup
 import com.lyricautopsy.app.usercontent.UserContentRepository
 import com.lyricautopsy.app.usercontent.importedLexemeFields
 import com.lyricautopsy.app.usercontent.resolveLexemeFields
+import com.lyricautopsy.app.pronunciation.LexemePronunciation
+import com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -75,6 +77,9 @@ internal fun LexemeLookup(
     onOpenLexeme: ((Long) -> Unit)? = null,
     /** Ticket 19: pronunciation library management from detail at every recording count. */
     onOpenPronunciationLibrary: ((String) -> Unit)? = null,
+    lexemePronunciation: LexemePronunciation? = null,
+    lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
+    onOpenPersonalPronunciationImport: (String) -> Unit = {},
     close: () -> Unit,
 ) {
     val record by remember(id, dao) { dao.observeHeadword(id) }.collectAsState(null)
@@ -294,11 +299,42 @@ internal fun LexemeLookup(
                         }
                     }
                     Text("词条详情", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        word.normalizedForm,
-                        style = MaterialTheme.typography.headlineLarge,
-                        modifier = Modifier.testTag("lexeme_detail_headword"),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            word.normalizedForm,
+                            style = MaterialTheme.typography.headlineLarge,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("lexeme_detail_headword"),
+                        )
+                        val detailReading = resolved.pronunciation.value
+                            ?.takeIf { !resolved.pronunciation.isMissing }
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                        if (lexemePronunciation != null) {
+                            LexemeSpeakerControls(
+                                headword = word.normalizedForm,
+                                owner = lexemePronunciationOwner(
+                                    lexemeId = id,
+                                    language = word.language,
+                                    normalizedForm = word.normalizedForm,
+                                    reading = detailReading,
+                                ),
+                                tagSuffix = id,
+                                pronunciation = lexemePronunciation,
+                                pronunciationPreferences = lexemePronunciationPreferences,
+                                onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                                onOpenPronunciationLibrary = { language ->
+                                    onOpenPronunciationLibrary?.invoke(language)
+                                },
+                                showStatusLine = false,
+                            )
+                        }
+                    }
                     val effectiveGroups = studyDetail?.explanation?.groupBadges
                         ?: memberGroupNames.orEmpty()
                     Text(
@@ -524,6 +560,9 @@ internal fun LexemeLookup(
     lexemeLibraryRepository: LexemeLibraryRepository? = null,
     /** Ticket 06: opens the saved detail of the newly created lexeme. */
     onOpenLexeme: ((Long) -> Unit)? = null,
+    lexemePronunciation: LexemePronunciation? = null,
+    onOpenPronunciationLibrary: ((String) -> Unit)? = null,
+    onOpenPersonalPronunciationImport: (String) -> Unit = {},
 ) {
     val groups by remember(language, normalizedForm, dao) {
         dao.observeHeadwordGroups(language, normalizedForm)
@@ -564,11 +603,44 @@ internal fun LexemeLookup(
                             modifier = Modifier.testTag("lexeme_detail_back"),
                         ) { Text("返回") }
                         Text("词条详情", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            displayForm,
-                            style = MaterialTheme.typography.headlineLarge,
-                            modifier = Modifier.testTag("lexeme_detail_headword"),
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                displayForm,
+                                style = MaterialTheme.typography.headlineLarge,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("lexeme_detail_headword"),
+                            )
+                            val detailReading = resolved.pronunciation.value
+                                ?.takeIf { !resolved.pronunciation.isMissing }
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() }
+                            if (lexemePronunciation != null) {
+                                LexemeSpeakerControls(
+                                    headword = displayForm,
+                                    owner = lexemePronunciationOwner(
+                                        lexemeId = 0L,
+                                        language = language,
+                                        normalizedForm = normalizedForm,
+                                        reading = detailReading,
+                                    ),
+                                    tagSuffix = dictionaryPronunciationTagSuffix(
+                                        language,
+                                        normalizedForm,
+                                    ),
+                                    pronunciation = lexemePronunciation,
+                                    onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                                    onOpenPronunciationLibrary = { lang ->
+                                        onOpenPronunciationLibrary?.invoke(lang)
+                                    },
+                                    showStatusLine = false,
+                                )
+                            }
+                        }
                         Text(
                             text = languageLabel(language) + " · " + groupLabel(groups),
                             modifier = Modifier.testTag("lexeme_detail_groups"),
@@ -618,6 +690,17 @@ internal fun LexemeLookup(
                             language = language,
                             resolved = resolved,
                         )
+                    }
+                    if (onOpenPronunciationLibrary != null) {
+                        item(key = "lexeme_pronunciation_manage") {
+                            Text("发音", style = MaterialTheme.typography.titleSmall)
+                            TextButton(
+                                onClick = { onOpenPronunciationLibrary(language) },
+                                modifier = Modifier.testTag("lexeme_detail_manage_pronunciation"),
+                            ) {
+                                Text("管理发音")
+                            }
+                        }
                     }
                     item {
                         LexemeAlternativesCard(
