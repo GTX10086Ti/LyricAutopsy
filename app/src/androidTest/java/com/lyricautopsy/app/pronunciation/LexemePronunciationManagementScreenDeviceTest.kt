@@ -21,6 +21,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -154,7 +155,9 @@ class LexemePronunciationManagementScreenDeviceTest {
             composeRule.onAllNodes(hasTestTag("lexeme_speaker_$lexemeId") and hasText("暂无发音"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("lexeme_detail_manage_pronunciation").performClick()
+        composeRule.onNodeWithTag("lexeme_detail_manage_pronunciation")
+            .performScrollTo()
+            .performClick()
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("lexeme_pronunciation_manage_screen")
                 .fetchSemanticsNodes().isNotEmpty()
@@ -199,7 +202,7 @@ class LexemePronunciationManagementScreenDeviceTest {
 
     @Test
     fun detailManagePronunciationOpensManagementScreen() {
-        var managementOwner: LexemePronunciationOwner? = null
+        var managementOwner by mutableStateOf<LexemePronunciationOwner?>(null)
         composeRule.setContent {
             MaterialTheme {
                 LexemeLookup(
@@ -240,7 +243,9 @@ class LexemePronunciationManagementScreenDeviceTest {
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("lexeme_detail_headword").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("lexeme_detail_manage_pronunciation").performClick()
+        composeRule.onNodeWithTag("lexeme_detail_manage_pronunciation")
+            .performScrollTo()
+            .performClick()
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("lexeme_pronunciation_manage_screen")
                 .fetchSemanticsNodes().isNotEmpty()

@@ -704,6 +704,18 @@ class SelectionCreationUiDeviceTest {
     }
 
     private fun longPressAtChar(tag: String, index: Int, useUnmergedTree: Boolean = false) {
+        if (tag == "current_lyric_text") {
+            // Compact reader (browser maxHeight < 640.dp or fontScale >= 1.3) renders a
+            // non-selectable one-line current_lyric_text until 展开 expands the card.
+            composeRule.waitForIdle()
+            if (composeRule.onAllNodesWithTag("lyric_context_expand").fetchSemanticsNodes().isNotEmpty()) {
+                composeRule.onNodeWithTag("lyric_context_expand").performClick()
+                composeRule.waitUntil(TIMEOUT) {
+                    composeRule.onAllNodesWithTag("lyric_context_expand")
+                        .fetchSemanticsNodes().isEmpty()
+                }
+            }
+        }
         val layout = textLayout(tag, useUnmergedTree)
         val safe = index.coerceIn(0, (layout.layoutInput.text.length - 1).coerceAtLeast(0))
         val box = layout.getBoundingBox(safe)
