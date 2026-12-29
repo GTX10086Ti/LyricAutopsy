@@ -48,6 +48,7 @@ import com.lyricautopsy.app.usercontent.UserContentRepository
 import com.lyricautopsy.app.usercontent.importedLexemeFields
 import com.lyricautopsy.app.usercontent.resolveLexemeFields
 import com.lyricautopsy.app.pronunciation.LexemePronunciation
+import com.lyricautopsy.app.pronunciation.LexemePronunciationOwner
 import com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -75,11 +76,13 @@ internal fun LexemeLookup(
     selectionClipboard: SelectionClipboard? = null,
     /** Ticket 06: opens the saved detail of a lexeme created from a dictionary sense. */
     onOpenLexeme: ((Long) -> Unit)? = null,
-    /** Ticket 19: pronunciation library management from detail at every recording count. */
+    /** Ticket 19: language-wide pronunciation pack library. */
     onOpenPronunciationLibrary: ((String) -> Unit)? = null,
+    /** Ticket 21: per-entry personal recording management. */
+    onOpenPronunciationManagement: ((LexemePronunciationOwner, String) -> Unit)? = null,
     lexemePronunciation: LexemePronunciation? = null,
     lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
-    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPersonalPronunciationImport: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     close: () -> Unit,
 ) {
     val record by remember(id, dao) { dao.observeHeadword(id) }.collectAsState(null)
@@ -328,10 +331,14 @@ internal fun LexemeLookup(
                                 pronunciation = lexemePronunciation,
                                 pronunciationPreferences = lexemePronunciationPreferences,
                                 onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                                onOpenPronunciationManagement = { owner, form ->
+                                    onOpenPronunciationManagement?.invoke(owner, form)
+                                },
                                 onOpenPronunciationLibrary = { language ->
                                     onOpenPronunciationLibrary?.invoke(language)
                                 },
                                 showStatusLine = false,
+                                showDetailManagePronunciation = onOpenPronunciationManagement != null,
                             )
                         }
                     }
@@ -371,17 +378,6 @@ internal fun LexemeLookup(
                         language = word.language,
                         resolved = resolved,
                     )
-                }
-                if (onOpenPronunciationLibrary != null) {
-                    item(key = "lexeme_pronunciation_manage") {
-                        Text("发音", style = MaterialTheme.typography.titleSmall)
-                        TextButton(
-                            onClick = { onOpenPronunciationLibrary(word.language) },
-                            modifier = Modifier.testTag("lexeme_detail_manage_pronunciation"),
-                        ) {
-                            Text("管理发音")
-                        }
-                    }
                 }
                 item(key = "lexeme_alternatives") {
                     val senseHeadword = word.displayForm.ifBlank { word.normalizedForm }
@@ -562,7 +558,8 @@ internal fun LexemeLookup(
     onOpenLexeme: ((Long) -> Unit)? = null,
     lexemePronunciation: LexemePronunciation? = null,
     onOpenPronunciationLibrary: ((String) -> Unit)? = null,
-    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPronunciationManagement: ((LexemePronunciationOwner, String) -> Unit)? = null,
+    onOpenPersonalPronunciationImport: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
 ) {
     val groups by remember(language, normalizedForm, dao) {
         dao.observeHeadwordGroups(language, normalizedForm)
@@ -634,10 +631,14 @@ internal fun LexemeLookup(
                                     ),
                                     pronunciation = lexemePronunciation,
                                     onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                                    onOpenPronunciationManagement = { owner, form ->
+                                        onOpenPronunciationManagement?.invoke(owner, form)
+                                    },
                                     onOpenPronunciationLibrary = { lang ->
                                         onOpenPronunciationLibrary?.invoke(lang)
                                     },
                                     showStatusLine = false,
+                                    showDetailManagePronunciation = onOpenPronunciationManagement != null,
                                 )
                             }
                         }
@@ -690,17 +691,6 @@ internal fun LexemeLookup(
                             language = language,
                             resolved = resolved,
                         )
-                    }
-                    if (onOpenPronunciationLibrary != null) {
-                        item(key = "lexeme_pronunciation_manage") {
-                            Text("发音", style = MaterialTheme.typography.titleSmall)
-                            TextButton(
-                                onClick = { onOpenPronunciationLibrary(language) },
-                                modifier = Modifier.testTag("lexeme_detail_manage_pronunciation"),
-                            ) {
-                                Text("管理发音")
-                            }
-                        }
                     }
                     item {
                         LexemeAlternativesCard(

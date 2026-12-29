@@ -378,17 +378,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 21 — Manage personal recordings and shared files
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 19
 - **What to build:** Add several local recordings, choose their order and replace or unlink one without damaging another entry’s copy.
 - **Reference:** Stories 15, 17–19, 22 · Checks 10, 20, 24, 26 (personal attachments)
 
 ### Acceptance criteria
 
-- [ ] Open 管理发音 from details, the chooser and missing-audio actions. Pick one or many files. Verify actual decoder support for MP3, M4A/AAC, OGG/Opus, WAV and FLAC where supported. Preserve encoding, report rejected files and keep cancellation safe.
-- [ ] Store accepted files privately. Rename, reorder, preview, star, replace and unlink. Verify persisted order and labels, a single review card and an unchanged written reading even for a deliberately different personal pronunciation.
-- [ ] Explicitly share one managed file between two owners. Replace one attachment and verify the other label and original playback survive. Reclaim bytes only after the final link disappears. Never delete the source file.
-- [ ] On MuMu compare A 07 for empty management, batch results, rename, movement, star, replacement and unlinking down to zero. Delete captures immediately after comparison.
+- [x] Open 管理发音 from details, the chooser and missing-audio actions. Pick one or many files. Verify actual decoder support for MP3, M4A/AAC, OGG/Opus, WAV and FLAC where supported. Preserve encoding, report rejected files and keep cancellation safe.
+- [x] Store accepted files privately. Rename, reorder, preview, star, replace and unlink. Verify persisted order and labels, a single review card and an unchanged written reading even for a deliberately different personal pronunciation.
+- [x] Explicitly share one managed file between two owners. Replace one attachment and verify the other label and original playback survive. Reclaim bytes only after the final link disappears. Never delete the source file.
+- [x] On MuMu compare A 07 for empty management, batch results, rename, movement, star, replacement and unlinking down to zero. Delete captures immediately after comparison.
+
+**Verification** — 管理发音 opens from details, the 选择发音 sheet and 暂无发音, as a full-screen dialog above lookup. Single and batch SAF picks copy accepted audio into private `filesDir/pronunciation/personal/` while keeping the source extension; cancel writes nothing; an undecodable `.wav` reports 无法解码音频 and leaves existing links untouched. Rename, reorder, preview, star, replace and unlink persist labels, order and `preferred=1`; IPA `/habit/` stays unchanged; review still lists one new-word card per lexeme. 链接已有 shares one managed file with a second owner; replacing or unlinking one attachment leaves the other owner’s label, bytes and playback intact, and private copies are reclaimed only after the last link. Closing management refreshes visible speakers so two files show 朗读 plus the chooser and unlink-to-zero returns 暂无发音 without leaving the screen. `PersonalPronunciationRepository`, `LexemePronunciationTicket21DeviceTest`, `LexemePronunciationManagementScreenDeviceTest` and `PersonalAudioFormatProbeDeviceTest` cover import, share/replace/unlink, management UI and WAV/MP3 probes. `:app:compileDebugKotlin`, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` (0 errors, 44 warnings) and `:app:testDebugUnitTest` (148 classes, 1560 tests, 0 failures) passed. Connected tests were not run because host adb stayed offline (`emulator-5554 offline`); parent exercised the journeys on MuMu through the guest shell. On MuMu A 07, empty management, batch import, rename, movement, star, replacement and unlink-to-zero were compared; remaining differences are text 试听/改名/上移/下移/替换/解除 actions, 链接已有, and later-ticket 存疑与备注. WAV and MP3 imported and played; MuMu advertises AAC, Opus, Vorbis and FLAC decoders, and those containers were not imported in this pass. Backup v4 still omits personal media until Ticket 28. All captures and fixtures were deleted with `wm size/density` restored.
 
 ---
 

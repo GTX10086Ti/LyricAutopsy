@@ -398,7 +398,7 @@ class RoomLexemePronunciationSource(
         val root = environment.pronunciationRoot()
         resolveLexemePronunciationCandidates(
             reading = owner.reading,
-            personal = personalRows(owner.lexemeId),
+            personal = personalRows(owner),
             packRows = dao.candidateRowsForLexeme(
                 owner.language,
                 owner.normalizedForm,
@@ -412,8 +412,7 @@ class RoomLexemePronunciationSource(
     override suspend fun choices(owner: LexemePronunciationOwner): List<LexemePronunciationChoice> =
         withContext(Dispatchers.IO) {
             val root = environment.pronunciationRoot()
-            val personalDetails = dao.personalAttachmentDetails(owner.lexemeId)
-                .associateBy { it.recordingUuid }
+            val personalDetails = personalDetailRows(owner).associateBy { it.recordingUuid }
             val packRows = dao.candidateRowsForLexeme(
                 owner.language,
                 owner.normalizedForm,
@@ -446,6 +445,26 @@ class RoomLexemePronunciationSource(
             }
         }
 
-    private suspend fun personalRows(lexemeId: Long): List<PersonalPronunciationRow> =
-        dao.personalAttachmentDetails(lexemeId).map { it.toPersonalRow() }
+    private suspend fun personalRows(owner: LexemePronunciationOwner): List<PersonalPronunciationRow> =
+        dao.personalRowsForOwner(owner)
+
+    private suspend fun personalDetailRows(owner: LexemePronunciationOwner): List<PersonalPronunciationDetailRow> =
+        if (owner.lexemeId != 0L) {
+            dao.personalAttachmentDetails(owner.lexemeId)
+        } else {
+            val targetId = dao.targetIdForOwner(owner) ?: return emptyList()
+            dao.personalAttachmentsForTarget(targetId).map { row ->
+                PersonalPronunciationDetailRow(
+                    recordingUuid = row.recordingUuid,
+                    label = row.label,
+                    customLabel = row.customLabel,
+                    readingKey = row.readingKey,
+                    relativePath = row.relativePath,
+                    sortOrder = row.sortOrder,
+                    preferred = row.preferred,
+                    durationMs = dao.recordingByUuid(row.recordingUuid)?.durationMs ?: 0L,
+                    packDisplayName = null,
+                )
+            }
+        }
 }

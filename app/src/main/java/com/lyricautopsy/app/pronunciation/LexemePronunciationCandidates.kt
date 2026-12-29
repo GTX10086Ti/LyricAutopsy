@@ -31,6 +31,14 @@ data class PersonalPronunciationDetailRow(
     val packDisplayName: String?,
 )
 
+/** Ticket 21: a managed personal file that can be linked to another owner. */
+data class ShareablePersonalRecordingRow(
+    val recordingUuid: String,
+    val label: String,
+    val durationMs: Long,
+    val linkCount: Int,
+)
+
 fun PersonalPronunciationDetailRow.toPersonalRow(): PersonalPronunciationRow =
     PersonalPronunciationRow(
         recordingUuid = recordingUuid,

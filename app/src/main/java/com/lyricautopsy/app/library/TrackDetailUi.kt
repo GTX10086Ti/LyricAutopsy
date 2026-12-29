@@ -495,8 +495,10 @@ fun TrackDetailScreen(
     lexemePronunciation: LexemePronunciation? = null,
     /** Ticket 19: persist an explicit star; null keeps chooser actions disabled. */
     lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
-    /** Ticket 17: 暂无发音 route to a personal recording import. */
-    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    /** Ticket 21: 暂无发音 route to personal import (opens 管理发音 + picker). */
+    onOpenPersonalPronunciationImport: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
+    /** Ticket 21: per-entry pronunciation file management. */
+    onOpenPronunciationManagement: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     /** Ticket 17: 暂无发音 route to the pronunciation library. */
     onOpenPronunciationLibrary: (String) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -1979,6 +1981,7 @@ fun TrackDetailScreen(
                             ?.current
                             ?.lyricLineId,
                         onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                        onOpenPronunciationManagement = onOpenPronunciationManagement,
                         onOpenPronunciationLibrary = onOpenPronunciationLibrary,
                         onOpenLexemeDetail = lookupHandler?.let { handler ->
                             { lexemeId -> handler(LexemeLookupTarget(lexemeId)) }
@@ -2795,7 +2798,8 @@ private fun LexemeBrowserSection(
     pronunciationPreferences: LexemePronunciationPreferences? = null,
     /** Ticket 17: the line the reader currently shows, used only for the active speaker. */
     activeLineId: Long? = null,
-    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPersonalPronunciationImport: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
+    onOpenPronunciationManagement: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     val expandedIndex = lexemes.indexOfFirst { it.lexemeId == expandedLexemeId }
@@ -2913,6 +2917,7 @@ private fun LexemeBrowserSection(
                                 speakerActive = activeLineId != null &&
                                     lexeme.occurrences.any { it.lyricLineId == activeLineId },
                                 onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                                onOpenPronunciationManagement = onOpenPronunciationManagement,
                                 onOpenPronunciationLibrary = onOpenPronunciationLibrary,
                             )
                         }
@@ -2945,6 +2950,7 @@ private fun LexemeBrowserSection(
                         speakerActive = activeLineId != null &&
                             lexeme.occurrences.any { it.lyricLineId == activeLineId },
                         onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                        onOpenPronunciationManagement = onOpenPronunciationManagement,
                         onOpenPronunciationLibrary = onOpenPronunciationLibrary,
                     )
                 }
@@ -3400,7 +3406,8 @@ private fun LexemeContextCard(
     pronunciation: LexemePronunciation? = null,
     pronunciationPreferences: LexemePronunciationPreferences? = null,
     speakerActive: Boolean = false,
-    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPersonalPronunciationImport: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
+    onOpenPronunciationManagement: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     // Keyed by the stable lexeme id, not the surface form: homographs across
@@ -3517,6 +3524,7 @@ private fun LexemeContextCard(
                             songPlaybackHandoff = true,
                             speakerActive = speakerActive,
                             onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                            onOpenPronunciationManagement = onOpenPronunciationManagement,
                             onOpenPronunciationLibrary = onOpenPronunciationLibrary,
                         )
                     }

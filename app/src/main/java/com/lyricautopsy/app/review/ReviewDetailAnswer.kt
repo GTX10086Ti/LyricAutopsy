@@ -127,7 +127,8 @@ internal fun ReviewDetailAnswer(
     onOpenGrammarPack: (ReviewLexemeContext) -> Unit = {},
     lexemePronunciation: LexemePronunciation? = null,
     lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
-    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPersonalPronunciationImport: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
+    onOpenPronunciationManagement: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     val contexts by remember(contextsFlow, languageTag) {
@@ -386,6 +387,7 @@ internal fun ReviewDetailAnswer(
                     pronunciationPreferences = lexemePronunciationPreferences,
                     showStatusLine = false,
                     onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                    onOpenPronunciationManagement = onOpenPronunciationManagement,
                     onOpenPronunciationLibrary = onOpenPronunciationLibrary,
                 )
             }

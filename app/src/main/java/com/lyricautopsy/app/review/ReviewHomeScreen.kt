@@ -110,7 +110,8 @@ fun ReviewHomeScreen(
     lexemeLibraryRepository: com.lyricautopsy.app.library.LexemeLibraryRepository? = null,
     lexemePronunciation: com.lyricautopsy.app.pronunciation.LexemePronunciation? = null,
     lexemePronunciationPreferences: com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences? = null,
-    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPersonalPronunciationImport: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
+    onOpenPronunciationManagement: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     var scopeLanguage by rememberSaveable { mutableStateOf<String?>(null) }
@@ -461,6 +462,7 @@ fun ReviewHomeScreen(
                     lexemePronunciation = lexemePronunciation,
                     lexemePronunciationPreferences = lexemePronunciationPreferences,
                     onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                    onOpenPronunciationManagement = onOpenPronunciationManagement,
                     onOpenPronunciationLibrary = onOpenPronunciationLibrary,
                 )
             } else {

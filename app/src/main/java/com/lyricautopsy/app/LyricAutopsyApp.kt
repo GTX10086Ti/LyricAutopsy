@@ -26,12 +26,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +59,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -96,6 +101,7 @@ import com.lyricautopsy.app.lexicon.RoomReextractionPreviewSource
 import com.lyricautopsy.app.library.AndroidPracticeWaveformLoader
 import com.lyricautopsy.app.library.AndroidRecordingAccessProbe
 import com.lyricautopsy.app.library.GrammarHintView
+import com.lyricautopsy.app.library.LocalPronunciationAvailabilityEpoch
 import com.lyricautopsy.app.library.LyricVersionManagementScreen
 import com.lyricautopsy.app.library.LyricVersionManagementSource
 import com.lyricautopsy.app.library.PracticeWaveformRepository
@@ -125,6 +131,9 @@ import com.lyricautopsy.app.pronunciation.PronunciationLibraryScreen
 import com.lyricautopsy.app.pronunciation.PronunciationPackEnvironment
 import com.lyricautopsy.app.pronunciation.PronunciationPackImportScreen
 import com.lyricautopsy.app.pronunciation.PronunciationPackPicker
+import com.lyricautopsy.app.pronunciation.LexemePronunciationManagementScreen
+import com.lyricautopsy.app.pronunciation.LexemePronunciationOwner
+import com.lyricautopsy.app.pronunciation.PersonalPronunciationRepository
 import com.lyricautopsy.app.pronunciation.PronunciationPackRepository
 import com.lyricautopsy.app.pronunciation.PronunciationResourceCatalog
 import com.lyricautopsy.app.pronunciation.RoomLexemePronunciationPreferences
@@ -312,12 +321,65 @@ fun LyricAutopsyApp(
     var pronunciationLibraryOpen by rememberSaveable { mutableStateOf(false) }
     var pronunciationPackImportOpen by rememberSaveable { mutableStateOf(false) }
     var pronunciationLibraryFocusLanguage by rememberSaveable { mutableStateOf<String?>(null) }
+    var pronunciationManagementLexemeId by rememberSaveable { mutableLongStateOf(-1L) }
+    var pronunciationManagementLanguage by rememberSaveable { mutableStateOf<String?>(null) }
+    var pronunciationManagementForm by rememberSaveable { mutableStateOf<String?>(null) }
+    var pronunciationManagementReading by rememberSaveable { mutableStateOf<String?>(null) }
+    var pronunciationManagementDisplay by rememberSaveable { mutableStateOf<String?>(null) }
+    var pronunciationManagementPickFiles by rememberSaveable { mutableStateOf(false) }
+    var pronunciationAvailabilityEpoch by remember { mutableIntStateOf(0) }
     val packEnvironment = pronunciationPackEnvironment ?: remember(applicationContext) {
         AndroidPronunciationPackEnvironment(applicationContext)
     }
     val packRepository = remember(database, packEnvironment) {
         database?.let { db -> PronunciationPackRepository(db, packEnvironment) }
     }
+    val personalPronunciationRepository = remember(database, packEnvironment, applicationContext) {
+        database?.let { db ->
+            PersonalPronunciationRepository(
+                database = db,
+                dao = db.pronunciationPackDao(),
+                lexemeDao = db.lexemeDao(),
+                environment = packEnvironment,
+                context = applicationContext,
+            )
+        }
+    }
+    fun openLexemePronunciationManagement(
+        owner: com.lyricautopsy.app.pronunciation.LexemePronunciationOwner,
+        displayForm: String,
+        requestAddFiles: Boolean,
+    ) {
+        pronunciationManagementLexemeId = owner.lexemeId
+        pronunciationManagementLanguage = owner.language
+        pronunciationManagementForm = owner.normalizedForm
+        pronunciationManagementReading = owner.reading
+        pronunciationManagementDisplay = displayForm
+        pronunciationManagementPickFiles = requestAddFiles
+    }
+    fun notifyPronunciationAttachmentsChanged() {
+        pronunciationAvailabilityEpoch++
+    }
+    fun closeLexemePronunciationManagement() {
+        pronunciationManagementLexemeId = -1L
+        pronunciationManagementLanguage = null
+        pronunciationManagementForm = null
+        pronunciationManagementReading = null
+        pronunciationManagementDisplay = null
+        pronunciationManagementPickFiles = false
+        notifyPronunciationAttachmentsChanged()
+    }
+    val pronunciationManagementOwner =
+        pronunciationManagementLanguage?.let { language ->
+            pronunciationManagementForm?.let { form ->
+                com.lyricautopsy.app.pronunciation.LexemePronunciationOwner(
+                    lexemeId = pronunciationManagementLexemeId.coerceAtLeast(0L),
+                    language = language,
+                    normalizedForm = form,
+                    reading = pronunciationManagementReading,
+                )
+            }
+        }
     // Ticket 17: song cards hear the headword from the same installed library.
     // The source re-reads the recording rows and the private file on every tap,
     // and the player decodes one local file; nothing here reaches the network.
@@ -908,7 +970,13 @@ fun LyricAutopsyApp(
     BackHandler(enabled = reextractionPreviewOpen && !searchOpen) {
         closeReextractionPreview()
     }
+    BackHandler(enabled = pronunciationManagementOwner != null) {
+        closeLexemePronunciationManagement()
+    }
 
+    CompositionLocalProvider(
+        LocalPronunciationAvailabilityEpoch provides pronunciationAvailabilityEpoch,
+    ) {
     Scaffold(
         topBar = {
             if (!reviewSessionFocused && !importFlowFocused &&
@@ -1102,9 +1170,11 @@ fun LyricAutopsyApp(
                             // until personal import lands there.
                             lexemePronunciation = lexemePronunciation,
                             lexemePronunciationPreferences = lexemePronunciationPreferences,
-                            onOpenPersonalPronunciationImport = { language ->
-                                pronunciationLibraryFocusLanguage = language
-                                pronunciationLibraryOpen = true
+                            onOpenPersonalPronunciationImport = { owner, displayForm ->
+                                openLexemePronunciationManagement(owner, displayForm, requestAddFiles = true)
+                            },
+                            onOpenPronunciationManagement = { owner, displayForm ->
+                                openLexemePronunciationManagement(owner, displayForm, requestAddFiles = false)
                             },
                             onOpenPronunciationLibrary = { language ->
                                 pronunciationLibraryFocusLanguage = language
@@ -1337,9 +1407,11 @@ fun LyricAutopsyApp(
                         reviewLexemeLibraryRepository = lexemeLibraryRepository,
                         lexemePronunciation = lexemePronunciation,
                         lexemePronunciationPreferences = lexemePronunciationPreferences,
-                        onOpenPersonalPronunciationImport = { language ->
-                            pronunciationLibraryFocusLanguage = language
-                            pronunciationLibraryOpen = true
+                        onOpenPersonalPronunciationImport = { owner, displayForm ->
+                            openLexemePronunciationManagement(owner, displayForm, requestAddFiles = true)
+                        },
+                        onOpenPronunciationManagement = { owner, displayForm ->
+                            openLexemePronunciationManagement(owner, displayForm, requestAddFiles = false)
                         },
                         onOpenPronunciationLibrary = { language ->
                             pronunciationLibraryFocusLanguage = language
@@ -1369,9 +1441,11 @@ fun LyricAutopsyApp(
                     onQueryChanged = { searchNotice = null },
                     lexemePronunciation = lexemePronunciation,
                     lexemePronunciationPreferences = lexemePronunciationPreferences,
-                    onOpenPersonalPronunciationImport = { language ->
-                        pronunciationLibraryFocusLanguage = language
-                        pronunciationLibraryOpen = true
+                    onOpenPersonalPronunciationImport = { owner, displayForm ->
+                        openLexemePronunciationManagement(owner, displayForm, requestAddFiles = true)
+                    },
+                    onOpenPronunciationManagement = { owner, displayForm ->
+                        openLexemePronunciationManagement(owner, displayForm, requestAddFiles = false)
                     },
                     onOpenPronunciationLibrary = { language ->
                         pronunciationLibraryFocusLanguage = language
@@ -1407,9 +1481,11 @@ fun LyricAutopsyApp(
                 },
                 lexemePronunciation = lexemePronunciation,
                 lexemePronunciationPreferences = lexemePronunciationPreferences,
-                onOpenPersonalPronunciationImport = { language ->
-                    pronunciationLibraryFocusLanguage = language
-                    pronunciationLibraryOpen = true
+                onOpenPronunciationManagement = { owner, displayForm ->
+                    openLexemePronunciationManagement(owner, displayForm, requestAddFiles = false)
+                },
+                onOpenPersonalPronunciationImport = { owner, displayForm ->
+                    openLexemePronunciationManagement(owner, displayForm, requestAddFiles = true)
                 },
                 close = {
                     lookupId = null
@@ -1445,9 +1521,11 @@ fun LyricAutopsyApp(
                 pronunciationLibraryFocusLanguage = language
                 pronunciationLibraryOpen = true
             },
-            onOpenPersonalPronunciationImport = { language ->
-                pronunciationLibraryFocusLanguage = language
-                pronunciationLibraryOpen = true
+            onOpenPronunciationManagement = { owner, displayForm ->
+                openLexemePronunciationManagement(owner, displayForm, requestAddFiles = false)
+            },
+            onOpenPersonalPronunciationImport = { owner, displayForm ->
+                openLexemePronunciationManagement(owner, displayForm, requestAddFiles = true)
             },
         )
     }
@@ -1530,6 +1608,40 @@ fun LyricAutopsyApp(
         )
     }
 
+    val managementOwner = pronunciationManagementOwner
+    val managementRepo = personalPronunciationRepository
+    if (managementOwner != null && managementRepo != null) {
+        // Full-screen Dialog so management stays above LexemeLookup/search Dialogs.
+        Dialog(
+            onDismissRequest = { closeLexemePronunciationManagement() },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                LexemePronunciationManagementScreen(
+                    owner = managementOwner,
+                    displayForm = pronunciationManagementDisplay ?: managementOwner.normalizedForm,
+                    effectiveReading = pronunciationManagementReading,
+                    repository = managementRepo,
+                    pronunciation = lexemePronunciation,
+                    preferences = lexemePronunciationPreferences,
+                    resolveDisplayName = { uri -> packEnvironment.resolveDisplayName(uri) },
+                    onOpenPronunciationLibrary = { language ->
+                        pronunciationLibraryFocusLanguage = language
+                        pronunciationLibraryOpen = true
+                    },
+                    onBack = { closeLexemePronunciationManagement() },
+                    requestFilePickerOnLaunch = pronunciationManagementPickFiles,
+                    onFilePickerConsumed = { pronunciationManagementPickFiles = false },
+                    onPersonalAttachmentsChanged = { notifyPronunciationAttachmentsChanged() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
+
     if (pronunciationLibraryOpen) {
         PronunciationLibraryScreen(
             onBack = {
@@ -1584,6 +1696,7 @@ fun LyricAutopsyApp(
                 }
             }
         }
+    }
     }
 }
 
@@ -1695,7 +1808,8 @@ private fun DestinationScreen(
     reviewLexemeLibraryRepository: com.lyricautopsy.app.library.LexemeLibraryRepository? = null,
     lexemePronunciation: com.lyricautopsy.app.pronunciation.LexemePronunciation? = null,
     lexemePronunciationPreferences: com.lyricautopsy.app.pronunciation.LexemePronunciationPreferences? = null,
-    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPersonalPronunciationImport: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
+    onOpenPronunciationManagement: (LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -1747,6 +1861,7 @@ private fun DestinationScreen(
                 lexemePronunciation = lexemePronunciation,
                 lexemePronunciationPreferences = lexemePronunciationPreferences,
                 onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                onOpenPronunciationManagement = onOpenPronunciationManagement,
                 onOpenPronunciationLibrary = onOpenPronunciationLibrary,
             )
         }

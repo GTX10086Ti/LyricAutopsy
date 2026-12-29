@@ -12,6 +12,7 @@ import com.lyricautopsy.app.pronunciation.ManagedPronunciationPack
 import com.lyricautopsy.app.pronunciation.PersonalPronunciationDetailRow
 import com.lyricautopsy.app.pronunciation.PersonalPronunciationRow
 import com.lyricautopsy.app.pronunciation.PronunciationCandidateRow
+import com.lyricautopsy.app.pronunciation.ShareablePersonalRecordingRow
 
 /**
  * Ticket 12: read/write gateway for installed pronunciation packs and their
@@ -188,8 +189,51 @@ interface PronunciationPackDao {
     )
     suspend fun personalAttachments(lexemeId: Long): List<PersonalPronunciationRow>
 
-  @Query("SELECT id FROM pronunciation_targets WHERE lexemeId = :lexemeId LIMIT 1")
+    @Query("SELECT id FROM pronunciation_targets WHERE lexemeId = :lexemeId LIMIT 1")
     suspend fun targetIdForLexeme(lexemeId: Long): Long?
+
+    @Query(
+        "SELECT id FROM pronunciation_targets WHERE language = :language " +
+            "AND normalizedForm = :normalizedForm AND dictionarySource = :dictionarySource LIMIT 1",
+    )
+    suspend fun targetIdForDictionary(
+        language: String,
+        normalizedForm: String,
+        dictionarySource: String,
+    ): Long?
+
+    @Query(
+        """
+        SELECT r.recordingUuid AS recordingUuid, r.label AS label,
+               l.customLabel AS customLabel, r.readingKey AS readingKey,
+               r.relativePath AS relativePath, l.sortOrder AS sortOrder,
+               COALESCE(l.preferred, 0) AS preferred
+        FROM pronunciation_links AS l
+        INNER JOIN pronunciation_recordings AS r ON r.recordingUuid = l.recordingUuid
+        WHERE l.targetId = :targetId AND r.packUuid IS NULL
+        ORDER BY l.sortOrder ASC, r.recordingUuid ASC
+        """,
+    )
+    suspend fun personalAttachmentsForTarget(targetId: Long): List<PersonalPronunciationRow>
+
+    @Query("SELECT COUNT(*) FROM pronunciation_links WHERE recordingUuid = :recordingUuid")
+    suspend fun countLinksForRecording(recordingUuid: String): Int
+
+    @Query(
+        "UPDATE pronunciation_links SET customLabel = :customLabel " +
+            "WHERE targetId = :targetId AND recordingUuid = :recordingUuid",
+    )
+    suspend fun updateLinkCustomLabel(
+        targetId: Long,
+        recordingUuid: String,
+        customLabel: String?,
+    )
+
+    @Query(
+        "UPDATE pronunciation_links SET sortOrder = :sortOrder " +
+            "WHERE targetId = :targetId AND recordingUuid = :recordingUuid",
+    )
+    suspend fun updateLinkSortOrder(targetId: Long, recordingUuid: String, sortOrder: Int)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTarget(target: PronunciationTargetEntity): Long
@@ -287,4 +331,25 @@ interface PronunciationPackDao {
         """,
     )
     suspend fun personalAttachmentDetails(lexemeId: Long): List<PersonalPronunciationDetailRow>
+
+    /**
+     * Ticket 21: personal recordings not yet linked to [excludeTargetId]. When
+     * the target does not exist yet, pass null to list every managed personal file.
+     */
+    @Query(
+        """
+        SELECT r.recordingUuid AS recordingUuid, r.label AS label,
+               r.durationMs AS durationMs,
+               (SELECT COUNT(*) FROM pronunciation_links AS l
+                WHERE l.recordingUuid = r.recordingUuid) AS linkCount
+        FROM pronunciation_recordings AS r
+        WHERE r.packUuid IS NULL
+          AND (:excludeTargetId IS NULL OR r.recordingUuid NOT IN (
+                SELECT l2.recordingUuid FROM pronunciation_links AS l2
+                WHERE l2.targetId = :excludeTargetId
+              ))
+        ORDER BY r.label ASC, r.recordingUuid ASC
+        """,
+    )
+    suspend fun shareablePersonalRecordings(excludeTargetId: Long?): List<ShareablePersonalRecordingRow>
 }

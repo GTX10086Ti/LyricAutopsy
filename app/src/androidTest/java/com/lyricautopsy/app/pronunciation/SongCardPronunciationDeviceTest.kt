@@ -240,7 +240,7 @@ class SongCardPronunciationDeviceTest {
         val importedRoutes = mutableListOf<String>()
         val libraryRoutes = mutableListOf<String>()
         setScreen(
-            onImportPersonal = { importedRoutes += it },
+            onImportPersonal = { owner, _ -> importedRoutes += owner.language },
             onOpenLibrary = { libraryRoutes += it },
         )
         openLexemeMode()
@@ -279,8 +279,10 @@ class SongCardPronunciationDeviceTest {
 
     @Test
     fun theMissingAudioSheetOffersLibraryManagementToo() {
-        val libraryRoutes = mutableListOf<String>()
-        setScreen(onOpenLibrary = { libraryRoutes += it })
+        val managementOwners = mutableListOf<LexemePronunciationOwner>()
+        setScreen(
+            onOpenManagement = { owner, _ -> managementOwners += owner },
+        )
         openLexemeMode()
         waitForMissingAudio("生A")
 
@@ -288,12 +290,13 @@ class SongCardPronunciationDeviceTest {
         composeRule.onNodeWithTag("lexeme_missing_pronunciation_manage").performClick()
         composeRule.waitForIdle()
 
-        assertEquals(listOf("ja"), libraryRoutes)
+        assertEquals(1, managementOwners.size)
         assertTrue(player.played.isEmpty())
     }
 
     private fun setScreen(
-        onImportPersonal: (String) -> Unit = {},
+        onImportPersonal: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
+        onOpenManagement: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
         onOpenLibrary: (String) -> Unit = {},
         onLookup: ((com.lyricautopsy.app.library.LexemeLookupTarget) -> Unit)? = null,
     ) {
@@ -314,6 +317,7 @@ class SongCardPronunciationDeviceTest {
                     lexemeDataSource = lexemeDao,
                     lexemePronunciation = pronunciation,
                     onOpenPersonalPronunciationImport = onImportPersonal,
+                    onOpenPronunciationManagement = onOpenManagement,
                     onOpenPronunciationLibrary = onOpenLibrary,
                 )
             }

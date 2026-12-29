@@ -322,7 +322,7 @@ class LexemePronunciationChoiceDeviceTest {
 
     @Test
     fun detailManagePronunciationIsReachable() {
-        var openedLanguage: String? = null
+        var openedOwner: LexemePronunciationOwner? = null
         composeRule.setContent {
             MaterialTheme {
                 LexemeLookup(
@@ -332,14 +332,15 @@ class LexemePronunciationChoiceDeviceTest {
                     media = null,
                     playback = null,
                     userContentRepository = null,
-                    onOpenPronunciationLibrary = { openedLanguage = it },
+                    lexemePronunciation = pronunciation,
+                    onOpenPronunciationManagement = { owner, _ -> openedOwner = owner },
                     close = {},
                 )
             }
         }
         composeRule.onNodeWithTag("lexeme_detail_manage_pronunciation").assertIsDisplayed()
         composeRule.onNodeWithTag("lexeme_detail_manage_pronunciation").performClick()
-        assertEquals("ja", openedLanguage)
+        assertEquals(owner("生B"), openedOwner)
     }
 
     private fun owner(key: String) = LexemePronunciationOwner(

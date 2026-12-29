@@ -22,6 +22,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +47,12 @@ import com.lyricautopsy.app.pronunciation.LexemePronunciationState
 import com.lyricautopsy.app.pronunciation.PreferenceMutationResult
 import com.lyricautopsy.app.pronunciation.PronunciationPlayResult
 import kotlinx.coroutines.launch
+
+/**
+ * Bumped when personal pronunciation attachments change (management close or
+ * writes) so visible speaker chips re-query availability without leaving.
+ */
+val LocalPronunciationAvailabilityEpoch = compositionLocalOf { 0 }
 
 /** Builds the pronunciation owner for one visible entry identity. */
 fun lexemePronunciationOwner(
@@ -75,11 +82,15 @@ fun LexemeSpeakerControls(
     songPlaybackHandoff: Boolean = false,
     speakerActive: Boolean = false,
     showStatusLine: Boolean = true,
+    /** Ticket 21: read-only detail shows 管理发音 beside the speaker chip. */
+    showDetailManagePronunciation: Boolean = false,
     modifier: Modifier = Modifier,
-    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPersonalPronunciationImport: (LexemePronunciationOwner, displayForm: String) -> Unit = { _, _ -> },
+    onOpenPronunciationManagement: (LexemePronunciationOwner, displayForm: String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     if (pronunciation == null) return
+    val availabilityEpoch = LocalPronunciationAvailabilityEpoch.current
     var playableCount by remember(owner) { mutableStateOf<Int?>(null) }
     var speakerStatus by remember(owner) { mutableStateOf<String?>(null) }
     var missingAudioOpen by remember(owner) { mutableStateOf(false) }
@@ -100,7 +111,7 @@ fun LexemeSpeakerControls(
         ?.owner == owner
     val speaking = (pronunciationState as? LexemePronunciationState.Speaking)
         ?.owner == owner
-    LaunchedEffect(owner) {
+    LaunchedEffect(owner, availabilityEpoch) {
         refreshPronunciationAvailability()
     }
     LaunchedEffect(choiceSheetOpen, owner) {
@@ -181,13 +192,27 @@ fun LexemeSpeakerControls(
                 )
             }
         }
+        if (showDetailManagePronunciation) {
+            TextButton(
+                onClick = { onOpenPronunciationManagement(owner, headword) },
+                modifier = Modifier
+                    .testTag("lexeme_detail_manage_pronunciation")
+                    .semantics { contentDescription = "管理发音" },
+            ) {
+                Text("管理发音")
+            }
+        }
     }
     if (missingAudioOpen) {
         MissingPronunciationDialog(
             headword = headword,
             onImportPersonal = {
                 missingAudioOpen = false
-                onOpenPersonalPronunciationImport(owner.language)
+                onOpenPersonalPronunciationImport(owner, headword)
+            },
+            onOpenManagement = {
+                missingAudioOpen = false
+                onOpenPronunciationManagement(owner, headword)
             },
             onOpenLibrary = {
                 missingAudioOpen = false
@@ -233,9 +258,13 @@ fun LexemeSpeakerControls(
                     }
                 }
             },
+            onAddFiles = {
+                choiceSheetOpen = false
+                onOpenPersonalPronunciationImport(owner, headword)
+            },
             onManagePronunciation = {
                 choiceSheetOpen = false
-                onOpenPronunciationLibrary(owner.language)
+                onOpenPronunciationManagement(owner, headword)
             },
             onDismiss = { choiceSheetOpen = false },
         )
@@ -341,6 +370,7 @@ internal fun LexemePronunciationChoiceSheet(
     preferencesEnabled: Boolean,
     onPreview: (String) -> Unit,
     onToggleStar: (LexemePronunciationChoice, starred: Boolean) -> Unit,
+    onAddFiles: () -> Unit,
     onManagePronunciation: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -441,8 +471,7 @@ internal fun LexemePronunciationChoiceSheet(
                 modifier = Modifier.testTag("lexeme_pronunciation_choice_flag"),
             ) { Text("发音存疑") }
             TextButton(
-                onClick = { },
-                enabled = false,
+                onClick = onAddFiles,
                 modifier = Modifier.testTag("lexeme_pronunciation_choice_add_file"),
             ) { Text("添加发音文件") }
             TextButton(
@@ -472,6 +501,7 @@ internal fun formatPronunciationDuration(durationMs: Long): String {
 internal fun MissingPronunciationDialog(
     headword: String,
     onImportPersonal: () -> Unit,
+    onOpenManagement: () -> Unit,
     onOpenLibrary: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -496,9 +526,13 @@ internal fun MissingPronunciationDialog(
                     modifier = Modifier.testTag("lexeme_missing_pronunciation_import"),
                 ) { Text("导入个人录音") }
                 TextButton(
-                    onClick = onOpenLibrary,
+                    onClick = onOpenManagement,
                     modifier = Modifier.testTag("lexeme_missing_pronunciation_manage"),
                 ) { Text("管理发音") }
+                TextButton(
+                    onClick = onOpenLibrary,
+                    modifier = Modifier.testTag("lexeme_missing_pronunciation_library"),
+                ) { Text("发音库") }
                 TextButton(
                     onClick = onDismiss,
                     modifier = Modifier.testTag("lexeme_missing_pronunciation_close"),

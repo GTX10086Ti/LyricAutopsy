@@ -136,6 +136,8 @@ class LexemePronunciationTicket20DeviceTest {
         composeRule.onNodeWithTag("lexeme_speaker_$lexemeId").assertIsDisplayed()
         composeRule.onNodeWithTag("lexeme_speaker_$lexemeId").performClick()
         assertEquals(0, opened)
+        composeRule.onNodeWithTag("lexeme_missing_pronunciation_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("lexeme_missing_pronunciation_close").performClick()
         composeRule.onNodeWithTag("search_open_lexeme_$lexemeId").performClick()
         assertEquals(1, opened)
     }
@@ -318,7 +320,7 @@ class LexemePronunciationTicket20DeviceTest {
     fun dictionaryOnlyDetailShowsManagePronunciationAndSpeaker() {
         runBlocking { seedDictionaryEntry("ja", "生", "生", "なま", "生的") }
         val suffix = dictionaryPronunciationTagSuffix("ja", "生")
-        var openedLibrary = false
+        var openedOwner: LexemePronunciationOwner? = null
         composeRule.setContent {
             MaterialTheme {
                 LexemeLookup(
@@ -328,7 +330,7 @@ class LexemePronunciationTicket20DeviceTest {
                     dao = database.lexemeDao(),
                     onBack = {},
                     lexemePronunciation = pronunciation,
-                    onOpenPronunciationLibrary = { openedLibrary = true },
+                    onOpenPronunciationManagement = { owner, _ -> openedOwner = owner },
                 )
             }
         }
@@ -339,7 +341,15 @@ class LexemePronunciationTicket20DeviceTest {
         composeRule.onNodeWithTag("lexeme_detail_dictionary_only").assertIsDisplayed()
         composeRule.onNodeWithTag("lexeme_detail_manage_pronunciation").assertIsDisplayed()
         composeRule.onNodeWithTag("lexeme_detail_manage_pronunciation").performClick()
-        assertTrue(openedLibrary)
+        assertEquals(
+            lexemePronunciationOwner(
+                lexemeId = 0L,
+                language = "ja",
+                normalizedForm = "生",
+                reading = "なま",
+            ),
+            openedOwner,
+        )
     }
 
     @Test

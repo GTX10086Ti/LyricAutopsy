@@ -137,7 +137,8 @@ fun ReviewDetailScreen(
     onOpenScope: (() -> Unit)? = null,
     lexemePronunciation: LexemePronunciation? = null,
     lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
-    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPersonalPronunciationImport: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
+    onOpenPronunciationManagement: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     val card = remember(queue, entries, lexemeId) {
@@ -266,6 +267,7 @@ fun ReviewDetailScreen(
             lexemePronunciation = lexemePronunciation,
             lexemePronunciationPreferences = lexemePronunciationPreferences,
             onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+            onOpenPronunciationManagement = onOpenPronunciationManagement,
             onOpenPronunciationLibrary = onOpenPronunciationLibrary,
         )
 

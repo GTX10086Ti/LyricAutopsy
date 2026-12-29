@@ -100,7 +100,8 @@ fun SearchScreen(
     onQueryChanged: () -> Unit = {},
     lexemePronunciation: LexemePronunciation? = null,
     lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
-    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPersonalPronunciationImport: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
+    onOpenPronunciationManagement: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -289,6 +290,7 @@ fun SearchScreen(
                                 lexemePronunciation = lexemePronunciation,
                                 lexemePronunciationPreferences = lexemePronunciationPreferences,
                                 onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                                onOpenPronunciationManagement = onOpenPronunciationManagement,
                                 onOpenPronunciationLibrary = onOpenPronunciationLibrary,
                             )
                         }
@@ -306,7 +308,8 @@ private fun SearchResultCard(
     onOpen: () -> Unit,
     lexemePronunciation: LexemePronunciation? = null,
     lexemePronunciationPreferences: LexemePronunciationPreferences? = null,
-    onOpenPersonalPronunciationImport: (String) -> Unit = {},
+    onOpenPersonalPronunciationImport: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
+    onOpenPronunciationManagement: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
 ) {
     val kindTag = result.kind.name.lowercase(Locale.ROOT)
@@ -332,7 +335,6 @@ private fun SearchResultCard(
         },
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = "打开搜索结果", onClick = onOpen)
             .testTag("search_result_${kindTag}_$cardId"),
     ) {
         Column(
@@ -359,22 +361,48 @@ private fun SearchResultCard(
                     Text("打开")
                 }
             }
-            Text(
-                text = highlighted,
-                style = MaterialTheme.typography.titleMedium,
-                color = if (quietVocabulary) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                modifier = Modifier.testTag("search_result_title_$cardId"),
-            )
-            Text(
-                text = result.detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("search_result_detail_$cardId"),
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClickLabel = "打开搜索结果", onClick = onOpen),
+            ) {
+                Text(
+                    text = highlighted,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (quietVocabulary) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier.testTag("search_result_title_$cardId"),
+                )
+                Text(
+                    text = result.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("search_result_detail_$cardId"),
+                )
+                if (isVocabulary) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.testTag("search_result_context_$cardId"),
+                    ) {
+                        Text(
+                            text = "♫",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = emphasisColor,
+                            modifier = Modifier.semantics { contentDescription = "歌曲" },
+                        )
+                        Text(
+                            text = if (songCount > 0) "$songCount 首歌曲" else "无歌曲",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = emphasisColor,
+                            modifier = Modifier.testTag("search_result_song_count_$cardId"),
+                        )
+                    }
+                }
+            }
             if (isVocabulary && lexemePronunciation != null) {
                 val language = requireNotNull(result.language)
                 val normalized = requireNotNull(result.normalizedForm)
@@ -397,29 +425,10 @@ private fun SearchResultCard(
                     },
                     showStatusLine = false,
                     onOpenPersonalPronunciationImport = onOpenPersonalPronunciationImport,
+                    onOpenPronunciationManagement = onOpenPronunciationManagement,
                     onOpenPronunciationLibrary = onOpenPronunciationLibrary,
                     modifier = Modifier.testTag("search_result_speaker_$cardId"),
                 )
-            }
-            if (isVocabulary) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.testTag("search_result_context_$cardId"),
-                ) {
-                    Text(
-                        text = "♫",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = emphasisColor,
-                        modifier = Modifier.semantics { contentDescription = "歌曲" },
-                    )
-                    Text(
-                        text = if (songCount > 0) "$songCount 首歌曲" else "无歌曲",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = emphasisColor,
-                        modifier = Modifier.testTag("search_result_song_count_$cardId"),
-                    )
-                }
             }
         }
     }
