@@ -1486,6 +1486,18 @@ fun LyricAutopsyApp(
                         pronunciationLibraryFocusLanguage = language
                         pronunciationLibraryOpen = true
                     },
+                    detachedPronunciationResolver = database?.let { db ->
+                        remember(db, lexemeLibraryRepository) {
+                            db.let {
+                                com.lyricautopsy.app.pronunciation.RoomDetachedPronunciationResolutionRepository(
+                                    database = it,
+                                    lexemeLibraryRepository = lexemeLibraryRepository
+                                        ?: com.lyricautopsy.app.library.RoomLexemeLibraryRepository(it),
+                                )
+                            }
+                        }
+                    },
+                    lexemeLibraryRepository = lexemeLibraryRepository,
                     modifier = Modifier
                         .fillMaxSize(),
                 )

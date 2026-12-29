@@ -461,7 +461,11 @@ interface PronunciationPackDao {
                              AND s.meaning IS NOT NULL AND TRIM(s.meaning) <> ''
                            ORDER BY s.senseOrder ASC LIMIT 1), '')
                ) AS meaning,
-               t.flagged AS flagged, t.readingNote AS readingNote
+               t.flagged AS flagged, t.readingNote AS readingNote,
+               CASE WHEN t.lexemeId IS NULL AND NOT EXISTS (
+                   SELECT 1 FROM vocabulary_entries e
+                   WHERE e.language = t.language AND e.normalizedForm = t.normalizedForm
+               ) THEN 1 ELSE 0 END AS sourceRemoved
         FROM pronunciation_targets t
         LEFT JOIN lexemes l ON l.id = t.lexemeId
         WHERE t.flagged = 1
@@ -495,4 +499,45 @@ interface PronunciationPackDao {
 
     @Query("SELECT * FROM pronunciation_targets ORDER BY id ASC")
     suspend fun allTargets(): List<PronunciationTargetEntity>
+
+    /** Ticket 25: all links on a target (personal, confirmed and auto-star), deterministic order. */
+    @Query("SELECT * FROM pronunciation_links WHERE targetId = :targetId ORDER BY sortOrder ASC, recordingUuid ASC")
+    suspend fun linksForTarget(targetId: Long): List<PronunciationLinkEntity>
+
+    @Query("SELECT COUNT(*) FROM pronunciation_links WHERE targetId = :targetId")
+    suspend fun countLinksForTarget(targetId: Long): Int
+
+    /**
+     * Ticket 25: moves a link row to another target with `preferred = NULL` first
+     * so the unique `(targetId, preferred)` index can never conflict mid-merge.
+     */
+    @Query(
+        "UPDATE pronunciation_links SET targetId = :newTargetId, sortOrder = :sortOrder, preferred = NULL " +
+            "WHERE targetId = :oldTargetId AND recordingUuid = :recordingUuid",
+    )
+    suspend fun reassignLinkToTarget(
+        oldTargetId: Long,
+        newTargetId: Long,
+        recordingUuid: String,
+        sortOrder: Int,
+    ): Int
+
+    /** Ticket 25: re-homes a dictionary-only target row in place, keeping its id and links. */
+    @Query(
+        "UPDATE pronunciation_targets SET lexemeId = :lexemeId, dictionarySource = NULL, " +
+            "language = :language, normalizedForm = :normalizedForm, displayForm = :displayForm, " +
+            "flagged = :flagged, readingNote = :readingNote WHERE id = :targetId",
+    )
+    suspend fun rehomeDictionaryTargetToLexeme(
+        targetId: Long,
+        lexemeId: Long,
+        language: String,
+        normalizedForm: String,
+        displayForm: String,
+        flagged: Boolean,
+        readingNote: String?,
+    ): Int
+
+    @Query("DELETE FROM pronunciation_targets WHERE id = :targetId")
+    suspend fun deleteTargetById(targetId: Long): Int
 }

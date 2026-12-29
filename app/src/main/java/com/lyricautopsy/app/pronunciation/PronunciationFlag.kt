@@ -24,6 +24,8 @@ data class FlaggedPronunciationEntry(
     val meaning: String? = null,
     val flagged: Boolean = true,
     val readingNote: String? = null,
+    /** True when a dictionary-only target's `(language, normalizedForm)` is absent from live `vocabulary_entries`. */
+    val sourceRemoved: Boolean = false,
 ) {
     /** Portable owner identity: two peers sharing a headword never collide. */
     val ownerKey: String
@@ -34,6 +36,9 @@ data class FlaggedPronunciationEntry(
         }
 
     val isDictionaryOnly: Boolean get() = lexemeId == null
+
+    /** Detached dictionary annotation whose source headword is currently missing. */
+    val isDetached: Boolean get() = lexemeId == null && sourceRemoved
 }
 
 /**

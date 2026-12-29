@@ -40,6 +40,8 @@ data class SearchResult(
     val songCount: Int = 0,
     /** Ticket 20: effective written reading for pronunciation resolution. */
     val reading: String? = null,
+    /** Ticket 25: flagged dictionary-only row whose source dictionary head is gone. */
+    val sourceRemoved: Boolean = false,
 ) {
     /** Stable tag suffix for a result card; lexemes win over their context line. */
     val resultId: Long get() = lexemeId ?: lyricLineId ?: trackId

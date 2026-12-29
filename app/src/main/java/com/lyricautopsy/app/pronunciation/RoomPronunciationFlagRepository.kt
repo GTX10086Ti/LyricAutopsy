@@ -39,7 +39,7 @@ class RoomPronunciationFlagRepository(
     override fun observeFlaggedTargets(): Flow<List<FlaggedPronunciationEntry>> =
         pronunciationDao.observeFlaggedTargetRows().map { rows ->
             rows.map { entry ->
-                if (entry.isDictionaryOnly) {
+                if (entry.isDictionaryOnly && !entry.sourceRemoved) {
                     val builtin = builtInLexemeFields(entry.language, entry.normalizedForm)
                     entry.copy(
                         reading = entry.reading?.takeIf { it.isNotBlank() } ?: builtin.reading ?: builtin.ipa,

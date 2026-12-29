@@ -55,11 +55,14 @@ import java.util.Locale
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import com.lyricautopsy.app.DetachedPronunciationDetailDialog
 import com.lyricautopsy.app.data.LibraryTrack
+import com.lyricautopsy.app.library.LexemeLibraryRepository
 import com.lyricautopsy.app.library.LexemeSpeakerControls
 import com.lyricautopsy.app.library.PronunciationFlagDialog
 import com.lyricautopsy.app.library.SongDisplayName
 import com.lyricautopsy.app.library.lexemePronunciationOwner
+import com.lyricautopsy.app.pronunciation.DetachedPronunciationResolutionRepository
 import com.lyricautopsy.app.pronunciation.FlaggedPronunciationEntry
 import com.lyricautopsy.app.pronunciation.LexemePronunciation
 import com.lyricautopsy.app.pronunciation.LexemePronunciationOwner
@@ -120,10 +123,14 @@ fun SearchScreen(
     onOpenPersonalPronunciationImport: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationManagement: (com.lyricautopsy.app.pronunciation.LexemePronunciationOwner, String) -> Unit = { _, _ -> },
     onOpenPronunciationLibrary: (String) -> Unit = {},
+    /** Ticket 25: detached dictionary annotation recovery; null keeps legacy read-only behavior. */
+    detachedPronunciationResolver: DetachedPronunciationResolutionRepository? = null,
+    lexemeLibraryRepository: LexemeLibraryRepository? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var flagOnly by rememberSaveable { mutableStateOf(false) }
     var flagEditRequest by remember { mutableStateOf<FlagEditorTarget?>(null) }
+    var detachedDetailTargetId by remember { mutableStateOf<Long?>(null) }
     val flaggedEntries by remember(pronunciationFlagRepository) {
         pronunciationFlagRepository?.observeFlaggedTargets()
             ?: flowOf(emptyList<FlaggedPronunciationEntry>())
@@ -355,10 +362,16 @@ fun SearchScreen(
                             } else {
                                 null
                             }
+                            val openDetached = flagOnly && matchingEntry?.isDetached == true &&
+                                detachedPronunciationResolver != null
                             SearchResultCard(
                                 result = result,
                                 query = query,
-                                onOpen = { onOpenResult(result) },
+                                onOpen = if (openDetached) {
+                                    { detachedDetailTargetId = matchingEntry!!.targetId }
+                                } else {
+                                    { onOpenResult(result) }
+                                },
                                 lexemePronunciation = lexemePronunciation,
                                 lexemePronunciationPreferences = lexemePronunciationPreferences,
                                 pronunciationFlagRepository = pronunciationFlagRepository,
@@ -388,6 +401,20 @@ fun SearchScreen(
                 }
             }
         }
+    }
+    val detachedEntry = if (detachedPronunciationResolver != null) {
+        flaggedEntries.firstOrNull { it.targetId == detachedDetailTargetId && it.isDetached }
+    } else {
+        null
+    }
+    if (detachedEntry != null && detachedPronunciationResolver != null) {
+        DetachedPronunciationDetailDialog(
+            entry = detachedEntry,
+            resolutionRepository = detachedPronunciationResolver,
+            lexemeLibraryRepository = lexemeLibraryRepository,
+            onDismiss = { detachedDetailTargetId = null },
+            onResolved = { detachedDetailTargetId = null },
+        )
     }
     val editTarget = flagEditRequest
     if (editTarget != null && pronunciationFlagRepository != null) {
@@ -449,14 +476,34 @@ private fun SearchResultCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = result.kind.label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = emphasisColor,
-                    modifier = Modifier
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                        .testTag("search_result_kind_$cardId"),
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = result.kind.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = emphasisColor,
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .testTag("search_result_kind_$cardId"),
+                    )
+                    if (result.sourceRemoved) {
+                        androidx.compose.material3.Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = MaterialTheme.shapes.small,
+                        ) {
+                            Text(
+                                text = "原词典已移除",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .testTag("search_result_source_removed_$cardId"),
+                            )
+                        }
+                    }
+                }
                 TextButton(
                     onClick = onOpen,
                     modifier = Modifier.testTag("search_open_${kindTag}_$cardId"),
