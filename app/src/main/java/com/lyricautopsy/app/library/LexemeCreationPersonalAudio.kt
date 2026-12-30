@@ -11,6 +11,7 @@ import com.lyricautopsy.app.pronunciation.PersonalAudioImportItem
 import com.lyricautopsy.app.pronunciation.PronunciationPackEnvironment
 import com.lyricautopsy.app.pronunciation.RoomLexemePronunciationPreferences
 import com.lyricautopsy.app.pronunciation.ensureTargetForOwner
+import com.lyricautopsy.app.pronunciation.personalRowsForOwner
 import com.lyricautopsy.app.pronunciation.pronunciationReadingKey
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,33 @@ open class LexemeCreationPersonalAudio(
         displayForm: String,
         staged: PersonalAudioImportAccepted,
     ) {
+        bindPersonalRecording(
+            dao = dao,
+            lexemeId = lexemeId,
+            language = language,
+            normalizedForm = normalizedForm,
+            reading = reading,
+            displayForm = displayForm,
+            staged = staged,
+            sortOrder = 0,
+        )
+    }
+
+    /**
+     * Ticket 27: bind one staged personal file to an existing or freshly created
+     * lexeme. Called inside the caller's Room transaction; on rollback the staged
+     * bytes are reclaimed by [reclaim]. Returns the bound recording UUID.
+     */
+    open suspend fun bindPersonalRecording(
+        dao: PronunciationPackDao,
+        lexemeId: Long,
+        language: String,
+        normalizedForm: String,
+        reading: String?,
+        displayForm: String,
+        staged: PersonalAudioImportAccepted,
+        sortOrder: Int? = null,
+    ): String {
         val owner = LexemePronunciationOwner(
             lexemeId = lexemeId,
             language = language,
@@ -53,6 +81,8 @@ open class LexemeCreationPersonalAudio(
             reading = reading,
         )
         val targetId = dao.ensureTargetForOwner(owner, displayForm)
+        val order = sortOrder
+            ?: (dao.personalRowsForOwner(owner).maxOfOrNull { it.sortOrder }?.plus(1) ?: 0)
         val readingKey = pronunciationReadingKey(owner.reading)
         dao.insertRecordings(
             listOf(
@@ -77,10 +107,11 @@ open class LexemeCreationPersonalAudio(
                 recordingUuid = staged.recordingUuid,
                 kind = RoomLexemePronunciationPreferences.KIND_PERSONAL,
                 customLabel = null,
-                sortOrder = 0,
+                sortOrder = order,
                 preferred = null,
             ),
         )
+        return staged.recordingUuid
     }
 
     open suspend fun reclaim(relativePath: String) {

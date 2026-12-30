@@ -73,6 +73,8 @@ internal fun NewLexemeForm(
     modifier: Modifier = Modifier,
     /** Ticket 05: literal-selection prefill; null keeps management creation blank. */
     prefill: NewLexemePrefill? = null,
+    /** Ticket 27: file chosen before opening the form (pending-request binding). */
+    prefillPersonalAudio: NewLexemePersonalAudio? = null,
     resolveUriDisplayName: ((String) -> String)? = null,
     onPersonalAudioAttached: () -> Unit = {},
     /** Test seam for the SAF result; production leaves null and opens the document picker. */
@@ -153,6 +155,8 @@ internal fun NewLexemeForm(
     var validation by remember { mutableStateOf(NewLexemeValidation()) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    val prefillAudioUri = prefillPersonalAudio?.uriString
+    val prefillAudioLabel = prefillPersonalAudio?.displayName
     var pendingAudioUri by rememberSaveable(
         prefillLanguage,
         prefillHeadword,
@@ -160,7 +164,9 @@ internal fun NewLexemeForm(
         prefillMeaning,
         prefillPartOfSpeech,
         prefillRecallCue,
-    ) { mutableStateOf<String?>(null) }
+        prefillAudioUri,
+        prefillAudioLabel,
+    ) { mutableStateOf(prefillAudioUri) }
     var pendingAudioLabel by rememberSaveable(
         prefillLanguage,
         prefillHeadword,
@@ -168,7 +174,9 @@ internal fun NewLexemeForm(
         prefillMeaning,
         prefillPartOfSpeech,
         prefillRecallCue,
-    ) { mutableStateOf<String?>(null) }
+        prefillAudioUri,
+        prefillAudioLabel,
+    ) { mutableStateOf(prefillAudioLabel) }
     var personalAudioStatus by remember { mutableStateOf<String?>(null) }
     var personalAudioPreviewing by remember { mutableStateOf(false) }
     val uriPreview: PersonalAudioPreviewer = remember(context, audioPreviewer, playback) {
@@ -548,6 +556,7 @@ internal fun NewLexemeDialog(
     repository: LexemeLibraryRepository?,
     onCancel: () -> Unit,
     onCreated: (LexemeCreationOutcome.Created) -> Unit,
+    prefillPersonalAudio: NewLexemePersonalAudio? = null,
     resolveUriDisplayName: ((String) -> String)? = null,
     onPersonalAudioAttached: () -> Unit = {},
     pickPersonalAudioResults: (() -> List<AudioSelectionResult>)? = null,
@@ -567,6 +576,7 @@ internal fun NewLexemeDialog(
                 repository = repository,
                 onCancel = onCancel,
                 onCreated = onCreated,
+                prefillPersonalAudio = prefillPersonalAudio,
                 resolveUriDisplayName = resolveUriDisplayName,
                 onPersonalAudioAttached = onPersonalAudioAttached,
                 pickPersonalAudioResults = pickPersonalAudioResults,

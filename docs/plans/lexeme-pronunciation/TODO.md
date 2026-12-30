@@ -487,17 +487,19 @@ Use the spec for behavior, the database design and migration examples for storag
 
 ## Ticket 27 — Complete a pending request by binding audio
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** Ticket 21, Ticket 26
 - **What to build:** Return with a prepared recording, choose an existing entry or create one, and clear only the completed request.
 - **Reference:** Stories 49–50 · Checks 15, 38 (binding)
 
 ### Acceptance criteria
 
-- [ ] Bind a file to the explicitly selected one of two same-headword peers. Repeat with a new entry after deleting the original song. Play each file from its intended owner after restart.
-- [ ] Stage the file and commit the attachment, any newly created entry and removal of exactly that request together. Leave other identical requests, notes and flags untouched.
-- [ ] Cancel the picker and target selection separately. Inject decoding, storage and commit failures. Verify no partial link, unwanted entry or orphaned file and that the request can be retried.
-- [ ] On MuMu compare A 07 and 08 for target choice, attachment preview, retry, successful removal and the final empty list. Delete captures immediately after comparison.
+- [x] Bind a file to the explicitly selected one of two same-headword peers. Repeat with a new entry after deleting the original song. Play each file from its intended owner after restart.
+- [x] Stage the file and commit the attachment, any newly created entry and removal of exactly that request together. Leave other identical requests, notes and flags untouched.
+- [x] Cancel the picker and target selection separately. Inject decoding, storage and commit failures. Verify no partial link, unwanted entry or orphaned file and that the request can be retried.
+- [x] On MuMu compare A 07 and 08 for target choice, attachment preview, retry, successful removal and the final empty list. Delete captures immediately after comparison.
+
+**Verification** — `PronunciationTasksScreen` pending card gains `绑定文件` (`pending_bind_<requestUuid>`) with separate SAF picker and target-selection steps (`targetChooserOpen`, `createTargetOpen`), attachment preview (`试听`), step-wise `BackHandler`, and error/status banners (`pending_bind_error`); `NewLexemeForm`/`NewLexemeDialog` accept `prefillPersonalAudio` so the picked file survives into creation, and `LyricAutopsyApp` wires `RoomPendingPronunciationBindingRepository` with `onBound = notifyPronunciationAttachmentsChanged`. `LexemeCreationPersonalAudio.bindPersonalRecording` is extracted from `bindFirstPersonalRecording` (Ticket 22 unchanged) so both staging paths share decoding, managed-file copy, target/link creation and `NonCancellable` reclaim. `RoomPendingPronunciationBindingRepository` checks request/lexeme language, decodes and stages once, then inside one `database.withTransaction` revalidates the request, binds the personal recording (or creates a new lexeme via `LexemeCreationPolicy` with its study preference and recognition-default invariant), and calls `deletePendingByUuid` with `== 1` checks; cancellation or any `RuntimeException` reclaims staged bytes and leaves zero partial links, lexemes, or request deletions, so retry is possible. `PendingBindingPolicy` derives targets by `lexemeId` with reading/meaning/recallCue secondary labels to distinguish same-headword peers. Verified with `PendingPronunciationBindingDeviceTest` (3 real Room + managed-file tests: explicit peer then new entry after deleting the source song, restart playback of distinct managed bytes, v4 metadata MERGE round trip, decoding/storage/commit/cancellation failure injection + retry, language mismatch and stale request rejection) and `PendingPronunciationBindingUiDeviceTest` (2 Compose/device tests: separate picker and target cancels, peer metadata/preview, exact single-request removal, deleted-song label, prefilled new-entry form, final empty list, UI failure + retry); existing `PendingPronunciationUiDeviceTest` and `PendingPronunciationRepositoryDeviceTest` also pass. Typecheck, debug AndroidTest compile, full JVM unit suite and `lintDebug` pass. MuMu text-only visual record (A 07/08, phone content only, captures deleted immediately): SAF cancel kept `待补充发音 3`; broken audio showed `无法解码音频` with retry; two distinct `残る` peers showed 第一义项/第二义项 with `试听`, binding second peer reduced 3→2; after deleting the original song, prefilled `残って` creation reduced 2→1; final `夜` bind reached `待补充发音 0` and `待补充列表已清空`, with exactly 1 seeded + 3 bound WAVs and no staging/orphan files.
 
 ---
 

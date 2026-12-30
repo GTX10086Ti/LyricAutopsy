@@ -125,7 +125,9 @@ import com.lyricautopsy.app.playback.PlaybackSessionEntryPoint
 import com.lyricautopsy.app.playback.PlaybackState
 import com.lyricautopsy.app.library.AndroidSelectionClipboard
 import com.lyricautopsy.app.library.LocalSelectionClipboard
+import com.lyricautopsy.app.library.LexemeCreationPersonalAudio
 import com.lyricautopsy.app.pronunciation.PendingPronunciationRepository
+import com.lyricautopsy.app.pronunciation.RoomPendingPronunciationBindingRepository
 import com.lyricautopsy.app.pronunciation.PronunciationTasksScreen
 import com.lyricautopsy.app.pronunciation.PRONUNCIATION_TASKS_TAB_ISSUES
 import com.lyricautopsy.app.pronunciation.PRONUNCIATION_TASKS_TAB_PENDING
@@ -430,6 +432,18 @@ fun LyricAutopsyApp(
     }
     val pendingPronunciationRepository: PendingPronunciationRepository? = remember(database) {
         database?.let { db -> RoomPendingPronunciationRepository(db) }
+    }
+    // Ticket 27: atomic binding of personal audio to one pending request.
+    val pendingBindingRepository = remember(database, packEnvironment, applicationContext) {
+        database?.let { db ->
+            RoomPendingPronunciationBindingRepository(
+                database = db,
+                personalAudio = LexemeCreationPersonalAudio(
+                    context = applicationContext,
+                    environment = packEnvironment,
+                ),
+            )
+        }
     }
     DisposableEffect(lexemePronunciation) {
         onDispose { lexemePronunciation?.release() }
@@ -1783,6 +1797,11 @@ fun LyricAutopsyApp(
                     ?: remember(context) { AndroidSelectionClipboard(context) },
                 csvExportSink = pendingCsvExportSink,
                 initialTab = pronunciationTasksInitialTab,
+                lexemeDao = database?.lexemeDao(),
+                bindingRepository = pendingBindingRepository,
+                resolveUriDisplayName = { uri -> packEnvironment.resolveDisplayName(uri) },
+                playback = playbackController,
+                onBound = { notifyPronunciationAttachmentsChanged() },
                 onBack = { pronunciationTasksOpen = false },
             )
         }
