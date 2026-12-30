@@ -66,6 +66,23 @@ object MigrationImportReader {
         // (target suggestion resolves to NULL); only structure/identity fails.
         MigrationPendingPronunciations.rejectionReason(snapshot.pendingPronunciations)
             ?.let { return MigrationImportRead.Rejected(it) }
+        // Ticket 28: validate portable pronunciation identities and their references
+        // before preview, so a broken graph can never become a write.
+        MigrationPronunciationPacks.rejectionReason(snapshot.pronunciationPacks)
+            ?.let { return MigrationImportRead.Rejected(it) }
+        MigrationPronunciationRecordings.rejectionReason(
+            snapshot.pronunciationRecordings,
+            allowedPackUuids = snapshot.pronunciationPacks.map { it.packUuid }.toSet(),
+        )?.let { return MigrationImportRead.Rejected(it) }
+        MigrationPronunciationLinks.rejectionReason(
+            snapshot.pronunciationLinks,
+            allowedRecordingUuids = snapshot.pronunciationRecordings
+                .map { it.recordingUuid }.toSet(),
+            allowedLexemeUuids = snapshot.lexemes.map { it.externalUuid }.toSet() +
+                local.lexemeUuids,
+        )?.let { return MigrationImportRead.Rejected(it) }
+        pronunciationMediaRejection(snapshot, verified)
+            ?.let { return MigrationImportRead.Rejected(it) }
 
         val audio = audioPreview(snapshot, verified, packageValue.manifest.mediaPolicy)
         val conflicts = duplicateConflicts +
@@ -76,6 +93,7 @@ object MigrationImportReader {
                 conflicts = conflicts,
                 audio = audio,
                 occurrenceAssignments = MigrationImportMerge.occurrenceAssignments(snapshot, local),
+                pronunciationMedia = pronunciationMediaPreview(snapshot, verified),
             ),
             snapshot = snapshot,
             expectedActiveVersions = snapshot.tracks.associate { track ->
@@ -129,10 +147,14 @@ object MigrationImportReader {
         }
         manifest.dataSummary.validateAgainst(sections, schemaVersion)?.let { return it }
         for (section in optionalSections) {
-            // Tickets 24 & 26 restore pronunciationTargets and pendingPronunciations.
-            // Links, receipts, packs and recordings stay reserved until their own tickets land.
+            // Tickets 24, 26 & 28 restore pronunciationTargets, pendingPronunciations,
+            // pronunciationPacks, pronunciationRecordings and pronunciationLinks.
+            // Dictionary package receipts stay reserved for a later ticket.
             if (section == MigrationSections.PRONUNCIATION_TARGETS ||
-                section == MigrationSections.PENDING_PRONUNCIATIONS
+                section == MigrationSections.PENDING_PRONUNCIATIONS ||
+                section == MigrationSections.PRONUNCIATION_PACKS ||
+                section == MigrationSections.PRONUNCIATION_RECORDINGS ||
+                section == MigrationSections.PRONUNCIATION_LINKS
             ) continue
             val count = manifest.dataSummary.countFor(section) ?: 0
             if (count > 0) {
@@ -204,6 +226,15 @@ object MigrationImportReader {
                 ?: emptyList(),
             pendingPronunciations = sections[MigrationSections.PENDING_PRONUNCIATIONS]
                 ?.let(MigrationPendingPronunciations::decodeSection)
+                ?: emptyList(),
+            pronunciationPacks = sections[MigrationSections.PRONUNCIATION_PACKS]
+                ?.let(MigrationPronunciationPacks::decodeSection)
+                ?: emptyList(),
+            pronunciationRecordings = sections[MigrationSections.PRONUNCIATION_RECORDINGS]
+                ?.let(MigrationPronunciationRecordings::decodeSection)
+                ?: emptyList(),
+            pronunciationLinks = sections[MigrationSections.PRONUNCIATION_LINKS]
+                ?.let(MigrationPronunciationLinks::decodeSection)
                 ?: emptyList(),
         )
     }
@@ -335,6 +366,18 @@ object MigrationImportReader {
                 "$track|$version"
             }
         }
+        scan(MigrationSections.PRONUNCIATION_PACKS, "发音包") { it.text("packUuid") }
+        scan(MigrationSections.PRONUNCIATION_RECORDINGS, "发音录音") { it.text("recordingUuid") }
+        scan(MigrationSections.PRONUNCIATION_LINKS, "发音关联") { obj ->
+            val lexeme = obj.text("lexemeExternalUuid")
+            val source = obj.text("dictionarySource")
+            val recording = obj.text("recordingUuid")
+            if ((lexeme == null && source == null) || recording == null) {
+                "$lexeme|$source|缺少recordingUuid"
+            } else {
+                "$lexeme|$source|${obj.text("language")}|${obj.text("normalizedForm")}|$recording"
+            }
+        }
         return conflicts
     }
 
@@ -389,6 +432,7 @@ object MigrationImportReader {
         conflicts: List<MigrationImportConflict>,
         audio: List<MigrationAudioImportItem>,
         occurrenceAssignments: List<MigrationOccurrenceAssignment> = emptyList(),
+        pronunciationMedia: MigrationPronunciationMediaPreview = MigrationPronunciationMediaPreview(),
     ): MigrationImportPreview = MigrationImportPreview(
         exportedAt = verified.packageValue.manifest.exportedAt,
         appVersionName = verified.packageValue.manifest.appVersionName,
@@ -401,5 +445,78 @@ object MigrationImportReader {
         verifiedSections = verified.sections,
         verifiedAudioEntries = verified.audioEntries,
         occurrenceAssignments = occurrenceAssignments,
+        pronunciationMedia = pronunciationMedia,
     )
+
+    /**
+     * Every `mediaIncluded` recording must have one verified pronunciation
+     * archive entry whose digest matches the recorded content SHA-256, and no
+     * pronunciation entry may exist without such a recording. This guarantees
+     * that media staged before applying the graph is authentic and complete.
+     */
+    private fun pronunciationMediaRejection(
+        snapshot: MigrationImportSnapshot,
+        verified: MigrationPackageVerification.Verified,
+    ): String? {
+        val recordings = snapshot.pronunciationRecordings.associateBy { it.recordingUuid }
+        val entries = snapshot.audioFiles
+            .filter { it.sourceKind == MigrationPronunciationMedia.SOURCE_KIND }
+        val verifiedByName = verified.audioEntries.associateBy { it.entryName }
+        for (entry in entries) {
+            val recording = recordings[entry.trackUuid]
+                ?: return "发音媒体条目 ${entry.entryName} 没有对应的录音记录"
+            if (entry.status != MigrationAudioExport.INCLUDED ||
+                entry.sha256 != recording.contentSha256 ||
+                entry.byteSize != recording.byteSize
+            ) {
+                return "发音媒体条目 ${entry.entryName} 与录音记录的校验信息不一致"
+            }
+            if (verifiedByName[entry.entryName]?.sha256 != recording.contentSha256) {
+                return "发音媒体条目 ${entry.entryName} 缺少已校验的字节内容"
+            }
+        }
+        val includedUuids = entries.map { it.trackUuid }.toSet()
+        val missing = snapshot.pronunciationRecordings.filter { it.mediaIncluded && it.recordingUuid !in includedUuids }
+        if (missing.isNotEmpty()) {
+            return "发音录音 ${missing.first().recordingUuid} 声明包含音频，但备份包中缺少对应条目"
+        }
+        return null
+    }
+
+    private fun pronunciationMediaPreview(
+        snapshot: MigrationImportSnapshot,
+        verified: MigrationPackageVerification.Verified,
+    ): MigrationPronunciationMediaPreview {
+        val verifiedByName = verified.audioEntries.associateBy { it.entryName }
+        val includedByRecording = snapshot.audioFiles
+            .filter { it.sourceKind == MigrationPronunciationMedia.SOURCE_KIND }
+            .associate { it.trackUuid to it.entryName }
+        var packedPersonal = 0L
+        var packedPack = 0L
+        var missingPersonal = 0
+        var missingPack = 0
+        var personal = 0
+        var packRecordings = 0
+        for (row in snapshot.pronunciationRecordings) {
+            val size = includedByRecording[row.recordingUuid]
+                ?.let { verifiedByName[it]?.byteSize }
+                ?: 0L
+            if (row.packUuid == null) {
+                personal++
+                if (size > 0L) packedPersonal += size else missingPersonal++
+            } else {
+                packRecordings++
+                if (size > 0L) packedPack += size else missingPack++
+            }
+        }
+        return MigrationPronunciationMediaPreview(
+            personalRecordings = personal,
+            packCount = snapshot.pronunciationPacks.size,
+            packRecordings = packRecordings,
+            packedPersonalBytes = packedPersonal,
+            packedPackBytes = packedPack,
+            missingPersonalMedia = missingPersonal,
+            missingPackMedia = missingPack,
+        )
+    }
 }

@@ -215,6 +215,26 @@ fun MigrationImportControls(
                     modifier = Modifier.testTag("migration_import_audio_relink_summary"),
                 )
             }
+            val media = preview.pronunciationMedia
+            if (media.personalRecordings > 0 || media.packCount > 0 || media.packRecordings > 0) {
+                Text(
+                    text = "个人发音 ${media.personalRecordings} 个 · 发音包 ${media.packCount} 个" +
+                        if (media.packRecordings > 0) " · 包内录音 ${media.packRecordings} 条" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("migration_import_pronunciation_summary"),
+                )
+            }
+            if (media.hasMissingMedia) {
+                Text(
+                    text = media.reimportGuidance(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .testTag("migration_import_missing_media_guidance")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
             TextButton(
                 onClick = { diagnosticsExpanded = !diagnosticsExpanded },
                 modifier = Modifier.testTag("migration_import_diagnostics_toggle"),

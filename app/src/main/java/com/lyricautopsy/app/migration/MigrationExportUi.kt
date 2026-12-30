@@ -50,6 +50,15 @@ fun MigrationExportControls(
             handOff: (MigrationExportDestination) -> Unit,
         ) -> Unit
     )? = null,
+    /** Ticket 28 test seam carrying the pronunciation inclusion options. */
+    onRequestDestinationWithOptions: (
+        (
+            policy: MigrationMediaPolicy,
+            includeDictionaries: Boolean,
+            pronunciationOptions: MigrationPronunciationExportOptions,
+            handOff: (MigrationExportDestination) -> Unit,
+        ) -> Unit
+    )? = null,
 ) {
     if (controller == null) {
         Text(
@@ -66,6 +75,12 @@ fun MigrationExportControls(
     var expanded by rememberSaveable { mutableStateOf(false) }
     var policy by rememberSaveable { mutableStateOf(MigrationMediaPolicy.METADATA_ONLY) }
     var includeDictionaries by rememberSaveable { mutableStateOf(true) }
+    var includePersonalMedia by rememberSaveable { mutableStateOf(true) }
+    var includePackMedia by rememberSaveable { mutableStateOf(false) }
+    val pronunciationOptions = MigrationPronunciationExportOptions(
+        includePersonalMediaBytes = includePersonalMedia,
+        includePackMediaBytes = includePackMedia,
+    )
     val createDocument = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(MIGRATION_EXPORT_MIME),
     ) { uri ->
@@ -74,6 +89,7 @@ fun MigrationExportControls(
             policy,
             SafMigrationExportDestination(context, uri),
             includeDictionaries,
+            pronunciationOptions,
         )
     }
 
@@ -88,18 +104,28 @@ fun MigrationExportControls(
     }
 
     fun beginExport() {
-        if (onRequestDestination != null) {
-            onRequestDestination(policy, includeDictionaries) { destination ->
-                controller.start(policy, destination, includeDictionaries)
+        when {
+            onRequestDestinationWithOptions != null -> {
+                onRequestDestinationWithOptions(policy, includeDictionaries, pronunciationOptions) { destination ->
+                    controller.start(policy, destination, includeDictionaries, pronunciationOptions)
+                }
             }
-        } else {
-            createDocument.launch(
-                if (policy == MigrationMediaPolicy.WITH_AUDIO) {
-                    "lyricautopsy-backup-with-audio.zip"
-                } else {
-                    "lyricautopsy-backup.json"
-                },
-            )
+            onRequestDestination != null -> {
+                onRequestDestination(policy, includeDictionaries) { destination ->
+                    controller.start(policy, destination, includeDictionaries)
+                }
+            }
+            else -> {
+                createDocument.launch(
+                    if (policy == MigrationMediaPolicy.WITH_AUDIO ||
+                        includePersonalMedia || includePackMedia
+                    ) {
+                        "lyricautopsy-backup-with-audio.zip"
+                    } else {
+                        "lyricautopsy-backup.json"
+                    },
+                )
+            }
         }
     }
 
@@ -136,6 +162,28 @@ fun MigrationExportControls(
             )
             Text("包含导入词典")
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = includePersonalMedia,
+                onCheckedChange = { includePersonalMedia = it },
+                modifier = Modifier.testTag("migration_export_include_personal_media"),
+            )
+            Text("包含个人发音文件（共享文件只打包一次）")
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = includePackMedia,
+                onCheckedChange = { includePackMedia = it },
+                modifier = Modifier.testTag("migration_export_include_pack_media"),
+            )
+            Text("包含已安装发音包音频（体积较大，需自行选择）")
+        }
+        Text(
+            text = "默认只导出个人录音与发音偏好；不复制内置资源，已安装发音包音频需单独勾选。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("migration_export_pronunciation_note"),
+        )
         Text(
             text = if (includeDictionaries) {
                 "默认包含已导入的参考词典（全部词条与有序释义），换机后可直接查询、更新或移除。"
@@ -150,7 +198,7 @@ fun MigrationExportControls(
         )
         Row {
             TextButton(
-                onClick = { controller.prepare(policy, includeDictionaries) },
+                onClick = { controller.prepare(policy, includeDictionaries, pronunciationOptions) },
                 enabled = !running,
                 modifier = Modifier.testTag("migration_export_preview"),
             ) {
@@ -206,6 +254,11 @@ fun MigrationExportControls(
                 text = preview.audioEstimate.learnerDescription(),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("migration_export_estimate"),
+            )
+            Text(
+                text = preview.pronunciationEstimate.describe(),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("migration_export_pronunciation_estimate"),
             )
             if (preview.policy == MigrationMediaPolicy.METADATA_ONLY) {
                 Text(

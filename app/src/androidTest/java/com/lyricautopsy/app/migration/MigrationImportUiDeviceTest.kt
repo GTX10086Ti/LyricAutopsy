@@ -262,6 +262,50 @@ class MigrationImportUiDeviceTest {
         )
     }
 
+    @Test
+    fun missingPronunciationMediaShowsReimportGuidanceBeforeMergeOrReplaceAndCancel() {
+        val controller = FakeController()
+        composeRule.setContent {
+            MaterialTheme {
+                MigrationImportControls(
+                    controller = controller,
+                    onRequestDocument = { handOff ->
+                        handOff { ByteArrayInputStream(ByteArray(0)) }
+                    },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("migration_import_toggle").performClick()
+        controller.emit(
+            MigrationImportUiState(
+                phase = MigrationImportPhase.READY,
+                preview = preview().copy(
+                    pronunciationMedia = MigrationPronunciationMediaPreview(
+                        personalRecordings = 2,
+                        packCount = 2,
+                        packRecordings = 3,
+                        missingPersonalMedia = 1,
+                        missingPackMedia = 2,
+                    ),
+                ),
+            ),
+        )
+        composeRule.onNodeWithTag("migration_import_pronunciation_summary")
+            .assertIsDisplayed().assertTextContains("个人发音 2 个", substring = true)
+            .assertTextContains("发音包 2 个", substring = true)
+            .assertTextContains("包内录音 3 条", substring = true)
+        composeRule.onNodeWithTag("migration_import_missing_media_guidance")
+            .assertIsDisplayed()
+            .assertTextContains("管理发音", substring = true)
+            .assertTextContains("发音库", substring = true)
+        composeRule.onNodeWithTag("migration_import_merge").assertIsEnabled().performClick()
+        assertEquals(MigrationImportMode.MERGE, controller.confirmed)
+        composeRule.onNodeWithTag("migration_import_replace").assertIsEnabled().performClick()
+        assertEquals(MigrationImportMode.REPLACE, controller.confirmed)
+        composeRule.onNodeWithTag("migration_import_cancel").performClick()
+        assertEquals(1, controller.cancels)
+    }
+
     private fun preview(
         conflicts: List<MigrationImportConflict> = emptyList(),
     ) = MigrationImportPreview(

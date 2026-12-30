@@ -198,6 +198,9 @@ object MigrationPackageValidation {
             }
         }
         for (file in content.audioFiles) {
+            // Pronunciation media entries are keyed by recordingUuid and are
+            // validated against the pronunciationRecordings section instead.
+            if (file.sourceKind == MigrationPronunciationMedia.SOURCE_KIND) continue
             if (file.trackUuid !in trackUuids) {
                 return "音频记录引用了包内不存在的歌曲 ${file.trackUuid}"
             }

@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import com.lyricautopsy.app.migration.ExportedGrammarPack
 import com.lyricautopsy.app.migration.ExportedLanguagePack
 import com.lyricautopsy.app.migration.ExportedPracticeClip
@@ -31,7 +32,11 @@ import com.lyricautopsy.app.migration.MigrationImportMode
 import com.lyricautopsy.app.migration.MigrationImportResult
 import com.lyricautopsy.app.migration.MigrationImportSnapshot
 import com.lyricautopsy.app.migration.MigrationPracticeClipExport
+import com.lyricautopsy.app.migration.ExportedPronunciationLink
 import com.lyricautopsy.app.migration.MigrationPendingPronunciations
+import com.lyricautopsy.app.migration.MigrationPronunciationLinks
+import com.lyricautopsy.app.migration.MigrationPronunciationPacks
+import com.lyricautopsy.app.migration.MigrationPronunciationRecordings
 import com.lyricautopsy.app.migration.MigrationPronunciationTargets
 import com.lyricautopsy.app.migration.MigrationSections
 import com.lyricautopsy.app.migration.MigrationVocabularyRestore
@@ -499,6 +504,88 @@ interface MigrationImportDao : TrackLyricStateDao {
 
     @Query("DELETE FROM pending_pronunciations WHERE requestUuid IN (:requestUuids)")
     suspend fun deletePendingPronunciationsByUuidsForImport(requestUuids: List<String>): Int
+
+    @Query("SELECT * FROM pronunciation_packs WHERE packUuid = :packUuid LIMIT 1")
+    suspend fun pronunciationPackByUuidForImport(packUuid: String): PronunciationPackEntity?
+
+    @Query("SELECT * FROM pronunciation_packs WHERE language = :language AND packageId = :packageId LIMIT 1")
+    suspend fun pronunciationPackByIdentityForImport(
+        language: String,
+        packageId: String,
+    ): PronunciationPackEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPronunciationPackForImport(pack: PronunciationPackEntity)
+
+    @Update
+    suspend fun updatePronunciationPackForImport(pack: PronunciationPackEntity)
+
+    @Query("SELECT * FROM pronunciation_recordings WHERE recordingUuid = :recordingUuid LIMIT 1")
+    suspend fun pronunciationRecordingByUuidForImport(recordingUuid: String): PronunciationRecordingEntity?
+
+    @Query(
+        "SELECT * FROM pronunciation_recordings WHERE packUuid = :packUuid " +
+            "AND sourceId = :sourceId LIMIT 1",
+    )
+    suspend fun pronunciationRecordingByPackSourceForImport(
+        packUuid: String,
+        sourceId: String,
+    ): PronunciationRecordingEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPronunciationRecordingForImport(recording: PronunciationRecordingEntity)
+
+    @Update
+    suspend fun updatePronunciationRecordingForImport(recording: PronunciationRecordingEntity)
+
+    @Query("SELECT recordingUuid FROM pronunciation_recordings")
+    suspend fun allPronunciationRecordingUuidsForImport(): List<String>
+
+    @Query("DELETE FROM pronunciation_recordings WHERE recordingUuid IN (:recordingUuids)")
+    suspend fun deletePronunciationRecordingsByUuidsForImport(recordingUuids: List<String>): Int
+
+    @Query("SELECT packUuid FROM pronunciation_packs")
+    suspend fun allPronunciationPackUuidsForImport(): List<String>
+
+    @Query("DELETE FROM pronunciation_packs WHERE packUuid IN (:packUuids)")
+    suspend fun deletePronunciationPacksByUuidsForImport(packUuids: List<String>): Int
+
+    @Query("SELECT * FROM pronunciation_links WHERE targetId = :targetId AND recordingUuid = :recordingUuid LIMIT 1")
+    suspend fun pronunciationLinkForImport(targetId: Long, recordingUuid: String): PronunciationLinkEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPronunciationLinkForImport(link: PronunciationLinkEntity)
+
+    @Update
+    suspend fun updatePronunciationLinkForImport(link: PronunciationLinkEntity)
+
+    @Query("DELETE FROM pronunciation_links")
+    suspend fun deleteAllPronunciationLinksForImport(): Int
+
+    @Query(
+        "SELECT id FROM pronunciation_targets WHERE language = :language " +
+            "AND dictionarySource = :dictionarySource AND normalizedForm = :normalizedForm LIMIT 1",
+    )
+    suspend fun pronunciationTargetIdForDictionaryForImport(
+        language: String,
+        dictionarySource: String,
+        normalizedForm: String,
+    ): Long?
+
+    @Query(
+        "UPDATE pronunciation_targets SET displayForm = :displayForm WHERE id = :targetId " +
+            "AND (displayForm IS NULL OR displayForm = '')",
+    )
+    suspend fun fillPronunciationTargetDisplayFormForImport(targetId: Long, displayForm: String): Int
+
+    @Query("SELECT COUNT(*) FROM pronunciation_links WHERE preferred = 0")
+    suspend fun countInvalidPreferredZeroLinks(): Int
+
+    @Query("UPDATE pronunciation_links SET preferred = NULL WHERE targetId = :targetId AND preferred = 1")
+    suspend fun clearAllPreferredForImport(targetId: Long)
+
+    @Query("SELECT * FROM pronunciation_links WHERE targetId = :targetId AND preferred = 1 LIMIT 1")
+    suspend fun preferredLinkForTargetForImport(targetId: Long): PronunciationLinkEntity?
 
     @Query(
         "INSERT OR REPLACE INTO lexeme_study_preferences (lexemeId, preference) " +
@@ -1006,6 +1093,7 @@ interface MigrationImportDao : TrackLyricStateDao {
         expectedActiveVersions: Map<String, String?> = emptyMap(),
         expectedVocabulary: LocalVocabularySnapshot? = null,
         occurrenceChoices: Map<String, MigrationOccurrenceChoice> = emptyMap(),
+        pronunciationMediaPaths: Map<String, String> = emptyMap(),
     ): MigrationImportResult {
         val schemaVersion = snapshot.packageValue.manifest.schemaVersion
         val supportsVocabulary = schemaVersion >= MIGRATION_PACKAGE_LEGACY_V3_SCHEMA_VERSION
@@ -1041,6 +1129,22 @@ interface MigrationImportDao : TrackLyricStateDao {
             ?.let { reason ->
                 error("迁移包待补充发音无效，导入已取消：$reason")
             }
+        // Ticket 28: revalidate portable pronunciation identities and references
+        // inside the transaction before any write (preview may be stale).
+        MigrationPronunciationPacks.rejectionReason(snapshot.pronunciationPacks)
+            ?.let { reason -> error("迁移包发音包无效，导入已取消：$reason") }
+        MigrationPronunciationRecordings.rejectionReason(
+            snapshot.pronunciationRecordings,
+            allowedPackUuids = snapshot.pronunciationPacks.map { it.packUuid }.toSet(),
+        )?.let { reason -> error("迁移包发音录音无效，导入已取消：$reason") }
+        MigrationPronunciationLinks.rejectionReason(
+            snapshot.pronunciationLinks,
+            allowedRecordingUuids = snapshot.pronunciationRecordings.map { it.recordingUuid }.toSet(),
+            allowedLexemeUuids = liveSnapshot.lexemeUuids + snapshot.lexemes.map { it.externalUuid },
+        )?.let { reason -> error("迁移包发音关联无效，导入已取消：$reason") }
+        check(countInvalidPreferredZeroLinks() == 0) {
+            "本机发音偏好存在非法的 preferred=0，导入已取消"
+        }
         val vocabularyPlan: VocabularyRestorePlan = if (supportsVocabulary) {
             val plan = MigrationVocabularyRestore.plan(snapshot, liveSnapshot.vocabulary, mode)
             if (expectedVocabulary != null) {
@@ -1521,6 +1625,14 @@ interface MigrationImportDao : TrackLyricStateDao {
         }
         applyPronunciationTargetsForImport(snapshot, mode)
         applyPendingPronunciationsForImport(snapshot, mode)
+        val usedPronunciationMediaPaths = applyPronunciationMediaForImport(
+            snapshot,
+            mode,
+            pronunciationMediaPaths,
+        )
+        check(countInvalidPreferredZeroLinks() == 0) {
+            "导入后发音偏好出现非法的 preferred=0，已回滚"
+        }
 
         return MigrationImportResult(
             mode = mode,
@@ -1535,6 +1647,7 @@ interface MigrationImportDao : TrackLyricStateDao {
             },
             keptLocalAssignments = assignments.first,
             adoptedBackupAssignments = assignments.second,
+            usedPronunciationMediaPaths = usedPronunciationMediaPaths,
         )
     }
 
@@ -1712,6 +1825,240 @@ interface MigrationImportDao : TrackLyricStateDao {
                 deletePendingPronunciationsByUuidsForImport(chunk)
             }
         }
+    }
+
+    /**
+     * Ticket 28: reconciles portable packs, recordings and links by stable
+     * identity before writing links. Local integer ids are resolved fresh;
+     * existing local media files are preserved on MERGE, and omitted media
+     * always leaves `relativePath = NULL` instead of inventing a playable path.
+     *
+     * Absent sections are no-ops in both modes. REPLACE prunes unmentioned
+     * links, recordings and packs but never deletes `pronunciation_targets`
+     * rows (so flags, notes and their ids survive).
+     */
+    private suspend fun applyPronunciationMediaForImport(
+        snapshot: MigrationImportSnapshot,
+        mode: MigrationImportMode,
+        stagedPaths: Map<String, String>,
+    ): Set<String> {
+        val sections = snapshot.packageValue.sections
+        val hasPacks = sections[MigrationSections.PRONUNCIATION_PACKS] != null
+        val hasRecordings = sections[MigrationSections.PRONUNCIATION_RECORDINGS] != null
+        val hasLinks = sections[MigrationSections.PRONUNCIATION_LINKS] != null
+        if (!hasPacks && !hasRecordings && !hasLinks) return emptySet()
+
+        val usedPaths = LinkedHashSet<String>()
+        val packUuidMap = LinkedHashMap<String, String>()
+        val mentionedPacks = mutableSetOf<String>()
+        if (hasPacks) {
+            for (row in snapshot.pronunciationPacks) {
+                val existing = pronunciationPackByUuidForImport(row.packUuid)
+                    ?: row.packageId?.let { pronunciationPackByIdentityForImport(row.language, it) }
+                if (existing != null) {
+                    packUuidMap[row.packUuid] = existing.packUuid
+                    mentionedPacks += existing.packUuid
+                    if (mode == MigrationImportMode.REPLACE) {
+                        updatePronunciationPackForImport(
+                            existing.copy(
+                                version = row.version,
+                                displayName = row.displayName,
+                                enabled = row.enabled,
+                                priority = row.priority,
+                            ),
+                        )
+                    }
+                } else {
+                    val generation = stagedPaths.entries
+                        .firstOrNull { (uuid, path) ->
+                            path.startsWith("packs/${row.language}/") &&
+                                snapshot.pronunciationRecordings.any { rec ->
+                                    rec.recordingUuid == uuid && rec.packUuid == row.packUuid
+                                }
+                        }?.value?.split('/')?.getOrNull(2)
+                    insertPronunciationPackForImport(
+                        PronunciationPackEntity(
+                            packUuid = row.packUuid,
+                            language = row.language,
+                            packageId = row.packageId,
+                            version = row.version,
+                            displayName = row.displayName,
+                            enabled = row.enabled,
+                            priority = row.priority,
+                            generation = generation,
+                        ),
+                    )
+                    packUuidMap[row.packUuid] = row.packUuid
+                    mentionedPacks += row.packUuid
+                }
+            }
+        }
+
+        val recordingUuidMap = LinkedHashMap<String, String>()
+        val mentionedRecordings = mutableSetOf<String>()
+        if (hasRecordings) {
+            for (row in snapshot.pronunciationRecordings) {
+                val packUuid = row.packUuid?.let { incoming ->
+                    packUuidMap[incoming]
+                        ?: error("发音录音 ${row.recordingUuid} 引用的发音包 $incoming 无法解析，导入已取消")
+                }
+                val existing = pronunciationRecordingByUuidForImport(row.recordingUuid)
+                    ?: if (packUuid != null && row.sourceId != null) {
+                        pronunciationRecordingByPackSourceForImport(packUuid, row.sourceId)
+                    } else {
+                        null
+                    }
+                val staged = stagedPaths[row.recordingUuid]
+                val resolvedPath = when {
+                    existing == null -> staged
+                    mode == MigrationImportMode.REPLACE -> staged
+                    !existing.relativePath.isNullOrBlank() -> existing.relativePath
+                    else -> staged
+                }
+                if (resolvedPath != null) usedPaths += resolvedPath
+                if (existing == null) {
+                    insertPronunciationRecordingForImport(
+                        PronunciationRecordingEntity(
+                            recordingUuid = row.recordingUuid,
+                            packUuid = packUuid,
+                            sourceId = row.sourceId,
+                            normalizedForm = row.normalizedForm,
+                            readingKey = row.readingKey,
+                            label = row.label,
+                            sourceOrder = row.sourceOrder,
+                            contentSha256 = row.contentSha256,
+                            byteSize = row.byteSize,
+                            durationMs = row.durationMs,
+                            relativePath = resolvedPath,
+                        ),
+                    )
+                    recordingUuidMap[row.recordingUuid] = row.recordingUuid
+                    mentionedRecordings += row.recordingUuid
+                } else {
+                    recordingUuidMap[row.recordingUuid] = existing.recordingUuid
+                    mentionedRecordings += existing.recordingUuid
+                    if (mode == MigrationImportMode.REPLACE) {
+                        updatePronunciationRecordingForImport(
+                            existing.copy(
+                                packUuid = packUuid,
+                                sourceId = row.sourceId,
+                                normalizedForm = row.normalizedForm,
+                                readingKey = row.readingKey,
+                                label = row.label,
+                                sourceOrder = row.sourceOrder,
+                                contentSha256 = row.contentSha256,
+                                byteSize = row.byteSize,
+                                durationMs = row.durationMs,
+                                relativePath = resolvedPath,
+                            ),
+                        )
+                    } else if (existing.relativePath == null && resolvedPath != null) {
+                        updatePronunciationRecordingForImport(
+                            existing.copy(relativePath = resolvedPath),
+                        )
+                    }
+                }
+            }
+        }
+
+        // REPLACE clears the represented link graph before inserting backup
+        // links, so replacing one attachment removes stale links and stars.
+        if (mode == MigrationImportMode.REPLACE && hasLinks) {
+            deleteAllPronunciationLinksForImport()
+        }
+        if (hasLinks) {
+            for (row in snapshot.pronunciationLinks) {
+                val recordingUuid = recordingUuidMap[row.recordingUuid]
+                    ?: error("发音关联引用了备份外的录音 ${row.recordingUuid}，导入已取消")
+                val targetId = targetIdForPronunciationLinkOwner(row)
+                val existing = pronunciationLinkForImport(targetId, recordingUuid)
+                if (existing != null) {
+                    if (mode == MigrationImportMode.REPLACE) {
+                        if (row.preferred == 1) clearAllPreferredForImport(targetId)
+                        updatePronunciationLinkForImport(
+                            existing.copy(
+                                kind = row.kind,
+                                customLabel = row.customLabel,
+                                sortOrder = row.sortOrder,
+                                preferred = row.preferred,
+                            ),
+                        )
+                    }
+                } else {
+                    var preferred = row.preferred
+                    if (preferred == 1 && mode == MigrationImportMode.MERGE &&
+                        preferredLinkForTargetForImport(targetId) != null
+                    ) {
+                        // MERGE keeps the local star by default when a new
+                        // incoming link also claims to be preferred.
+                        preferred = null
+                    }
+                    if (preferred == 1) clearAllPreferredForImport(targetId)
+                    insertPronunciationLinkForImport(
+                        PronunciationLinkEntity(
+                            targetId = targetId,
+                            recordingUuid = recordingUuid,
+                            kind = row.kind,
+                            customLabel = row.customLabel,
+                            sortOrder = row.sortOrder,
+                            preferred = preferred,
+                        ),
+                    )
+                }
+            }
+        }
+
+        if (mode == MigrationImportMode.REPLACE) {
+            if (hasRecordings) {
+                val unmentioned = allPronunciationRecordingUuidsForImport()
+                    .filterNot { it in mentionedRecordings }
+                for (chunk in unmentioned.chunked(500)) {
+                    deletePronunciationRecordingsByUuidsForImport(chunk)
+                }
+            }
+            if (hasPacks) {
+                val unmentioned = allPronunciationPackUuidsForImport()
+                    .filterNot { it in mentionedPacks }
+                for (chunk in unmentioned.chunked(500)) {
+                    deletePronunciationPacksByUuidsForImport(chunk)
+                }
+            }
+        }
+        return usedPaths
+    }
+
+    private suspend fun targetIdForPronunciationLinkOwner(row: ExportedPronunciationLink): Long {
+        val lexemeUuid = row.lexemeExternalUuid
+        val lexemeId = lexemeUuid?.let { lexemeIdFor(it) }
+        if (lexemeUuid != null && lexemeId == null) {
+            error("发音关联引用的词条 $lexemeUuid 无法解析，导入已取消")
+        }
+        val existing = if (lexemeId != null) {
+            pronunciationTargetForLexemeForImport(lexemeId)
+        } else {
+            pronunciationTargetForDictionaryForImport(
+                language = row.language,
+                normalizedForm = row.normalizedForm,
+                dictionarySource = requireNotNull(row.dictionarySource),
+            )
+        }
+        if (existing != null) {
+            if (existing.displayForm.isBlank()) {
+                fillPronunciationTargetDisplayFormForImport(existing.id, row.displayForm)
+            }
+            return existing.id
+        }
+        return insertPronunciationTargetForImport(
+            PronunciationTargetEntity(
+                lexemeId = lexemeId,
+                dictionarySource = if (lexemeId == null) row.dictionarySource else null,
+                language = row.language,
+                normalizedForm = row.normalizedForm,
+                displayForm = row.displayForm,
+                flagged = false,
+                readingNote = null,
+            ),
+        )
     }
 
     private suspend fun applyVocabularyPlan(plan: VocabularyRestorePlan) {

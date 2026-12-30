@@ -64,6 +64,8 @@ data class MigrationExportPreview(
     val summary: MigrationDataSummary,
     val audioEstimate: MigrationAudioEstimate,
     val includeDictionaries: Boolean = true,
+    val pronunciationOptions: MigrationPronunciationExportOptions = MigrationPronunciationExportOptions(),
+    val pronunciationEstimate: MigrationPronunciationMediaEstimate = MigrationPronunciationMediaEstimate(0, 0L, 0, 0L, 0),
 ) {
     fun countsLabel(): String =
         "歌曲 ${summary.tracks} 首 · 词条 ${summary.lexemes} 个 · " +
@@ -89,6 +91,22 @@ interface MigrationExportUiController {
         destination: MigrationExportDestination,
         includeDictionaries: Boolean = true,
     )
+
+    /** Ticket 28 overload carrying the personal/pack media inclusion choices. */
+    fun prepare(
+        policy: MigrationMediaPolicy,
+        includeDictionaries: Boolean,
+        pronunciationOptions: MigrationPronunciationExportOptions,
+    ) = prepare(policy, includeDictionaries)
+
+    /** Ticket 28 overload carrying the personal/pack media inclusion choices. */
+    fun start(
+        policy: MigrationMediaPolicy,
+        destination: MigrationExportDestination,
+        includeDictionaries: Boolean,
+        pronunciationOptions: MigrationPronunciationExportOptions,
+    ) = start(policy, destination, includeDictionaries)
+
     fun cancel()
     fun retry()
 }

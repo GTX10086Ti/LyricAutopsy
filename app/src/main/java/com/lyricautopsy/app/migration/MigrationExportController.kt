@@ -49,7 +49,14 @@ class MigrationExportController @Inject constructor(
     private var pending: Pending? = null
     private var lastRequest: Request? = null
 
-    override fun prepare(policy: MigrationMediaPolicy, includeDictionaries: Boolean) {
+    override fun prepare(policy: MigrationMediaPolicy, includeDictionaries: Boolean) =
+        prepare(policy, includeDictionaries, MigrationPronunciationExportOptions())
+
+    override fun prepare(
+        policy: MigrationMediaPolicy,
+        includeDictionaries: Boolean,
+        pronunciationOptions: MigrationPronunciationExportOptions,
+    ) {
         stopActive()
         val run = startRun()
         lastRequest = null
@@ -67,12 +74,12 @@ class MigrationExportController @Inject constructor(
         )
         job = scope.launch {
             try {
-                val assembly = assemble(policy, includeDictionaries, run)
-                pending = Pending(policy, includeDictionaries, assembly)
+                val assembly = assemble(policy, includeDictionaries, run, pronunciationOptions)
+                pending = Pending(policy, includeDictionaries, pronunciationOptions, assembly)
                 publishState(
                     MigrationExportUiState(
                         phase = MigrationExportPhase.READY,
-                        preview = previewOf(policy, includeDictionaries, assembly),
+                        preview = previewOf(policy, includeDictionaries, pronunciationOptions, assembly),
                     ),
                 )
             } catch (failure: Throwable) {
@@ -85,21 +92,29 @@ class MigrationExportController @Inject constructor(
         policy: MigrationMediaPolicy,
         destination: MigrationExportDestination,
         includeDictionaries: Boolean,
+    ) = start(policy, destination, includeDictionaries, MigrationPronunciationExportOptions())
+
+    override fun start(
+        policy: MigrationMediaPolicy,
+        destination: MigrationExportDestination,
+        includeDictionaries: Boolean,
+        pronunciationOptions: MigrationPronunciationExportOptions,
     ) {
         stopActive()
         val run = startRun()
-        lastRequest = Request(policy, includeDictionaries, destination)
+        lastRequest = Request(policy, includeDictionaries, pronunciationOptions, destination)
         job = scope.launch {
             var temp: File? = null
             try {
                 val assembly = pending
                     ?.takeIf {
-                        it.policy == policy && it.includeDictionaries == includeDictionaries
+                        it.policy == policy && it.includeDictionaries == includeDictionaries &&
+                            it.pronunciationOptions == pronunciationOptions
                     }
                     ?.assembly
-                    ?: assemble(policy, includeDictionaries, run)
-                        .also { pending = Pending(policy, includeDictionaries, it) }
-                val preview = previewOf(policy, includeDictionaries, assembly)
+                    ?: assemble(policy, includeDictionaries, run, pronunciationOptions)
+                        .also { pending = Pending(policy, includeDictionaries, pronunciationOptions, it) }
+                val preview = previewOf(policy, includeDictionaries, pronunciationOptions, assembly)
                 publishState(
                     MigrationExportUiState(
                         phase = MigrationExportPhase.PREPARING,
@@ -156,7 +171,7 @@ class MigrationExportController @Inject constructor(
 
     override fun retry() {
         val request = lastRequest ?: return
-        start(request.policy, request.destination, request.includeDictionaries)
+        start(request.policy, request.destination, request.includeDictionaries, request.pronunciationOptions)
     }
 
     private fun startRun(): RunGate = RunGate().also { gate = it }
@@ -181,6 +196,7 @@ class MigrationExportController @Inject constructor(
         policy: MigrationMediaPolicy,
         includeDictionaries: Boolean,
         run: RunGate,
+        pronunciationOptions: MigrationPronunciationExportOptions,
     ): MigrationPackageAssembly {
         checkCancelled(run)
         val result = assembler.assemble(
@@ -201,6 +217,7 @@ class MigrationExportController @Inject constructor(
                 )
             },
             isCancelled = { run.cancelled },
+            pronunciationOptions = pronunciationOptions,
         )
         return when (result) {
             is MigrationPackageAssemblyResult.Ready -> {
@@ -320,13 +337,52 @@ class MigrationExportController @Inject constructor(
     private fun previewOf(
         policy: MigrationMediaPolicy,
         includeDictionaries: Boolean,
+        pronunciationOptions: MigrationPronunciationExportOptions,
         assembly: MigrationPackageAssembly,
     ): MigrationExportPreview = MigrationExportPreview(
         policy = policy,
         summary = assembly.packageValue.manifest.dataSummary,
         audioEstimate = assembly.audio.estimate,
         includeDictionaries = includeDictionaries,
+        pronunciationOptions = pronunciationOptions,
+        pronunciationEstimate = pronunciationMediaEstimateOf(assembly),
     )
+
+    /** Counts included pronunciation bytes from the assembled archive entries. */
+    private fun pronunciationMediaEstimateOf(
+        assembly: MigrationPackageAssembly,
+    ): MigrationPronunciationMediaEstimate {
+        val byUuid = assembly.audio.included.associateBy { it.trackUuid }
+        val personal = assembly.packageValue.sections[MigrationSections.PRONUNCIATION_RECORDINGS]
+            ?.let(MigrationPronunciationRecordings::decodeSection)
+            .orEmpty()
+        var personalBytes = 0L
+        var packBytes = 0L
+        var personalFiles = 0
+        var packFiles = 0
+        for (row in personal) {
+            val size = byUuid[row.recordingUuid]?.byteSize ?: 0L
+            if (row.packUuid == null) {
+                if (size > 0L) {
+                    personalFiles++
+                    personalBytes += size
+                }
+            } else if (size > 0L) {
+                packFiles++
+                packBytes += size
+            }
+        }
+        val packCount = assembly.packageValue.sections[MigrationSections.PRONUNCIATION_PACKS]
+            ?.let(MigrationPronunciationPacks::decodeSection)
+            ?.size ?: 0
+        return MigrationPronunciationMediaEstimate(
+            personalFileCount = personalFiles,
+            personalBytes = personalBytes,
+            packFileCount = packFiles,
+            packBytes = packBytes,
+            packCount = packCount,
+        )
+    }
 
     private fun progress(
         phase: MigrationExportPhase,
@@ -386,12 +442,14 @@ class MigrationExportController @Inject constructor(
     private data class Pending(
         val policy: MigrationMediaPolicy,
         val includeDictionaries: Boolean,
+        val pronunciationOptions: MigrationPronunciationExportOptions,
         val assembly: MigrationPackageAssembly,
     )
 
     private data class Request(
         val policy: MigrationMediaPolicy,
         val includeDictionaries: Boolean,
+        val pronunciationOptions: MigrationPronunciationExportOptions,
         val destination: MigrationExportDestination,
     )
 }

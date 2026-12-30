@@ -581,7 +581,47 @@ interface PronunciationPackDao {
             "ORDER BY p.createdAt ASC, p.requestUuid ASC",
     )
     suspend fun pendingExportRows(): List<PendingPronunciationExportRow>
+
+    // ---- Ticket 28: portable pronunciation media sections ----
+
+    @Query("SELECT * FROM pronunciation_packs ORDER BY language ASC, priority ASC, packUuid ASC")
+    suspend fun allPacksForExport(): List<PronunciationPackEntity>
+
+    @Query("SELECT * FROM pronunciation_recordings ORDER BY recordingUuid ASC")
+    suspend fun allRecordingsForExport(): List<PronunciationRecordingEntity>
+
+    @Query(
+        """
+        SELECT l.kind AS kind, l.customLabel AS customLabel, l.sortOrder AS sortOrder,
+               l.preferred AS preferred, r.recordingUuid AS recordingUuid,
+               t.lexemeId AS lexemeId,
+               t.language AS language, t.normalizedForm AS normalizedForm,
+               t.displayForm AS displayForm, t.dictionarySource AS dictionarySource,
+               le.externalUuid AS lexemeExternalUuid
+        FROM pronunciation_links AS l
+        INNER JOIN pronunciation_targets AS t ON t.id = l.targetId
+        INNER JOIN pronunciation_recordings AS r ON r.recordingUuid = l.recordingUuid
+        LEFT JOIN lexemes AS le ON le.id = t.lexemeId
+        ORDER BY t.language ASC, t.normalizedForm ASC, l.sortOrder ASC, r.recordingUuid ASC
+        """,
+    )
+    suspend fun allLinksForExport(): List<PronunciationLinkExportRow>
 }
+
+/** Portable owner and preference data for one pronunciation link. */
+data class PronunciationLinkExportRow(
+    val lexemeId: Long?,
+    val kind: String,
+    val customLabel: String?,
+    val sortOrder: Int,
+    val preferred: Int?,
+    val recordingUuid: String,
+    val language: String,
+    val normalizedForm: String,
+    val displayForm: String,
+    val dictionarySource: String?,
+    val lexemeExternalUuid: String?,
+)
 
 /** Pending request joined with live song title (null title + non-null UUID = source deleted). */
 data class PendingPronunciationRow(

@@ -514,6 +514,14 @@ private fun ManagedPersonalAttachmentCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (!row.playable) {
+                    Text(
+                        text = "音频未随备份还原；可在「替换」中重新选择对应文件，或重新导入兼容发音包。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lexeme_pronunciation_manage_missing_guidance"),
+                    )
+                }
                 if (speaking) {
                     Text(
                         text = "试听中",

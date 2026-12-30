@@ -165,10 +165,34 @@ object MigrationAudioExport {
                         "（同一个压缩包内不能有两份同名音频，条目名在整个包内唯一）"
                 }
             }
+            val isPronunciation = file.sourceKind == MigrationPronunciationMedia.SOURCE_KIND ||
+                entryName?.startsWith(MigrationPronunciationMedia.ENTRY_DIRECTORY) == true
+            if (file.sourceKind == MigrationPronunciationMedia.SOURCE_KIND &&
+                entryName?.startsWith(MigrationPronunciationMedia.ENTRY_DIRECTORY) != true
+            ) {
+                return "发音媒体条目 ${file.trackUuid} 的 entryName 必须以 " +
+                    "\"${MigrationPronunciationMedia.ENTRY_DIRECTORY}\" 开头，收到 ${entryName ?: "null"}"
+            }
+            if (isPronunciation && file.sourceKind != MigrationPronunciationMedia.SOURCE_KIND) {
+                return "发音媒体条目 ${file.trackUuid} 的 sourceKind 必须是 " +
+                    "\"${MigrationPronunciationMedia.SOURCE_KIND}\""
+            }
+            if (isPronunciation && entryName != null) {
+                val embedded = entryName
+                    .removePrefix(MigrationPronunciationMedia.ENTRY_DIRECTORY)
+                    .substringBefore('.')
+                if (embedded != file.trackUuid) {
+                    return "发音媒体条目 ${file.trackUuid} 的 entryName 与录音身份不一致：$entryName"
+                }
+            }
             if (file.status == INCLUDED) {
-                if (entryName.isNullOrBlank() || !entryName.startsWith(ENTRY_DIRECTORY)) {
+                if (entryName.isNullOrBlank() ||
+                    (!entryName.startsWith(ENTRY_DIRECTORY) &&
+                        !entryName.startsWith(MigrationPronunciationMedia.ENTRY_DIRECTORY))
+                ) {
                     return "已打包的音频条目 ${file.trackUuid} 必须有以 " +
-                        "\"$ENTRY_DIRECTORY\" 开头的 entryName，收到 ${entryName ?: "null"}"
+                        "\"$ENTRY_DIRECTORY\" 或 \"${MigrationPronunciationMedia.ENTRY_DIRECTORY}\" " +
+                        "开头的 entryName，收到 ${entryName ?: "null"}"
                 }
                 if (file.byteSize <= 0L) {
                     return "已打包的音频条目 ${file.trackUuid} 的 byteSize 必须大于 0，" +

@@ -78,6 +78,8 @@ class MigrationPackageAssembler @Inject constructor(
         EmptyMigrationPronunciationTargetExportSource,
     private val pendingPronunciations: MigrationPendingPronunciationExportSource =
         EmptyMigrationPendingPronunciationExportSource,
+    private val pronunciationMedia: MigrationPronunciationMediaExportSource =
+        EmptyMigrationPronunciationMediaExportSource,
 ) {
     /**
      * Reads every source once and returns the complete package.
@@ -92,6 +94,7 @@ class MigrationPackageAssembler @Inject constructor(
         includeDictionaries: Boolean = true,
         onProgress: (label: String, completed: Int, total: Int) -> Unit = { _, _, _ -> },
         isCancelled: () -> Boolean = { false },
+        pronunciationOptions: MigrationPronunciationExportOptions = MigrationPronunciationExportOptions(),
     ): MigrationPackageAssemblyResult {
         fun checkpoint(label: String, completed: Int, total: Int) {
             if (isCancelled()) throw MigrationExportCancelled()
@@ -128,6 +131,12 @@ class MigrationPackageAssembler @Inject constructor(
         val vocabularySnapshot = vocabulary.snapshot(includeDictionaries)
         val vocabularySections = MigrationVocabularyExport.sectionsOf(vocabularySnapshot)
         checkpoint("正在整理数据段", 7, 8)
+        val pronunciationCollection = pronunciationMedia.snapshot(pronunciationOptions, isCancelled)
+        val combinedAudio = MigrationAudioCollection(
+            entries = audioCollection.entries + pronunciationCollection.audioEntries,
+            included = audioCollection.included + pronunciationCollection.includedAudio,
+            estimate = audioCollection.estimate,
+        )
 
         // Cross-section parent chains are proven before a package is even
         // encoded, so export and import enforce the same identity contract.
@@ -145,7 +154,7 @@ class MigrationPackageAssembler @Inject constructor(
                 unboundGrammarMarkers = grammarSnapshot.unboundMarkers,
                 practiceClips = practiceSnapshot.clips,
                 userContent = userSnapshot.entries,
-                audioFiles = audioCollection.entries,
+                audioFiles = combinedAudio.entries,
                 vocabularySettings = vocabularySnapshot.settings,
                 vocabularyGroups = vocabularySnapshot.groups,
                 vocabularyMemberships = vocabularySnapshot.memberships,
@@ -156,10 +165,10 @@ class MigrationPackageAssembler @Inject constructor(
             ),
         )?.let { return MigrationPackageAssemblyResult.Rejected(it) }
 
-        // Tickets 24 & 26: pronunciationTargets exports flag/note annotations
-        // and pendingPronunciations exports literal pending requests. Receipts,
-        // packs, recordings and links stay written as empty arrays until their
-        // own tickets land (media travels outside data sections).
+        // Tickets 24, 26 & 28: pronunciationTargets exports flag/note annotations,
+        // pendingPronunciations exports literal requests, and the three media
+        // sections export portable packs, recordings and links. Receipts stay
+        // empty until their own ticket lands.
         val pronunciationTargetRows = pronunciationTargets.annotatedTargets()
         MigrationPronunciationTargets.rejectionReason(
             pronunciationTargetRows,
@@ -177,6 +186,12 @@ class MigrationPackageAssembler @Inject constructor(
                             MigrationPronunciationTargets.encodeSection(pronunciationTargetRows)
                         MigrationSections.PENDING_PRONUNCIATIONS ->
                             MigrationPendingPronunciations.encodeSection(pendingPronunciationRows)
+                        MigrationSections.PRONUNCIATION_PACKS ->
+                            MigrationPronunciationPacks.encodeSection(pronunciationCollection.packs)
+                        MigrationSections.PRONUNCIATION_RECORDINGS ->
+                            MigrationPronunciationRecordings.encodeSection(pronunciationCollection.recordings)
+                        MigrationSections.PRONUNCIATION_LINKS ->
+                            MigrationPronunciationLinks.encodeSection(pronunciationCollection.links)
                         else -> "[]"
                     },
                 )
@@ -190,7 +205,7 @@ class MigrationPackageAssembler @Inject constructor(
             practiceSections,
             userSections,
             vocabularySections,
-            MigrationAudioExport.sectionsOf(audioCollection.entries),
+            MigrationAudioExport.sectionsOf(combinedAudio.entries),
             optionalSections,
         )
 
@@ -251,7 +266,7 @@ class MigrationPackageAssembler @Inject constructor(
                 MigrationPackageAssembly(
                     packageText = encoded.text,
                     packageValue = packageValue,
-                    audio = audioCollection,
+                    audio = combinedAudio,
                 ),
             )
             is MigrationPackageEncode.Rejected -> MigrationPackageAssemblyResult.Rejected(

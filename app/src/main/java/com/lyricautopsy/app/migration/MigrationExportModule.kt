@@ -2,6 +2,8 @@ package com.lyricautopsy.app.migration
 
 import android.content.Context
 import com.lyricautopsy.app.BuildConfig
+import com.lyricautopsy.app.pronunciation.AndroidPronunciationPackEnvironment
+import com.lyricautopsy.app.pronunciation.PronunciationPackEnvironment
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -49,6 +51,13 @@ object MigrationExportModule {
     @Singleton
     @MigrationExportClock
     fun provideMigrationExportClock(): () -> Long = { System.currentTimeMillis() }
+
+    /** Ticket 28: shared private pronunciation storage for export and restore. */
+    @Provides
+    @Singleton
+    fun providePronunciationPackEnvironment(
+        @ApplicationContext context: Context,
+    ): PronunciationPackEnvironment = AndroidPronunciationPackEnvironment(context)
 
     /**
      * A private staging area for incomplete exports. The SAF document is only

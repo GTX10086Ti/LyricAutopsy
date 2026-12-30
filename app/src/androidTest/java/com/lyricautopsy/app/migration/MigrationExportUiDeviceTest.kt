@@ -222,14 +222,69 @@ class MigrationExportUiDeviceTest {
         assertEquals(false, controller.startedIncludeDictionaries)
     }
 
+    @Test
+    fun pronunciationInclusionOptionsDefaultToPersonalOnlyAndArePassedThroughPreviewAndExport() {
+        val controller = FakeController()
+        val destination = FakeDestination()
+        var pickedOptions: MigrationPronunciationExportOptions? = null
+
+        composeRule.setContent {
+            MaterialTheme {
+                MigrationExportControls(
+                    controller = controller,
+                    onRequestDestinationWithOptions = { _, _, options, handOff ->
+                        pickedOptions = options
+                        handOff(destination)
+                    },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("migration_export_toggle").performClick()
+        composeRule.onNodeWithTag("migration_export_include_personal_media")
+            .assertIsDisplayed().assertIsOn()
+        composeRule.onNodeWithTag("migration_export_include_pack_media")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("migration_export_pronunciation_note")
+            .assertIsDisplayed().assertTextContains("已安装发音包音频需单独勾选", substring = true)
+        composeRule.onNodeWithTag("migration_export_preview").performClick()
+        assertEquals(
+            MigrationPronunciationExportOptions(true, false),
+            controller.preparedPronunciationOptions,
+        )
+
+        composeRule.onNodeWithTag("migration_export_include_personal_media").performClick()
+        composeRule.onNodeWithTag("migration_export_include_pack_media").performClick()
+        controller.emit(
+            MigrationExportUiState(
+                phase = MigrationExportPhase.READY,
+                preview = MigrationExportPreview(
+                    policy = MigrationMediaPolicy.METADATA_ONLY,
+                    summary = MigrationDataSummary(tracks = 1, lexemes = 1),
+                    audioEstimate = MigrationAudioEstimate(false, 0, 0, 0L, 0),
+                    pronunciationOptions = MigrationPronunciationExportOptions(false, true),
+                    pronunciationEstimate = MigrationPronunciationMediaEstimate(0, 0L, 3, 3_000L, 2),
+                ),
+            ),
+        )
+        composeRule.onNodeWithTag("migration_export_pronunciation_estimate")
+            .assertIsDisplayed().assertTextContains("个人发音文件 0 个", substring = true)
+            .assertTextContains("发音包 2 个", substring = true)
+            .assertTextContains("含 3 条音频", substring = true)
+        composeRule.onNodeWithTag("migration_export_start").performClick()
+        assertEquals(MigrationPronunciationExportOptions(false, true), pickedOptions)
+        assertEquals(MigrationPronunciationExportOptions(false, true), controller.startedPronunciationOptions)
+    }
+
     private class FakeController : MigrationExportUiController {
         private val mutableState = MutableStateFlow(MigrationExportUiState())
         override val state: StateFlow<MigrationExportUiState> = mutableState
 
         var preparedPolicy: MigrationMediaPolicy? = null
         var preparedIncludeDictionaries: Boolean? = null
+        var preparedPronunciationOptions: MigrationPronunciationExportOptions? = null
         var startedDestination: MigrationExportDestination? = null
         var startedIncludeDictionaries: Boolean? = null
+        var startedPronunciationOptions: MigrationPronunciationExportOptions? = null
         var cancelCount: Int = 0
         var retryCount: Int = 0
 
@@ -242,6 +297,16 @@ class MigrationExportUiDeviceTest {
             preparedIncludeDictionaries = includeDictionaries
         }
 
+        override fun prepare(
+            policy: MigrationMediaPolicy,
+            includeDictionaries: Boolean,
+            pronunciationOptions: MigrationPronunciationExportOptions,
+        ) {
+            preparedPolicy = policy
+            preparedIncludeDictionaries = includeDictionaries
+            preparedPronunciationOptions = pronunciationOptions
+        }
+
         override fun start(
             policy: MigrationMediaPolicy,
             destination: MigrationExportDestination,
@@ -249,6 +314,17 @@ class MigrationExportUiDeviceTest {
         ) {
             startedDestination = destination
             startedIncludeDictionaries = includeDictionaries
+        }
+
+        override fun start(
+            policy: MigrationMediaPolicy,
+            destination: MigrationExportDestination,
+            includeDictionaries: Boolean,
+            pronunciationOptions: MigrationPronunciationExportOptions,
+        ) {
+            startedDestination = destination
+            startedIncludeDictionaries = includeDictionaries
+            startedPronunciationOptions = pronunciationOptions
         }
 
         override fun cancel() {

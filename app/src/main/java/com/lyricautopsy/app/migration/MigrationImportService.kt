@@ -2,6 +2,7 @@ package com.lyricautopsy.app.migration
 
 import com.lyricautopsy.app.data.MigrationImportDao
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipInputStream
@@ -51,6 +52,8 @@ interface MigrationImportAudioStore {
 class DefaultMigrationImportService @Inject constructor(
     private val dao: MigrationImportDao,
     private val audioStore: MigrationImportAudioStore,
+    private val pronunciationMediaStore: MigrationPronunciationMediaImportStore =
+        NoOpMigrationPronunciationMediaImportStore,
 ) : MigrationImportService {
     override suspend fun preview(openStream: () -> InputStream): MigrationImportRead {
         val verification = MigrationPackageVerifier.verify(openStream)
@@ -77,9 +80,13 @@ class DefaultMigrationImportService @Inject constructor(
 
         val locators = LinkedHashMap<String, String>()
         val relinkReasons = LinkedHashMap<String, String>()
+        var pronunciationStaging = MigrationPronunciationMediaStaging()
         try {
+            // Song audio and verified pronunciation media are staged before
+            // the Room transaction; an interruption deletes only these files.
             restoreAudio(ready.snapshot, prepared.openStream, locators, relinkReasons)
-            return dao.applyImport(
+            pronunciationStaging = stagePronunciationMedia(ready.snapshot, prepared.openStream)
+            val result = dao.applyImport(
                 ready.snapshot,
                 mode,
                 locators,
@@ -87,7 +94,21 @@ class DefaultMigrationImportService @Inject constructor(
                 ready.expectedActiveVersions,
                 ready.expectedVocabulary,
                 occurrenceChoices,
+                pronunciationStaging.relativePaths,
             )
+            // On MERGE an existing local file may have won; delete only newly
+            // created files that the restored graph did not reference.
+            val unused = pronunciationStaging.copy(
+                createdFiles = pronunciationStaging.createdFiles.filterNot { path ->
+                    result.usedPronunciationMediaPaths.any { path.endsWith(File.separator + it) }
+                },
+            )
+            try {
+                pronunciationMediaStore.discard(unused)
+            } catch (_: Throwable) {
+                // Unused staged file cleanup is best-effort; the restore is committed.
+            }
+            return result
         } catch (failure: Throwable) {
             // The Room transaction has rolled back. Discard only the audio
             // files this attempt staged, never files from earlier restores or
@@ -99,7 +120,53 @@ class DefaultMigrationImportService @Inject constructor(
                     failure.addSuppressed(cleanupFailure)
                 }
             }
+            try {
+                pronunciationMediaStore.discard(pronunciationStaging)
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+            }
             throw failure
+        }
+    }
+
+    /**
+     * Stages only verified pronunciation archive entries whose recording
+     * declares `mediaIncluded = true`. Missing bytes are never invented.
+     */
+    private suspend fun stagePronunciationMedia(
+        snapshot: MigrationImportSnapshot,
+        openStream: () -> InputStream,
+    ): MigrationPronunciationMediaStaging {
+        if (snapshot.packageValue.sections[MigrationSections.PRONUNCIATION_RECORDINGS] == null) {
+            return MigrationPronunciationMediaStaging()
+        }
+        val recordings = snapshot.pronunciationRecordings.associateBy { it.recordingUuid }
+        val requests = snapshot.audioFiles
+            .filter { it.sourceKind == MigrationPronunciationMedia.SOURCE_KIND }
+            .mapNotNull { entry ->
+                val recording = recordings[entry.trackUuid] ?: return@mapNotNull null
+                val entryName = entry.entryName ?: return@mapNotNull null
+                MigrationPronunciationMediaStageRequest(
+                    entryName = entryName,
+                    recordingUuid = recording.recordingUuid,
+                    language = "", // resolved from the pack or link owner below
+                    packUuid = recording.packUuid,
+                    expectedSha256 = recording.contentSha256,
+                    expectedByteSize = recording.byteSize,
+                )
+            }
+        if (requests.isEmpty()) return MigrationPronunciationMediaStaging()
+        val languageByRecording = snapshot.pronunciationLinks.associate { it.recordingUuid to it.language }
+            .ifEmpty { snapshot.pronunciationPacks.associate { it.packUuid to it.language } }
+        val resolved = requests.map { request ->
+            val language = recordings[request.recordingUuid]?.packUuid
+                ?.let { packUuid -> snapshot.pronunciationPacks.firstOrNull { it.packUuid == packUuid }?.language }
+                ?: languageByRecording[request.recordingUuid]
+                ?: "ja"
+            request.copy(language = language)
+        }
+        return pronunciationMediaStore.stageAll(resolved) { name ->
+            readArchiveEntry(openStream, name)?.let { ByteArrayInputStream(it) }
         }
     }
 
@@ -114,7 +181,9 @@ class DefaultMigrationImportService @Inject constructor(
         locators: MutableMap<String, String>,
         reasons: MutableMap<String, String>,
     ) {
-        val packed = snapshot.audioFiles
+        val songAudioFiles = snapshot.audioFiles
+            .filter { it.sourceKind != MigrationPronunciationMedia.SOURCE_KIND }
+        val packed = songAudioFiles
             .filter { it.status == MigrationAudioExport.INCLUDED }
             .mapNotNull { file -> file.entryName?.let { it to file.trackUuid } }
         for ((entryName, trackUuid) in packed) {
@@ -137,7 +206,7 @@ class DefaultMigrationImportService @Inject constructor(
         }
         // A metadata-only export has no INCLUDED records at all, so every
         // imported track with a non-portable locator gets a relink reason.
-        snapshot.audioFiles
+        songAudioFiles
             .filter { it.status != MigrationAudioExport.INCLUDED || it.trackUuid !in locators }
             .forEach { file ->
                 reasons.putIfAbsent(

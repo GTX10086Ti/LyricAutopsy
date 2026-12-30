@@ -139,6 +139,32 @@ data class MigrationAudioImportItem(
     val entryName: String?,
 )
 
+/** What the preview reports about pronunciation media and missing-file guidance. */
+data class MigrationPronunciationMediaPreview(
+    val personalRecordings: Int = 0,
+    val packCount: Int = 0,
+    val packRecordings: Int = 0,
+    val packedPersonalBytes: Long = 0L,
+    val packedPackBytes: Long = 0L,
+    val missingPersonalMedia: Int = 0,
+    val missingPackMedia: Int = 0,
+) {
+    val hasMissingMedia: Boolean get() = missingPersonalMedia > 0 || missingPackMedia > 0
+
+    /** Shown before confirmation whenever media bytes were omitted. */
+    fun reimportGuidance(): String = buildString {
+        if (missingPersonalMedia > 0) {
+            append("有 $missingPersonalMedia 个个人发音文件未包含在备份中；")
+            append("已还原标签、顺序与默认选择，但在「管理发音」中替换或重新添加对应文件后才能播放。")
+        }
+        if (missingPackMedia > 0) {
+            if (isNotEmpty()) append(" ")
+            append("有 $missingPackMedia 条发音包录音未包含音频；")
+            append("可在「发音库」中重新导入兼容资源包以恢复播放。")
+        }
+    }
+}
+
 /** The decoded, already-verified package in one value. No local ids are invented. */
 data class MigrationImportSnapshot(
     val packageValue: MigrationPackage,
@@ -165,6 +191,12 @@ data class MigrationImportSnapshot(
     val pronunciationTargets: List<ExportedPronunciationTarget> = emptyList(),
     /** v4 Ticket 26 portable pending pronunciation requests; absent section normalizes to empty. */
     val pendingPronunciations: List<PortablePendingPronunciation> = emptyList(),
+    /** v4 Ticket 28 portable pronunciation packs; absent section normalizes to empty. */
+    val pronunciationPacks: List<ExportedPronunciationPack> = emptyList(),
+    /** v4 Ticket 28 portable pronunciation recordings; absent section normalizes to empty. */
+    val pronunciationRecordings: List<ExportedPronunciationRecording> = emptyList(),
+    /** v4 Ticket 28 portable owner/recording links; absent section normalizes to empty. */
+    val pronunciationLinks: List<ExportedPronunciationLink> = emptyList(),
 )
 
 /** A flat, read-only view of local identities, assembled by the data layer. */
@@ -222,6 +254,8 @@ data class MigrationImportPreview(
     val verifiedAudioEntries: List<VerifiedAudioEntry>,
     /** Lyric positions whose assignment differs, each with both choices. */
     val occurrenceAssignments: List<MigrationOccurrenceAssignment> = emptyList(),
+    /** Ticket 28 portable pronunciation media summary and missing-media guidance. */
+    val pronunciationMedia: MigrationPronunciationMediaPreview = MigrationPronunciationMediaPreview(),
 ) {
     val hasConflicts: Boolean get() = conflicts.isNotEmpty()
     val isBlocked: Boolean get() = conflicts.any { it.blocking }
@@ -261,6 +295,8 @@ data class MigrationImportResult(
     val keptLocalAssignments: Int = 0,
     /** Conflicting lyric positions whose backup link the learner explicitly chose. */
     val adoptedBackupAssignments: Int = 0,
+    /** Managed relative paths actually referenced by restored pronunciation recordings. */
+    val usedPronunciationMediaPaths: Set<String> = emptySet(),
 ) {
     val totalTracks: Int get() = insertedTracks + keptTracks
 }

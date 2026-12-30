@@ -1,6 +1,7 @@
 package com.lyricautopsy.app.migration
 
 import android.content.Context
+import com.lyricautopsy.app.pronunciation.PronunciationPackEnvironment
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -32,6 +33,14 @@ object MigrationImportProviders {
     fun provideMigrationImportAudioStore(
         @MigrationImportAudioDirectory directory: File,
     ): MigrationImportAudioStore = FileMigrationImportAudioStore(directory)
+
+    /** Ticket 28: stages verified pronunciation media into private managed storage. */
+    @Provides
+    @Singleton
+    fun provideMigrationPronunciationMediaImportStore(
+        environment: PronunciationPackEnvironment,
+    ): MigrationPronunciationMediaImportStore =
+        FileMigrationPronunciationMediaImportStore(environment)
 }
 
 @Module
