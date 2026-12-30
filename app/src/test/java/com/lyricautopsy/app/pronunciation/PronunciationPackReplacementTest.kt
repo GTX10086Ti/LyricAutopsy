@@ -129,30 +129,45 @@ class PronunciationPackReplacementTest {
     }
 
     @Test
-    fun simplePreservationUsesEachInstalledRowAtMostOnce() {
-        val rows = listOf(existing("r1", "残る"), existing("r2", "残る"))
+    fun simplePreservationRefusesDuplicateInstalledCandidates() {
+        val rows = listOf(
+            existing("r1", "残る"),
+            existing("r2", "残る").copy(label = "男声"),
+        )
+        val ordered = listOf(accepted("残る", label = "女声", sha = "sha-a", order = 0))
+
+        val preserved = planSimplePreservation(ordered, rows)
+
+        assertNull("duplicate old candidates are ambiguous", preserved.single())
+    }
+
+    @Test
+    fun simplePreservationRefusesDuplicateNewCandidatesEvenWhenEachOldRowIsUnique() {
+        val rows = listOf(existing("r1", "残る"))
         val ordered = listOf(
             accepted("残る", label = "女声", sha = "sha-a", order = 0),
-            accepted("残る", label = "女声", sha = "sha-a", order = 1),
+            accepted("残る", label = "男声", sha = "sha-a", order = 1),
+        )
+
+        val preserved = planSimplePreservation(ordered, rows)
+
+        assertEquals(listOf(null, null), preserved.map { it?.recordingUuid })
+    }
+
+    @Test
+    fun simplePreservationCarriesPreferenceAcrossAUniqueMatchEvenWhenTheLabelChanges() {
+        val rows = listOf(
+            existing("r1", "残る", sha = "sha-a"),
+            existing("r2", "明日", sha = "sha-b").copy(readingKey = "あした"),
+        )
+        val ordered = listOf(
+            accepted("残る", label = "新女声", sha = "sha-a", order = 0),
+            accepted("明日", label = "女声", sha = "sha-b", reading = "あした", order = 1),
         )
 
         val preserved = planSimplePreservation(ordered, rows)
 
         assertEquals(listOf("r1", "r2"), preserved.map { it?.recordingUuid })
-    }
-
-    @Test
-    fun simplePreservationLeavesAmbiguousExtraFileWithoutAPreference() {
-        val rows = listOf(existing("r1", "残る"))
-        val ordered = listOf(
-            accepted("残る", label = "女声", sha = "sha-a", order = 0),
-            accepted("残る", label = "女声", sha = "sha-a", order = 1),
-        )
-
-        val preserved = planSimplePreservation(ordered, rows)
-
-        assertEquals("r1", preserved[0]?.recordingUuid)
-        assertNull(preserved[1])
     }
 
     @Test
@@ -165,11 +180,13 @@ class PronunciationPackReplacementTest {
             // Same file name is irrelevant: only content, headword and reading identify a row.
             accepted("残る", label = "女声", sha = "sha-b", order = 0),
             accepted("残る", label = "女声", sha = "sha-a", order = 1),
+            accepted("残る", reading = "あした", label = "女声", sha = "sha-a", order = 2),
+            accepted("明日", reading = "のこる", label = "女声", sha = "sha-a", order = 3),
         )
 
         val preserved = planSimplePreservation(ordered, rows)
 
-        assertEquals(listOf("r2", "r1"), preserved.map { it?.recordingUuid })
+        assertEquals(listOf("r2", "r1", null, null), preserved.map { it?.recordingUuid })
     }
 
     private fun candidate(

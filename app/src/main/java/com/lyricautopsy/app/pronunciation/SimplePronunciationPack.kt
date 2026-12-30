@@ -190,21 +190,45 @@ internal fun simpleDisplayName(archiveFileName: String): String {
     return stem.ifBlank { "个人收藏" }
 }
 
+/** Ticket 29: identity used to carry simple-collection preferences; the label is only display text. */
+internal data class SimplePreservationKey(
+    val contentSha256: String,
+    val normalizedForm: String,
+    val readingKey: String?,
+)
+
+internal fun PronunciationRecordingEntity.simplePreservationKey(): SimplePreservationKey =
+    SimplePreservationKey(
+        contentSha256 = contentSha256,
+        normalizedForm = normalizedForm.orEmpty(),
+        readingKey = readingKey,
+    )
+
+internal fun PronunciationPackAcceptedRecording.simplePreservationKey(): SimplePreservationKey =
+    SimplePreservationKey(
+        contentSha256 = contentSha256,
+        normalizedForm = normalizedForm,
+        readingKey = readingKey,
+    )
+
 /**
- * Ticket 15: matches every accepted file to at most one installed row of the
- * same content, language, headword, reading and label. A reused file name never
- * transfers a preference, and an ambiguous extra copy stays unbound.
+ * Ticket 29: carries a simple collection's preferences only across a unique
+ * one-to-one match on audio content, language, headword and reading. The
+ * language is fixed by the selected target candidate. A file name or label
+ * alone never identifies a recording, and a duplicate candidate on either side
+ * makes the match ambiguous so nothing inherits its preference.
  */
 internal fun planSimplePreservation(
     ordered: List<PronunciationPackAcceptedRecording>,
     existingRows: List<PronunciationRecordingEntity>,
 ): List<PronunciationRecordingEntity?> {
-    val available = existingRows
-        .groupBy { it.simpleIdentity() }
-        .mapValues { (_, rows) -> rows.sortedBy { it.recordingUuid }.toMutableList() }
+    val oldByKey = existingRows.groupBy { it.simplePreservationKey() }
+    val newCounts = ordered.groupingBy { it.simplePreservationKey() }.eachCount()
     return ordered.map { row ->
-        val bucket = available[row.simpleIdentity()]
-        if (bucket.isNullOrEmpty()) null else bucket.removeAt(0)
+        val key = row.simplePreservationKey()
+        if (newCounts[key] != 1) return@map null
+        val old = oldByKey[key]
+        if (old == null || old.size != 1) null else old.single()
     }
 }
 
